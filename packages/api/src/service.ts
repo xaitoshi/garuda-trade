@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { FundedLivePort } from "./funded-live-port.js";
 import { deriveKnightState, isLive, type KnightHistoryRow, type KnightInfo, type KnightNft, type KnightTier } from "@garuda/chain";
 import type { MarketDataProvider, MarketSnapshot } from "@garuda/market-data";
 import {
@@ -51,6 +52,7 @@ import {
   type L2Book,
   type Order,
   type OrderRequest,
+  type OrderResult,
   type RestingFillGate,
 } from "@garuda/sim-engine";
 import { StubPaymentProvider, type PaymentProvider } from "./payments.js";
@@ -58,9 +60,11 @@ import {
   InMemoryChallengeStore,
   defaultScaling,
   summarize,
+  type Ceremony,
   type Challenge,
   type ChallengeStore,
   type ChallengeSummary,
+  type PublicListing,
   type FundedClaim,
   type FundedScaling,
   type KycStatus,
@@ -145,6 +149,11 @@ export interface ServiceDeps {
    * Must not throw or block; the router filters to selected FUNDED accounts and queues its own work.
    */
   onFills?: (ev: FillsEvent) => void;
+  /**
+   * Funded live routing. Absent, or mode `disabled`: funded orders stay simulated.
+   * A getter so the server can attach the router after the service exists.
+   */
+  fundedLive?: () => FundedLivePort | undefined;
 }
 
 /** Simulated fills on one account plus its signed position per filled symbol afterwards (the routing hook's input). */
@@ -172,6 +181,8 @@ export interface CreateOpts {
   paid?: { orderId: string; ref: string; amountUsd?: number };
   /** Internal: an approved Path to Funded claim is opening this funded account. */
   claimApproved?: boolean;
+  /** A Squire claim code. Skips the USDC fee and records an unlock ceremony. */
+  claimCode?: string;
 }
 
 export interface CreateChallengeInput {
@@ -217,6 +228,8 @@ export interface PlaceOrderResult {
 export interface ChallengeState {
   id: string;
   simulated: true;
+  /** `phoenix` only when this funded account's orders are sent live. Evaluations stay `simulated`. */
+  execution: "simulated" | "phoenix";
   tier: TierId;
   stage: Stage;
   knight: string;
@@ -236,6 +249,8 @@ export interface ChallengeState {
   pathToFunded: PathToFunded | null;
   /** Funded accounts: funded level, progress to the next level, and level-up history (Funded scaling). Null otherwise. */
   scaling: ScalingView | null;
+  ceremonies: Ceremony[];
+  listing: PublicListing;
   reviveOf?: string;
   revivedBy?: string;
   scars: number;
@@ -354,9 +369,11 @@ export class ChallengeService {
   readonly kycMode: "auto" | "manual";
   readonly fundedReview: "auto" | "manual";
   private readonly onFills?: (ev: FillsEvent) => void;
+  private readonly fundedLive?: () => FundedLivePort | undefined;
 
   constructor(deps: ServiceDeps) {
     this.onFills = deps.onFills;
+    this.fundedLive = deps.fundedLive;
     this.market = deps.market;
     this.store = deps.store ?? new InMemoryChallengeStore();
     this.engine = new SimEngine(deps.engine);
@@ -390,7 +407,7 @@ export class ChallengeService {
       throw new ServiceError(403, "claim_required", "Funded accounts open through the Path to Funded claim: POST /challenges/:id/claim on your passed challenge");
     }
     // Real money mode: a paid evaluation only opens through a verified payment (PurchaseService passes `paid`).
-    if (!isDemo && stage === "evaluation" && this.requirePayment && !opts.paid) {
+    if (!isDemo && stage === "evaluation" && this.requirePayment && !opts.paid && !opts.claimCode) {
       throw new ServiceError(402, "payment_required", "Paid tiers are bought with USDC: POST /purchases/challenge, pay, then confirm", { quote: "/purchases/challenge" });
     }
     // Every tier is open to buy (rulebook section 16): no knight-level gate.
@@ -410,6 +427,33 @@ export class ChallengeService {
       });
       if (!isDemo && this.knights) await this.attachKnight(ch, input, stage, opts);
       if (opts.paid) ch.paymentRef = opts.paid.ref;
+      if (opts.claimCode) ch.paymentRef = `claim:${opts.claimCode}`;
+      const tOpen = this.now();
+      if (opts.claimCode && ch.tier === "squire") {
+        ch.ceremonies.push({
+          id: `unlock:${ch.id}`,
+          kind: "unlock",
+          ts: tOpen,
+          fromTier: "none",
+          fromLevel: 0,
+          fromSize: 0,
+          toTier: "squire",
+          toLevel: 1,
+          toSize: ch.account.startingBalance,
+        });
+      } else if (stage === "funded" && !isDemo) {
+        ch.ceremonies.push({
+          id: `funded:${ch.id}`,
+          kind: "funded",
+          ts: tOpen,
+          fromTier: ch.tier,
+          fromLevel: 0,
+          fromSize: ch.account.startingBalance,
+          toTier: ch.tier,
+          toLevel: 1,
+          toSize: ch.account.startingBalance,
+        });
+      }
       await this.store.save(ch);
       this.reindex(ch);
       if (ch.knightId && this.knights) await this.syncKnightSafe(ch.knightId);
@@ -601,6 +645,8 @@ export class ChallengeService {
       // Funded accounts open at Lv.1 of their tier (Funded scaling); the tier's account size IS the Lv.1 size.
       scaling: a.stage === "funded" ? defaultScaling(t) : undefined,
       combatLog: [],
+      ceremonies: [],
+      listing: { listed: false, showWallet: false, updatedAt: t },
       riskEvents: [],
       books: new Map(),
       fundingRates: new Map(),
@@ -957,16 +1003,54 @@ export class ChallengeService {
 
   // ------------------------------------------------------------------ orders
 
-  async placeOrder(id: string, input: PlaceOrderInput): Promise<PlaceOrderResult> {
+  async placeOrder(id: string, input: PlaceOrderInput, opts: { clientOrderId?: string } = {}): Promise<PlaceOrderResult> {
     const ch = await this.get(id);
-    return this.mutate(ch, () => this.placeOrderInner(ch, input));
+    return this.mutate(ch, () => this.placeOrderInner(ch, input, opts.clientOrderId));
+  }
+
+  /**
+   * Funded + live: the venue fill is the fill. Funded + dry_run: audit, then simulate.
+   * Everything else simulates. A live failure does not fall back to the book.
+   */
+  private async routeOrSimulate(
+    ch: Challenge,
+    req: OrderRequest,
+    snap: MarketSnapshot,
+    t: number,
+    clientOrderId?: string,
+  ): Promise<OrderResult | { rejected: string }> {
+    const live = this.fundedLive?.();
+    const funded = ch.stage === "funded" && ch.tier !== "demo";
+    if (!live || live.mode === "disabled" || !funded) return this.engine.submit(ch.account, req, snap.book, t);
+    const key = clientOrderId?.trim() || `auto_${ch.id}_${ch.account.seq + 1}`;
+    const intent = {
+      challengeId: ch.id,
+      clientOrderId: key,
+      symbol: req.symbol,
+      side: req.side,
+      size: req.size,
+      reduceOnly: req.reduceOnly ?? false,
+      refPrice: snap.markPrice,
+      positionSize: ch.account.positionSize(req.symbol),
+    };
+    if (live.mode === "dry_run") {
+      await live.recordDryRun(intent).catch(() => undefined);
+      return this.engine.submit(ch.account, req, snap.book, t);
+    }
+    if (req.type !== "market") return { rejected: "live_routing_market_only" };
+    const sent = await live.submit(intent);
+    if (!sent.ok) return { rejected: sent.reason };
+    const applied = this.engine.applyExternalFill(ch.account, req, { price: sent.price, size: sent.size, now: t });
+    const net = applied.fills.reduce((s, f) => s + f.realizedPnl - f.fee, 0);
+    await live.notePnl(ch.id, net, t).catch(() => undefined);
+    return applied;
   }
 
   private reject(ch: Challenge, reason: string, events: RiskEvent[] = [], combat: CombatLogEntry[] = []): PlaceOrderResult {
     return { accepted: false, reason, fills: [], events, combat, state: this.view(ch) };
   }
 
-  private async placeOrderInner(ch: Challenge, input: PlaceOrderInput): Promise<PlaceOrderResult> {
+  private async placeOrderInner(ch: Challenge, input: PlaceOrderInput, clientOrderId?: string): Promise<PlaceOrderResult> {
     if (ch.lifecycle === "archived") throw new ServiceError(409, "account_archived", "Archived accounts cannot trade");
     if (ch.risk.status !== "active") throw new ServiceError(409, "challenge_not_active", `challenge is ${ch.risk.status}`);
     const symbol = normalizeSymbol(input.symbol);
@@ -1032,7 +1116,13 @@ export class ChallengeService {
     if (input.stopLoss !== undefined && !reduceOnly) {
       if (input.side === "buy" ? input.stopLoss >= entryRef : input.stopLoss <= entryRef) return this.reject(ch, "stop_loss_wrong_side");
     }
-    const res = this.engine.submit(ch.account, req, snap.book, t);
+    const liveNow = this.fundedLive?.();
+    if (liveNow?.mode === "live" && ch.stage === "funded" && ch.tier !== "demo" && (input.takeProfit !== undefined || input.stopLoss !== undefined)) {
+      return this.reject(ch, "live_routing_bracket_unsupported");
+    }
+    const routed = await this.routeOrSimulate(ch, req, snap, t, clientOrderId);
+    if ("rejected" in routed) return this.reject(ch, routed.rejected);
+    const res = routed;
     if (res.order.status === "rejected") return this.reject(ch, res.order.rejectReason ?? "rejected");
     if ((input.takeProfit !== undefined || input.stopLoss !== undefined) && !reduceOnly) {
       if (input.takeProfit !== undefined) res.order.takeProfit = input.takeProfit;
@@ -1497,6 +1587,17 @@ export class ChallengeService {
     sc.fillsFrom = ch.account.fills.length;
     sc.fundingFrom = ch.account.fundingPayments.length;
     sc.payoutsSinceLevel = [];
+    ch.ceremonies.push({
+      id: `level_up:${sc.history.length}`,
+      kind: "level_up",
+      ts: t,
+      fromTier: rec.fromTier,
+      fromLevel: rec.fromLevel,
+      fromSize: rec.fromSize,
+      toTier: rec.toTier,
+      toLevel: rec.toLevel,
+      toSize: rec.toSize,
+    });
     const floor = cents(p.next.size * (1 - COMMON_RULES.maxDrawdownPct));
     ch.combatLog.push({
       ts: t,
@@ -1513,6 +1614,24 @@ export class ChallengeService {
     if (!p) return null;
     const sc = ch.scaling ?? defaultScaling(ch.createdAt);
     return { ...p, levelSince: sc.levelSince, history: sc.history, capHeld: Boolean(sc.capHeld), waitingForFlat: p.eligible && ch.account.positions.size > 0 };
+  }
+
+  async markCeremonySeen(id: string, ceremonyId: string): Promise<ChallengeState> {
+    const ch = await this.get(id);
+    return this.mutate(ch, async () => {
+      const c = ch.ceremonies.find((x) => x.id === ceremonyId);
+      if (!c) throw new ServiceError(404, "ceremony_not_found", "No ceremony with that id");
+      if (!c.seenAt) c.seenAt = this.now();
+      return this.view(ch);
+    });
+  }
+
+  async setListing(id: string, listing: { listed: boolean; showWallet: boolean }): Promise<ChallengeState> {
+    const ch = await this.get(id);
+    return this.mutate(ch, async () => {
+      ch.listing = { listed: listing.listed, showWallet: listing.listed && listing.showWallet, updatedAt: this.now() };
+      return this.view(ch);
+    });
   }
 
   /** Put a line in the account's combat log (payout paid, and so on). */
@@ -1654,6 +1773,7 @@ export class ChallengeService {
     return {
       id: ch.id,
       simulated: true,
+      execution: this.fundedLive?.()?.mode === "live" && ch.stage === "funded" && ch.tier !== "demo" ? "phoenix" : "simulated",
       tier: ch.tier,
       stage: ch.stage,
       knight: ch.knight,
@@ -1668,6 +1788,8 @@ export class ChallengeService {
       payoutsEnabled: TIERS[ch.tier].payouts && ch.stage === "funded" && ch.risk.status !== "wounded",
       pathToFunded: this.pathView(ch),
       scaling: this.scalingView(ch),
+      ceremonies: ch.ceremonies.map((c) => ({ ...c })),
+      listing: { ...ch.listing },
       reviveOf: ch.reviveOf,
       revivedBy: ch.revivedBy,
       scars: ch.scars,

@@ -37,7 +37,8 @@ import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, k
 import { openDb } from "@garuda/db";
 import { payoutPolicyFromEnv } from "@garuda/risk-engine";
 import { CachedProvider, PhoenixSdkProvider, PollingFeed, ReplayProvider, loadRecordedMarkets, type MarketDataProvider } from "@garuda/market-data";
-import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, type PhoenixRouter, type RoutingStore } from "@garuda/router";
+import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
+import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
 import { RiskWorker } from "./worker.js";
 
 const env = process.env;
@@ -67,6 +68,8 @@ let authStore: AuthStore = new InMemoryAuthStore();
 let orderStore: OrderStore = new InMemoryOrderStore();
 let payoutStore: PayoutStore = new InMemoryPayoutStore();
 let routingStore: RoutingStore = new InMemoryRoutingStore();
+let fundedLiveStore: FundedLiveStore = new InMemoryFundedLiveStore();
+let claimStore: ClaimStore = new InMemoryClaimStore();
 let earlyStore: EarlyStore = new InMemoryEarlyStore();
 let uploadStore: UploadStore = new InMemoryUploadStore();
 let storage = "memory (state is lost on restart: set DATABASE_URL)";
@@ -78,6 +81,8 @@ if (env.DATABASE_URL) {
   orderStore = new PgOrderStore(db);
   payoutStore = new PgPayoutStore(db);
   routingStore = new PgRoutingStore(db);
+  fundedLiveStore = new PgFundedLiveStore(db);
+  claimStore = new PgClaimStore(db);
   earlyStore = new PgEarlyStore(db);
   uploadStore = new PgUploadStore(db);
   closeDb = () => db.close();
@@ -172,9 +177,15 @@ if (adminToken && adminToken.length < MIN_ADMIN_TOKEN_LENGTH) {
 // Phase 2 Phoenix routing (packages/router, docs/phoenix-routing.md). OFF unless ROUTING_ENABLED=true; DRY_RUN by default
 // once enabled. Bound late because the router reads books through the service and the service feeds it fills.
 let router: PhoenixRouter | undefined;
+const liveHolder: { current?: FundedLiveRouter } = {};
 
 const service = new ChallengeService({
-  onFills: (ev) => router?.onFills(ev),
+  fundedLive: () => liveHolder.current,
+  // A live funded fill is already the Phoenix order. Do not also copy it through the A-book router.
+  onFills: (ev) => {
+    if (liveHolder.current?.mode === "live" && ev.stage === "funded" && !ev.demo) return;
+    router?.onFills(ev);
+  },
   // Path to Funded (rulebook section 9): KYC and the risk review are manual ops steps unless set to "auto" (dev only).
   kycMode: env.GARUDA_KYC_MODE === "auto" ? "auto" : "manual",
   fundedReview: env.GARUDA_FUNDED_REVIEW === "auto" ? "auto" : "manual",
@@ -209,6 +220,27 @@ try {
   router = undefined;
 }
 if (router?.mode !== "disabled") router?.start();
+
+try {
+  liveHolder.current = await createFundedLiveFromEnv(env, {
+    store: fundedLiveStore,
+    log: (m) => console.log(`[funded-live] ${m}`),
+    openVenue: async (cfg, secret) => {
+      const builderAuthority = env.PHOENIX_BUILDER_AUTHORITY?.trim();
+      return DevnetPhoenixVenue.create({
+        apiUrl: cfg.apiUrl!,
+        rpcUrl: cfg.rpcUrl ?? "https://api.devnet.solana.com",
+        firmAuthority: env.FUNDED_FIRM_AUTHORITY?.trim() || "",
+        delegateSecret: secret,
+        ...(builderAuthority ? { builder: { authority: builderAuthority, pdaIndex: Number(env.PHOENIX_BUILDER_PDA_INDEX ?? 0), subaccountIndex: Number(env.PHOENIX_BUILDER_SUBACCOUNT_INDEX ?? 0) } } : {}),
+      });
+    },
+  });
+} catch (e) {
+  console.error(`[funded-live] config rejected, funded routing stays OFF: ${e instanceof Error ? e.message : e}`);
+  liveHolder.current = undefined;
+}
+const claimCodes = new ClaimCodeService(claimStore, service);
 const payouts = payoutExecutor ? new PayoutService({ service, executor: payoutExecutor, store: payoutStore }) : undefined;
 const purchases = usdc ? new PurchaseService({ service, usdc, store: orderStore }) : undefined;
 
@@ -250,6 +282,14 @@ const app = buildApp({
   purchases,
   payouts,
   adminToken,
+  adminWallets: (env.GARUDA_ADMIN_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+  claimCodes,
+  fundedLive: liveHolder.current,
+  reserve: {
+    address: env.GARUDA_RESERVE_ADDRESS?.trim() || undefined,
+    mint: env.GARUDA_RESERVE_MINT?.trim() || undefined,
+    rpcUrl: env.GARUDA_RESERVE_RPC_URL?.trim() || undefined,
+  },
   nft: knights ? { baseUrl: publicUrl, artDir: env.GARUDA_ART_DIR ?? DEFAULT_ART_DIR } : undefined,
   logger: true,
   routing: router,

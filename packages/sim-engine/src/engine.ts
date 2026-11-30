@@ -443,6 +443,39 @@ export class SimEngine {
     return { avgPrice, slippageBps: (adverse / arrivalMid) * 10_000 };
   }
 
+  /**
+   * Record a fill that already happened on a venue, at that price and size.
+   * The book is not walked. The order is stored filled for the venue size so a later book update cannot fill it again.
+   */
+  applyExternalFill(
+    account: SimAccount,
+    req: OrderRequest,
+    exec: { price: number; size: number; now: number },
+  ): OrderResult {
+    const now = exec.now;
+    const size = exec.size;
+    const order: Order = {
+      id: account.nextId("ord"),
+      symbol: req.symbol,
+      side: req.side,
+      type: req.type,
+      size,
+      remaining: 0,
+      limitPrice: req.limitPrice,
+      triggerPrice: req.triggerPrice,
+      reduceOnly: req.reduceOnly ?? false,
+      postOnly: false,
+      status: size > 0 ? "filled" : "rejected",
+      ...(size > 0 ? {} : { rejectReason: "venue_no_fill" }),
+      createdAt: now,
+      updatedAt: now,
+    };
+    account.orders.set(order.id, order);
+    if (!(size > 0) || !(exec.price > 0)) return { order, fills: [] };
+    const fill = this.applyFill(account, order, size, exec.price, "taker", now, false);
+    return { order, fills: [fill], ...this.execStats([fill], req.side, exec.price) };
+  }
+
   /** Apply one execution to the position + ledger. Average-entry accounting, supports flips. */
   private applyFill(
     account: SimAccount,

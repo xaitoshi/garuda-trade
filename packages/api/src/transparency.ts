@@ -1,0 +1,180 @@
+import { PAYOUT_ECONOMICS, publishedRules, type TierId } from "@garuda/risk-engine";
+import type { Challenge } from "./store.js";
+import type { Payout } from "./payouts.js";
+
+export interface PublicPayout {
+  id: string;
+  amountUsd: number;
+  status: string;
+  createdAt: number;
+  paidAt?: number;
+  signature?: string;
+  explorerUrl?: string;
+}
+
+export interface ReserveView {
+  address: string | null;
+  cluster: "devnet";
+  mint: string | null;
+  /** Null when unset, unconfigured, or the RPC read failed. Never a made-up number. */
+  balanceUsd: number | null;
+  reason?: "unset" | "mint_unset" | "unavailable";
+}
+
+export function explorerTx(signature: string, cluster = "devnet"): string {
+  return `https://explorer.solana.com/tx/${signature}?cluster=${cluster}`;
+}
+
+export function explorerAddress(address: string, cluster = "devnet"): string {
+  return `https://explorer.solana.com/address/${address}?cluster=${cluster}`;
+}
+
+/** Public ledger row. No wallet, no email. */
+export function publicPayout(p: Payout, cluster = "devnet"): PublicPayout {
+  return {
+    id: p.id,
+    amountUsd: p.amountUsd,
+    status: p.status,
+    createdAt: p.createdAt,
+    ...(p.paidAt !== undefined ? { paidAt: p.paidAt } : {}),
+    ...(p.signature ? { signature: p.signature, explorerUrl: explorerTx(p.signature, cluster) } : {}),
+  };
+}
+
+export function payoutCsv(rows: PublicPayout[]): string {
+  const header = "id,status,amountUsd,createdAt,paidAt,signature,explorerUrl";
+  const lines = rows.map((r) => [r.id, r.status, r.amountUsd, r.createdAt, r.paidAt ?? "", r.signature ?? "", r.explorerUrl ?? ""].join(","));
+  return [header, ...lines].join("\n") + "\n";
+}
+
+export function payoutStats(rows: Payout[]): { count: number; totalUsd: number; medianTimeToPayMs: number | null } {
+  const paid = rows.filter((p) => p.status === "paid" && p.paidAt !== undefined);
+  const times = paid.map((p) => p.paidAt! - p.createdAt).sort((a, b) => a - b);
+  const mid = times.length === 0 ? null : times.length % 2 === 1 ? times[(times.length - 1) / 2]! : (times[times.length / 2 - 1]! + times[times.length / 2]!) / 2;
+  return {
+    count: paid.length,
+    totalUsd: Math.round(paid.reduce((s, p) => s + p.amountUsd, 0) * 100) / 100,
+    medianTimeToPayMs: mid,
+  };
+}
+
+export function accountsByTier(rows: { tier: TierId }[]): Record<TierId, number> {
+  const out: Record<TierId, number> = { demo: 0, squire: 0, knight: 0, paladin: 0, ascended: 0 };
+  for (const r of rows) out[r.tier] += 1;
+  return out;
+}
+
+export interface LeaderRow {
+  id: string;
+  knight: string;
+  tier: TierId;
+  level: number | null;
+  size: number;
+  returnPct: number;
+  payoutsUsd: number;
+  wallet?: string;
+}
+
+/** Opt-in funded accounts only. Wallet only when showWallet is on. */
+export function leaderboard(challenges: Challenge[]): LeaderRow[] {
+  const rows: LeaderRow[] = [];
+  for (const c of challenges) {
+    if (!c.listing?.listed || c.stage !== "funded" || c.tier === "demo") continue;
+    const size = c.account.startingBalance;
+    const ret = size > 0 ? ((c.account.balance - size) / size) * 100 : 0;
+    rows.push({
+      id: c.id,
+      knight: c.knight,
+      tier: c.tier,
+      level: c.scaling?.level ?? 1,
+      size,
+      returnPct: Math.round(ret * 100) / 100,
+      payoutsUsd: Math.round(c.account.payoutsSwept() * 100) / 100,
+      ...(c.listing.showWallet && c.wallet ? { wallet: c.wallet } : {}),
+    });
+  }
+  return rows.sort((a, b) => b.returnPct - a.returnPct || a.id.localeCompare(b.id));
+}
+
+export function publicAccount(c: Challenge, fills: { symbol: string; side?: string; size: number; price?: number; signature: string; ts: number }[]) {
+  if (!c.listing?.listed) return undefined;
+  const row = leaderboard([c])[0];
+  if (!row) return undefined;
+  return {
+    ...row,
+    stage: c.stage,
+    status: c.risk.status,
+    execution: "see fills",
+    phoenixFills: fills,
+    fillsNote: fills.length === 0 ? "No live Phoenix fills for this account. Evaluations stay simulated, and funded fills appear here only after live routing has sent them." : undefined,
+  };
+}
+
+export function verifyDocument(input: { payouts: Payout[]; reserve: ReserveView; fundedLiveRouting: string; cluster?: string }) {
+  const rules = publishedRules();
+  const ledger = input.payouts.map((p) => publicPayout(p, input.cluster ?? "devnet"));
+  return {
+    entity: rules.entity,
+    version: rules.version,
+    source: rules.source,
+    rules,
+    payoutEconomics: PAYOUT_ECONOMICS,
+    changelog: rules.changelog,
+    payouts: ledger,
+    payoutStats: payoutStats(input.payouts),
+    reserve: { ...input.reserve, explorerUrl: input.reserve.address ? explorerAddress(input.reserve.address, "devnet") : null },
+    execution: {
+      evaluations: "simulated",
+      funded: input.fundedLiveRouting === "live" || input.fundedLiveRouting === "live:halted" ? "phoenix" : "simulated",
+      fundedLiveRouting: input.fundedLiveRouting,
+    },
+  };
+}
+
+export function statsDocument(input: { payouts: Payout[]; fundedAccounts: number; fundedLiveRouting: string }) {
+  return {
+    payouts: payoutStats(input.payouts),
+    fundedAccounts: input.fundedAccounts,
+    fundedLiveRouting: input.fundedLiveRouting,
+    note: "Counts are rows in this deployment. An empty ledger is a zero, not a placeholder.",
+  };
+}
+
+/**
+ * Read a USDC token balance for the reserve address. Returns null on any failure.
+ * Does not invent a number. SOL balance is not reported as USDC.
+ */
+export async function readReserveBalance(args: {
+  address?: string;
+  mint?: string;
+  rpcUrl?: string;
+  fetchImpl?: typeof fetch;
+}): Promise<ReserveView> {
+  const cluster = "devnet" as const;
+  if (!args.address?.trim()) return { address: null, cluster, mint: args.mint ?? null, balanceUsd: null, reason: "unset" };
+  const address = args.address.trim();
+  if (!args.mint?.trim()) return { address, cluster, mint: null, balanceUsd: null, reason: "mint_unset" };
+  const rpc = args.rpcUrl ?? "https://api.devnet.solana.com";
+  try {
+    const res = await (args.fetchImpl ?? fetch)(rpc, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "getTokenAccountsByOwner",
+        params: [address, { mint: args.mint }, { encoding: "jsonParsed" }],
+      }),
+    });
+    const body = (await res.json()) as { result?: { value?: { account?: { data?: { parsed?: { info?: { tokenAmount?: { uiAmount?: number | null } } } } } }[] } };
+    const accounts = body.result?.value ?? [];
+    let sum = 0;
+    for (const a of accounts) {
+      const n = a.account?.data?.parsed?.info?.tokenAmount?.uiAmount;
+      if (typeof n === "number") sum += n;
+    }
+    return { address, cluster, mint: args.mint, balanceUsd: Math.round(sum * 100) / 100 };
+  } catch {
+    return { address, cluster, mint: args.mint, balanceUsd: null, reason: "unavailable" };
+  }
+}

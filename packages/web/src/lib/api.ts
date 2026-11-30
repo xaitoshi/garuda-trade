@@ -99,6 +99,17 @@ export const api = {
     call<EarlyOutcome | { status: "pending"; claimId: string }>(`/early/claim/${claimId}/confirm`, { method: "POST", body: { signature, payer }, auth: false, okStatuses: [202] }),
   /** Stub server only: registers a simulated USDC transfer for the quote and returns its signature. */
   stubPay: (orderId: string) => post<{ signature: string }>("/dev/stub-pay", { orderId }),
+
+  transparency: () => call<Record<string, unknown>>("/verify", { auth: false }),
+  stats: () => call<{ payouts: { count: number; totalUsd: number; medianTimeToPayMs: number | null }; fundedAccounts: number; fundedLiveRouting: string; note: string }>("/stats", { auth: false }),
+  leaderboard: () => call<{ rows: { id: string; knight: string; tier: string; level: number | null; size: number; returnPct: number; payoutsUsd: number; wallet?: string }[] }>("/leaderboard", { auth: false }),
+  publicAccount: (id: string) => call<Record<string, unknown>>(`/public/accounts/${id}`, { auth: false }),
+  markCeremony: (id: string, ceremonyId: string) => post<ChallengeState>(`/challenges/${id}/ceremonies/${ceremonyId}/seen`),
+  setListing: (id: string, listed: boolean, showWallet: boolean) => call<ChallengeState>(`/challenges/${id}/listing`, { method: "PUT", body: { listed, showWallet } }),
+  lookupCode: (code: string) => call<{ code: string; status: string; tier: string; accountSize: number }>(`/claim/lookup?code=${encodeURIComponent(code)}`, { auth: false }),
+  redeemCode: (code: string, knight?: string) => post<{ state: ChallengeState }>(`/claim/redeem`, { code, knight }),
+  admin: (token: string, path: string, method = "GET", body?: unknown) =>
+    call<Record<string, unknown>>(path, { method, body, auth: false, headers: { authorization: `Bearer ${token}` } }),
 };
 
 export const errorText = (e: unknown): string => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : "Something went wrong");

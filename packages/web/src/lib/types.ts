@@ -104,6 +104,8 @@ export interface ChallengeState {
   pathToFunded?: PathToFunded | null;
   /** Funded accounts: funded level within the tier and progress to the next one. Null otherwise (absent on older servers). */
   scaling?: FundedScaling | null;
+  ceremonies?: { id: string; kind: "unlock" | "funded" | "level_up"; ts: number; fromTier: string; fromLevel: number; fromSize: number; toTier: string; toLevel: number; toSize: number; seenAt?: number }[];
+  listing?: { listed: boolean; showWallet: boolean };
   reviveOf?: string;
   revivedBy?: string;
   scars: number;

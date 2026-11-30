@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import {
+  COMMON_RULES,
+  FUNDED_LIVE_MARKETS,
+  PAYOUT_ECONOMICS,
+  RULES_VERSION,
+  SOURCE_URL,
+  TIERS,
+  levelSize,
+  maxLevel,
+  nextStep,
+  publishedRules,
+  scalingTable,
+} from "../src/index.js";
+
+describe("published rules", () => {
+  it("locks the targets, the daily loss, the drawdown and the split", () => {
+    expect(COMMON_RULES).toMatchObject({ dailyLossPct: 0.03, maxDrawdownPct: 0.06, profitTargetPct: 0.1, profitSplit: 0.8, minPayoutUsd: 20 });
+    expect(TIERS.squire).toMatchObject({ accountSize: 5_000, fee: 39 });
+    expect(TIERS.knight.accountSize).toBe(10_000);
+    expect(TIERS.paladin.accountSize).toBe(15_000);
+    expect(TIERS.ascended.accountSize).toBe(25_000);
+  });
+
+  it("locks the funded ladder", () => {
+    expect([1, 2, 3].map((l) => levelSize("squire", l))).toEqual([5_000, 6_666.67, 8_333.33]);
+    expect([1, 2, 3].map((l) => levelSize("knight", l))).toEqual([10_000, 11_666.67, 13_333.33]);
+    expect([1, 2, 3].map((l) => levelSize("paladin", l))).toEqual([15_000, 18_333.33, 21_666.67]);
+    expect(maxLevel("ascended")).toBe(16);
+    expect(levelSize("ascended", 1)).toBe(25_000);
+    expect(levelSize("ascended", 16)).toBe(100_000);
+    expect(nextStep("squire", 3)).toEqual({ tier: "knight", level: 1, size: 10_000, graduates: true });
+    expect(nextStep("ascended", 16)).toBeUndefined();
+  });
+
+  it("states that a payout reduces account equity", () => {
+    expect(PAYOUT_ECONOMICS.reducesAccountEquity).toBe(true);
+    expect(PAYOUT_ECONOMICS.neverReducesEquity).toBe(false);
+    expect(PAYOUT_ECONOMICS.resetsBalanceToAccountSize).toBe(true);
+    expect(PAYOUT_ECONOMICS.statement).toMatch(/falls by the whole profit/);
+  });
+
+  it("publishes the FX allowlist, a source URL and a dated changelog", () => {
+    expect(FUNDED_LIVE_MARKETS).toEqual(["EURUSD", "GBPUSD", "USDJPY"]);
+    expect(SOURCE_URL).toMatch(/packages\/rules\/src\/published\.ts$/);
+    expect(RULES_VERSION).toBe("1.3.0");
+    const doc = publishedRules();
+    expect(doc.changelog[0]?.date).toBe("2026-11-30");
+    expect(doc.changelog.map((c) => c.date)).toEqual(["2026-11-30", "2026-11-11", "2026-11-11", "2026-11-04"]);
+    expect(scalingTable().map((r) => r.tier)).toEqual(["squire", "knight", "paladin", "ascended"]);
+  });
+});

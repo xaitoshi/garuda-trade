@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../lib/session";
 import { pct, usd } from "../lib/format";
+import { COMMON_RULES, SCALING_RULES, TIERS } from "@garuda/rules";
 import { fallbackScalingTable } from "../lib/knight";
 import type { Rules, TierSpec } from "../lib/types";
 
@@ -14,21 +15,16 @@ const CLASS_LABEL: Record<string, string> = {
   index_other: "Other index and ETF",
   commodity_major: "Gold, silver and WTI oil",
   commodity_other: "Other commodities",
+  fx: "EURUSD, GBPUSD and USDJPY",
 };
 
-const FALLBACK_TIERS: Record<string, Pick<TierSpec, "name" | "accountSize" | "fee" | "reviveFee" | "payouts">> = {
-  demo: { name: "Demo", accountSize: 5_000, fee: 0, reviveFee: 0, payouts: false },
-  squire: { name: "Squire", accountSize: 5_000, fee: 39, reviveFee: 31.2, payouts: true },
-  knight: { name: "Knight", accountSize: 10_000, fee: 79, reviveFee: 63.2, payouts: true },
-  paladin: { name: "Paladin", accountSize: 15_000, fee: 119, reviveFee: 95.2, payouts: true },
-  ascended: { name: "Ascended", accountSize: 25_000, fee: 200, reviveFee: 160, payouts: true },
-};
+const FALLBACK_TIERS = TIERS;
 
 function useGuide() {
   const { rules } = useSession();
-  const common = rules?.common ?? { profitTargetPct: 0.1, dailyLossPct: 0.03, maxDrawdownPct: 0.06, profitSplit: 0.8, minPayoutUsd: 20 };
+  const common = rules?.common ?? COMMON_RULES;
   const tiers = rules?.tiers ?? (FALLBACK_TIERS as unknown as Rules["tiers"]);
-  const scaling = rules?.scaling ?? { levelUpProfitPct: 0.05, levelUpPayouts: 1, ascendedStepUsd: 5_000, ascendedMaxUsd: 100_000, table: fallbackScalingTable() };
+  const scaling = rules?.scaling ?? { ...SCALING_RULES, table: fallbackScalingTable() };
   return { rules, common, tiers, scaling };
 }
 

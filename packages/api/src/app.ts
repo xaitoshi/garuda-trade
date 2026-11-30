@@ -17,6 +17,9 @@ import {
   leverageCap,
 } from "@garuda/risk-engine";
 import { PHOENIX_FEES } from "@garuda/sim-engine";
+import { ClaimError, type ClaimCodeService } from "./claim-codes.js";
+import type { FundedLivePort } from "./funded-live-port.js";
+import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier } from "./transparency.js";
 import { CANDLE_TIMEFRAMES, type CandleTimeframe, type MarketSnapshot } from "@garuda/market-data";
 import type { AuthService } from "./auth.js";
 import { DEFAULT_RATE_LIMITS, RateLimiter, type RateLimitConfig } from "./rate-limit.js";
@@ -125,6 +128,14 @@ export interface AppOptions {
    * (404). At least 24 characters; generate with `openssl rand -hex 32`.
    */
   adminToken?: string;
+  /** Solana pubkeys that may call /admin with their Garuda session, in addition to the bearer token. */
+  adminWallets?: string[];
+  /** Squire claim codes. Absent: /claim and /admin/claim-codes answer 404. */
+  claimCodes?: ClaimCodeService;
+  /** Funded live routing. Absent means disabled. */
+  fundedLive?: FundedLivePort;
+  /** Public reserve address. Empty means the verify panel shows an empty state. */
+  reserve?: { address?: string; mint?: string; rpcUrl?: string };
   /** Where the knight metadata JSON and PNGs are served from (the /nft routes). baseUrl must match what was written onchain. */
   nft?: { baseUrl: string; artDir?: string };
   /** Served at GET /metrics (worker latency, feed health). */
@@ -165,6 +176,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     throw new Error(`GARUDA_ADMIN_TOKEN must be at least ${MIN_ADMIN_TOKEN_LENGTH} characters`);
   }
   const adminDigest = opts.adminToken ? createHash("sha256").update(opts.adminToken).digest() : undefined;
+  const adminWallets = new Set((opts.adminWallets ?? []).map((w) => w.trim()).filter(Boolean));
+  const claimLimiter = new RateLimiter({ limit: 8, windowMs: 60_000 }, now);
 
   const limit = (req: FastifyRequest, reply: { header(k: string, v: string | number): unknown }, l: RateLimiter | undefined, key: string, scope: string) => {
     if (!l) return;
@@ -207,18 +220,28 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("preHandler", async (req) => {
     const path = req.url.split("?")[0]!;
     if (!path.startsWith("/admin/")) return;
-    if (!adminDigest) throw new ServiceError(404, "not_found", "Not found");
+    if (!adminDigest && adminWallets.size === 0) throw new ServiceError(404, "not_found", "Not found");
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
-    const given = createHash("sha256").update(token).digest();
-    if (!timingSafeEqual(given, adminDigest)) throw new ServiceError(401, "admin_unauthorized", "Admin token required");
+    if (adminDigest && token) {
+      const given = createHash("sha256").update(token).digest();
+      if (timingSafeEqual(given, adminDigest)) return;
+    }
+    if (auth && token && adminWallets.size > 0) {
+      const session = await auth.authenticate(token);
+      if (session && adminWallets.has(session.wallet)) {
+        walletOf.set(req, session.wallet);
+        return;
+      }
+    }
+    throw new ServiceError(401, "admin_unauthorized", "Admin token or an allowlisted wallet is required");
   });
 
   // Sign-in required on everything that touches an account; /health, /rules, /metrics and /auth/* stay public.
   app.addHook("preHandler", async (req, reply) => {
     if (!auth) return;
     const path = req.url.split("?")[0]!;
-    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout";
+    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem";
     if (!isAccountRoute) return;
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
@@ -284,6 +307,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     builderCodeConfigured: opts.builderCodeConfigured ?? Boolean(process.env.PHOENIX_BUILDER_CODE),
     // Phase 2 A-book routing to Phoenix: "disabled" unless ROUTING_ENABLED=true ("dry_run", "live", or "<mode>:halted").
     routing: opts.routing?.healthLabel() ?? "disabled",
+    fundedLiveRouting: opts.fundedLive?.healthLabel() ?? "disabled",
   }));
 
   app.get("/rules", async () => ({
@@ -485,7 +509,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     await authorize(req, req.params.id);
     limit(req, reply, limiters?.orders, walletOf.get(req) ?? req.ip, "orders");
     const body = orderBody.parse(req.body);
-    const res = await svc.placeOrder(req.params.id, body);
+    const idem = req.headers["idempotency-key"];
+    const clientOrderId = (Array.isArray(idem) ? idem[0] : idem)?.trim();
+    const res = await svc.placeOrder(req.params.id, body, clientOrderId ? { clientOrderId } : {});
     return reply.status(res.accepted ? 201 : 422).send(res);
   });
 
@@ -689,9 +715,127 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   if (opts.early) registerEarlyRoutes(app, opts.early, now);
 
+  registerVerifiableRoutes(app);
+
   return app;
+
+  function registerVerifiableRoutes(app: FastifyInstance) {
+    const liveLabel = () => opts.fundedLive?.healthLabel() ?? "disabled";
+    const payoutRows = async () => (opts.payouts ? opts.payouts.list({}) : []);
+    const reserve = async () => readReserveBalance({ address: opts.reserve?.address, mint: opts.reserve?.mint, rpcUrl: opts.reserve?.rpcUrl });
+
+    app.get("/verify", async () => verifyDocument({ payouts: await payoutRows(), reserve: await reserve(), fundedLiveRouting: liveLabel() }));
+    app.get("/verify/payouts.csv", async (_req, reply) => {
+      const csv = payoutCsv((await payoutRows()).map((p) => publicPayout(p)));
+      return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", "attachment; filename=garuda-payouts.csv").send(csv);
+    });
+    app.get("/stats", async () => {
+      const rows = await svc.store.summaries();
+      const fundedAccounts = rows.filter((r) => r.stage === "funded" && r.tier !== "demo" && r.status !== "wounded" && r.lifecycle !== "archived").length;
+      return statsDocument({ payouts: await payoutRows(), fundedAccounts, fundedLiveRouting: liveLabel() });
+    });
+    app.get("/leaderboard", async () => ({ rows: leaderboard(await svc.store.list()) }));
+    app.get<{ Params: { id: string } }>("/public/accounts/:id", async (req) => {
+      const ch = await svc.store.get(req.params.id);
+      if (!ch) throw new ServiceError(404, "not_found", "No public account");
+      const fills = (await opts.fundedLive?.publicFills(ch.id)) ?? [];
+      const view = publicAccount(ch, fills);
+      if (!view) throw new ServiceError(404, "not_listed", "This account is not public");
+      return view;
+    });
+
+    app.put<{ Params: { id: string } }>("/challenges/:id/listing", async (req) => {
+      await authorize(req, req.params.id);
+      const body = z.object({ listed: z.boolean(), showWallet: z.boolean().optional() }).parse(req.body ?? {});
+      return svc.setListing(req.params.id, { listed: body.listed, showWallet: body.showWallet ?? false });
+    });
+    app.post<{ Params: { id: string; ceremonyId: string } }>("/challenges/:id/ceremonies/:ceremonyId/seen", async (req) => {
+      await authorize(req, req.params.id);
+      return svc.markCeremonySeen(req.params.id, req.params.ceremonyId);
+    });
+
+    app.get<{ Querystring: { code?: string } }>("/claim/lookup", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      limit(req, reply, claimLimiter, `claim:${req.ip}`, "claim");
+      return opts.claimCodes.lookup(req.query.code ?? "");
+    });
+    app.post("/claim/redeem", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
+      if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
+      limit(req, reply, claimLimiter, `claim:${wallet}`, "claim");
+      const body = z.object({ code: z.string().min(4).max(32), knight: z.string().max(32).optional() }).parse(req.body ?? {});
+      try {
+        const out = await opts.claimCodes.redeem(body.code, wallet, body.knight);
+        return reply.status(201).send(out);
+      } catch (e) {
+        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        throw e;
+      }
+    });
+
+    const codes = () => opts.claimCodes ?? (() => { throw new ServiceError(404, "not_found", "Not found"); })();
+    app.get("/admin/overview", async () => {
+      const summaries = await svc.store.summaries();
+      const payouts = await payoutRows();
+      const paid = payouts.filter((p) => p.status === "paid");
+      return {
+        accountsByTier: accountsByTier(summaries),
+        codes: opts.claimCodes ? await opts.claimCodes.counts(now()) : { issued: 0, unused: 0, claimed: 0, expired: 0, revoked: 0 },
+        payouts: { count: paid.length, totalUsd: Math.round(paid.reduce((s, p) => s + p.amountUsd, 0) * 100) / 100 },
+        fundedLive: opts.fundedLive ? await opts.fundedLive.status() : { mode: "disabled", halted: false, markets: [], dailyPnlUsd: 0, exposureUsd: 0 },
+      };
+    });
+    app.post("/admin/claim-codes", async (req, reply) => {
+      const body = z
+        .object({
+          count: z.number().int().min(1).max(50).optional(),
+          maxUses: z.number().int().min(1).max(1000).optional(),
+          expiresAt: z.number().optional(),
+          label: z.string().max(80).optional(),
+          note: z.string().max(280).optional(),
+        })
+        .parse(req.body ?? {});
+      try {
+        const created = await codes().generate({ ...body, actor: actorOf(req) });
+        return reply.status(201).send({ codes: created });
+      } catch (e) {
+        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        throw e;
+      }
+    });
+    app.get("/admin/claim-codes", async () => ({ codes: await codes().list() }));
+    app.get("/admin/claim-codes.csv", async (_req, reply) => {
+      const csv = await codes().csv();
+      return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", "attachment; filename=garuda-claim-codes.csv").send(csv);
+    });
+    app.post<{ Params: { code: string } }>("/admin/claim-codes/:code/revoke", async (req) => {
+      try {
+        return { code: await codes().revoke(req.params.code) };
+      } catch (e) {
+        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        throw e;
+      }
+    });
+    app.get("/admin/funded-live", async () => (opts.fundedLive ? opts.fundedLive.status() : { mode: "disabled", halted: false, markets: [], dailyPnlUsd: 0, exposureUsd: 0 }));
+    app.post("/admin/funded-live/halt", async (req) => {
+      if (!opts.fundedLive) throw new ServiceError(404, "not_found", "Not found");
+      await opts.fundedLive.halt(actorOf(req));
+      return opts.fundedLive.status();
+    });
+    app.post("/admin/funded-live/resume", async (req) => {
+      if (!opts.fundedLive) throw new ServiceError(404, "not_found", "Not found");
+      try {
+        await opts.fundedLive.resume(actorOf(req));
+      } catch (e) {
+        throw new ServiceError(409, "routing_disabled", e instanceof Error ? e.message : String(e));
+      }
+      return opts.fundedLive.status();
+    });
+  }
 }
 
 function assetClass(symbol: string) {
   return assetClassOf(symbol);
 }
+

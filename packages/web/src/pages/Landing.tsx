@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../lib/session";
+import { COMMON_RULES, TIERS } from "@garuda/rules";
 import { LEVELS, fallbackScalingTable } from "../lib/knight";
 import { pct, usd } from "../lib/format";
 import { XMarketsButton } from "../components/XMarkets";
@@ -13,8 +14,8 @@ const LANDING_INK = "#000";
 
 /** Used until /rules answers, so the landing page never depends on the API being up. */
 const FALLBACK = {
-  common: { profitTargetPct: 0.1, dailyLossPct: 0.03, maxDrawdownPct: 0.06, profitSplit: 0.8 },
-  tiers: { squire: { fee: 39, accountSize: 5_000 }, knight: { fee: 79, accountSize: 10_000 }, paladin: { fee: 119, accountSize: 15_000 }, ascended: { fee: 200, accountSize: 25_000 } },
+  common: COMMON_RULES,
+  tiers: { squire: TIERS.squire, knight: TIERS.knight, paladin: TIERS.paladin, ascended: TIERS.ascended },
 };
 const kfmt = (n: number) => `$${n % 1000 ? (n / 1000).toFixed(1) : Math.round(n / 1000)}k`;
 const SUB = ["Lv.3 graduates to Knight", "Lv.3 graduates to Paladin", "Lv.3 graduates to Ascended", "Grows $5K a level"];

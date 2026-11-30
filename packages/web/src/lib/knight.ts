@@ -1,3 +1,4 @@
+import { scalingTable } from "@garuda/rules";
 import type { ChallengeState, TierId } from "./types";
 
 /**
@@ -58,19 +59,9 @@ export function knightView(c: Pick<ChallengeState, "knight" | "tier" | "demo"> &
   return { name, level, levelName: levelName(level), fundedLevel, label, title: `${name} · ${label}`, tier: c.tier, demo: c.demo };
 }
 
-/** Funded scaling ladder (same numbers as the API's /rules scaling.table; used when an older server has none). */
-export function fallbackScalingTable(): { tier: Exclude<TierId, "demo">; name: string; levels: { level: number; size: number }[]; graduatesTo?: Exclude<TierId, "demo"> }[] {
-  const size: Record<string, number> = { squire: 5_000, knight: 10_000, paladin: 15_000, ascended: 25_000 };
-  const up: Record<string, Exclude<TierId, "demo"> | undefined> = { squire: "knight", knight: "paladin", paladin: "ascended", ascended: undefined };
-  const c = (x: number) => Math.round(x * 100) / 100;
-  return (["squire", "knight", "paladin", "ascended"] as const).map((tier) => {
-    const base = size[tier]!;
-    const next = up[tier];
-    const levels = next
-      ? [1, 2, 3].map((l) => ({ level: l, size: c(base + ((size[next]! - base) * (l - 1)) / 3) }))
-      : Array.from({ length: 16 }, (_, i) => ({ level: i + 1, size: base + i * 5_000 }));
-    return { tier, name: levelName(levelOfTier(tier)), levels, graduatesTo: next };
-  });
+/** Funded scaling ladder from `@garuda/rules`, the same module the engine uses. */
+export function fallbackScalingTable() {
+  return scalingTable();
 }
 
 export type UiStatus = "active" | "funded" | "wounded" | "ascended" | "passed" | "dormant" | "archived";

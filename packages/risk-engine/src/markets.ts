@@ -1,4 +1,6 @@
-/** Market whitelist (rulebook §13) and leverage caps (§12). Whitelist is the 2026-11-04 weekly review. */
+/** Market whitelist (rulebook §13) and leverage caps (§12). The 2026-11-04 review, plus the FX trio from `@garuda/rules`. */
+
+import { FUNDED_LIVE_MARKETS, FX_LEVERAGE } from "@garuda/rules";
 
 export type AssetClass =
   | "major_crypto"
@@ -7,7 +9,8 @@ export type AssetClass =
   | "index_sp500_nasdaq"
   | "index_other"
   | "commodity_major"
-  | "commodity_other";
+  | "commodity_other"
+  | "fx";
 
 export const MAJOR_CRYPTO = ["BTC", "ETH", "SOL"] as const;
 export const OTHER_CRYPTO = [
@@ -21,6 +24,8 @@ export const INDEX_SP_NASDAQ = ["SPY", "QQQ"] as const;
 export const INDEX_OTHER = ["TLT"] as const;
 export const COMMODITY_MAJOR = ["GOLD", "SILVER", "WTIOIL"] as const;
 export const COMMODITY_OTHER = ["COPPER"] as const;
+/** EURUSD, GBPUSD, USDJPY. 25x is the cap the rulebook reserved for FX. */
+export const FX_MARKETS: readonly string[] = FUNDED_LIVE_MARKETS;
 
 /** Max leverage per asset class (x). The lower of this and Phoenix's own cap applies. */
 export const LEVERAGE_CAP_BY_CLASS: Record<AssetClass, number> = {
@@ -31,6 +36,7 @@ export const LEVERAGE_CAP_BY_CLASS: Record<AssetClass, number> = {
   index_other: 5,
   commodity_major: 8,
   commodity_other: 5,
+  fx: FX_LEVERAGE,
 };
 
 const CLASS_BY_SYMBOL = new Map<string, AssetClass>();
@@ -42,6 +48,7 @@ reg(INDEX_SP_NASDAQ, "index_sp500_nasdaq");
 reg(INDEX_OTHER, "index_other");
 reg(COMMODITY_MAJOR, "commodity_major");
 reg(COMMODITY_OTHER, "commodity_other");
+reg(FX_MARKETS, "fx");
 
 export const WHITELIST: readonly string[] = [...CLASS_BY_SYMBOL.keys()];
 

@@ -12,3 +12,6 @@ export * from "./privy.js";
 export * from "./tweets.js";
 export * from "./uploads.js";
 export * from "./early.js";
+export * from "./claim-codes.js";
+export * from "./transparency.js";
+export * from "./funded-live-port.js";

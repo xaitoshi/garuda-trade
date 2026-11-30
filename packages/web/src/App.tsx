@@ -14,6 +14,12 @@ import { Terminal } from "./pages/Terminal";
 import { Barracks } from "./pages/Barracks";
 import { Revive } from "./pages/Revive";
 import { Leaderboard } from "./pages/Leaderboard";
+import { Verify } from "./pages/Verify";
+import { Stats } from "./pages/Stats";
+import { PublicAccount } from "./pages/PublicAccount";
+import { Claim } from "./pages/Claim";
+import { Admin } from "./pages/Admin";
+import { LevelPreview } from "./pages/LevelPreview";
 import { Payouts } from "./pages/Payouts";
 import { CalledIt } from "./pages/CalledIt";
 import { Early } from "./pages/Early";
@@ -62,6 +68,12 @@ function Shell() {
         <Route path="/barracks/:id" element={<Barracks />} />
         <Route path="/revive/:id" element={<Revive />} />
         <Route path="/leaderboard" element={<Leaderboard />} />
+        <Route path="/verify" element={<Verify />} />
+        <Route path="/stats" element={<Stats />} />
+        <Route path="/a/:id" element={<PublicAccount />} />
+        <Route path="/claim" element={<Claim />} />
+        <Route path="/admin" element={<Admin />} />
+        <Route path="/preview/level-up" element={<LevelPreview />} />
         <Route path="/payouts" element={<Payouts />} />
         <Route path="/calledit" element={<CalledIt />} />
         <Route path="/early" element={<Early />} />

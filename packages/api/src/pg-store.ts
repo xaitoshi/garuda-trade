@@ -11,7 +11,7 @@ import {
   type ChallengeStatus,
 } from "@garuda/risk-engine";
 import { SimAccount, type BalanceAdjustment, type Fill, type FundingPayment, type Order } from "@garuda/sim-engine";
-import { defaultScaling, type Challenge, type ChallengeStore, type ChallengeSummary, type ReviveRequestRecord, type SummaryFilter } from "./store.js";
+import { defaultListing, defaultScaling, type Challenge, type ChallengeStore, type ChallengeSummary, type ReviveRequestRecord, type SummaryFilter } from "./store.js";
 
 type Row = Record<string, any>;
 const num = (v: unknown): number => Number(v);
@@ -30,6 +30,8 @@ interface PersistedState {
   scars: number;
   claim?: Challenge["claim"];
   scaling?: Challenge["scaling"];
+  ceremonies?: Challenge["ceremonies"];
+  listing?: Challenge["listing"];
 }
 
 interface Cursor {
@@ -136,6 +138,8 @@ export class PgChallengeStore implements ChallengeStore {
       scars: c.scars,
       ...(c.claim ? { claim: c.claim } : {}),
       ...(c.scaling ? { scaling: c.scaling } : {}),
+      ceremonies: c.ceremonies ?? [],
+      listing: c.listing ?? defaultListing(),
     };
     const row = {
       id: c.id,
@@ -258,6 +262,8 @@ export class PgChallengeStore implements ChallengeStore {
       claim: state.claim,
       // Funded accounts opened before Funded scaling are Lv.1 of their tier, counted from their opening.
       scaling: stage === "funded" ? (state.scaling ?? defaultScaling(num(row.created_at))) : undefined,
+      ceremonies: state.ceremonies ?? [],
+      listing: state.listing ?? defaultListing(num(row.created_at)),
       reviveFeeUsd: optNum(row.revive_fee_usd),
       paymentRef: optStr(row.payment_ref),
       account,

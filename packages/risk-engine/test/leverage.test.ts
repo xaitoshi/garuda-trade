@@ -12,7 +12,7 @@ import {
 
 describe("whitelist and caps", () => {
   it("has 46 markets matching the rulebook", () => {
-    expect(WHITELIST).toHaveLength(46);
+    expect(WHITELIST).toHaveLength(49);
     expect(isWhitelisted("SOL-PERP")).toBe(true);
     expect(isWhitelisted("xrp")).toBe(false);
     expect(isWhitelisted("ANTHROPIC")).toBe(false);
@@ -30,6 +30,9 @@ describe("whitelist and caps", () => {
     expect(leverageCap("GOLD")).toBe(8);
     expect(leverageCap("WTIOIL")).toBe(8);
     expect(leverageCap("COPPER")).toBe(5);
+    expect(leverageCap("EURUSD")).toBe(25);
+    expect(leverageCap("GBPUSD")).toBe(25);
+    expect(leverageCap("USDJPY")).toBe(25);
     expect(leverageCap("XRP")).toBeUndefined();
     expect(assetClassOf("HYPE")).toBe("other_crypto");
     expect(normalizeSymbol(" sol-perp ")).toBe("SOL");

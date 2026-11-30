@@ -1,0 +1,201 @@
+/**
+ * Published Garuda rules. This file is the only copy of the numbers.
+ * The risk engine and the web app import it. /verify renders it.
+ * Source: docs/trading-rules.md. A change here is a changelog entry below.
+ */
+
+export const RULES_VERSION = "1.3.0";
+
+export const SOURCE_URL = "https://github.com/xaitoshi/garuda-trade/blob/main/packages/rules/src/published.ts";
+
+export const ENTITY = {
+  name: "Garuda",
+  legalName: "Garuda",
+  site: "https://garuda.markets",
+  venue: "Phoenix Perps (Solana)",
+  signIn: "Privy (wallet or email-to-wallet)",
+} as const;
+
+export type TierId = "demo" | "squire" | "knight" | "paladin" | "ascended";
+
+export interface TierSpec {
+  id: TierId;
+  name: string;
+  accountSize: number;
+  /** USDC. 0 for the free demo. */
+  fee: number;
+  /** 20% off the tier fee. */
+  reviveFee: number;
+  payouts: boolean;
+}
+
+/** Targets, drawdowns, daily loss, split. One-step, static drawdown. */
+export const COMMON_RULES = {
+  /** 3% of start-of-day balance, measured on equity, resets 00:00 UTC. */
+  dailyLossPct: 0.03,
+  /** Static, from the current account size, never trails. */
+  maxDrawdownPct: 0.06,
+  /** 10% of starting balance, evaluation only, closed balance, no time limit. */
+  profitTargetPct: 0.1,
+  minTradingDays: 3,
+  bestDayMaxShare: 0.5,
+  /** 80% of profit to the trader. */
+  profitSplit: 0.8,
+  minPayoutUsd: 20,
+  warningLevels: [0.5, 0.8] as const,
+  resetHourUtc: 0,
+} as const;
+
+export const TIERS: Record<TierId, TierSpec> = {
+  demo: { id: "demo", name: "Demo", accountSize: 5_000, fee: 0, reviveFee: 0, payouts: false },
+  squire: { id: "squire", name: "Squire", accountSize: 5_000, fee: 39, reviveFee: 31.2, payouts: true },
+  knight: { id: "knight", name: "Knight", accountSize: 10_000, fee: 79, reviveFee: 63.2, payouts: true },
+  paladin: { id: "paladin", name: "Paladin", accountSize: 15_000, fee: 119, reviveFee: 95.2, payouts: true },
+  ascended: { id: "ascended", name: "Ascended", accountSize: 25_000, fee: 200, reviveFee: 160, payouts: true },
+};
+
+export const TIER_IDS = Object.keys(TIERS) as TierId[];
+
+export const REVIVE_RULES = { discount: 0.2, maxPerKnight: 3, cooldownHours: 24 } as const;
+
+export const ACCOUNT_CAPS = { evaluationAggregateUsd: 200_000, fundedAggregateUsd: 300_000 } as const;
+
+export const DORMANCY = { dormantAfterDays: 90, archiveAfterDays: 365 } as const;
+
+export const DEMO_RULES = { restartCooldownMs: 3_600_000, idleResetDays: 30 } as const;
+
+export const PHOENIX_FEE_RATES = { takerFeeRate: 0.00035, makerFeeRate: 0.00005 } as const;
+
+/**
+ * What a payout does to the trading account. This is Garuda's rule, not Vanta's.
+ * The sweep removes the full gross profit. The trader is paid `profitSplit` of it in USDC.
+ * Account equity falls by the gross profit. Do not change this without a version bump.
+ */
+export const PAYOUT_ECONOMICS = {
+  split: COMMON_RULES.profitSplit,
+  sweepsGrossProfit: true,
+  resetsBalanceToAccountSize: true,
+  /** A payout reduces account equity by the full closed profit. The USDC sent is 80% of that profit. */
+  reducesAccountEquity: true,
+  neverReducesEquity: false,
+  statement:
+    "A payout sweeps the full closed profit off the account and resets the balance to the account size. You are paid 80% of that profit in USDC. The account equity falls by the whole profit. A payout is not added on top of the balance.",
+} as const;
+
+export const SCALING_RULES = {
+  levelUpProfitPct: 0.05,
+  levelUpPayouts: 1,
+  ascendedStepUsd: 5_000,
+  ascendedMaxUsd: 100_000,
+} as const;
+
+export type ScalingTier = Exclude<TierId, "demo">;
+
+export const NEXT_TIER: Record<ScalingTier, ScalingTier | undefined> = {
+  squire: "knight",
+  knight: "paladin",
+  paladin: "ascended",
+  ascended: undefined,
+};
+
+/** FX markets the firm will route when funded live routing is on. Also on the sim whitelist at 25x. */
+export const FUNDED_LIVE_MARKETS = ["EURUSD", "GBPUSD", "USDJPY"] as const;
+
+export const FX_LEVERAGE = 25;
+
+export const RULES_CHANGELOG: readonly { date: string; version: string; changes: readonly string[] }[] = [
+  {
+    date: "2026-11-30",
+    version: "1.3.0",
+    changes: [
+      "Rules numbers now live in packages/rules/src/published.ts. The engine and the site import that file.",
+      "EURUSD, GBPUSD and USDJPY are on the whitelist at 25x. Funded live routing, when switched on, sends only the configured allowlist (these three by default).",
+      "Documented, not changed: a payout resets the account balance to its size, so equity falls by the gross profit. The trader is paid 80%.",
+    ],
+  },
+  {
+    date: "2026-11-11",
+    version: "1.2.0",
+    changes: [
+      "Funded level-up: 5% closed profit of the current size and one paid payout since the last level.",
+      "Squire 5000 / 6666.67 / 8333.33, Knight 10000 / 11666.67 / 13333.33, Paladin 15000 / 18333.33 / 21666.67, then Ascended. Ascended adds 5000 up to 100000.",
+      "Drawdown and daily loss reset to the new size. The split stays 80%.",
+    ],
+  },
+  {
+    date: "2026-11-11",
+    version: "1.1.0",
+    changes: [
+      "Profit target counts closed balance only. Flat to pass. At least 3 UTC trading days. Best day at most 50% of profitable days.",
+      "Funded account opens only after the trader claims it and the identity check and risk review pass.",
+      "Fees: Squire 39, Knight 79, Paladin 119, Ascended 200.",
+    ],
+  },
+  {
+    date: "2026-11-04",
+    version: "1.0.0",
+    changes: [
+      "One-step challenge: 10% target, 3% daily loss, 6% static drawdown, 80% split, no time limit.",
+    ],
+  },
+];
+
+export function cents(x: number): number {
+  return Math.round(x * 100) / 100;
+}
+
+export function maxLevel(tier: ScalingTier): number {
+  if (tier === "ascended") return 1 + Math.round((SCALING_RULES.ascendedMaxUsd - TIERS.ascended.accountSize) / SCALING_RULES.ascendedStepUsd);
+  return 3;
+}
+
+export const isScalingTier = (t: TierId): t is ScalingTier => t !== "demo";
+
+export function levelSize(tier: ScalingTier, level: number): number {
+  const lv = Math.max(1, Math.min(maxLevel(tier), Math.floor(level)));
+  const base = TIERS[tier].accountSize;
+  if (tier === "ascended") return cents(base + (lv - 1) * SCALING_RULES.ascendedStepUsd);
+  const next = TIERS[NEXT_TIER[tier]!].accountSize;
+  return cents(base + ((next - base) * (lv - 1)) / 3);
+}
+
+export interface TierLevel {
+  tier: ScalingTier;
+  level: number;
+}
+
+export function nextStep(tier: ScalingTier, level: number): (TierLevel & { size: number; graduates: boolean }) | undefined {
+  if (level < maxLevel(tier)) return { tier, level: level + 1, size: levelSize(tier, level + 1), graduates: false };
+  const up = NEXT_TIER[tier];
+  if (!up) return undefined;
+  return { tier: up, level: 1, size: levelSize(up, 1), graduates: true };
+}
+
+export const tierLevelLabel = (tier: ScalingTier, level: number): string => `${TIERS[tier].name} Lv.${level}`;
+
+export function scalingTable(): { tier: ScalingTier; name: string; levels: { level: number; size: number }[]; graduatesTo?: ScalingTier }[] {
+  return (["squire", "knight", "paladin", "ascended"] as const).map((tier) => ({
+    tier,
+    name: TIERS[tier].name,
+    levels: Array.from({ length: maxLevel(tier) }, (_, i) => ({ level: i + 1, size: levelSize(tier, i + 1) })),
+    graduatesTo: NEXT_TIER[tier],
+  }));
+}
+
+/** The rules block /verify and GET /rules share. No live data. */
+export function publishedRules() {
+  return {
+    version: RULES_VERSION,
+    source: SOURCE_URL,
+    entity: ENTITY,
+    common: COMMON_RULES,
+    tiers: TIERS,
+    scaling: SCALING_RULES,
+    ladder: scalingTable(),
+    payoutEconomics: PAYOUT_ECONOMICS,
+    changelog: RULES_CHANGELOG,
+    fundedLiveMarkets: FUNDED_LIVE_MARKETS,
+    accountCaps: ACCOUNT_CAPS,
+    revive: REVIVE_RULES,
+  };
+}

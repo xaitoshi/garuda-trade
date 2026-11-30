@@ -237,9 +237,9 @@ describe("meta endpoints", () => {
     expect(JSON.stringify(r)).not.toMatch(/PHOENIX_BUILDER_CODE=/);
   });
 
-  it("/rules exposes tiers, caps and the 46-market whitelist", async () => {
+  it("/rules exposes tiers, caps and the whitelist, including FX", async () => {
     const r = (await app.inject({ method: "GET", url: "/rules" })).json();
-    expect(r.markets).toHaveLength(46);
+    expect(r.markets).toHaveLength(49);
     expect(r.tiers.knight.fee).toBe(79);
     expect(r.common.dailyLossPct).toBe(0.03);
   });

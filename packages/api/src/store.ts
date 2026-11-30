@@ -39,6 +39,10 @@ export interface Challenge {
   claim?: FundedClaim;
   /** Funded accounts only: the funded level and its level-up history (rulebook section 16, Funded scaling). */
   scaling?: FundedScaling;
+  /** Knight ceremonies (unlock, funded, level-up). Shown once, then replayable. */
+  ceremonies: Ceremony[];
+  /** Public leaderboard opt-in. Default unlisted. */
+  listing: PublicListing;
   account: SimAccount;
   risk: RiskMonitor;
   combatLog: CombatLogEntry[];
@@ -82,6 +86,27 @@ export interface FundedScaling {
   /** Set while a level-up is earned but would push the wallet's funded accounts over the $300,000 aggregate cap. */
   capHeld?: boolean;
 }
+
+export interface Ceremony {
+  id: string;
+  kind: "unlock" | "funded" | "level_up";
+  ts: number;
+  fromTier: string;
+  fromLevel: number;
+  fromSize: number;
+  toTier: string;
+  toLevel: number;
+  toSize: number;
+  seenAt?: number;
+}
+
+export interface PublicListing {
+  listed: boolean;
+  showWallet: boolean;
+  updatedAt: number;
+}
+
+export const defaultListing = (updatedAt = 0): PublicListing => ({ listed: false, showWallet: false, updatedAt });
 
 /** Funded scaling state for an account that has none yet (opened before Funded scaling): Lv.1 counted from its opening. */
 export const defaultScaling = (createdAt: number): FundedScaling => ({ level: 1, levelSince: createdAt, payoutsSinceLevel: [], history: [] });

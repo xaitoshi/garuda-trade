@@ -43,9 +43,9 @@ describe("trade math", () => {
   });
 
   it("size steps follow the price (SOL 0.01, ETH 0.001, BTC 0.00001) and rounding never rounds up", () => {
-    expect(sizeStep(93)).toBe(0.01);
-    expect(sizeStep(3200)).toBe(0.0001);
-    expect(sizeStep(78_000)).toBe(0.00001);
+    expect(sizeStep(93)).toBeCloseTo(0.01, 10);
+    expect(sizeStep(3200)).toBeCloseTo(0.0001, 10);
+    expect(sizeStep(78_000)).toBeCloseTo(0.00001, 10);
     expect(roundSize(1.2399, 93)).toBe(1.23);
     expect(roundSize(0.0009, 93)).toBe(0);
   });

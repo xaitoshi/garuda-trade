@@ -4,6 +4,9 @@ import type { ChallengeState, LevelUpRecord } from "../lib/types";
 import { levelOfTier, tierLevelLabel } from "../lib/knight";
 import { usd } from "../lib/format";
 import { KnightImg, Spark } from "./Art";
+import { unseenCeremony, type Ceremony } from "../lib/ceremony";
+import { CeremonyOverlay } from "./Ceremony";
+import { api } from "../lib/api";
 
 const seenKey = (id: string) => `garuda.levelup.seen.${id}`;
 /** Only celebrate level ups that are recent; an old history entry seen on a new device stays quiet. */
@@ -19,7 +22,9 @@ export function pendingCelebration(c: Pick<ChallengeState, "id" | "scaling">, se
 
 /** Level up and graduation celebration on the funded terminal. */
 export function LevelUpCelebration({ c }: { c: ChallengeState }) {
+  const fresh = unseenCeremony(c.ceremonies as Ceremony[] | undefined);
   const [rec, setRec] = useState<LevelUpRecord | undefined>();
+  const [dismissed, setDismissed] = useState<string | undefined>();
   const count = c.scaling?.history.length ?? 0;
   useEffect(() => {
     let seen = 0;
@@ -31,6 +36,17 @@ export function LevelUpCelebration({ c }: { c: ChallengeState }) {
     setRec(pendingCelebration(c, seen));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [c.id, count]);
+  if (fresh && fresh.id !== dismissed) {
+    return (
+      <CeremonyOverlay
+        ceremony={fresh}
+        onClose={() => {
+          setDismissed(fresh.id);
+          void api.markCeremony(c.id, fresh.id).catch(() => undefined);
+        }}
+      />
+    );
+  }
   if (!rec) return null;
   const close = () => {
     try {
