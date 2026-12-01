@@ -16,6 +16,7 @@ import { Revive } from "./pages/Revive";
 import { Leaderboard } from "./pages/Leaderboard";
 import { Verify } from "./pages/Verify";
 import { Stats } from "./pages/Stats";
+import { Rev } from "./pages/Rev";
 import { PublicAccount } from "./pages/PublicAccount";
 import { Claim } from "./pages/Claim";
 import { Admin } from "./pages/Admin";
@@ -70,6 +71,8 @@ function Shell() {
         <Route path="/leaderboard" element={<Leaderboard />} />
         <Route path="/verify" element={<Verify />} />
         <Route path="/stats" element={<Stats />} />
+        {/* Internal calculator. Intentionally absent from TopBar, MobileNav and Footer. */}
+        <Route path="/rev" element={<Rev />} />
         <Route path="/a/:id" element={<PublicAccount />} />
         <Route path="/claim" element={<Claim />} />
         <Route path="/admin" element={<Admin />} />
