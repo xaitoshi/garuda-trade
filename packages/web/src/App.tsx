@@ -17,6 +17,7 @@ import { Leaderboard } from "./pages/Leaderboard";
 import { Verify } from "./pages/Verify";
 import { Stats } from "./pages/Stats";
 import { Rev } from "./pages/Rev";
+import { BlogIndex, BlogPost } from "./pages/Blog";
 import { PublicAccount } from "./pages/PublicAccount";
 import { Claim } from "./pages/Claim";
 import { Admin } from "./pages/Admin";
@@ -73,6 +74,9 @@ function Shell() {
         <Route path="/stats" element={<Stats />} />
         {/* Internal calculator. Intentionally absent from TopBar, MobileNav and Footer. */}
         <Route path="/rev" element={<Rev />} />
+        {/* Unlisted. Intentionally absent from TopBar, MobileNav and Footer. */}
+        <Route path="/blog" element={<BlogIndex />} />
+        <Route path="/blog/:slug" element={<BlogPost />} />
         <Route path="/a/:id" element={<PublicAccount />} />
         <Route path="/claim" element={<Claim />} />
         <Route path="/admin" element={<Admin />} />
