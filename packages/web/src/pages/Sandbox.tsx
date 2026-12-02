@@ -4,6 +4,7 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import bs58 from "bs58";
 import { api, ApiError, errorText, type ParsedSpec, type RunCard, type SandboxAccount, type SandboxBacktest } from "../lib/api";
 import { SandboxChat } from "../components/SandboxChat";
+import { SandboxHeroField } from "../components/SandboxHeroField";
 import { statItems } from "../lib/sandboxChat";
 import { useSession } from "../lib/session";
 
@@ -167,9 +168,15 @@ export function Sandbox() {
   };
 
   return (
-    <main className="pg-sandbox" data-testid="sandbox">
-      <div className="eyebrow">Sandbox</div>
-      <h1 className="pt">Backtest a strategy. Then paper-trade it.</h1>
+    <main className="pg-sandbox has-hero" data-testid="sandbox">
+      <section className="sand-hero">
+        <SandboxHeroField className="sand-hero-grid" />
+        <div className="sand-hero-copy">
+          <div className="eyebrow">Sandbox</div>
+          <h1 className="pt">Backtest a strategy. Then paper-trade it.</h1>
+        </div>
+      </section>
+      <div className="sand-body">
       <p className="mute">Same Garuda rules as a challenge. Nothing here touches a paid account, a funded account, or Phoenix orders. <Link to="/sandbox/docs">API and Claude docs</Link></p>
       <div className="sand-grid">
         <section className="panel sand-form">
@@ -322,6 +329,7 @@ export function Sandbox() {
           <p key={k.id}>{k.name} · {k.mode} · {k.id} <button type="button" onClick={() => void api.v1RevokeKey(k.id).then(() => api.v1Keys().then((r) => setKeys(r.keys)))}>Revoke</button></p>
         ))}
       </section>
+      </div>
     </main>
   );
 }

@@ -1,4 +1,13 @@
+/* Full-bleed hero is scoped to .has-hero so /sandbox/docs keeps the original layout. */
 .pg-sandbox{display:grid;gap:18px}
+.pg-sandbox.has-hero{gap:0;width:100vw;max-width:none;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw);padding:0}
+.pg-sandbox .sand-hero{position:relative;width:100%;height:calc(100svh - 64px);min-height:520px;background:#08090a;overflow:hidden}
+.pg-sandbox .sand-hero-grid{position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:pan-y;background:#08090a}
+.pg-sandbox .sand-hero-copy{position:absolute;left:50%;top:47%;z-index:1;width:min(92vw,880px);padding:0 20px;transform:translate(-50%,-50%);text-align:center;pointer-events:none}
+.pg-sandbox .sand-hero-copy .eyebrow{justify-content:center}
+.pg-sandbox .sand-body{display:grid;gap:18px;max-width:1440px;width:100%;margin:0 auto;padding:24px}
+@media(max-width:600px){.pg-sandbox .sand-hero{min-height:480px}}
+
 .pg-sandbox .sand-grid{display:grid;grid-template-columns:340px 1fr;gap:16px;align-items:start}
 .pg-sandbox .sand-form{display:grid;gap:12px;padding:16px}
 .pg-sandbox label{display:grid;gap:6px;font-size:13px;color:var(--mute)}
