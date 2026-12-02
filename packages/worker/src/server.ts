@@ -31,6 +31,13 @@ import {
   InMemoryUploadStore,
   PgUploadStore,
   type UploadStore,
+  MemoryTradingStore,
+  PgTradingStore,
+  TradingService,
+  TickRecorder,
+  phoenixTickSource,
+  recorderFromEnv,
+  type TradingStore,
 } from "@garuda/api";
 import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, loadKeypairFile, resolveChainMode } from "@garuda/chain";
 import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, keypairFromSecret, verifyUsdcPayment, type EarlyCluster } from "@garuda/chain";
@@ -72,6 +79,7 @@ let fundedLiveStore: FundedLiveStore = new InMemoryFundedLiveStore();
 let claimStore: ClaimStore = new InMemoryClaimStore();
 let earlyStore: EarlyStore = new InMemoryEarlyStore();
 let uploadStore: UploadStore = new InMemoryUploadStore();
+let tradingStore: TradingStore = new MemoryTradingStore();
 let storage = "memory (state is lost on restart: set DATABASE_URL)";
 let closeDb: () => Promise<void> = async () => {};
 if (env.DATABASE_URL) {
@@ -85,6 +93,7 @@ if (env.DATABASE_URL) {
   claimStore = new PgClaimStore(db);
   earlyStore = new PgEarlyStore(db);
   uploadStore = new PgUploadStore(db);
+  tradingStore = new PgTradingStore(db);
   closeDb = () => db.close();
   storage = "postgres";
 }
@@ -306,7 +315,23 @@ const worker = new RiskWorker({
 });
 if (env.GARUDA_WORKER !== "off") await worker.start();
 
+const trading = new TradingService({ store: tradingStore, market, challenges: service, env });
+const tape = recorderFromEnv(env);
+let recorder: TickRecorder | undefined;
+if (tape.enabled) {
+  recorder = new TickRecorder({
+    store: tradingStore,
+    symbols: tape.symbols,
+    source: phoenixTickSource(env.PHOENIX_API_URL),
+    retentionMs: tape.retentionMs,
+    maxRows: tape.maxRows,
+  });
+  await recorder.start();
+  console.log(`[garuda] sandbox recorder on: ${tape.symbols.join(",")}`);
+}
+
 const app = buildApp({
+  trading,
   service,
   purchases,
   devnetFaucet,
@@ -335,11 +360,13 @@ const app = buildApp({
     market: market.name,
     early: earlyLabel,
     chain: chainOn ? { cluster: "devnet", collection: knights!.collection, usdcMint: usdc!.mint, treasury: usdc!.treasury, solFaucet: DEVNET_SOL_FAUCET, usdcFaucet: usdc!.mint === CIRCLE_DEVNET_USDC_MINT ? CIRCLE_DEVNET_USDC_FAUCET : null, dirtyKnights: service.dirtyKnightIds().length } : "off",
+    sandbox: { recorder: tape.enabled, coingecko: Boolean(env.COINGECKO_API_KEY?.trim()) },
   }),
   metrics: () => worker.metrics(),
 });
 
 const shutdown = async () => {
+  await recorder?.close();
   if (reconciler) clearInterval(reconciler);
   if (fundedReconcile) clearInterval(fundedReconcile);
   await payouts?.idle();

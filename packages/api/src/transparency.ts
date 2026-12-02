@@ -1,4 +1,5 @@
 import { PAYOUT_ECONOMICS, publishedRules, type TierId } from "@garuda/risk-engine";
+import { API_TRADING_TERMS } from "./trading/terms.js";
 import type { Challenge } from "./store.js";
 import type { Payout } from "./payouts.js";
 
@@ -129,6 +130,7 @@ export function verifyDocument(input: { payouts: Payout[]; reserve: ReserveView;
       fundedLiveRouting: input.fundedLiveRouting,
       subaccounts: subaccountCopy(input.fundedLiveRouting),
     },
+    apiTrading: API_TRADING_TERMS,
   };
 }
 

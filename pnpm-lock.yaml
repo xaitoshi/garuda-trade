@@ -50,6 +50,9 @@ importers:
 
   packages/api:
     dependencies:
+      '@ellipsis-labs/rise':
+        specifier: ^0.7.4
+        version: 0.7.4(@types/react@19.3.0)(bufferutil@4.1.0)(fastestsmallesttextencoderdecoder@1.0.22)(react@19.3.1)(typescript@5.9.3)(use-sync-external-store@1.7.0(react@19.3.1))(utf-8-validate@6.0.6)
       '@garuda/chain':
         specifier: workspace:*
         version: link:../chain
@@ -71,6 +74,9 @@ importers:
       jose:
         specifier: ^6.2.15
         version: 6.2.15
+      ws:
+        specifier: 8.18.0
+        version: 8.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)
       zod:
         specifier: ^3.23.8
         version: 3.25.76
@@ -12897,7 +12903,7 @@ snapshots:
       buffer: 6.0.3
       eventemitter3: 5.0.4
       uuid: 14.0.3
-      ws: 8.22.1(bufferutil@4.1.0)(utf-8-validate@6.0.6)
+      ws: 8.18.0(bufferutil@4.1.0)(utf-8-validate@6.0.6)
     optionalDependencies:
       bufferutil: 4.1.0
       utf-8-validate: 6.0.6

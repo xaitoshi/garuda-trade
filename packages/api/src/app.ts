@@ -30,6 +30,9 @@ import { ChallengeService, ServiceError } from "./service.js";
 import { MediaProxy, TweetLookup } from "./tweets.js";
 import { InMemoryUploadStore, registerUploadRoutes, type UploadStore } from "./uploads.js";
 import { isSolanaAddress, registerEarlyRoutes, type EarlyAccessService } from "./early.js";
+import { registerTradingRoutes } from "./trading/routes.js";
+import type { TradingService } from "./trading/service.js";
+import type { TradingLimits } from "./trading/limits.js";
 
 const tierEnum = z.enum(TIER_IDS as [string, ...string[]]);
 
@@ -165,6 +168,9 @@ export interface AppOptions {
   routing?: RoutingAdmin;
   /** Garuda Beta Access (/early). Absent = the /early routes do not exist. */
   early?: EarlyAccessService;
+  /** Sandbox and the trader API (/v1 and /api/v1). */
+  trading?: TradingService;
+  tradingLimits?: TradingLimits;
 }
 
 export function buildApp(opts: AppOptions): FastifyInstance {
@@ -733,6 +739,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   if (opts.early) registerEarlyRoutes(app, opts.early, now);
 
   registerVerifiableRoutes(app);
+
+  if (opts.trading) registerTradingRoutes(app, { trading: opts.trading, auth, limits: opts.tradingLimits, now });
 
   return app;
 

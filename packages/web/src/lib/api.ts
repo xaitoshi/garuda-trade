@@ -110,6 +110,41 @@ export const api = {
   redeemCode: (code: string, knight?: string) => post<{ state: ChallengeState }>(`/claim/redeem`, { code, knight }),
   admin: (token: string, path: string, method = "GET", body?: unknown) =>
     call<Record<string, unknown>>(path, { method, body, auth: false, headers: { authorization: `Bearer ${token}` } }),
+
+  v1Markets: () => call<{ markets: { symbol: string; class?: string; maxLeverage?: number; tradable: boolean }[] }>("/v1/markets", { auth: false }),
+  v1Backtest: (body: Record<string, unknown>) => post<{ id: string; result: SandboxBacktest }>("/v1/sandbox/backtests", body),
+  v1CreateKey: (body: Record<string, unknown>) => post<{ id: string; secret: string; mode: string; scopes: string[]; accountId: string }>("/v1/keys", body),
+  v1Keys: () => call<{ keys: { id: string; name: string; mode: string; scopes: string[]; accountId: string; revokedAt?: number }[] }>("/v1/keys"),
+  v1RevokeKey: (id: string) => call<{ id: string }>(`/v1/keys/${id}`, { method: "DELETE" }),
+  v1Paper: (tier: string, reset = false) => post<{ account: SandboxAccount }>("/v1/sandbox/accounts", { tier, reset }),
+  v1Account: () => call<{ account: SandboxAccount }>("/v1/account"),
+  v1Place: (body: Record<string, unknown>) => post<{ accepted: boolean; account: SandboxAccount }>("/v1/orders", body),
 };
+
+export interface SandboxAccount {
+  id: string;
+  mode: string;
+  tier: string;
+  status: string;
+  balance: number;
+  equity: number;
+  startingBalance: number;
+  positions: { symbol: string; side: string; size: number; entryPrice: number; unrealizedPnl: number }[];
+}
+
+export interface SandboxBacktest {
+  passed: boolean;
+  summary: string;
+  status: string;
+  endingBalance: number;
+  startingBalance: number;
+  attribution?: string;
+  candleNote?: string;
+  funding: string;
+  fillModel: { caveat: string; spreadBps: number; slippageBps: number; takerFeeRate: number; makerFeeRate: number };
+  rules: { id: string; label: string; passed: boolean; at?: number; detail: string }[];
+  equityCurve: { time: number; equity: number; balance: number }[];
+  trades: { ts: number; side: string; size: number; price: number; fee: number; realizedPnl: number; reason: string }[];
+}
 
 export const errorText = (e: unknown): string => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : "Something went wrong");

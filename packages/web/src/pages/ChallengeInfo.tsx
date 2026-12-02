@@ -177,6 +177,10 @@ export function ChallengeRules() {
         <li>If equity touches either floor, even for a moment, positions close and the account ends. The knight becomes Wounded.</li>
         <li>You never owe trading losses. A breach only ends that account.</li>
       </ul>
+      <h2 id="api">Sandbox and API</h2>
+      <p data-testid="rules-api">
+        Your own strategy is allowed, including a bot or your own Claude project. Third-party copy trading and latency arbitrage are not. Orders from an API key are ordinary account orders and are logged with the key id. The API cannot move funds, request a payout, or trade a funded account. Try a strategy on the <Link to="/sandbox">sandbox</Link> before connecting a challenge.
+      </p>
       <h2>Payouts and revive</h2>
       <ul>
         <li>Funded accounts keep {split} of profit, paid in USDC. The minimum payout is {usd(common.minPayoutUsd)}.</li>
@@ -250,6 +254,10 @@ export function ChallengeFaq() {
   const squire = tiers.squire;
   const ascended = tiers.ascended;
   const items: [string, string][] = [
+    [
+      "Can I use a bot or Claude?",
+      "Yes, for your own strategy. Third-party copy trading and latency arbitrage are not allowed. The sandbox at /sandbox backtests and paper-trades without touching a paid account. A connected API key trades a challenge you own. Funded accounts are not on the API. Every API order is logged with the key id.",
+    ],
     [
       "How do challenges work?",
       `You pick a tier, pay the fee in USDC, and trade a simulated account against the live Phoenix book. There is no time limit. Stay inside the ${pct(common.dailyLossPct, 0)} daily loss and ${pct(common.maxDrawdownPct, 0)} static drawdown, and pass by meeting the Path to Funded rules.`,

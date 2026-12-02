@@ -347,6 +347,8 @@ While trading strategies are unrestricted, the following conduct is prohibited a
 ### General Prohibitions
 - **Exploiting platform bugs or glitches:** exploiting technical errors, latency, price-feed anomalies, or Phoenix or Solana infrastructure issues for profit. **(mirrors Propr)**
 - **Account sharing or selling:** each account is tied to one individual. Transferring, selling or sharing access is prohibited. Knight NFTs are locked while Active or Funded (Section 16). **(mirrors Propr; NFT lock is Garuda-specific)**
+- **Third-party copy trading:** running someone else's signals, a shared bot, or a copied strategy that is not your own, including through the trading API. Your own strategy, including your own bot or your own Claude project, is allowed. **(Garuda-specific)**
+- **API keys:** an order placed with an API key is an ordinary order on that account and is logged with the key id for review. A key cannot move funds, request a payout, or trade a funded account. Latency arbitrage stays prohibited (item 5 below). **(Garuda-specific)**
 - **Multiple identities:** operating several sign-ins or wallets to get around account caps, the revive cap or any other limit. **(Garuda-specific)**
 
 ### Anti-Farming & Anti-Gaming

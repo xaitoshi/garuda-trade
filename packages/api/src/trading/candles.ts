@@ -1,0 +1,165 @@
+import type { CandleBar, Timeframe } from "./backtest.js";
+import { TF_MS } from "./backtest.js";
+import { CgBudget, coingeckoCoinId, coingeckoKey, fetchCoingeckoBars } from "./coingecko.js";
+import { COINGECKO_ATTRIBUTION } from "./terms.js";
+import type { TradingStore } from "./store.js";
+
+export interface CandleSeries {
+  symbol: string;
+  timeframe: Timeframe;
+  candles: CandleBar[];
+  sources: ("phoenix" | "coingecko")[];
+  attribution?: string;
+  note?: string;
+  fetchedAt: number;
+}
+
+function phoenixUrl(base: string, symbol: string, timeframe: Timeframe, start: number, end: number): string {
+  const u = new URL(`/v1/candles/${encodeURIComponent(symbol)}`, base.endsWith("/") ? base : `${base}/`);
+  u.searchParams.set("timeframe", timeframe);
+  u.searchParams.set("startTime", String(start));
+  u.searchParams.set("endTime", String(end));
+  u.searchParams.set("limit", "2500");
+  return u.toString();
+}
+
+export function parsePhoenixCandles(body: unknown): CandleBar[] {
+  if (!Array.isArray(body)) return [];
+  const out: CandleBar[] = [];
+  for (const row of body) {
+    if (!row || typeof row !== "object") continue;
+    const c = row as Record<string, unknown>;
+    const time = Number(c.time);
+    const open = Number(c.open);
+    const high = Number(c.high);
+    const low = Number(c.low);
+    const close = Number(c.close);
+    if (![time, open, high, low, close].every(Number.isFinite)) continue;
+    const bar: CandleBar = { time, open, high, low, close };
+    if (Number.isFinite(Number(c.volume))) bar.volume = Number(c.volume);
+    for (const k of ["markOpen", "markHigh", "markLow", "markClose"] as const) {
+      if (Number.isFinite(Number(c[k]))) bar[k] = Number(c[k]);
+    }
+    out.push(bar);
+  }
+  return out.sort((a, b) => a.time - b.time);
+}
+
+function merge(base: CandleBar[], overlay: CandleBar[]): CandleBar[] {
+  const m = new Map<number, CandleBar>();
+  for (const b of base) m.set(b.time, b);
+  for (const b of overlay) m.set(b.time, b);
+  return [...m.values()].sort((a, b) => a.time - b.time);
+}
+
+export interface CandleHubOptions {
+  store?: TradingStore;
+  fetchImpl?: typeof fetch;
+  env?: NodeJS.ProcessEnv;
+  now?: () => number;
+  phoenixBase?: string;
+  maxRpm?: number;
+}
+
+/**
+ * Phoenix for every market. CoinGecko, when configured, fills crypto history
+ * behind the recent Phoenix bars. FX never calls CoinGecko.
+ */
+export class CandleHub {
+  private readonly fetchImpl: typeof fetch;
+  private readonly now: () => number;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly phoenixBase: string;
+  private readonly budget: CgBudget;
+  private readonly memory = new Map<string, { expires: number; body: string }>();
+
+  constructor(private readonly opts: CandleHubOptions = {}) {
+    this.fetchImpl = opts.fetchImpl ?? fetch;
+    this.now = opts.now ?? Date.now;
+    this.env = opts.env ?? process.env;
+    this.phoenixBase = (opts.phoenixBase ?? this.env.PHOENIX_API_URL ?? "https://perp-api.phoenix.trade").replace(/\/$/, "");
+    const rpm = Number(opts.maxRpm ?? this.env.COINGECKO_MAX_RPM ?? 30);
+    this.budget = new CgBudget(Number.isFinite(rpm) && rpm > 0 ? rpm : 30, this.now);
+  }
+
+  private async cached(key: string, ttlMs: number, load: () => Promise<string | undefined>): Promise<string | undefined> {
+    const t = this.now();
+    const mem = this.memory.get(key);
+    if (mem && mem.expires > t) return mem.body;
+    const row = await this.opts.store?.getCache(key, t);
+    if (row) {
+      this.memory.set(key, { expires: t + ttlMs, body: row });
+      return row;
+    }
+    const body = await load();
+    if (body === undefined) return undefined;
+    const expires = t + ttlMs;
+    this.memory.set(key, { expires, body });
+    await this.opts.store?.putCache(key, body, expires, t);
+    return body;
+  }
+
+  async get(symbol: string, timeframe: Timeframe, start: number, end: number): Promise<CandleSeries> {
+    const sym = symbol.trim().toUpperCase().replace(/-?PERP$/, "");
+    const phoenixKey = `phoenix:${sym}:${timeframe}:${start}:${end}`;
+    const ttl = end < this.now() - 86_400_000 ? 6 * 3_600_000 : 60_000;
+    let phoenix: CandleBar[] = [];
+    let phoenixError: string | undefined;
+    try {
+      const raw = await this.cached(phoenixKey, ttl, async () => {
+        const res = await this.fetchImpl(phoenixUrl(this.phoenixBase, sym, timeframe, start, end));
+        if (!res.ok) throw new Error(`phoenix_http_${res.status}`);
+        return await res.text();
+      });
+      phoenix = raw ? parsePhoenixCandles(JSON.parse(raw)) : [];
+    } catch (e) {
+      phoenixError = e instanceof Error ? e.message : "phoenix_unavailable";
+    }
+
+    const coin = coingeckoCoinId(sym);
+    const key = coingeckoKey(this.env);
+    let cg: CandleBar[] = [];
+    let cgError: string | undefined;
+    if (coin && key) {
+      try {
+        const got = await fetchCoingeckoBars({
+          symbol: sym,
+          timeframe,
+          start,
+          end,
+          key,
+          fetchImpl: this.fetchImpl,
+          budget: this.budget,
+          now: this.now,
+        });
+        cg = got.bars;
+      } catch (e) {
+        cgError = e instanceof Error ? e.message : "coingecko_unavailable";
+      }
+    }
+
+    const candles = merge(cg, phoenix).filter((b) => b.time >= start && b.time <= end + TF_MS[timeframe]);
+    const sources: CandleSeries["sources"] = [];
+    if (cg.length && candles.some((b) => cg.some((g) => g.time === b.time && !phoenix.some((p) => p.time === b.time)))) sources.push("coingecko");
+    if (phoenix.length) sources.push("phoenix");
+    if (cg.length && !sources.includes("coingecko") && candles.some((b) => cg.some((g) => g.time === b.time))) {
+      /* Phoenix overwrote the overlapping timestamps. Attribute only if a CoinGecko bar remains. */
+    }
+    const usedCg = candles.some((b) => cg.some((g) => g.time === b.time) && !phoenix.some((p) => p.time === b.time));
+    if (usedCg && !sources.includes("coingecko")) sources.unshift("coingecko");
+    const notes: string[] = [];
+    if (!key && coin) notes.push("CoinGecko history is not configured. Using Phoenix candles.");
+    if (cgError) notes.push("CoinGecko history was unavailable. Using Phoenix candles.");
+    if (phoenixError && candles.length) notes.push("Part of the Phoenix window was unavailable.");
+    if (!coin && !phoenixError) notes.push("This market uses Phoenix candles.");
+    return {
+      symbol: sym,
+      timeframe,
+      candles,
+      sources: sources.length ? sources : phoenix.length ? ["phoenix"] : [],
+      attribution: usedCg ? COINGECKO_ATTRIBUTION : undefined,
+      note: notes.length ? notes.join(" ") : undefined,
+      fetchedAt: this.now(),
+    };
+  }
+}

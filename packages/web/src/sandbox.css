@@ -1,0 +1,17 @@
+.pg-sandbox{display:grid;gap:18px}
+.pg-sandbox .sand-grid{display:grid;grid-template-columns:340px 1fr;gap:16px;align-items:start}
+.pg-sandbox .sand-form{display:grid;gap:12px;padding:16px}
+.pg-sandbox label{display:grid;gap:6px;font-size:13px;color:var(--mute)}
+.pg-sandbox input,.pg-sandbox select,.pg-sandbox textarea{width:100%;background:var(--panel);color:var(--bone);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:14px/1.4 Inter,sans-serif}
+.pg-sandbox textarea{min-height:140px;resize:vertical}
+.pg-sandbox .chips{display:flex;flex-wrap:wrap;gap:6px}
+.pg-sandbox .chips button{font:13px Inter,sans-serif;color:var(--mute);background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:6px 10px}
+.pg-sandbox .chips button.on{color:var(--ink);background:var(--fire);border-color:var(--fire)}
+.pg-sandbox .curve{width:100%;height:220px;display:block}
+.pg-sandbox .verdict{display:grid;gap:8px;padding:14px 16px}
+.pg-sandbox .rule{display:grid;grid-template-columns:72px 1fr;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
+.pg-sandbox .rule:last-child{border-bottom:0}
+.pg-sandbox .docs{display:grid;gap:14px;max-width:860px}
+.pg-sandbox pre{background:var(--ink2);border:1px solid var(--line);border-radius:12px;padding:14px;overflow:auto;font-size:12.5px;line-height:1.5}
+.pg-sandbox .caveat{font-size:13px;color:var(--mute)}
+@media(max-width:900px){.pg-sandbox .sand-grid{grid-template-columns:1fr}}

@@ -24,6 +24,8 @@ import { LevelPreview } from "./pages/LevelPreview";
 import { Payouts } from "./pages/Payouts";
 import { CalledIt } from "./pages/CalledIt";
 import { Early } from "./pages/Early";
+import { Sandbox } from "./pages/Sandbox";
+import { SandboxDocs } from "./pages/SandboxDocs";
 import { Footer } from "./components/Footer";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
@@ -80,6 +82,8 @@ function Shell() {
         <Route path="/payouts" element={<Payouts />} />
         <Route path="/calledit" element={<CalledIt />} />
         <Route path="/early" element={<Early />} />
+        <Route path="/sandbox" element={<Sandbox />} />
+        <Route path="/sandbox/docs" element={<SandboxDocs />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       {!bare && <Footer />}

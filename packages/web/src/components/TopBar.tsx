@@ -9,6 +9,7 @@ import { Logo } from "./Art";
 
 const TABS = [
   ["/terminal", "Terminal"],
+  ["/sandbox", "Sandbox"],
   ["/barracks", "Barracks"],
   ["/leaderboard", "Leaderboard"],
   ["/payouts", "Payouts"],

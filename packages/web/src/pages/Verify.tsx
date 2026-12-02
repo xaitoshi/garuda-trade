@@ -13,6 +13,7 @@ type VerifyDoc = {
   payoutStats?: { count: number; totalUsd: number; medianTimeToPayMs: number | null };
   reserve?: { address: string | null; balanceUsd: number | null; reason?: string; explorerUrl?: string | null };
   execution?: { evaluations: string; funded: string; fundedLiveRouting: string; subaccounts?: string };
+  apiTrading?: string;
   rules?: { common?: { dailyLossPct: number; maxDrawdownPct: number; profitTargetPct: number; profitSplit: number }; fundedLiveMarkets?: string[] };
 };
 
@@ -45,6 +46,7 @@ export function Verify() {
             <p>{doc.payoutEconomics?.statement}</p>
             <p className="mute">Evaluations are {doc.execution?.evaluations}. Funded execution is {doc.execution?.funded} ({doc.execution?.fundedLiveRouting}).</p>
             {doc.execution?.subaccounts && <p data-testid="verify-subaccounts">{doc.execution.subaccounts}</p>}
+            {doc.apiTrading && <p data-testid="verify-api">{doc.apiTrading}</p>}
             <h3>Changelog</h3>
             {(doc.changelog ?? []).map((c) => (
               <div key={c.version + c.date}>
