@@ -113,6 +113,9 @@ export const api = {
 
   v1Markets: () => call<{ markets: { symbol: string; class?: string; maxLeverage?: number; tradable: boolean }[] }>("/v1/markets", { auth: false }),
   v1Backtest: (body: Record<string, unknown>) => post<{ id: string; result: SandboxBacktest }>("/v1/sandbox/backtests", body),
+  v1ChatStatus: () => call<{ enabled: boolean; message?: string }>("/v1/sandbox/chat/status", { auth: false }),
+  v1ChatThread: () => call<{ enabled: boolean; thread: ChatSnapshot | null }>("/v1/sandbox/chat/thread"),
+  v1Chat: (message: string, threadId?: string) => call<ChatReply>("/v1/sandbox/chat", { method: "POST", body: { message, threadId }, timeoutMs: 120_000 }),
   v1CreateKey: (body: Record<string, unknown>) => post<{ id: string; secret: string; mode: string; scopes: string[]; accountId: string }>("/v1/keys", body),
   v1Keys: () => call<{ keys: { id: string; name: string; mode: string; scopes: string[]; accountId: string; revokedAt?: number }[] }>("/v1/keys"),
   v1RevokeKey: (id: string) => call<{ id: string }>(`/v1/keys/${id}`, { method: "DELETE" }),
@@ -132,8 +135,89 @@ export interface SandboxAccount {
   positions: { symbol: string; side: string; size: number; entryPrice: number; unrealizedPnl: number }[];
 }
 
+export interface BacktestStats {
+  startingBalance: number;
+  endingBalance: number;
+  pnl: number;
+  pnlPct: number;
+  roundTrips: number;
+  wins: number;
+  losses: number;
+  winRate: number | null;
+  fills: number;
+  fees: number;
+  maxDrawdown: number;
+  maxDrawdownPct: number;
+  funding: "applied" | "unavailable";
+  openPosition: boolean;
+}
+
+export interface TemplateSpec {
+  name: "rsi" | "ma_cross" | "breakout";
+  fast?: number;
+  slow?: number;
+  lookback?: number;
+  notionalUsd?: number;
+  period?: number;
+  entryBelow?: number;
+  entryAbove?: number;
+  exitLevel?: number;
+  side?: "long" | "short" | "both";
+  stopLossPct?: number;
+  takeProfitPct?: number;
+}
+
+export interface ParsedSpec {
+  symbol: string;
+  timeframe: string;
+  tier: string;
+  lastDays?: number;
+  from?: number;
+  to?: number;
+  template: TemplateSpec;
+  spreadBps?: number;
+  slippageBps?: number;
+}
+
+export interface RunCard {
+  backtestId: string;
+  spec: ParsedSpec;
+  range: { from: number; to: number };
+  stats: BacktestStats;
+  summary: string;
+  passed: boolean;
+  status: string;
+  attribution?: string;
+  candleNote?: string;
+}
+
+export interface ChatMessageView {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  run?: RunCard;
+  createdAt: number;
+}
+
+export interface ChatSnapshot {
+  threadId: string;
+  messages: ChatMessageView[];
+  spec: ParsedSpec | null;
+  run: RunCard | null;
+  result: SandboxBacktest | null;
+}
+
+export interface ChatReply {
+  threadId: string;
+  reply: string;
+  spec: ParsedSpec | null;
+  run: RunCard | null;
+  result: SandboxBacktest | null;
+}
+
 export interface SandboxBacktest {
   passed: boolean;
+  stats?: BacktestStats;
   summary: string;
   status: string;
   endingBalance: number;

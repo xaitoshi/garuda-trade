@@ -38,6 +38,11 @@ export function SandboxDocs() {
         <p>The tools are <code>get_rules</code>, <code>get_markets</code>, <code>get_candles</code>, <code>run_backtest</code>, <code>get_backtest</code>, <code>get_account</code>, <code>get_positions</code>, <code>get_orders</code>, <code>get_fills</code>, <code>place_order</code>, <code>cancel_order</code>, and <code>flatten</code>. Confirm trade tools before you let a connected key run.</p>
       </section>
       <section className="panel" style={{ padding: 18 }}>
+        <h2>Chat on /sandbox</h2>
+        <p>The Chat tab on <Link to="/sandbox">/sandbox</Link> takes a sentence such as "buy BTC when RSI &lt; 30, 2% stop, 4% take profit, last 90 days", shows the strategy it understood, runs the same backtest as <code>run_backtest</code>, and answers with PnL, win rate, drawdown and fees. Follow-ups like "tighten the stop to 1%" rerun it. Chat only runs backtests. It cannot place an order. Your own Claude can use the MCP tools below instead.</p>
+        <p>Templates for <code>run_backtest</code>: <code>rsi</code> (period, entryBelow, entryAbove, exitLevel), <code>ma_cross</code> and <code>breakout</code>, each with <code>side</code> (long, short, both), <code>stopLossPct</code> and <code>takeProfitPct</code>.</p>
+      </section>
+      <section className="panel" style={{ padding: 18 }}>
         <h2>curl</h2>
         <p>The public base is <code>https://garuda.markets/api/v1</code>. Reads are 120 per minute per key. A burst of rejected orders pauses writes.</p>
         <pre>{CURL}</pre>

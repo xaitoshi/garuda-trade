@@ -20,7 +20,8 @@ import {
 } from "@garuda/risk-engine";
 import { SimAccount, SimEngine, type Fill, type L2Book, type Order } from "@garuda/sim-engine";
 import { ChallengeService, ServiceError } from "../service.js";
-import { runBacktest, signalsFromTemplate, TIMEFRAMES, type BacktestResult, type CandleBar, type SimOrder, type Timeframe } from "./backtest.js";
+import { runBacktest, signalsFromTemplate, TIMEFRAMES, type BacktestResult, type CandleBar, type SimOrder, type TemplateName, type TemplateParams, type Timeframe } from "./backtest.js";
+import { summarizeBacktest, type BacktestStats } from "./stats.js";
 import { CandleHub } from "./candles.js";
 import { hashMessage, hashSecret, newKeyMaterial, verifyKeySignature, type ApiKeyRecord, type KeyCaps, type KeyMode, type KeyScope } from "./keys.js";
 import type { TradingStore } from "./store.js";
@@ -355,17 +356,17 @@ export class TradingService {
     to: number;
     tier: TierId;
     orders?: SimOrder[];
-    template?: { name: "ma_cross" | "breakout"; fast?: number; slow?: number; lookback?: number; notionalUsd?: number };
+    template?: TemplateParams & { name: TemplateName };
     spreadBps?: number;
     slippageBps?: number;
-  }): Promise<{ id: string; result: BacktestResult & { attribution?: string; sources: string[] } }> {
+  }): Promise<{ id: string; result: BacktestResult & { attribution?: string; sources: string[]; stats: BacktestStats } }> {
     if (body.orders && body.template) throw new ServiceError(400, "bad_strategy", "Send orders or a template, not both");
     const series = await this.history(body.symbol, body.timeframe, body.from, body.to);
     if (series.candles.length === 0) throw new ServiceError(422, "no_candles", series.note ?? "No candles for that range");
     const orders = body.template
       ? signalsFromTemplate(body.template.name, body.template, series.candles, TIERS[body.tier].accountSize)
       : (body.orders ?? []);
-    if (orders.length === 0) throw new ServiceError(400, "no_orders", "The strategy produced no orders");
+    if (orders.length === 0) throw new ServiceError(400, "no_orders", "The strategy produced no entries in that window. Try a longer range, a smaller timeframe, or looser entry levels.");
     if (orders.length > 5_000) throw new ServiceError(400, "too_many_orders", "A backtest accepts at most 5000 orders");
     const result = runBacktest({
       symbol: series.symbol,
@@ -376,7 +377,7 @@ export class TradingService {
       slippageBps: body.slippageBps,
       barMs: { "1m": 60_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 }[body.timeframe],
     });
-    const full = { ...result, attribution: series.attribution, sources: series.sources, candleNote: series.note };
+    const full = { ...result, stats: summarizeBacktest(result), attribution: series.attribution, sources: series.sources, candleNote: series.note };
     const id = `bt_${randomUUID().slice(0, 10)}`;
     const owner = actor?.key?.id ?? actor?.wallet ?? "public";
     await this.store.saveBacktest({ id, owner, request: JSON.stringify({ ...body, orders: undefined }), result: JSON.stringify(full), createdAt: this.now() });

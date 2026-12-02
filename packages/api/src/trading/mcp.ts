@@ -2,12 +2,13 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { allows, type KeyScope } from "./keys.js";
 import type { TradingActor, TradingService } from "./service.js";
 import { ServiceError } from "../service.js";
+import { backtestBody } from "./schemas.js";
 
 export const MCP_TOOLS = [
   { name: "get_rules", description: "Published Garuda challenge rules, including the pass rules and the API terms.", scope: "read" as const, inputSchema: { type: "object", properties: {} } },
   { name: "get_markets", description: "Markets a Garuda account can trade, with the Garuda leverage cap.", scope: "read" as const, inputSchema: { type: "object", properties: {} } },
   { name: "get_candles", description: "OHLCV for a symbol. Crypto history uses CoinGecko when configured; FX and recent bars use Phoenix.", scope: "read" as const, inputSchema: { type: "object", properties: { symbol: { type: "string" }, timeframe: { type: "string" }, startTime: { type: "number" }, endTime: { type: "number" } }, required: ["symbol", "timeframe", "startTime", "endTime"] } },
-  { name: "run_backtest", description: "Run a rules-aware backtest. Sandbox only: it never places an order. Results approximate Phoenix fills.", scope: "read" as const, inputSchema: { type: "object", properties: { symbol: { type: "string" }, timeframe: { type: "string" }, from: { type: "number" }, to: { type: "number" }, tier: { type: "string" }, orders: { type: "array" }, template: { type: "object" } }, required: ["symbol", "timeframe", "from", "to", "tier"] } },
+  { name: "run_backtest", description: "Run a rules-aware backtest. Sandbox only: it never places an order. Results approximate Phoenix fills.", scope: "read" as const, inputSchema: { type: "object", properties: { symbol: { type: "string" }, timeframe: { type: "string" }, from: { type: "number" }, to: { type: "number" }, tier: { type: "string" }, orders: { type: "array" }, template: { type: "object", description: "name: ma_cross | breakout | rsi. Optional: fast, slow, lookback, period, entryBelow, entryAbove, exitLevel, side (long|short|both), stopLossPct, takeProfitPct, notionalUsd." } }, required: ["symbol", "timeframe", "from", "to", "tier"] } },
   { name: "get_backtest", description: "Fetch a backtest result by id.", scope: "read" as const, inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   { name: "get_account", description: "The sandbox paper account, or the challenge account bound to a connected key.", scope: "read" as const, inputSchema: { type: "object", properties: {} } },
   { name: "get_positions", description: "Open positions on the bound account.", scope: "read" as const, inputSchema: { type: "object", properties: {} } },
@@ -32,7 +33,11 @@ export async function callTool(trading: TradingService, actor: TradingActor | un
     case "get_candles":
       return trading.history(String(args.symbol ?? ""), String(args.timeframe ?? "1h") as never, Number(args.startTime), Number(args.endTime));
     case "run_backtest":
-      return trading.backtest(actor, args as never);
+    {
+      const parsed = backtestBody.safeParse(args);
+      if (!parsed.success) throw new ServiceError(400, "bad_request", parsed.error.issues.map((i) => `${i.path.join(".") || "args"}: ${i.message}`).join("; "));
+      return trading.backtest(actor, parsed.data);
+    }
     case "get_backtest":
       return trading.getBacktest(actor, String(args.id ?? ""));
     case "get_account":

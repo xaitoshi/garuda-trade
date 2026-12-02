@@ -4,12 +4,13 @@ import type { TierId } from "@garuda/risk-engine";
 import type { AuthService } from "../auth.js";
 import { ServiceError } from "../service.js";
 import { TIMEFRAMES } from "./backtest.js";
+import { backtestBody, limitRefine, orderFields, tierEnum } from "./schemas.js";
 import { allows, type KeyScope } from "./keys.js";
 import { KeyGovernor, rateHeaders, type TradingLimits } from "./limits.js";
 import { handleMcp } from "./mcp.js";
 import type { TradingActor, TradingService } from "./service.js";
+import type { ChatService } from "./chat.js";
 
-const tierEnum = z.enum(["squire", "knight", "paladin", "ascended"]);
 const scopeEnum = z.enum(["read", "trade"]);
 const capsSchema = z.object({
   maxOrderNotionalUsd: z.number().positive().max(1_000_000).optional(),
@@ -28,36 +29,9 @@ const keyBody = z.object({
   caps: capsSchema,
 }).strict();
 
-const orderFields = {
-  side: z.enum(["buy", "sell"]),
-  size: z.number().positive().finite(),
-  type: z.enum(["market", "limit"]),
-  limitPrice: z.number().positive().finite().optional(),
-  reduceOnly: z.boolean().optional(),
-  stopLoss: z.number().positive().finite().optional(),
-  takeProfit: z.number().positive().finite().optional(),
-};
-const limitRefine = (b: { type: string; limitPrice?: number }) => b.type !== "limit" || b.limitPrice !== undefined;
 const orderSchema = z.object({ symbol: z.string().min(1).max(20), ...orderFields }).strict().refine(limitRefine, { message: "limitPrice is required for a limit order" });
-const backtestOrder = z.object({ ts: z.number(), ...orderFields }).strict().refine(limitRefine, { message: "limitPrice is required for a limit order" });
 
-const backtestBody = z.object({
-  symbol: z.string().min(1).max(20),
-  timeframe: z.enum(TIMEFRAMES),
-  from: z.number().int(),
-  to: z.number().int(),
-  tier: tierEnum,
-  orders: z.array(backtestOrder).max(5000).optional(),
-  template: z.object({
-    name: z.enum(["ma_cross", "breakout"]),
-    fast: z.number().int().min(2).max(500).optional(),
-    slow: z.number().int().min(3).max(500).optional(),
-    lookback: z.number().int().min(2).max(500).optional(),
-    notionalUsd: z.number().positive().optional(),
-  }).strict().optional(),
-  spreadBps: z.number().min(0).max(100).optional(),
-  slippageBps: z.number().min(0).max(100).optional(),
-}).strict();
+const chatBody = z.object({ message: z.string().max(4000), threadId: z.string().min(1).max(64).optional() }).strict();
 
 const paperBody = z.object({ tier: tierEnum, reset: z.boolean().optional() }).strict();
 
@@ -66,6 +40,8 @@ export interface TradingRouteOptions {
   auth?: AuthService;
   limits?: TradingLimits;
   now?: () => number;
+  /** The sandbox strategy chat. Absent: the chat routes do not exist. */
+  chat?: ChatService;
 }
 
 export function registerTradingRoutes(app: FastifyInstance, opts: TradingRouteOptions): void {
@@ -240,6 +216,59 @@ export function registerTradingRoutes(app: FastifyInstance, opts: TradingRouteOp
       governor.recordSuccess(gate.id);
       return trading.flatten(gate.actor);
     });
+
+
+    if (opts.chat) {
+      const chat = opts.chat;
+      chat.backtestGate = (owner: string) => {
+        const d = governor.check(owner, "backtest");
+        if (!d.allowed) throw new ServiceError(429, "rate_limited", "Too many backtests this minute. Wait a moment.", { retryAfterSeconds: Math.max(1, Math.ceil(d.resetMs / 1000)) });
+      };
+      const chatActor = async (req: FastifyRequest, reply: FastifyReply) => {
+        const actor = await actorOf(req);
+        if (opts.auth && !actor) throw new ServiceError(401, "unauthorized", "Sign in to use chat backtesting");
+        if (actor?.key && !allows(actor.key.scopes, "read")) throw new ServiceError(403, "insufficient_scope", "This key needs the read scope");
+        const owner = actor?.wallet ?? actor?.key?.wallet ?? `ip:${req.ip}`;
+        void reply;
+        return { actor, owner };
+      };
+      const retryHeader = (reply: FastifyReply, e: unknown) => {
+        if (e instanceof ServiceError && e.status === 429) {
+          const secs = (e.detail as { retryAfterSeconds?: number } | undefined)?.retryAfterSeconds;
+          if (secs) reply.header("Retry-After", secs);
+        }
+      };
+
+      app.get(`${prefix}/sandbox/chat/status`, async (_req, reply) => {
+        budget(reply, "public", "read");
+        return chat.status();
+      });
+
+      app.get(`${prefix}/sandbox/chat/thread`, async (req, reply) => {
+        const { actor, owner } = await chatActor(req, reply);
+        budget(reply, owner, "read", actor?.key?.mode);
+        if (!chat.enabled()) return { enabled: false, thread: null };
+        return { enabled: true, thread: await chat.latest(owner, actor) };
+      });
+
+      app.get<{ Params: { id: string } }>(`${prefix}/sandbox/chat/threads/:id`, async (req, reply) => {
+        const { actor, owner } = await chatActor(req, reply);
+        budget(reply, owner, "read", actor?.key?.mode);
+        return { thread: await chat.thread(owner, actor, req.params.id) };
+      });
+
+      app.post(`${prefix}/sandbox/chat`, async (req, reply) => {
+        const body = chatBody.parse(req.body);
+        try {
+          chat.checkIp(req.ip);
+          const { actor, owner } = await chatActor(req, reply);
+          return await chat.send(owner, actor, body);
+        } catch (e) {
+          retryHeader(reply, e);
+          throw e;
+        }
+      });
+    }
 
     app.post(`${prefix}/sandbox/backtests`, async (req, reply) => {
       const body = backtestBody.parse(req.body);

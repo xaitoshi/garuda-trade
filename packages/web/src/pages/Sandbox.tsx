@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useWallet } from "@solana/wallet-adapter-react";
 import bs58 from "bs58";
-import { api, ApiError, errorText, type SandboxAccount, type SandboxBacktest } from "../lib/api";
+import { api, ApiError, errorText, type ParsedSpec, type RunCard, type SandboxAccount, type SandboxBacktest } from "../lib/api";
+import { SandboxChat } from "../components/SandboxChat";
+import { statItems } from "../lib/sandboxChat";
 import { useSession } from "../lib/session";
 
 const TIERS = [
@@ -13,6 +15,7 @@ const TIERS = [
 ] as const;
 
 const TFS = ["5m", "15m", "1h", "4h", "1d"] as const;
+const SIDES = ["long", "short", "both"] as const;
 
 function dayStart(daysAgo: number): number {
   const d = new Date();
@@ -35,7 +38,16 @@ export function Sandbox() {
   const [from, setFrom] = useState(() => new Date(dayStart(14)).toISOString().slice(0, 10));
   const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
   const [tier, setTier] = useState<(typeof TIERS)[number][0]>("squire");
-  const [mode, setMode] = useState<"ma_cross" | "breakout" | "json">("ma_cross");
+  const [view, setView] = useState<"chat" | "form">("form");
+  const [viewTouched, setViewTouched] = useState(false);
+  const [mode, setMode] = useState<"ma_cross" | "breakout" | "rsi" | "json">("ma_cross");
+  const [side, setSide] = useState<(typeof SIDES)[number]>("long");
+  const [stopPct, setStopPct] = useState("");
+  const [tpPct, setTpPct] = useState("");
+  const [rsiPeriod, setRsiPeriod] = useState(14);
+  const [rsiBelow, setRsiBelow] = useState(30);
+  const [rsiAbove, setRsiAbove] = useState(70);
+  const [, setRun] = useState<RunCard | null>(null);
   const [fast, setFast] = useState(10);
   const [slow, setSlow] = useState(30);
   const [lookback, setLookback] = useState(20);
@@ -64,10 +76,16 @@ export function Sandbox() {
       const toMs = Date.parse(`${to}T23:59:59.000Z`);
       const body: Record<string, unknown> = { symbol, timeframe: tf, from: fromMs, to: toMs, tier };
       if (mode === "json") body.orders = JSON.parse(json);
-      else if (mode === "ma_cross") body.template = { name: "ma_cross", fast, slow };
-      else body.template = { name: "breakout", lookback };
+      else {
+        const base: Record<string, unknown> = mode === "ma_cross" ? { name: "ma_cross", fast, slow } : mode === "rsi" ? { name: "rsi", period: rsiPeriod, entryBelow: rsiBelow, entryAbove: rsiAbove } : { name: "breakout", lookback };
+        if (side !== "long") base.side = side;
+        if (Number(stopPct) > 0) base.stopLossPct = Number(stopPct);
+        if (Number(tpPct) > 0) base.takeProfitPct = Number(tpPct);
+        body.template = base;
+      }
       const out = await api.v1Backtest(body);
       setResult(out.result);
+      setRun(null);
     } catch (e) {
       setErr(errorText(e));
       if (e instanceof ApiError && e.status === 401) setErr("Sign in to run a backtest on this server.");
@@ -75,6 +93,41 @@ export function Sandbox() {
       setBusy(false);
     }
   };
+
+  const onChatResult = useCallback((r: SandboxBacktest, card: RunCard | null) => {
+    setResult(r);
+    setRun(card);
+  }, []);
+
+  const onChatAvailability = useCallback((enabled: boolean) => {
+    setViewTouched((touched) => {
+      if (!touched) setView(enabled ? "chat" : "form");
+      return touched;
+    });
+  }, []);
+
+  const editInForm = useCallback((spec: ParsedSpec, range?: { from: number; to: number }) => {
+    setSymbol(spec.symbol);
+    if ((TFS as readonly string[]).includes(spec.timeframe)) setTf(spec.timeframe as (typeof TFS)[number]);
+    if (TIERS.some(([id]) => id === spec.tier)) setTier(spec.tier as (typeof TIERS)[number][0]);
+    const f = range?.from ?? spec.from;
+    const t = range?.to ?? spec.to;
+    if (f) setFrom(new Date(f).toISOString().slice(0, 10));
+    if (t) setTo(new Date(t).toISOString().slice(0, 10));
+    const tpl = spec.template;
+    setMode(tpl.name);
+    if (tpl.fast) setFast(tpl.fast);
+    if (tpl.slow) setSlow(tpl.slow);
+    if (tpl.lookback) setLookback(tpl.lookback);
+    if (tpl.period) setRsiPeriod(tpl.period);
+    if (tpl.entryBelow) setRsiBelow(tpl.entryBelow);
+    if (tpl.entryAbove) setRsiAbove(tpl.entryAbove);
+    setSide(tpl.side ?? "long");
+    setStopPct(tpl.stopLossPct ? String(tpl.stopLossPct) : "");
+    setTpPct(tpl.takeProfitPct ? String(tpl.takeProfitPct) : "");
+    setViewTouched(true);
+    setView("form");
+  }, []);
 
   const openPaper = async (reset = false) => {
     setErr(null);
@@ -120,6 +173,14 @@ export function Sandbox() {
       <p className="mute">Same Garuda rules as a challenge. Nothing here touches a paid account, a funded account, or Phoenix orders. <Link to="/sandbox/docs">API and Claude docs</Link></p>
       <div className="sand-grid">
         <section className="panel sand-form">
+          <div className="chips view-switch" role="tablist" aria-label="Strategy input">
+            <button type="button" role="tab" aria-selected={view === "chat"} className={view === "chat" ? "on" : ""} onClick={() => { setViewTouched(true); setView("chat"); }} data-testid="view-chat">Chat</button>
+            <button type="button" role="tab" aria-selected={view === "form"} className={view === "form" ? "on" : ""} onClick={() => { setViewTouched(true); setView("form"); }} data-testid="view-form">Form</button>
+          </div>
+          <div hidden={view !== "chat"}>
+            <SandboxChat signedIn={signedIn} onSignIn={() => void signIn()} onResult={onChatResult} onEditInForm={editInForm} onAvailability={onChatAvailability} />
+          </div>
+          <div className="sand-fields" hidden={view !== "form"}>
           <label>Market
             <select value={symbol} onChange={(e) => setSymbol(e.target.value)} data-testid="sandbox-market">
               {markets.map((m) => <option key={m}>{m}</option>)}
@@ -145,6 +206,7 @@ export function Sandbox() {
             <div className="chips">
               <button type="button" className={mode === "ma_cross" ? "on" : ""} onClick={() => setMode("ma_cross")}>MA cross</button>
               <button type="button" className={mode === "breakout" ? "on" : ""} onClick={() => setMode("breakout")}>Breakout</button>
+              <button type="button" className={mode === "rsi" ? "on" : ""} onClick={() => setMode("rsi")}>RSI</button>
               <button type="button" className={mode === "json" ? "on" : ""} onClick={() => setMode("json")}>JSON orders</button>
             </div>
           </div>
@@ -152,6 +214,24 @@ export function Sandbox() {
             <div className="chips">
               <label>Fast <input type="number" value={fast} min={2} onChange={(e) => setFast(Number(e.target.value))} /></label>
               <label>Slow <input type="number" value={slow} min={3} onChange={(e) => setSlow(Number(e.target.value))} /></label>
+            </div>
+          )}
+          {mode === "rsi" && (
+            <div className="chips">
+              <label>Period <input type="number" value={rsiPeriod} min={2} onChange={(e) => setRsiPeriod(Number(e.target.value))} /></label>
+              <label>Long below <input type="number" value={rsiBelow} min={1} max={99} onChange={(e) => setRsiBelow(Number(e.target.value))} /></label>
+              <label>Short above <input type="number" value={rsiAbove} min={1} max={99} onChange={(e) => setRsiAbove(Number(e.target.value))} /></label>
+            </div>
+          )}
+          {mode !== "json" && (
+            <div className="chips">
+              <label>Side
+                <select value={side} onChange={(e) => setSide(e.target.value as (typeof SIDES)[number])} data-testid="sandbox-side">
+                  {SIDES.map((x) => <option key={x}>{x}</option>)}
+                </select>
+              </label>
+              <label>Stop % <input type="number" value={stopPct} min={0} step="0.1" placeholder="none" onChange={(e) => setStopPct(e.target.value)} data-testid="sandbox-stop" /></label>
+              <label>Take profit % <input type="number" value={tpPct} min={0} step="0.1" placeholder="none" onChange={(e) => setTpPct(e.target.value)} data-testid="sandbox-tp" /></label>
             </div>
           )}
           {mode === "breakout" && <label>Lookback <input type="number" value={lookback} min={2} onChange={(e) => setLookback(Number(e.target.value))} /></label>}
@@ -167,6 +247,7 @@ export function Sandbox() {
           <button className="btn btn-fire" type="button" disabled={busy} onClick={() => void run()} data-testid="sandbox-run">{busy ? "Running" : "Run backtest"}</button>
           {!signedIn && <button className="btn btn-ghost" type="button" onClick={() => void signIn()}>Sign in</button>}
           {err && <p className="dn" data-testid="sandbox-error">{err}</p>}
+          </div>
         </section>
         <section>
           {!result && <div className="panel" style={{ padding: 18 }}><p className="mute">Pick a market and run. The verdict uses the live rulebook: 10% closed, flat, 3 UTC days, best day ≤ 50%, 3% daily loss, 6% static drawdown.</p></div>}
@@ -175,6 +256,13 @@ export function Sandbox() {
               <div className="panel" style={{ marginBottom: 16 }}>
                 <div className="ph"><b>{result.passed ? "Would have passed" : "Would not have passed"}</b><span>{result.status}</span></div>
                 <EquityCurve points={curve} />
+                {result.stats && (
+                  <dl className="spec-rows stat-rows stat-grid" data-testid="backtest-stats">
+                    {statItems(result.stats).map((s) => (
+                      <div key={s.label}><dt>{s.label}</dt><dd className={s.tone}>{s.value}</dd></div>
+                    ))}
+                  </dl>
+                )}
                 <p className="caveat" style={{ padding: "0 16px 14px" }} data-testid="fill-caveat">{result.fillModel.caveat}</p>
                 {result.attribution && <p style={{ padding: "0 16px 14px" }} data-testid="cg-attribution">{result.attribution}</p>}
                 {result.candleNote && <p className="mute" style={{ padding: "0 16px 14px" }}>{result.candleNote}</p>}

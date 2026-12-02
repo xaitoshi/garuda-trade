@@ -50,7 +50,12 @@ export interface SimOrder {
   limitPrice?: number;
   stopLoss?: number;
   takeProfit?: number;
+  /** Percent of the actual fill price. Resolved at the fill, after spread and slippage. Ignored when an absolute price is set. */
+  stopLossPct?: number;
+  takeProfitPct?: number;
   reduceOnly?: boolean;
+  /** Entry signal: skipped when a position is open at the fill, so a stop-out followed by a new signal re-enters cleanly. */
+  ifFlat?: boolean;
 }
 
 export interface CostModel {
@@ -319,6 +324,7 @@ export function runBacktest(input: {
   let cursor = 0;
 
   const tryEnter = (order: SimOrder & { i: number }, ts: number, sidePrice: number, liquidity: "taker" | "maker"): boolean => {
+    if (order.ifFlat && !flat(w.pos.size)) return false;
     let size = order.size;
     const reducing =
       order.reduceOnly ||
@@ -340,10 +346,10 @@ export function runBacktest(input: {
       return false;
     }
     const price = liquidity === "taker" ? (order.side === "buy" ? takerBuy(sidePrice, cost) : takerSell(sidePrice, cost)) : order.limitPrice!;
-    fillAt(w, ts, order.side, size, price, liquidity, liquidity === "taker" ? "market" : "limit", {
-      stop: order.stopLoss,
-      target: order.takeProfit,
-    });
+    const long = order.side === "buy";
+    const stop = order.stopLoss ?? (order.stopLossPct ? price * (long ? 1 - order.stopLossPct / 100 : 1 + order.stopLossPct / 100) : undefined);
+    const target = order.takeProfit ?? (order.takeProfitPct ? price * (long ? 1 + order.takeProfitPct / 100 : 1 - order.takeProfitPct / 100) : undefined);
+    fillAt(w, ts, order.side, size, price, liquidity, liquidity === "taker" ? "market" : "limit", { stop, target });
     return true;
   };
 
@@ -523,15 +529,85 @@ function finish(w: Working, input: { symbol: string; tier: TierId }, cost: CostM
   };
 }
 
+export type TemplateName = "ma_cross" | "breakout" | "rsi";
+export type TemplateSide = "long" | "short" | "both";
+
+export interface TemplateParams {
+  fast?: number;
+  slow?: number;
+  lookback?: number;
+  notionalUsd?: number;
+  /** RSI period (Wilder). Default 14. */
+  period?: number;
+  /** RSI: enter long when RSI crosses below this. Default 30. */
+  entryBelow?: number;
+  /** RSI: enter short when RSI crosses above this. Default 70. */
+  entryAbove?: number;
+  /** RSI: close a long when RSI crosses above this, a short when it crosses below. Default 50 when no stop or target is set, otherwise none. */
+  exitLevel?: number;
+  side?: TemplateSide;
+  stopLossPct?: number;
+  takeProfitPct?: number;
+}
+
+/** Wilder RSI on closes. Index i holds the RSI at bar i, or undefined until `period` changes have been seen. */
+export function rsiSeries(closes: number[], period: number): (number | undefined)[] {
+  const out: (number | undefined)[] = new Array(closes.length).fill(undefined);
+  if (closes.length <= period) return out;
+  let gain = 0;
+  let loss = 0;
+  for (let i = 1; i <= period; i++) {
+    const d = closes[i]! - closes[i - 1]!;
+    if (d >= 0) gain += d;
+    else loss -= d;
+  }
+  let avgGain = gain / period;
+  let avgLoss = loss / period;
+  const val = () => (avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss));
+  out[period] = val();
+  for (let i = period + 1; i < closes.length; i++) {
+    const d = closes[i]! - closes[i - 1]!;
+    avgGain = (avgGain * (period - 1) + Math.max(d, 0)) / period;
+    avgLoss = (avgLoss * (period - 1) + Math.max(-d, 0)) / period;
+    out[i] = val();
+  }
+  return out;
+}
+
+/**
+ * Turn a template into market orders. A signal on bar i fills at the open of bar i+1 (no lookahead).
+ * Entries carry `ifFlat`, so a position closed by a stop or a target does not leave the template believing it is
+ * still in the trade. Exits are reduce-only and are only emitted after an entry signal.
+ */
 export function signalsFromTemplate(
-  name: "ma_cross" | "breakout",
-  params: { fast?: number; slow?: number; lookback?: number; notionalUsd?: number },
+  name: TemplateName,
+  params: TemplateParams,
   bars: CandleBar[],
   startingBalance: number,
 ): SimOrder[] {
   const notional = params.notionalUsd && params.notionalUsd > 0 ? params.notionalUsd : cents(startingBalance * 0.1);
+  const side: TemplateSide = params.side ?? "long";
+  const wantLong = side === "long" || side === "both";
+  const wantShort = side === "short" || side === "both";
   const orders: SimOrder[] = [];
-  let pos: "long" | "flat" = "flat";
+  const armed = { long: false, short: false };
+  const px = (i: number) => bars[i]!.close;
+
+  const enter = (i: number, dir: "long" | "short") => {
+    if (!(px(i) > 0)) return;
+    const o: SimOrder = { ts: bars[i]!.time, side: dir === "long" ? "buy" : "sell", size: notional / px(i), type: "market", ifFlat: true };
+    if (params.stopLossPct) o.stopLossPct = params.stopLossPct;
+    if (params.takeProfitPct) o.takeProfitPct = params.takeProfitPct;
+    orders.push(o);
+    armed[dir] = true;
+  };
+  const exit = (i: number, dir: "long" | "short") => {
+    if (!armed[dir] || !(px(i) > 0)) return;
+    // Reduce-only caps this at the open size, so a price move since entry cannot leave a remainder.
+    orders.push({ ts: bars[i]!.time, side: dir === "long" ? "sell" : "buy", size: 1e12, type: "market", reduceOnly: true });
+    armed[dir] = false;
+  };
+
   if (name === "ma_cross") {
     const fastN = Math.max(2, Math.floor(params.fast ?? 10));
     const slowN = Math.max(fastN + 1, Math.floor(params.slow ?? 30));
@@ -547,18 +623,40 @@ export function signalsFromTemplate(
       const f1 = sma(i, fastN);
       const s1 = sma(i, slowN);
       if (f0 === undefined || s0 === undefined || f1 === undefined || s1 === undefined) continue;
-      const px = bars[i]!.close;
-      if (!(px > 0)) continue;
-      if (f0 <= s0 && f1 > s1 && pos === "flat") {
-        orders.push({ ts: bars[i]!.time, side: "buy", size: notional / px, type: "market" });
-        pos = "long";
-      } else if (f0 >= s0 && f1 < s1 && pos === "long") {
-        orders.push({ ts: bars[i]!.time, side: "sell", size: notional / px, type: "market", reduceOnly: true });
-        pos = "flat";
+      const up = f0 <= s0 && f1 > s1;
+      const down = f0 >= s0 && f1 < s1;
+      if (up) {
+        exit(i, "short");
+        if (wantLong) enter(i, "long");
+      } else if (down) {
+        exit(i, "long");
+        if (wantShort) enter(i, "short");
       }
     }
     return orders;
   }
+
+  if (name === "rsi") {
+    const period = Math.max(2, Math.floor(params.period ?? 14));
+    const below = params.entryBelow ?? 30;
+    const above = params.entryAbove ?? 70;
+    const hasBracket = Boolean(params.stopLossPct || params.takeProfitPct);
+    const exitLevel = params.exitLevel ?? (hasBracket ? undefined : 50);
+    const rsi = rsiSeries(bars.map((b) => b.close), period);
+    for (let i = 1; i < bars.length; i++) {
+      const r0 = rsi[i - 1];
+      const r1 = rsi[i];
+      if (r0 === undefined || r1 === undefined) continue;
+      if (exitLevel !== undefined) {
+        if (r0 < exitLevel && r1 >= exitLevel) exit(i, "long");
+        if (r0 > exitLevel && r1 <= exitLevel) exit(i, "short");
+      }
+      if (wantLong && r0 >= below && r1 < below) enter(i, "long");
+      if (wantShort && r0 <= above && r1 > above) enter(i, "short");
+    }
+    return orders;
+  }
+
   const n = Math.max(2, Math.floor(params.lookback ?? 20));
   for (let i = n; i < bars.length; i++) {
     let hi = -Infinity;
@@ -567,13 +665,12 @@ export function signalsFromTemplate(
       hi = Math.max(hi, bars[k]!.high);
       lo = Math.min(lo, bars[k]!.low);
     }
-    const px = bars[i]!.close;
-    if (pos === "flat" && px > hi) {
-      orders.push({ ts: bars[i]!.time, side: "buy", size: notional / px, type: "market" });
-      pos = "long";
-    } else if (pos === "long" && px < lo) {
-      orders.push({ ts: bars[i]!.time, side: "sell", size: notional / px, type: "market", reduceOnly: true });
-      pos = "flat";
+    if (px(i) > hi) {
+      exit(i, "short");
+      if (wantLong) enter(i, "long");
+    } else if (px(i) < lo) {
+      exit(i, "long");
+      if (wantShort) enter(i, "short");
     }
   }
   return orders;

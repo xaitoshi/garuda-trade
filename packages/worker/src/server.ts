@@ -33,6 +33,13 @@ import {
   type UploadStore,
   MemoryTradingStore,
   PgTradingStore,
+  MemoryChatStore,
+  PgChatStore,
+  ChatService,
+  OpenRouterClient,
+  chatConfigFromEnv,
+  openRouterKey,
+  type ChatStore,
   TradingService,
   TickRecorder,
   phoenixTickSource,
@@ -80,6 +87,7 @@ let claimStore: ClaimStore = new InMemoryClaimStore();
 let earlyStore: EarlyStore = new InMemoryEarlyStore();
 let uploadStore: UploadStore = new InMemoryUploadStore();
 let tradingStore: TradingStore = new MemoryTradingStore();
+let chatStore: ChatStore = new MemoryChatStore();
 let storage = "memory (state is lost on restart: set DATABASE_URL)";
 let closeDb: () => Promise<void> = async () => {};
 if (env.DATABASE_URL) {
@@ -94,6 +102,7 @@ if (env.DATABASE_URL) {
   earlyStore = new PgEarlyStore(db);
   uploadStore = new PgUploadStore(db);
   tradingStore = new PgTradingStore(db);
+  chatStore = new PgChatStore(db);
   closeDb = () => db.close();
   storage = "postgres";
 }
@@ -316,6 +325,16 @@ const worker = new RiskWorker({
 if (env.GARUDA_WORKER !== "off") await worker.start();
 
 const trading = new TradingService({ store: tradingStore, market, challenges: service, env });
+// Sandbox strategy chat. Without OPENROUTER_API_KEY the chat stays off and /sandbox shows 'coming soon'.
+const chatConfig = chatConfigFromEnv(env);
+const chatKey = openRouterKey(env);
+const chat = new ChatService({
+  trading,
+  store: chatStore,
+  config: chatConfig,
+  llm: chatKey ? new OpenRouterClient(chatKey, chatConfig, { referer: env.GARUDA_PUBLIC_URL ? new URL(env.GARUDA_PUBLIC_URL).origin : undefined }) : undefined,
+});
+console.log(`[garuda] sandbox chat ${chat.enabled() ? `on (${chatConfig.model})` : "off (no provider key)"}`);
 const tape = recorderFromEnv(env);
 let recorder: TickRecorder | undefined;
 if (tape.enabled) {
@@ -332,6 +351,7 @@ if (tape.enabled) {
 
 const app = buildApp({
   trading,
+  chat,
   service,
   purchases,
   devnetFaucet,

@@ -33,6 +33,7 @@ import { isSolanaAddress, registerEarlyRoutes, type EarlyAccessService } from ".
 import { registerTradingRoutes } from "./trading/routes.js";
 import type { TradingService } from "./trading/service.js";
 import type { TradingLimits } from "./trading/limits.js";
+import type { ChatService } from "./trading/chat.js";
 
 const tierEnum = z.enum(TIER_IDS as [string, ...string[]]);
 
@@ -171,6 +172,8 @@ export interface AppOptions {
   /** Sandbox and the trader API (/v1 and /api/v1). */
   trading?: TradingService;
   tradingLimits?: TradingLimits;
+  /** Sandbox strategy chat (POST /v1/sandbox/chat). Absent = the chat routes do not exist. */
+  chat?: ChatService;
 }
 
 export function buildApp(opts: AppOptions): FastifyInstance {
@@ -740,7 +743,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   registerVerifiableRoutes(app);
 
-  if (opts.trading) registerTradingRoutes(app, { trading: opts.trading, auth, limits: opts.tradingLimits, now });
+  if (opts.trading) registerTradingRoutes(app, { trading: opts.trading, auth, limits: opts.tradingLimits, now, chat: opts.chat });
 
   return app;
 
