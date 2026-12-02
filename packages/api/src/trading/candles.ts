@@ -45,6 +45,35 @@ export function parsePhoenixCandles(body: unknown): CandleBar[] {
   return out.sort((a, b) => a.time - b.time);
 }
 
+/**
+ * Phoenix pads the time before a market listed with flat, zero-volume bars at the listing price. Those are not
+ * history. Drop the leading run of them so CoinGecko can fill that stretch instead.
+ */
+export function dropPreListingBars(bars: CandleBar[]): CandleBar[] {
+  let i = 0;
+  while (i < bars.length) {
+    const b = bars[i]!;
+    if (b.volume === 0 && b.open === b.high && b.high === b.low && b.low === b.close) i++;
+    else break;
+  }
+  return i === 0 ? bars : bars.slice(i);
+}
+
+/**
+ * True when the Phoenix bars leave part of [start, end] uncovered: nothing at all, a missing stretch at the start
+ * (Phoenix returns at most 2500 bars, so long ranges lose their oldest bars), a hole in the middle, or a stale tail.
+ * The bar still forming at `end` may be absent without counting as a gap.
+ */
+export function phoenixHasGaps(bars: CandleBar[], start: number, end: number, timeframe: Timeframe): boolean {
+  if (bars.length === 0) return true;
+  const tf = TF_MS[timeframe];
+  if (bars[0]!.time - start >= tf) return true;
+  for (let i = 1; i < bars.length; i++) {
+    if (bars[i]!.time - bars[i - 1]!.time > tf * 1.5) return true;
+  }
+  return end - bars[bars.length - 1]!.time >= 2 * tf;
+}
+
 function merge(base: CandleBar[], overlay: CandleBar[]): CandleBar[] {
   const m = new Map<number, CandleBar>();
   for (const b of base) m.set(b.time, b);
@@ -99,8 +128,13 @@ export class CandleHub {
     return body;
   }
 
-  async get(symbol: string, timeframe: Timeframe, start: number, end: number): Promise<CandleSeries> {
+  async get(symbol: string, timeframe: Timeframe, startIn: number, endIn: number): Promise<CandleSeries> {
     const sym = symbol.trim().toUpperCase().replace(/-?PERP$/, "");
+    // A range that ends "today" asks for the rest of the day, which has not happened. CoinGecko refuses a future `to`,
+    // so clamp the end to now (to the minute, so repeated requests share a cache key) and keep start <= end.
+    const nowMin = Math.floor(this.now() / 60_000) * 60_000;
+    const end = Math.min(endIn, nowMin);
+    const start = Math.min(startIn, end);
     const phoenixKey = `phoenix:${sym}:${timeframe}:${start}:${end}`;
     const ttl = end < this.now() - 86_400_000 ? 6 * 3_600_000 : 60_000;
     let phoenix: CandleBar[] = [];
@@ -118,9 +152,12 @@ export class CandleHub {
 
     const coin = coingeckoCoinId(sym);
     const key = coingeckoKey(this.env);
+    if (coin && key) phoenix = dropPreListingBars(phoenix);
     let cg: CandleBar[] = [];
     let cgError: string | undefined;
-    if (coin && key) {
+    // CoinGecko only fills what Phoenix does not have. A complete Phoenix window never calls it.
+    const needCg = Boolean(coin) && phoenixHasGaps(phoenix, start, end, timeframe);
+    if (needCg && key) {
       try {
         const got = await fetchCoingeckoBars({
           symbol: sym,
@@ -148,8 +185,8 @@ export class CandleHub {
     const usedCg = candles.some((b) => cg.some((g) => g.time === b.time) && !phoenix.some((p) => p.time === b.time));
     if (usedCg && !sources.includes("coingecko")) sources.unshift("coingecko");
     const notes: string[] = [];
-    if (!key && coin) notes.push("CoinGecko history is not configured. Using Phoenix candles.");
-    if (cgError) notes.push("CoinGecko history was unavailable. Using Phoenix candles.");
+    if (needCg && !key) notes.push("CoinGecko history is not configured. Using Phoenix candles.");
+    if (needCg && cgError) notes.push("CoinGecko history was unavailable. Using Phoenix candles.");
     if (phoenixError && candles.length) notes.push("Part of the Phoenix window was unavailable.");
     if (!coin && !phoenixError) notes.push("This market uses Phoenix candles.");
     return {

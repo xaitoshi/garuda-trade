@@ -48,8 +48,8 @@ describe("candles", () => {
       if (url.includes("pro-api.coingecko.com")) return jsonResponse({ error: "should not be called" }, 500);
       return jsonResponse([{ time: 10, open: 1, high: 1, low: 1, close: 1.1 }]);
     }) as typeof fetch;
-    const hub = new CandleHub({ fetchImpl, env: {}, phoenixBase: "https://perp-api.phoenix.trade", now: () => 20 });
-    const btc = await hub.get("BTC", "1h", 0, 20);
+    const hub = new CandleHub({ fetchImpl, env: {}, phoenixBase: "https://perp-api.phoenix.trade", now: () => 7_200_000 });
+    const btc = await hub.get("BTC", "1h", -86_400_000, 7_200_000);
     expect(btc.attribution).toBeUndefined();
     expect(btc.sources).toEqual(["phoenix"]);
     expect(btc.note).toMatch(/not configured/);
@@ -57,6 +57,86 @@ describe("candles", () => {
     expect(fx.sources).toEqual(["phoenix"]);
     expect(urls.some((u) => u.includes("pro-api.coingecko.com"))).toBe(false);
     expect(urls.every((u) => u.includes("perp-api.phoenix.trade"))).toBe(true);
+  });
+
+  it("clamps a future end to now before asking CoinGecko, so a range ending today still gets history", async () => {
+    const now = Date.UTC(2026, 11, 2, 9, 30);
+    const cgUrls: string[] = [];
+    const fetchImpl = (async (url: string) => {
+      if (url.includes("pro-api.coingecko.com")) {
+        cgUrls.push(url);
+        const to = Number(new URL(url).searchParams.get("to")) * 1000;
+        if (to > now) return jsonResponse({ error: "to is in the future" }, 400);
+        return jsonResponse([[Date.UTC(2026, 10, 20), 100, 110, 90, 105]]);
+      }
+      return jsonResponse([{ time: Date.UTC(2026, 11, 1), open: 1, high: 2, low: 0.5, close: 1.5 }, { time: Date.UTC(2026, 11, 2), open: 1, high: 2, low: 0.5, close: 1.6 }]);
+    }) as typeof fetch;
+    const hub = new CandleHub({ fetchImpl, env: { COINGECKO_API_KEY: KEY }, phoenixBase: "https://perp-api.phoenix.trade", now: () => now });
+    const series = await hub.get("BTC", "1d", Date.UTC(2026, 10, 18), Date.UTC(2026, 11, 2, 23, 59, 59));
+    expect(cgUrls.length).toBeGreaterThan(0);
+    expect(cgUrls.every((u) => Number(new URL(u).searchParams.get("to")) * 1000 <= now)).toBe(true);
+    expect(series.note).toBeUndefined();
+    expect(series.sources).toContain("coingecko");
+    expect(series.attribution).toBe("Data by Coingecko API");
+    expect(series.candles.map((c) => c.close)).toEqual([105, 1.5, 1.6]);
+  });
+
+  it("keeps start <= end when the whole range is in the future", async () => {
+    const now = Date.UTC(2026, 11, 2, 9, 30);
+    const fetchImpl = (async () => jsonResponse([])) as typeof fetch;
+    const hub = new CandleHub({ fetchImpl, env: {}, phoenixBase: "https://perp-api.phoenix.trade", now: () => now });
+    const series = await hub.get("EURUSD", "1h", now + 86_400_000, now + 2 * 86_400_000);
+    expect(series.candles).toEqual([]);
+  });
+
+  it("does not call CoinGecko or show a notice when Phoenix covers the window", async () => {
+    const now = Date.UTC(2026, 11, 2, 9, 30);
+    const cgUrls: string[] = [];
+    const bars = [] as { time: number; open: number; high: number; low: number; close: number }[];
+    for (let t = Date.UTC(2026, 11, 1); t <= Date.UTC(2026, 11, 2, 9); t += 3_600_000) bars.push({ time: t, open: 1, high: 2, low: 0.5, close: 1.5 });
+    const fetchImpl = (async (url: string) => {
+      if (url.includes("pro-api.coingecko.com")) {
+        cgUrls.push(url);
+        return jsonResponse({ error: "down" }, 500);
+      }
+      return jsonResponse(bars);
+    }) as typeof fetch;
+    const hub = new CandleHub({ fetchImpl, env: { COINGECKO_API_KEY: KEY }, phoenixBase: "https://perp-api.phoenix.trade", now: () => now });
+    const series = await hub.get("BTC", "1h", Date.UTC(2026, 11, 1), Date.UTC(2026, 11, 2, 23, 59, 59));
+    expect(cgUrls).toEqual([]);
+    expect(series.note).toBeUndefined();
+    expect(series.attribution).toBeUndefined();
+    expect(series.sources).toEqual(["phoenix"]);
+  });
+
+  it("shows the CoinGecko notice only when Phoenix has a gap and CoinGecko fails", async () => {
+    const now = Date.UTC(2026, 11, 2, 9, 30);
+    const fetchImpl = (async (url: string) => {
+      if (url.includes("pro-api.coingecko.com")) return jsonResponse({ error: "down" }, 500);
+      return jsonResponse([{ time: Date.UTC(2026, 11, 2), open: 1, high: 2, low: 0.5, close: 1.5 }]);
+    }) as typeof fetch;
+    const hub = new CandleHub({ fetchImpl, env: { COINGECKO_API_KEY: KEY }, phoenixBase: "https://perp-api.phoenix.trade", now: () => now });
+    const series = await hub.get("BTC", "1d", Date.UTC(2026, 10, 1), Date.UTC(2026, 11, 2, 23, 59, 59));
+    expect(series.note).toMatch(/CoinGecko history was unavailable/);
+    expect(series.attribution).toBeUndefined();
+    expect(JSON.stringify(series)).not.toContain(KEY);
+  });
+
+  it("treats Phoenix's flat zero-volume bars before listing as a gap and fills them from CoinGecko", async () => {
+    const now = Date.UTC(2026, 11, 2, 9, 30);
+    const D = 86_400_000;
+    const t0 = Date.UTC(2026, 10, 28);
+    const pad = (t: number) => ({ time: t, open: 50, high: 50, low: 50, close: 50, volume: 0 });
+    const real = (t: number, c: number) => ({ time: t, open: 50, high: 60, low: 40, close: c, volume: 3 });
+    const fetchImpl = (async (url: string) => {
+      if (url.includes("pro-api.coingecko.com")) return jsonResponse([[t0, 1, 2, 0.5, 11], [t0 + D, 1, 2, 0.5, 12], [t0 + 2 * D, 1, 2, 0.5, 13]]);
+      return jsonResponse([pad(t0), pad(t0 + D), real(t0 + 2 * D, 55), real(t0 + 3 * D, 56), real(t0 + 4 * D, 57)]);
+    }) as typeof fetch;
+    const hub = new CandleHub({ fetchImpl, env: { COINGECKO_API_KEY: KEY }, phoenixBase: "https://perp-api.phoenix.trade", now: () => now });
+    const series = await hub.get("BTC", "1d", t0, Date.UTC(2026, 11, 2, 23, 59, 59));
+    expect(series.candles.map((c) => c.close)).toEqual([11, 12, 55, 56, 57]);
+    expect(series.attribution).toBe("Data by Coingecko API");
+    expect(series.note).toBeUndefined();
   });
 
   it("does not put the key in a CoinGecko error", async () => {
