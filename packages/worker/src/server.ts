@@ -55,6 +55,10 @@ import {
   type SaleConfig,
   type SlotStore,
   type WaitlistStore,
+  ReferralService,
+  MemoryReferralStore,
+  PgReferralStore,
+  type ReferralStore,
 } from "@garuda/api";
 import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, loadKeypairFile, resolveChainMode } from "@garuda/chain";
 import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, keypairFromSecret, verifyUsdcPayment, type EarlyCluster } from "@garuda/chain";
@@ -101,6 +105,7 @@ let tradingStore: TradingStore = new MemoryTradingStore();
 let chatStore: ChatStore = new MemoryChatStore();
 let slotStore: SlotStore = new InMemorySlotStore();
 let waitlistStore: WaitlistStore = new InMemoryWaitlistStore();
+let referralStore: ReferralStore = new MemoryReferralStore();
 let storage = "memory (state is lost on restart: set DATABASE_URL)";
 let closeDb: () => Promise<void> = async () => {};
 if (env.DATABASE_URL) {
@@ -118,6 +123,7 @@ if (env.DATABASE_URL) {
   chatStore = new PgChatStore(db);
   slotStore = new PgSlotStore(db);
   waitlistStore = new PgWaitlistStore(db);
+  referralStore = new PgReferralStore(db);
   closeDb = () => db.close();
   storage = "postgres";
 }
@@ -327,10 +333,18 @@ if (liveHolder.current?.mode === "live") {
 }
 const claimCodes = new ClaimCodeService(claimStore, service);
 const payouts = payoutExecutor ? new PayoutService({ service, executor: payoutExecutor, store: payoutStore }) : undefined;
+const referrals = new ReferralService({ store: referralStore });
+const onFulfilled = async (o: { id: string; wallet: string; kind: string; amountUsd: number }) => {
+  try {
+    await referrals.recordPurchase({ orderId: o.id, wallet: o.wallet, kind: o.kind, amountUsd: o.amountUsd });
+  } catch (e) {
+    console.error("[garuda-referrals] commission was not recorded:", e instanceof Error ? e.message : e);
+  }
+};
 const purchases = usdc
-  ? new PurchaseService({ service, usdc, store: orderStore })
+  ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled })
   : mainnetUsdc
-    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale } })
+    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled })
     : undefined;
 const sale0 = await squireSale.status().catch(() => undefined);
 console.log(
@@ -410,6 +424,7 @@ if (tape.enabled) {
 const app = buildApp({
   trading,
   chat,
+  referrals,
   service,
   purchases,
   launch: { sale: squireSale, waitlist: tierWaitlist, blockhash: mainnetUsdc ? () => mainnetUsdc!.latestBlockhash() : undefined },

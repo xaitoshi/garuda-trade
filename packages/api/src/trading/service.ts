@@ -34,6 +34,11 @@ export interface TradingActor {
   key?: ApiKeyRecord;
   /** Session wallet, when the call is from the signed-in site rather than a key. */
   wallet?: string;
+  /**
+   * Personal keys only. A challenge id selects that evaluation. Empty, `sandbox`, or `self`
+   * selects the wallet's sandbox. Funded accounts are refused.
+   */
+  account?: string;
 }
 
 interface PaperRuntime {
@@ -142,6 +147,7 @@ export class TradingService {
     signature: string;
     caps?: KeyCaps;
   }): Promise<{ id: string; secret: string; mode: KeyMode; scopes: KeyScope[]; accountId: string }> {
+    if (input.mode === "personal") throw new ServiceError(400, "bad_mode", "Personal keys are created from the signed-in account menu");
     const name = input.name.trim();
     if (!name || name.length > 40) throw new ServiceError(400, "bad_name", "Name must be 1 to 40 characters");
     if (input.scopes.length === 0) throw new ServiceError(400, "bad_scopes", "Pick read, trade, or both");
@@ -167,6 +173,33 @@ export class TradingService {
     };
     await this.store.saveKey(rec);
     return { id: made.id, secret: made.secret, mode: rec.mode, scopes: rec.scopes, accountId };
+  }
+
+  /**
+   * A session-backed key for the trader's own sandbox and evaluation challenges.
+   * The secret is returned once. The store keeps only the SHA-256.
+   * It cannot be aimed at a funded account, a payout, or checkout.
+   */
+  async createPersonalKey(input: { wallet: string; name: string; scopes: KeyScope[] }): Promise<{ id: string; secret: string; mode: KeyMode; scopes: KeyScope[]; accountId: string }> {
+    const name = input.name.trim();
+    if (!name || name.length > 40) throw new ServiceError(400, "bad_name", "Name must be 1 to 40 characters");
+    const scopes = [...new Set(input.scopes)];
+    if (scopes.length === 0 || scopes.some((s) => s !== "read" && s !== "trade")) throw new ServiceError(400, "bad_scopes", "Pick read, trade, or both");
+    const active = (await this.store.keysForWallet(input.wallet)).filter((k) => k.mode === "personal" && !k.revokedAt);
+    if (active.length >= ACTIVE_KEY_LIMIT) throw new ServiceError(409, "too_many_keys", `You already have ${ACTIVE_KEY_LIMIT} active personal keys. Revoke one first.`);
+    const made = newKeyMaterial();
+    const rec: ApiKeyRecord = {
+      id: made.id,
+      secretHash: made.secretHash,
+      wallet: input.wallet,
+      name,
+      mode: "personal",
+      scopes,
+      accountId: "self",
+      createdAt: this.now(),
+    };
+    await this.store.saveKey(rec);
+    return { id: made.id, secret: made.secret, mode: rec.mode, scopes: rec.scopes, accountId: "self" };
   }
 
   async revokeKey(id: string, wallet: string) {
@@ -272,6 +305,32 @@ export class TradingService {
     });
   }
 
+  /**
+   * A personal key is wallet-scoped. This returns a copy aimed at the sandbox or one evaluation.
+   * The stored key stays `personal`. Funded stage is refused before any order is placed.
+   */
+  private async scope(actor: TradingActor): Promise<TradingActor> {
+    const key = actor.key;
+    if (!key || key.mode !== "personal") return actor;
+    const hint = (actor.account ?? "").trim();
+    if (!hint || hint === "sandbox" || hint === "self") {
+      const paper = await this.ensurePaper(key.wallet, "squire");
+      return { ...actor, key: { ...key, mode: "sandbox", accountId: paper.id } };
+    }
+    let state;
+    try {
+      state = await this.challenges.getState(hint, { refresh: false });
+    } catch (e) {
+      if (e instanceof ServiceError && e.code === "challenge_not_found") throw new ServiceError(404, "account_not_found", "No such challenge");
+      throw e;
+    }
+    if (!state.wallet || state.wallet !== key.wallet) throw new ServiceError(403, "not_owner", "That challenge belongs to another wallet");
+    if (state.stage !== "evaluation") {
+      throw new ServiceError(403, "funded_api_disabled", "This key cannot trade a funded account. It can use your sandbox and evaluation challenges.");
+    }
+    return { ...actor, key: { ...key, mode: "connected", accountId: state.id } };
+  }
+
   private async paperFor(actor: TradingActor): Promise<PaperRuntime> {
     const wallet = actor.key?.wallet ?? actor.wallet;
     if (!wallet) throw new ServiceError(401, "unauthorized", "Sign in or send a sandbox API key");
@@ -287,6 +346,7 @@ export class TradingService {
   }
 
   async account(actor: TradingActor) {
+    actor = await this.scope(actor);
     if (actor.key?.mode === "connected") return this.connectedAccount(actor.key);
     const rt = await this.paperFor(actor);
     await this.markPaper(rt);
@@ -300,6 +360,7 @@ export class TradingService {
   }
 
   async orders(actor: TradingActor) {
+    actor = await this.scope(actor);
     if (actor.key?.mode === "connected") {
       const st = await this.ownedChallenge(actor.key);
       return { orders: st.openOrders };
@@ -309,6 +370,7 @@ export class TradingService {
   }
 
   async fills(actor: TradingActor) {
+    actor = await this.scope(actor);
     if (actor.key?.mode === "connected") {
       const st = await this.ownedChallenge(actor.key);
       return { fills: st.recentFills };
@@ -318,12 +380,14 @@ export class TradingService {
   }
 
   async place(actor: TradingActor, order: Omit<SimOrder, "ts"> & { symbol: string; ts?: number }, idemKey?: string) {
+    actor = await this.scope(actor);
     this.rejectClientPrice(order as unknown as Record<string, unknown>);
     if (actor.key?.mode === "connected") return this.placeConnected(actor.key, order, idemKey);
     return this.placePaper(actor, order);
   }
 
   async cancel(actor: TradingActor, orderId: string) {
+    actor = await this.scope(actor);
     if (actor.key?.mode === "connected") {
       await this.ownedChallenge(actor.key);
       const order = await this.challenges.cancelOrder(actor.key.accountId, orderId);
@@ -339,6 +403,7 @@ export class TradingService {
   }
 
   async flatten(actor: TradingActor) {
+    actor = await this.scope(actor);
     if (actor.key?.mode === "connected") return this.flattenConnected(actor.key);
     const rt = await this.paperFor(actor);
     await this.markPaper(rt);

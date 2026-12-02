@@ -1,0 +1,257 @@
+import { randomBytes } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { FakeUsdc } from "@garuda/chain";
+import { createTestDb } from "@garuda/db";
+import { ReplayProvider, loadRecordedMarkets } from "@garuda/market-data";
+import {
+  AuthService,
+  InMemoryAuthStore,
+  MemoryReferralStore,
+  MemoryTradingStore,
+  PgReferralStore,
+  PurchaseService,
+  ReferralService,
+  TradingService,
+  buildApp,
+  commissionUsd,
+  hashSecret,
+} from "../src/index.js";
+import { bearer, newWallet, signIn } from "./http-helpers.js";
+import { makeRig } from "./helpers.js";
+
+const ADMIN = "referral-admin-token-24chars";
+const SIG = "5".repeat(88);
+
+function build() {
+  const rig = makeRig();
+  const usdc = new FakeUsdc();
+  const referrals = new ReferralService({ store: new MemoryReferralStore(), now: () => rig.clock.t });
+  const purchases = new PurchaseService({
+    service: rig.svc,
+    usdc,
+    now: () => rig.clock.t,
+    onFulfilled: async (o) => {
+      await referrals.recordPurchase({ orderId: o.id, wallet: o.wallet, kind: o.kind, amountUsd: o.amountUsd });
+    },
+  });
+  const store = new MemoryTradingStore();
+  const trading = new TradingService({ store, market: new ReplayProvider(loadRecordedMarkets()), challenges: rig.svc, now: () => rig.clock.t });
+  const auth = new AuthService({ store: new InMemoryAuthStore(), domain: "garuda" });
+  const app = buildApp({
+    service: rig.svc,
+    auth,
+    purchases,
+    referrals,
+    trading,
+    adminToken: ADMIN,
+    rateLimits: false,
+    now: () => rig.clock.t,
+  });
+  return { app, usdc, referrals, store, rig };
+}
+
+async function buy(app: ReturnType<typeof build>["app"], usdc: FakeUsdc, token: string, wallet: string) {
+  const q = await app.inject({ method: "POST", url: "/purchases/challenge", headers: bearer(token), payload: { tier: "squire" } });
+  expect(q.statusCode).toBe(201);
+  const order = q.json() as { orderId: string; reference: string; amountBaseUnits: string; amountUsd: number };
+  const signature = randomBytes(48).toString("base64url");
+  usdc.addPayment({ signature, wallet, reference: order.reference, amountBaseUnits: BigInt(order.amountBaseUnits), at: Date.now() });
+  const c = await app.inject({ method: "POST", url: `/purchases/${order.orderId}/confirm`, headers: bearer(token), payload: { signature } });
+  expect(c.statusCode).toBe(200);
+  expect(c.json().status).toBe("fulfilled");
+  return order;
+}
+
+describe("commission math", () => {
+  it("uses basis points", () => {
+    expect(commissionUsd(39, 1000)).toBe(3.9);
+    expect(commissionUsd(39, 2000)).toBe(7.8);
+    expect(commissionUsd(79, 1500)).toBe(11.85);
+  });
+});
+
+describe("referrals", () => {
+  it("attributes the first code at sign-in, counts a click once, and ignores self-referral", async () => {
+    const { app } = build();
+    const referrer = newWallet();
+    const buyer = newWallet();
+    const tokenR = await signIn(app, referrer);
+    const claimed = await app.inject({ method: "POST", url: "/account/referral/code", headers: bearer(tokenR), payload: { code: "garuda1" } });
+    expect(claimed.statusCode).toBe(200);
+    expect(claimed.json().code).toBe("GARUDA1");
+
+    const click = await app.inject({ method: "POST", url: "/referrals/click", payload: { code: "garuda1", visitorId: "visitor-1" } });
+    expect(click.json()).toEqual({ counted: true });
+    const again = await app.inject({ method: "POST", url: "/referrals/click", payload: { code: "GARUDA1", visitorId: "visitor-1" } });
+    expect(again.json()).toEqual({ counted: false });
+
+    const self = await app.inject({ method: "POST", url: "/account/referral/bind", headers: bearer(tokenR), payload: { code: "GARUDA1" } });
+    expect(self.json()).toMatchObject({ bound: false, reason: "self" });
+
+    const n = await app.inject({ method: "POST", url: "/auth/nonce", payload: { wallet: buyer.address } });
+    const { nonce, message } = n.json();
+    const v = await app.inject({
+      method: "POST",
+      url: "/auth/verify",
+      payload: { wallet: buyer.address, nonce, signature: buyer.signMessage(message), ref: "garuda1", capturedAt: 10 },
+    });
+    expect(v.statusCode).toBe(200);
+    const tokenB = v.json().token as string;
+    const dash = await app.inject({ method: "GET", url: "/account/referral", headers: bearer(tokenR) });
+    expect(dash.json().stats).toMatchObject({ clicks: 1, signups: 1, purchases: 0 });
+
+    const other = newWallet();
+    const tokenO = await signIn(app, other);
+    await app.inject({ method: "POST", url: "/account/referral/code", headers: bearer(tokenO), payload: { code: "OTHER1" } });
+    const stuck = await app.inject({ method: "POST", url: "/account/referral/bind", headers: bearer(tokenB), payload: { code: "OTHER1" } });
+    expect(stuck.json()).toMatchObject({ bound: true, already: true, code: "GARUDA1" });
+  });
+
+  it("pays the default rate, then a custom affiliate rate, and lets an admin change both", async () => {
+    const { app, usdc } = build();
+    const referrer = newWallet();
+    const buyer = newWallet();
+    const buyer2 = newWallet();
+    const tokenR = await signIn(app, referrer);
+    await app.inject({ method: "POST", url: "/account/referral/code", headers: bearer(tokenR), payload: { code: "RATE10" } });
+    const tokenB = await signIn(app, buyer);
+    await app.inject({ method: "POST", url: "/account/referral/bind", headers: bearer(tokenB), payload: { code: "RATE10" } });
+
+    const order = await buy(app, usdc, tokenB, buyer.address);
+    const ledger = await app.inject({ method: "GET", url: "/admin/referrals", headers: bearer(ADMIN) });
+    expect(ledger.statusCode).toBe(200);
+    const first = ledger.json().commissions[0];
+    expect(first.amountUsd).toBe(order.amountUsd);
+    expect(first.rateBps).toBe(1000);
+    expect(first.commissionUsd).toBe(commissionUsd(order.amountUsd, 1000));
+    expect(first.status).toBe("pending");
+
+    const applied = await app.inject({
+      method: "POST",
+      url: "/account/affiliate",
+      headers: bearer(tokenR),
+      payload: { handle: "@knight", audienceSize: "12000", links: "https://x.com/knight", note: "posts daily" },
+    });
+    expect(applied.statusCode).toBe(201);
+    const appId = applied.json().application.id as string;
+    const tooLow = await app.inject({ method: "POST", url: `/admin/affiliates/${appId}/approve`, headers: bearer(ADMIN), payload: { rateBps: 1000 } });
+    expect(tooLow.statusCode).toBe(400);
+    expect(tooLow.json().error).toBe("rate_not_higher");
+    const approved = await app.inject({ method: "POST", url: `/admin/affiliates/${appId}/approve`, headers: bearer(ADMIN), payload: { rateBps: 2000 } });
+    expect(approved.statusCode).toBe(200);
+
+    const tokenB2 = await signIn(app, buyer2);
+    await app.inject({ method: "POST", url: "/account/referral/bind", headers: bearer(tokenB2), payload: { code: "RATE10" } });
+    await buy(app, usdc, tokenB2, buyer2.address);
+    const after = await app.inject({ method: "GET", url: "/admin/referrals", headers: bearer(ADMIN) });
+    const commissions = after.json().commissions as { referredWallet: string; rateBps: number; commissionUsd: number; amountUsd: number; status: string; id: string }[];
+    const custom = commissions.find((c) => c.referredWallet === buyer2.address)!;
+    expect(custom.rateBps).toBe(2000);
+    expect(custom.commissionUsd).toBe(commissionUsd(custom.amountUsd, 2000));
+    const standard = commissions.find((c) => c.referredWallet === buyer.address)!;
+    expect(standard.rateBps).toBe(1000);
+
+    const edited = await app.inject({ method: "POST", url: `/admin/affiliates/${encodeURIComponent(referrer.address)}/rate`, headers: bearer(ADMIN), payload: { rateBps: 2500 } });
+    expect(edited.statusCode).toBe(200);
+    expect(edited.json().rate.rateBps).toBe(2500);
+    const lowered = await app.inject({ method: "POST", url: "/admin/referrals/settings", headers: bearer(ADMIN), payload: { defaultRateBps: 500 } });
+    expect(lowered.json().defaultRateBps).toBe(500);
+
+    const stranger = newWallet();
+    const friend = newWallet();
+    const tokenS = await signIn(app, stranger);
+    await app.inject({ method: "POST", url: "/account/referral/code", headers: bearer(tokenS), payload: {} });
+    const code = (await app.inject({ method: "GET", url: "/account/referral", headers: bearer(tokenS) })).json().code as string;
+    const tokenF = await signIn(app, friend);
+    await app.inject({ method: "POST", url: "/account/referral/bind", headers: bearer(tokenF), payload: { code } });
+    await buy(app, usdc, tokenF, friend.address);
+    const latest = (await app.inject({ method: "GET", url: "/admin/referrals", headers: bearer(ADMIN) })).json().commissions as { referredWallet: string; rateBps: number }[];
+    expect(latest.find((c) => c.referredWallet === friend.address)?.rateBps).toBe(500);
+
+    const paid = await app.inject({ method: "POST", url: `/admin/commissions/${standard.id}/paid`, headers: bearer(ADMIN), payload: { signature: SIG } });
+    expect(paid.statusCode).toBe(200);
+    expect(paid.json().commission).toMatchObject({ status: "paid", paidTx: SIG });
+    const replay = await app.inject({ method: "POST", url: `/admin/commissions/${standard.id}/paid`, headers: bearer(ADMIN), payload: { signature: SIG } });
+    expect(replay.statusCode).toBe(200);
+    const clash = await app.inject({ method: "POST", url: `/admin/commissions/${standard.id}/paid`, headers: bearer(ADMIN), payload: { signature: "6".repeat(88) } });
+    expect(clash.statusCode).toBe(409);
+  });
+
+  it("creates, hashes, and revokes a personal key, and keeps it off funded accounts, payouts, and checkout", async () => {
+    const { app, store } = build();
+    const w = newWallet();
+    const token = await signIn(app, w);
+    const made = await app.inject({ method: "POST", url: "/account/api-keys", headers: bearer(token), payload: { name: "Claude", scopes: ["read", "trade"] } });
+    expect(made.statusCode).toBe(201);
+    const body = made.json() as { id: string; secret: string; secretShownOnce: boolean };
+    expect(body.secret.startsWith("gks_")).toBe(true);
+    expect(body.secretShownOnce).toBe(true);
+    const stored = await store.getKey(body.id);
+    expect(stored?.secretHash).toBe(hashSecret(body.secret));
+    expect(stored?.secretHash).not.toContain(body.secret);
+    expect(JSON.stringify(stored)).not.toContain(body.secret);
+
+    const list = await app.inject({ method: "GET", url: "/account/api-keys", headers: bearer(token) });
+    expect(JSON.stringify(list.json())).not.toContain(body.secret);
+    expect(JSON.stringify(list.json())).not.toContain(stored!.secretHash);
+    expect(list.json().keys[0].mode).toBe("personal");
+
+    const account = await app.inject({ method: "GET", url: "/v1/account", headers: bearer(body.secret) });
+    expect(account.statusCode).toBe(200);
+    expect(account.json().account.mode).toBe("sandbox");
+    expect(account.json().account.wallet).toBe(w.address);
+
+    const checkout = await app.inject({ method: "POST", url: "/purchases/challenge", headers: bearer(body.secret), payload: { tier: "squire" } });
+    expect(checkout.statusCode).toBe(401);
+    const payout = await app.inject({ method: "GET", url: "/payouts", headers: bearer(body.secret) });
+    expect(payout.statusCode).toBe(401);
+
+    const funded = await app.inject({ method: "POST", url: "/challenges", headers: bearer(token), payload: { tier: "squire", stage: "funded" } });
+    expect(funded.statusCode).toBe(201);
+    const refused = await app.inject({
+      method: "POST",
+      url: "/v1/orders",
+      headers: { ...bearer(body.secret), "x-garuda-account": funded.json().id },
+      payload: { symbol: "SOL", side: "buy", size: 1, type: "market" },
+    });
+    expect(refused.statusCode).toBe(403);
+    expect(refused.json().error).toBe("funded_api_disabled");
+
+    const evaln = await app.inject({ method: "POST", url: "/challenges", headers: bearer(token), payload: { tier: "knight" } });
+    const placed = await app.inject({
+      method: "POST",
+      url: "/v1/orders",
+      headers: { ...bearer(body.secret), "x-garuda-account": evaln.json().id },
+      payload: { symbol: "SOL", side: "buy", size: 1, type: "market" },
+    });
+    expect(placed.statusCode).toBe(201);
+
+    const revoked = await app.inject({ method: "DELETE", url: `/account/api-keys/${body.id}`, headers: bearer(token) });
+    expect(revoked.statusCode).toBe(200);
+    const dead = await app.inject({ method: "GET", url: "/v1/account", headers: bearer(body.secret) });
+    expect(dead.statusCode).toBe(401);
+    const row = await store.getKeyByHash(hashSecret(body.secret));
+    expect(row?.revokedAt).toBeTypeOf("number");
+  });
+
+  it("round-trips a referral code and a commission in Postgres", async () => {
+    const t = await createTestDb();
+    try {
+      const pg = new PgReferralStore(t.db);
+      const svc = new ReferralService({ store: pg, now: () => 50 });
+      const code = await svc.claimCode("wallet-a", "pgcode");
+      expect(code.code).toBe("PGCODE");
+      expect(await svc.click("PGCODE", "visitor-pg")).toEqual({ counted: true });
+      expect((await svc.bind("wallet-b", "pgcode", 10)).bound).toBe(true);
+      const row = await svc.recordPurchase({ orderId: "ord-1", wallet: "wallet-b", kind: "challenge", amountUsd: 39 });
+      expect(row?.commissionUsd).toBe(3.9);
+      expect(row?.rateBps).toBe(1000);
+      const again = await svc.recordPurchase({ orderId: "ord-1", wallet: "wallet-b", kind: "challenge", amountUsd: 39 });
+      expect(again?.id).toBe(row?.id);
+      const dash = await svc.dashboard("wallet-a");
+      expect(dash.stats).toMatchObject({ clicks: 1, signups: 1, purchases: 1, earnedUsd: 3.9 });
+    } finally {
+      await t.close();
+    }
+  });
+});

@@ -1,7 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { verifyWalletSignature } from "../auth.js";
 
-export type KeyMode = "sandbox" | "connected";
+export type KeyMode = "sandbox" | "connected" | "personal";
 export type KeyScope = "read" | "trade";
 
 export interface KeyCaps {

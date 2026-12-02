@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { ReferralCapture } from "./lib/ref";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react";
 import type { Adapter } from "@solana/wallet-adapter-base";
@@ -56,6 +57,7 @@ function Shell() {
   useRevealAll();
   return (
     <>
+      {!bare && <ReferralCapture />}
       {!bare && <TopBar landing={landing} />}
       <Routes>
         <Route path="/" element={<Landing />} />

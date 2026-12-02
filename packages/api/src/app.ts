@@ -36,6 +36,7 @@ import { registerTradingRoutes } from "./trading/routes.js";
 import type { TradingService } from "./trading/service.js";
 import type { TradingLimits } from "./trading/limits.js";
 import type { ChatService } from "./trading/chat.js";
+import type { ReferralService } from "./referrals.js";
 
 const tierEnum = z.enum(TIER_IDS as [string, ...string[]]);
 
@@ -109,8 +110,26 @@ export interface RoutingAdmin {
 export const MIN_ADMIN_TOKEN_LENGTH = 24;
 
 const nonceBody = z.object({ wallet: z.string().min(32).max(44) });
-const privyBody = z.object({ accessToken: z.string().min(20).max(8192), wallet: z.string().min(32).max(44).optional() });
-const verifyBody = z.object({ wallet: z.string().min(32).max(44), nonce: z.string().min(8).max(64), signature: z.string().min(64).max(128) });
+const refField = z.string().trim().min(1).max(32).optional();
+const privyBody = z.object({ accessToken: z.string().min(20).max(8192), wallet: z.string().min(32).max(44).optional(), ref: refField, capturedAt: z.number().int().optional() });
+const verifyBody = z.object({ wallet: z.string().min(32).max(44), nonce: z.string().min(8).max(64), signature: z.string().min(64).max(128), ref: refField, capturedAt: z.number().int().optional() });
+const referralCodeBody = z.object({ code: z.string().trim().max(32).optional() }).strict();
+const referralBindBody = z.object({ code: z.string().trim().min(1).max(32), capturedAt: z.number().int().optional() }).strict();
+const referralClickBody = z.object({ code: z.string().trim().min(1).max(32), visitorId: z.string().trim().min(8).max(64) }).strict();
+const affiliateBody = z.object({
+  handle: z.string().trim().min(1).max(40),
+  audienceSize: z.string().trim().min(1).max(40),
+  links: z.string().trim().min(1).max(500),
+  note: z.string().trim().max(500).optional(),
+}).strict();
+const rateBody = z.object({ rateBps: z.number().int() }).strict();
+const defaultRateBody = z.object({ defaultRateBps: z.number().int() }).strict();
+const paidBody = z.object({ signature: z.string().trim().min(32).max(128) }).strict();
+const rejectAffiliateBody = z.object({ note: z.string().trim().max(500).optional() }).strict();
+const personalKeyBody = z.object({
+  name: z.string().trim().min(1).max(40),
+  scopes: z.array(z.enum(["read", "trade"])).min(1).max(2),
+}).strict();
 
 export interface AppOptions {
   service: ChallengeService;
@@ -182,6 +201,8 @@ export interface AppOptions {
   tradingLimits?: TradingLimits;
   /** Sandbox strategy chat (POST /v1/sandbox/chat). Absent = the chat routes do not exist. */
   chat?: ChatService;
+  /** Referral codes, affiliate applications, and the commission ledger. Absent = those routes do not exist. */
+  referrals?: ReferralService;
 }
 
 export function buildApp(opts: AppOptions): FastifyInstance {
@@ -226,7 +247,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       reply.header("Access-Control-Expose-Headers", "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining");
       if (req.method === "OPTIONS") {
         reply.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-        reply.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key");
+        reply.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Garuda-Account");
         reply.header("Access-Control-Max-Age", 600);
         return reply.status(204).send();
       }
@@ -266,7 +287,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("preHandler", async (req, reply) => {
     if (!auth) return;
     const path = req.url.split("?")[0]!;
-    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem";
+    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/account" || path.startsWith("/account/");
     if (!isAccountRoute) return;
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
@@ -489,12 +510,18 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   app.post("/auth/verify", async (req) => {
     if (!auth) throw new ServiceError(404, "auth_disabled");
-    return auth.verify(verifyBody.parse(req.body));
+    const body = verifyBody.parse(req.body);
+    const session = await auth.verify(body);
+    if (opts.referrals && body.ref) await opts.referrals.bind(session.wallet, body.ref, body.capturedAt);
+    return session;
   });
 
   app.post("/auth/privy", async (req) => {
     if (!auth) throw new ServiceError(404, "auth_disabled");
-    return auth.privySignIn(privyBody.parse(req.body));
+    const body = privyBody.parse(req.body);
+    const session = await auth.privySignIn(body);
+    if (opts.referrals && body.ref) await opts.referrals.bind(session.wallet, body.ref, body.capturedAt);
+    return session;
   });
 
   app.post("/auth/logout", async (req) => {
@@ -777,6 +804,70 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   if (opts.early) registerEarlyRoutes(app, opts.early, now);
 
   registerVerifiableRoutes(app);
+
+  const me = (req: FastifyRequest) => {
+    const w = walletOf.get(req);
+    if (!w) throw new ServiceError(401, "unauthorized", "Sign in first");
+    return w;
+  };
+
+  if (opts.referrals) {
+    const ref = opts.referrals;
+    app.post("/referrals/click", async (req) => {
+      const body = referralClickBody.parse(req.body);
+      return ref.click(body.code, body.visitorId);
+    });
+    app.get("/account/referral", async (req) => ref.dashboard(me(req)));
+    app.post("/account/referral/code", async (req) => {
+      const body = referralCodeBody.parse(req.body ?? {});
+      const row = await ref.claimCode(me(req), body.code);
+      return { code: row.code, createdAt: row.createdAt };
+    });
+    app.post("/account/referral/bind", async (req) => {
+      const body = referralBindBody.parse(req.body);
+      return ref.bind(me(req), body.code, body.capturedAt);
+    });
+    app.post("/account/affiliate", async (req, reply) => {
+      const body = affiliateBody.parse(req.body);
+      const row = await ref.apply(me(req), body);
+      return reply.status(201).send({ application: row });
+    });
+    app.get("/admin/referrals", async () => ref.adminView());
+    app.post("/admin/referrals/settings", async (req) => {
+      const body = defaultRateBody.parse(req.body);
+      return { defaultRateBps: await ref.setDefaultRate(body.defaultRateBps) };
+    });
+    app.post<{ Params: { id: string } }>("/admin/affiliates/:id/approve", async (req) => {
+      const body = rateBody.parse(req.body);
+      return { application: await ref.approve(req.params.id, body.rateBps) };
+    });
+    app.post<{ Params: { id: string } }>("/admin/affiliates/:id/reject", async (req) => {
+      const body = rejectAffiliateBody.parse(req.body ?? {});
+      return { application: await ref.reject(req.params.id, body.note) };
+    });
+    app.post<{ Params: { wallet: string } }>("/admin/affiliates/:wallet/rate", async (req) => {
+      const body = rateBody.parse(req.body);
+      return { rate: await ref.setAffiliateRate(decodeURIComponent(req.params.wallet), body.rateBps) };
+    });
+    app.post<{ Params: { id: string } }>("/admin/commissions/:id/paid", async (req) => {
+      const body = paidBody.parse(req.body);
+      return { commission: await ref.markPaid(req.params.id, body.signature) };
+    });
+  }
+
+  if (opts.trading) {
+    const trading = opts.trading;
+    app.get("/account/api-keys", async (req) => {
+      const keys = (await trading.listKeys(me(req))).filter((k) => k.mode === "personal");
+      return { keys };
+    });
+    app.post("/account/api-keys", async (req, reply) => {
+      const body = personalKeyBody.parse(req.body);
+      const made = await trading.createPersonalKey({ wallet: me(req), name: body.name, scopes: body.scopes });
+      return reply.status(201).send({ ...made, secretShownOnce: true });
+    });
+    app.delete<{ Params: { id: string } }>("/account/api-keys/:id", async (req) => trading.revokeKey(req.params.id, me(req)));
+  }
 
   if (opts.trading) registerTradingRoutes(app, { trading: opts.trading, auth, limits: opts.tradingLimits, now, chat: opts.chat });
 

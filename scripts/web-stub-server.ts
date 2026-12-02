@@ -18,10 +18,19 @@ import {
   InMemoryAuthStore,
   InMemoryChallengeStore,
   InMemoryClaimStore,
+  InMemorySlotStore,
+  InMemoryWaitlistStore,
+  MemoryReferralStore,
+  MemoryTradingStore,
   PayoutService,
   PaymentRequiredProvider,
   PurchaseService,
+  ReferralService,
+  SquireSale,
+  TierWaitlist,
+  TradingService,
   buildApp,
+  saleConfigFromEnv,
 } from "@garuda/api";
 import { FakeKnights, FakePayoutExecutor, FakeUsdc } from "@garuda/chain";
 import { PollingFeed, ReplayProvider, loadRecordedMarkets } from "@garuda/market-data";
@@ -44,7 +53,25 @@ const service = new ChallengeService({
   // STUB_CLAIM=manual leaves the claim under review; the default opens the funded account on claim.
   ...(process.env.STUB_CLAIM === "manual" ? { fundedReview: "manual" as const } : {}),
 });
-const purchases = new PurchaseService({ service, usdc });
+const referrals = new ReferralService({ store: new MemoryReferralStore() });
+const purchases = new PurchaseService({
+  service,
+  usdc,
+  onFulfilled: async (o) => {
+    await referrals.recordPurchase({ orderId: o.id, wallet: o.wallet, kind: o.kind, amountUsd: o.amountUsd });
+  },
+});
+const trading = new TradingService({ store: new MemoryTradingStore(), market, challenges: service });
+const launchOn = process.env.STUB_LAUNCH === "1";
+const launch = launchOn
+  ? (() => {
+      const config = saleConfigFromEnv(process.env);
+      return {
+        sale: new SquireSale(config, new InMemorySlotStore(), false),
+        waitlist: new TierWaitlist(new InMemoryWaitlistStore(), config.waitlistTiers),
+      };
+    })()
+  : undefined;
 const claimCodes = new ClaimCodeService(new InMemoryClaimStore(), service, () => Date.now() + skewMs);
 // Payouts run for real through the service and ledger; only the USDC transfer is a fake (instant, no chain).
 // Same skewed clock as the service, so a payout requested now counts toward the funded level up (rulebook 10A).
@@ -58,6 +85,9 @@ const app = buildApp({
   service,
   purchases,
   payouts,
+  trading,
+  referrals,
+  launch,
   claimCodes,
   logger: false,
   corsOrigins: process.env.GARUDA_CORS_ORIGIN ? process.env.GARUDA_CORS_ORIGIN.split(",") : undefined,

@@ -5,7 +5,7 @@ import type { AuthService } from "../auth.js";
 import { ServiceError } from "../service.js";
 import { TIMEFRAMES } from "./backtest.js";
 import { backtestBody, limitRefine, orderFields, tierEnum } from "./schemas.js";
-import { allows, type KeyScope } from "./keys.js";
+import { allows, type KeyMode, type KeyScope } from "./keys.js";
 import { KeyGovernor, rateHeaders, type TradingLimits } from "./limits.js";
 import { handleMcp } from "./mcp.js";
 import type { TradingActor, TradingService } from "./service.js";
@@ -55,21 +55,22 @@ export function registerTradingRoutes(app: FastifyInstance, opts: TradingRouteOp
   };
 
   const actorOf = async (req: FastifyRequest): Promise<TradingActor | undefined> => {
+    const account = headerOne(req.headers["x-garuda-account"]);
     const token = tokenOf(req);
     if (token?.startsWith("gks_")) {
       const key = await trading.authenticate(token);
       if (!key) throw new ServiceError(401, "invalid_key", "Unknown or revoked API key");
       await trading.touch(key, req.ip);
-      return { key };
+      return { key, account };
     }
     if (opts.auth && token) {
       const session = await opts.auth.authenticate(token);
-      if (session) return { wallet: session.wallet };
+      if (session) return { wallet: session.wallet, account };
     }
     return undefined;
   };
 
-  const budget = (reply: FastifyReply, id: string, kind: "read" | "candle" | "write" | "backtest", mode: "sandbox" | "connected" = "sandbox") => {
+  const budget = (reply: FastifyReply, id: string, kind: "read" | "candle" | "write" | "backtest", mode?: KeyMode) => {
     if (kind === "write") {
       const pause = governor.paused(id);
       if (pause.paused) {
@@ -78,7 +79,7 @@ export function registerTradingRoutes(app: FastifyInstance, opts: TradingRouteOp
         throw new ServiceError(429, "too_many_failed_requests", "Order placement is paused after a burst of rejects", { retryAfterSeconds: retry });
       }
     }
-    const d = governor.check(id, kind, mode);
+    const d = governor.check(id, kind, mode === "connected" ? "connected" : "sandbox");
     for (const [k, v] of Object.entries(rateHeaders(d))) reply.header(k, v);
     if (!d.allowed) {
       const retry = Math.max(1, Math.ceil(d.resetMs / 1000));
@@ -89,7 +90,7 @@ export function registerTradingRoutes(app: FastifyInstance, opts: TradingRouteOp
 
   const requireActor = async (req: FastifyRequest, reply: FastifyReply, kind: "read" | "write" | "backtest" | "candle", scope?: KeyScope) => {
     const actor = await actorOf(req);
-    const mode = actor?.key?.mode ?? "sandbox";
+    const mode: KeyMode = actor?.key?.mode ?? "sandbox";
     const id = actor?.key?.id ?? actor?.wallet ?? `ip:${req.ip}`;
     if (scope && actor?.key && !allows(actor.key.scopes, scope)) throw new ServiceError(403, "insufficient_scope", `This key needs the ${scope} scope`);
     if (scope && !actor && opts.auth) throw new ServiceError(401, "unauthorized", "Sign in, or send Authorization: Bearer gks_…");
@@ -300,7 +301,7 @@ export function registerTradingRoutes(app: FastifyInstance, opts: TradingRouteOp
       if (token?.startsWith("gks_")) {
         const key = await trading.authenticate(token);
         if (!key) throw new ServiceError(401, "invalid_key", "Unknown or revoked API key");
-        actor = { key };
+        actor = { key, account: headerOne(req.headers["x-garuda-account"]) };
       }
       const result = await handleMcp(trading, actor, body, reply);
       return reply.type("application/json").send({ jsonrpc: "2.0", id: body.id, result });

@@ -6,6 +6,7 @@ import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useSession } from "../lib/session";
 import { shortAddr } from "../lib/format";
 import { Logo } from "./Art";
+import { AccountMenu } from "./AccountMenu";
 
 const TABS = [
   ["/terminal", "Terminal"],
@@ -163,9 +164,24 @@ export function TopBar({ landing }: { landing: boolean }) {
         </nav>
       )}
       <div className="top-r">
+        <AccountButton />
         <WalletButton />
       </div>
     </header>
+  );
+}
+
+function AccountButton() {
+  const { signedIn } = useSession();
+  const [open, setOpen] = useState(false);
+  if (!signedIn) return null;
+  return (
+    <>
+      <button className="btn btn-ghost btn-sm acct-btn" type="button" aria-haspopup="dialog" aria-expanded={open} data-testid="account-button" onClick={() => setOpen((v) => !v)}>
+        Account
+      </button>
+      <AccountMenu open={open} onClose={() => setOpen(false)} />
+    </>
   );
 }
 

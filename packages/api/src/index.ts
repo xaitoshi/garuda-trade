@@ -33,3 +33,4 @@ export * from "./trading/chat.js";
 export * from "./trading/recorder.js";
 export * from "./squire-sale.js";
 export * from "./tier-waitlist.js";
+export * from "./referrals.js";

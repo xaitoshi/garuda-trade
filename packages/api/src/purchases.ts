@@ -160,6 +160,12 @@ export interface PurchaseOptions {
   /** Quote validity. Default 30 minutes (15 in mainnet mode). */
   quoteTtlMs?: number;
   /**
+   * Called once a checkout order is fulfilled (account opened or revive applied).
+   * Used for referral commission. Must not move money. A throw does not roll the order back;
+   * callers that need the purchase to succeed even if the hook fails should catch.
+   */
+  onFulfilled?: (order: PaymentOrder) => Promise<void>;
+  /**
    * Squire launch on Solana MAINNET: only the sale's tier can be bought, a quote must win a slot of the capped sale,
    * revives are closed, and nothing is ever sent back automatically (refunds become `refund_due` for an admin).
    */
@@ -185,6 +191,7 @@ export class PurchaseService {
   private readonly ttl: number;
   private chains = new Map<string, Promise<unknown>>();
   readonly sale?: SquireSale;
+  private readonly onFulfilled?: (order: PaymentOrder) => Promise<void>;
 
   constructor(o: PurchaseOptions) {
     this.svc = o.service;
@@ -193,6 +200,7 @@ export class PurchaseService {
     this.now = o.now ?? Date.now;
     this.sale = o.mainnet?.sale;
     this.ttl = o.quoteTtlMs ?? (this.sale ? 15 * 60_000 : QUOTE_TTL_MS);
+    this.onFulfilled = o.onFulfilled;
   }
 
   get cluster(): "devnet" | "mainnet-beta" {
@@ -389,6 +397,7 @@ export class PurchaseService {
         });
         o = await this.update(o, { status: "fulfilled", challengeId: res.state.id, knightId: res.state.knightId, failure: undefined });
       }
+      if (this.onFulfilled) await this.onFulfilled(o);
       return { status: "fulfilled", order: o };
     } catch (e) {
       const msg = e instanceof ServiceError ? `${e.code}: ${e.message}` : (e as Error).message;
