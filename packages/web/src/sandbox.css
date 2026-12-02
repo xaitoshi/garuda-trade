@@ -5,6 +5,8 @@
 .pg-sandbox .sand-hero-grid{position:absolute;inset:0;display:block;width:100%;height:100%;touch-action:pan-y;background:#08090a}
 .pg-sandbox .sand-hero-copy{position:absolute;left:50%;top:47%;z-index:1;width:min(92vw,880px);padding:0 20px;transform:translate(-50%,-50%);text-align:center;pointer-events:none}
 .pg-sandbox .sand-hero-copy .eyebrow{justify-content:center}
+.pg-sandbox .sand-hero-copy h1.pt{font-size:clamp(32px,8.2vw,44px)}
+.pg-sandbox .sand-hero-copy h1.pt span{white-space:nowrap}
 .pg-sandbox .sand-body{display:grid;gap:18px;max-width:1440px;width:100%;margin:0 auto;padding:24px}
 @media(max-width:600px){.pg-sandbox .sand-hero{min-height:480px}}
 

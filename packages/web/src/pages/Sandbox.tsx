@@ -173,7 +173,7 @@ export function Sandbox() {
         <SandboxHeroField className="sand-hero-grid" />
         <div className="sand-hero-copy">
           <div className="eyebrow">Sandbox</div>
-          <h1 className="pt">Backtest a strategy.<br />Then trade it.</h1>
+          <h1 className="pt"><span>Backtest a strategy.</span><br /><span>Then trade it.</span></h1>
         </div>
       </section>
       <div className="sand-body">
