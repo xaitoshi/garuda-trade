@@ -179,9 +179,9 @@ export function Sandbox() {
             <a href="https://www.coingecko.com" target="_blank" rel="noopener" aria-label="CoinGecko">
               <img
                 className="sand-hero-logo sand-hero-logo-cg"
-                src="/brand/coingecko-wordmark-white.svg"
+                src="/brand/coingecko-mark.svg"
                 width={1000}
-                height={203}
+                height={1011}
                 alt="CoinGecko"
                 decoding="async"
               />

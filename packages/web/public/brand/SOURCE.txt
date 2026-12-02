@@ -11,10 +11,12 @@ Garuda does not claim ownership of the Phoenix marks; they identify the venue.
 
 CoinGecko brand marks used on the /sandbox hero:
 
-- coingecko-wordmark-white.svg — official white logotype (CG-Wordmark-2.svg)
+- coingecko-mark.svg — official color symbol (CG-Symbol.svg)
   from the CoinGecko brand kit at https://brand.coingecko.com/resources/brand-kit
-  (zip: CG-GT Logos.zip). White logotype is the kit variant for dark backgrounds.
+  (zip: CG-GT Logos.zip). Same round gecko mark as the PNG Anthony supplied.
   Attribution links to https://www.coingecko.com.
+- coingecko-wordmark-white.svg — official white logotype (CG-Wordmark-2.svg)
+  from the same kit; kept on disk, no longer used on the hero.
 
 Additional official Phoenix mark used on the /sandbox hero:
 
