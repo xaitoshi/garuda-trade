@@ -8,3 +8,15 @@ Phoenix brand marks used on the Garuda landing page:
   (published on the Ellipsis Labs / Phoenix public website)
 
 Garuda does not claim ownership of the Phoenix marks; they identify the venue.
+
+CoinGecko brand marks used on the /sandbox hero:
+
+- coingecko-wordmark-white.svg — official white logotype (CG-Wordmark-2.svg)
+  from the CoinGecko brand kit at https://brand.coingecko.com/resources/brand-kit
+  (zip: CG-GT Logos.zip). White logotype is the kit variant for dark backgrounds.
+  Attribution links to https://www.coingecko.com.
+
+Additional official Phoenix mark used on the /sandbox hero:
+
+- phoenix-mark-orange.svg — https://www.phoenix.trade/img/phoenix-mark-orange-sm.svg
+  (official orange mark published on the Phoenix Trade site; fill #FF8D2A).

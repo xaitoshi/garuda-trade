@@ -174,6 +174,29 @@ export function Sandbox() {
         <div className="sand-hero-copy">
           <div className="eyebrow">Sandbox</div>
           <h1 className="pt"><span>Backtest a strategy.</span><br /><span>Then trade it.</span></h1>
+          <div className="sand-hero-powered">
+            <span className="sand-hero-powered-label">Powered by</span>
+            <a href="https://www.coingecko.com" target="_blank" rel="noopener" aria-label="CoinGecko">
+              <img
+                className="sand-hero-logo sand-hero-logo-cg"
+                src="/brand/coingecko-wordmark-white.svg"
+                width={1000}
+                height={203}
+                alt="CoinGecko"
+                decoding="async"
+              />
+            </a>
+            <a href="https://www.phoenix.trade" target="_blank" rel="noopener" aria-label="Phoenix">
+              <img
+                className="sand-hero-logo sand-hero-logo-px"
+                src="/brand/phoenix-mark-orange.svg"
+                width={48}
+                height={52}
+                alt="Phoenix"
+                decoding="async"
+              />
+            </a>
+          </div>
         </div>
       </section>
       <div className="sand-body">
