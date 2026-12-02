@@ -19,7 +19,7 @@
 @media(max-width:600px){.pg-sandbox .sand-hero{min-height:480px}}
 
 .pg-sandbox .sand-grid{display:grid;grid-template-columns:340px 1fr;gap:16px;align-items:start}
-.pg-sandbox .sand-form{display:grid;gap:12px;padding:16px}
+.pg-sandbox .sand-form{display:grid;gap:12px;padding:16px;z-index:2}
 .pg-sandbox label{display:grid;gap:6px;font-size:13px;color:var(--mute)}
 .pg-sandbox input,.pg-sandbox select,.pg-sandbox textarea{width:100%;background:var(--panel);color:var(--bone);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:14px/1.4 Inter,sans-serif}
 .pg-sandbox textarea{min-height:140px;resize:vertical}
@@ -40,7 +40,7 @@
 .pg-sandbox .chat-panel{display:grid;gap:10px}
 .pg-sandbox .chat-thread{display:grid;gap:10px;max-height:560px;overflow:auto;padding-right:2px}
 .pg-sandbox .chat-empty{display:grid;gap:10px}
-.pg-sandbox .chat-empty .chips button{text-align:left;border-radius:12px}
+.pg-sandbox .chat-rotating{margin:0;min-height:2.8em;color:var(--mute);font:14px/1.4 Inter,sans-serif}
 .pg-sandbox .chat-msg{display:grid;gap:8px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel)}
 .pg-sandbox .chat-msg.user{background:var(--ink2)}
 .pg-sandbox .chat-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font-size:14px;line-height:1.45}
@@ -51,5 +51,23 @@
 .pg-sandbox .spec-rows dd{margin:0;overflow-wrap:anywhere}
 .pg-sandbox .stat-grid{padding:0 16px 12px}
 .pg-sandbox .chat-input{display:grid;gap:8px}
-.pg-sandbox .chat-input textarea{min-height:64px}
+.pg-sandbox .chat-field{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.pg-sandbox .chat-field:focus-within{border-color:rgba(255,95,1,.75)}
+.pg-sandbox .chat-field textarea{min-height:84px;background:transparent;border:0;position:relative;z-index:1}
+.pg-sandbox .chat-field textarea:focus,.pg-sandbox .chat-field textarea:focus-visible{outline:none;box-shadow:none}
+.pg-sandbox .chat-ph,.pg-sandbox .chat-ghost{position:absolute;z-index:0;inset:0;margin:0;padding:10px 12px;overflow:hidden;color:var(--mute);font:14px/1.4 Inter,sans-serif;white-space:pre-wrap;pointer-events:none}
+.pg-sandbox .chat-ghost .typed{color:transparent}
+.pg-sandbox .chat-ghost .rest{color:var(--mute)}
+.pg-sandbox .chat-ph-text{display:inline-block;max-width:100%;animation:chatPhIn .4s ease}
+@keyframes chatPhIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){.pg-sandbox .chat-ph-text{animation:none}}
+.pg-sandbox .chat-tab-hint{display:none}
+@media (hover:hover) and (pointer:fine){
+  .pg-sandbox .chat-field:focus-within .chat-tab-hint{display:inline-block;margin-left:8px;padding:0 5px;border:1px solid var(--line);border-radius:5px;color:var(--dim);font:11px/1.6 Inter,sans-serif;vertical-align:1px}
+}
+.pg-sandbox .chat-suggest{position:absolute;z-index:6;left:0;right:0;top:calc(100% + 4px);margin:0;padding:4px;list-style:none;background:var(--ink2);border:1px solid var(--line);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.45);max-height:min(240px,46vh);overflow:auto}
+.pg-sandbox .chat-suggest button{display:block;width:100%;min-height:44px;padding:9px 10px;border:0;border-radius:8px;background:transparent;color:var(--bone);font:13px/1.35 Inter,sans-serif;text-align:left;cursor:pointer}
+.pg-sandbox .chat-suggest button[aria-selected="true"],.pg-sandbox .chat-suggest button:hover{background:var(--panel2)}
+.pg-sandbox .chat-suggest mark{background:transparent;color:var(--fire);font-weight:600}
+.pg-sandbox .chat-input .btn:disabled{opacity:.45}
 .pg-sandbox .chat-status{margin:0}

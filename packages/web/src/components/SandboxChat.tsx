@@ -1,6 +1,19 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type ChatMessageView, type ParsedSpec, type RunCard, type SandboxBacktest } from "../lib/api";
-import { CHAT_EXAMPLES, CHAT_SOON, chatErrorText, specRows, statItems } from "../lib/sandboxChat";
+import { ChatComposer } from "./ChatComposer";
+import {
+  CHAT_EXAMPLES,
+  CHAT_SOON,
+  PLACEHOLDER_MS,
+  applySuggestion,
+  chatErrorText,
+  ghostSuffix,
+  matchSuggestions,
+  nextExampleIndex,
+  placeholderPaused,
+  specRows,
+  statItems,
+} from "../lib/sandboxChat";
 
 interface Props {
   signedIn: boolean;
@@ -21,7 +34,14 @@ export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onAvai
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [focused, setFocused] = useState(false);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
   const end = useRef<HTMLDivElement>(null);
+  const suggestions = useMemo(() => matchSuggestions(text), [text]);
+  const suggestOpen = suggestions.length > 0 && dismissed !== text;
+  const activeIndex = suggestions.length === 0 ? 0 : Math.min(active, suggestions.length - 1);
+  const { example, motionKey } = useRotatingExample(placeholderPaused(text, focused) || enabled !== true);
 
   useEffect(() => {
     let live = true;
@@ -108,11 +128,11 @@ export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onAvai
         {messages.length === 0 && (
           <div className="chat-empty">
             <p className="mute">Describe a strategy. This runs a sandbox backtest on candles. It never places an order.</p>
-            <div className="chips">
-              {CHAT_EXAMPLES.map((ex) => (
-                <button key={ex} type="button" disabled={!signedIn || busy} onClick={() => void send(ex)} data-testid="chat-example">{ex}</button>
-              ))}
-            </div>
+            {!signedIn && (
+              <p className="chat-rotating">
+                <span key={motionKey} className="chat-ph-text" data-testid="chat-placeholder">{example}</span>
+              </p>
+            )}
           </div>
         )}
         {messages.map((m) => (
@@ -143,33 +163,55 @@ export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onAvai
       {!signedIn ? (
         <button className="btn btn-fire" type="button" onClick={onSignIn}>Sign in to chat</button>
       ) : (
-        <form
-          className="chat-input"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void send(text);
+        <ChatComposer
+          text={text}
+          busy={busy}
+          example={example}
+          motionKey={motionKey}
+          suggestions={suggestions}
+          activeIndex={activeIndex}
+          open={suggestOpen}
+          ghost={ghostSuffix(text, suggestOpen ? suggestions[activeIndex] : undefined)}
+          showNewChat={messages.length > 0}
+          onText={(value) => {
+            setText(value);
+            setDismissed(null);
+            setActive(0);
           }}
-        >
-          <textarea
-            value={text}
-            maxLength={1000}
-            rows={2}
-            placeholder="Buy BTC when RSI < 30, 2% stop, 4% take profit, last 90 days"
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void send(text);
-              }
-            }}
-            data-testid="chat-input"
-          />
-          <div className="cta-row">
-            <button className="btn btn-fire btn-sm" type="submit" disabled={busy || !text.trim()} data-testid="chat-send">{busy ? "Running" : "Send"}</button>
-            {messages.length > 0 && <button className="btn btn-ghost btn-sm" type="button" onClick={newChat}>New chat</button>}
-          </div>
-        </form>
+          onSubmit={() => void send(text)}
+          onAcceptExample={() => {
+            setText(example);
+            setDismissed(null);
+            setActive(0);
+          }}
+          onPick={(index) => {
+            const picked = suggestions[index];
+            if (!picked) return;
+            setText(applySuggestion(text, picked));
+            setDismissed(null);
+            setActive(0);
+          }}
+          onHighlight={setActive}
+          onDismiss={() => setDismissed(text)}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
+          onNewChat={newChat}
+        />
       )}
     </div>
   );
+}
+
+function useRotatingExample(paused: boolean) {
+  const [index, setIndex] = useState(0);
+  const [motionKey, setMotionKey] = useState(0);
+  useEffect(() => {
+    if (paused) return;
+    const id = window.setInterval(() => {
+      setIndex((i) => nextExampleIndex(i));
+      setMotionKey((k) => k + 1);
+    }, PLACEHOLDER_MS);
+    return () => window.clearInterval(id);
+  }, [paused]);
+  return { example: CHAT_EXAMPLES[index] ?? CHAT_EXAMPLES[0], motionKey };
 }
