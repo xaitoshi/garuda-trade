@@ -36,7 +36,7 @@ function BarracksView() {
         <div className="panel gate dots">
           <KnightImg level={1} size={140} />
           <h2 className="pt">No knights yet.</h2>
-          <p className="mute">Every paid challenge mints a knight. Try the free demo first, no knight needed.</p>
+          <p className="mute">Every paid challenge opens your challenge account. Try the free demo first, no knight needed.</p>
           <Link className="btn btn-fire" to="/challenges">See challenges</Link>
         </div>
       </main>

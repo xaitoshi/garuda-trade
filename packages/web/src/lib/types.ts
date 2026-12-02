@@ -317,7 +317,7 @@ export interface PaymentOrder {
   kind: "challenge" | "revive";
   wallet: string;
   tier: TierId;
-  status: "pending" | "paid" | "fulfilled" | "refund_pending" | "refund_failed" | "refunded" | "expired";
+  status: "pending" | "paid" | "fulfilled" | "refund_pending" | "refund_failed" | "refunded" | "expired" | "refund_due";
   amountUsd: number;
   signature?: string;
   challengeId?: string;
@@ -419,3 +419,9 @@ export type EarlyOutcome =
   | { status: "minted"; claimId: string; asset: string; signature?: string; explorer: string; alreadyMinted: boolean }
   | { status: "paid"; claimId: string; message: string }
   | { status: "refund_due"; claimId: string; message: string };
+
+/** GET /launch: the Squire launch sale and the tiers that only take waitlist sign-ups. Absent on older servers. */
+export interface LaunchStatus {
+  squire: { tier: TierId; state: "prelaunch" | "open" | "sold_out" | "closed"; opensAt: number; cap: number; left: number; sold: number; checkout: boolean };
+  waitlist: TierId[];
+}

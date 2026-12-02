@@ -26,6 +26,8 @@ import { DEFAULT_RATE_LIMITS, RateLimiter, type RateLimitConfig } from "./rate-l
 import { DEFAULT_ART_DIR, collectionMetadata, isKnightTierName, readArt, tierMetadata, usdToBaseUnits } from "@garuda/chain";
 import { payoutView, type Payout, type PayoutService, type PayoutStatus } from "./payouts.js";
 import type { PurchaseService } from "./purchases.js";
+import type { SquireSale } from "./squire-sale.js";
+import type { TierWaitlist } from "./tier-waitlist.js";
 import { ChallengeService, ServiceError } from "./service.js";
 import { MediaProxy, TweetLookup } from "./tweets.js";
 import { InMemoryUploadStore, registerUploadRoutes, type UploadStore } from "./uploads.js";
@@ -54,6 +56,7 @@ const purchaseChallengeBody = z.object({
   /** Cosmetic name for the knight a paid challenge mints. */
   knightName: z.string().trim().min(1).max(24).optional(),
 });
+const waitlistBody = z.object({ tier: z.string().min(1).max(20), email: z.string().min(3).max(320) });
 const purchaseReviveBody = z.object({ challengeId: z.string().min(1).max(64), wallet: z.string().min(1).max(64).optional() });
 const confirmBody = z.object({ signature: z.string().min(64).max(100) });
 
@@ -128,6 +131,11 @@ export interface AppOptions {
   health?: () => Record<string, unknown> | Promise<Record<string, unknown>>;
   /** USDC checkout (M4). Enables the /purchases routes. */
   purchases?: PurchaseService;
+  /**
+   * Squire launch: GET /launch (sale state, Squire left, waitlisted tiers) and POST /waitlist. Absent = no routes.
+   * `blockhash` serves the browser a mainnet blockhash from the server's RPC when mainnet checkout is on.
+   */
+  launch?: { sale: SquireSale; waitlist: TierWaitlist; blockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }> };
   /**
    * Devnet test-USDC airdrop. Present only when the server key is the mint authority of GARUDA_USDC_MINT.
    * Admin routes only. Never wired for mainnet.
@@ -684,6 +692,33 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
   app.post("/admin/routing/flatten", async (req) => ({ closed: await routing().flatten(actorOf(req)) }));
   app.post("/admin/routing/reconcile", async () => ({ reconcile: await routing().reconcile() }));
+
+  // ------------------------------------------------------------ Squire launch: sale state and tier waitlist
+
+  if (opts.launch) {
+    const launch = opts.launch;
+    app.get("/launch", async () => ({ squire: await launch.sale.status(), waitlist: launch.waitlist.tiers }));
+    app.post("/waitlist", async (req, reply) => {
+      const body = waitlistBody.parse(req.body);
+      // The signed-in wallet is attached when there is one. Signing in is not required to join.
+      const header = req.headers.authorization;
+      const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
+      const session = auth && token ? await auth.authenticate(token).catch(() => undefined) : undefined;
+      const out = await launch.waitlist.join({ tier: body.tier, email: body.email, wallet: session?.wallet, ip: req.ip });
+      return reply.status(out.status === "joined" ? 201 : 200).send(out);
+    });
+    app.get("/purchases/blockhash", async () => {
+      if (!launch.blockhash) throw new ServiceError(404, "payments_disabled", "Mainnet checkout is not configured on this server");
+      return launch.blockhash();
+    });
+    app.get("/admin/launch", async () => ({ squire: await launch.sale.status(), waitlist: await launch.waitlist.counts(), refundsDue: opts.purchases ? (await opts.purchases.refundsDue()).length : 0 }));
+  }
+
+  app.get("/admin/orders/refund-due", async () => ({ orders: await purchases().refundsDue() }));
+  app.post<{ Params: { id: string } }>("/admin/orders/:id/refunded", async (req) => {
+    const body = z.object({ signature: z.string().min(32).max(100) }).parse(req.body);
+    return { order: await purchases().markRefunded(req.params.id, body.signature) };
+  });
 
   // ------------------------------------------------------------ M4: USDC checkout
 

@@ -143,7 +143,7 @@ export function ChallengeRules() {
       </div>
       <h2>How a challenge works</h2>
       <ul>
-        <li>Pay the fee in USDC, or start the free demo. Every paid challenge mints a knight NFT of that tier: a Paladin challenge mints a Paladin knight.</li>
+        <li>Pay the fee in USDC, or start the free demo. Every paid challenge opens your challenge account with a knight of that tier: a Paladin challenge opens a Paladin account.</li>
         <li>There is no time limit. Trade until you meet every requirement below, or until a limit ends the account.</li>
       </ul>
       <h2 id="path-to-funded">Path to funded</h2>
@@ -167,7 +167,7 @@ export function ChallengeRules() {
       <ul>
         <li>The level up is applied automatically, usually the moment that payout is paid. If you hold an open position at that time, it applies as soon as you are flat.</li>
         <li>Each level moves the account to the next size below. The {dd} max drawdown floor and the {daily} daily loss limit reset to the new size. The split stays {split}.</li>
-        <li>Squire, Knight and Paladin have three levels. Levelling up from Lv.3 graduates your account into Lv.1 of the next tier, and your knight NFT becomes that tier, with its art.</li>
+        <li>Squire, Knight and Paladin have three levels. Levelling up from Lv.3 graduates your account into Lv.1 of the next tier, and your knight becomes that tier, with its art.</li>
         <li>Ascended is a single {usd(scaling.ascendedMaxUsd)} level. There is no scaling above it.</li>
         <li>A breach ends the funded account as usual. A revive restarts a challenge at your knight's current tier, and the next funded account starts at Lv.1.</li>
       </ul>
@@ -188,7 +188,7 @@ export function ChallengeRules() {
         <li>Funded accounts keep {split} of profit, paid in USDC. The minimum payout is {usd(common.minPayoutUsd)}.</li>
         <li>Requests up to $500 are approved automatically. Larger ones wait for review. All positions must be closed, the best day rule must hold since your last payout, and each payout sweeps the full profit.</li>
         <li>A Wounded knight can be revived at 20% off the same tier fee, up to 3 times, 24 hours after the breach. Revive starts a new challenge, not the old account.</li>
-        <li>Demo has the same risk rules, no NFT and no payouts.</li>
+        <li>Demo has the same risk rules, no knight and no payouts.</li>
       </ul>
       <p>
         <Link to="/challenges">See challenge tiers</Link>
@@ -274,7 +274,7 @@ export function ChallengeFaq() {
     ],
     [
       "What is the difference between demo and paid?",
-      `The demo is a free ${usd(tiers.demo.accountSize)} practice account with the same risk rules. It does not mint a knight NFT and has no payouts. Paid tiers start at ${usd(squire.fee)} for a ${usd(squire.accountSize)} Squire account and go up to ${usd(ascended.fee)} for a ${usd(ascended.accountSize)} Ascended account. Every tier is open to buy.`,
+      `The demo is a free ${usd(tiers.demo.accountSize)} practice account with the same risk rules. It does not open a knight and has no payouts. Paid tiers start at ${usd(squire.fee)} for a ${usd(squire.accountSize)} Squire account and go up to ${usd(ascended.fee)} for a ${usd(ascended.accountSize)} Ascended account. Every tier is open to buy.`,
     ],
     [
       "How do payouts work?",
@@ -286,11 +286,11 @@ export function ChallengeFaq() {
     ],
     [
       "Is this live mainnet trading?",
-      "Challenge accounts are simulated and fill against the live Phoenix order book. Fees and payouts use USDC on Solana devnet in the current deployment. Every screen shows a simulated account badge.",
+      "Challenge accounts are simulated and fill against the live Phoenix order book. Fees and payouts use USDC on Solana. Every screen shows a simulated account badge.",
     ],
     [
-      "What do knight NFTs do?",
-      "Every paid challenge mints a knight NFT of the tier you bought. Its tier, funded level and status live onchain. Passing does not change it; when your funded account levels up the knight's level follows, and when it graduates the knight becomes the next tier with new art. Rarity is cosmetic and never changes rules, size, or payouts.",
+      "What does my knight do?",
+      "Every paid challenge opens your challenge account with a knight of the tier you bought. It shows your tier, funded level and status. Passing does not change it; when your funded account levels up the knight's level follows, and when it graduates the knight becomes the next tier with new art. Rarity is cosmetic and never changes rules, size, or payouts.",
     ],
     [
       "How do I sign in?",

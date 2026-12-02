@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { API_URL } from "../lib/config";
 import { pct, usd } from "../lib/format";
@@ -125,6 +125,56 @@ export function when(ts?: number): string {
   return new Date(ts).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
 
+type RefundDue = { id: string; wallet: string; amountUsd: number; paidBaseUnits?: string; signature?: string; failure?: string; createdAt: number };
+
+/** Mainnet Squire orders that took money but delivered nothing (paid after sell-out). Refund by hand, then record it here. */
+function RefundDesk({ token, onError }: { token: string; onError: (m: string) => void }) {
+  const [rows, setRows] = useState<RefundDue[] | null>(null);
+  const [sig, setSig] = useState<Record<string, string>>({});
+  const load = async () => {
+    try {
+      const out = await api.admin(token, "/admin/orders/refund-due");
+      setRows((out.orders as RefundDue[]) ?? []);
+    } catch (e) {
+      // 404: no checkout on this server.
+      setRows([]);
+      const m = errorText(e);
+      if (!/not configured|404/i.test(m)) onError(m);
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mark = async (id: string) => {
+    try {
+      await api.admin(token, `/admin/orders/${id}/refunded`, "POST", { signature: (sig[id] ?? "").trim() });
+      await load();
+    } catch (e) {
+      onError(errorText(e));
+    }
+  };
+  if (!rows) return <p className="mute">Loading...</p>;
+  if (rows.length === 0) return <p className="mute" data-testid="refund-due-empty">No refunds owed.</p>;
+  return (
+    <table className="admin-table" data-testid="refund-due">
+      <thead><tr><th>Order</th><th>Wallet</th><th>Paid</th><th>Payment tx</th><th>Why</th><th>Refund tx</th><th /></tr></thead>
+      <tbody>
+        {rows.map((o) => (
+          <tr key={o.id}>
+            <td className="mono">{o.id}</td>
+            <td className="mono">{o.wallet}</td>
+            <td>{o.paidBaseUnits ? (Number(o.paidBaseUnits) / 1e6).toFixed(2) : o.amountUsd} USDC</td>
+            <td className="mono">{o.signature ? <a href={`https://solscan.io/tx/${o.signature}`} target="_blank" rel="noreferrer">{o.signature.slice(0, 10)}…</a> : "—"}</td>
+            <td>{o.failure ?? ""}</td>
+            <td><input value={sig[o.id] ?? ""} onChange={(e) => setSig({ ...sig, [o.id]: e.target.value })} placeholder="refund signature" /></td>
+            <td><button className="btn btn-ghost btn-sm" type="button" disabled={(sig[o.id] ?? "").trim().length < 32} onClick={() => void mark(o.id)}>Mark refunded</button></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export function Admin() {
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? "");
   const [overview, setOverview] = useState<Overview | null>(null);
@@ -238,6 +288,9 @@ export function Admin() {
           </div>
           <h2>Funded accounts</h2>
           <FundedDesk token={token} live={overview.fundedLive} onDone={() => void load()} onError={setErr} />
+          <h2>Squire refunds owed</h2>
+          <p className="mute">Real USDC paid after Squire sold out. Nothing is refunded automatically: send it back from the receiver wallet, then paste the refund signature here.</p>
+          <RefundDesk token={token} onError={setErr} />
           <h2>Graduation</h2>
           <p className="mute">Passed challenges waiting on a risk review. Approve opens a funded account at the same size and reserves a Phoenix subaccount. Execution stays simulated until funded live routing is live. Moving USDC onto that subaccount is a separate switch and stays off until it is turned on.</p>
           {pending.length === 0 && <p className="empty-note" data-testid="grad-empty">No claims waiting.</p>}

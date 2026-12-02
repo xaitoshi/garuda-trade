@@ -45,9 +45,20 @@ import {
   phoenixTickSource,
   recorderFromEnv,
   type TradingStore,
+  InMemorySlotStore,
+  PgSlotStore,
+  InMemoryWaitlistStore,
+  PgWaitlistStore,
+  SquireSale,
+  TierWaitlist,
+  saleConfigFromEnv,
+  type SaleConfig,
+  type SlotStore,
+  type WaitlistStore,
 } from "@garuda/api";
 import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, loadKeypairFile, resolveChainMode } from "@garuda/chain";
 import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, keypairFromSecret, verifyUsdcPayment, type EarlyCluster } from "@garuda/chain";
+import { MainnetUsdcReceiver, assertMainnetCluster, mainnetCheckoutConfig, saleConfigSafe } from "./launch-env.js";
 import { openDb } from "@garuda/db";
 import { payoutPolicyFromEnv } from "@garuda/risk-engine";
 import { CachedProvider, PhoenixSdkProvider, PollingFeed, ReplayProvider, loadRecordedMarkets, type MarketDataProvider } from "@garuda/market-data";
@@ -88,6 +99,8 @@ let earlyStore: EarlyStore = new InMemoryEarlyStore();
 let uploadStore: UploadStore = new InMemoryUploadStore();
 let tradingStore: TradingStore = new MemoryTradingStore();
 let chatStore: ChatStore = new MemoryChatStore();
+let slotStore: SlotStore = new InMemorySlotStore();
+let waitlistStore: WaitlistStore = new InMemoryWaitlistStore();
 let storage = "memory (state is lost on restart: set DATABASE_URL)";
 let closeDb: () => Promise<void> = async () => {};
 if (env.DATABASE_URL) {
@@ -103,6 +116,8 @@ if (env.DATABASE_URL) {
   uploadStore = new PgUploadStore(db);
   tradingStore = new PgTradingStore(db);
   chatStore = new PgChatStore(db);
+  slotStore = new PgSlotStore(db);
+  waitlistStore = new PgWaitlistStore(db);
   closeDb = () => db.close();
   storage = "postgres";
 }
@@ -191,6 +206,28 @@ try {
   early = new EarlyAccessService({ ...earlyBase, enabled: false });
 }
 
+// Squire launch: mainnet USDC checkout for Squire only, capped by SQUIRE_SALE_CAP, opening at SQUIRE_SALE_OPENS_AT.
+// OFF unless CHECKOUT_MAINNET=true (exact) AND GARUDA_PAYMENT_RECEIVER is a valid address AND the RPC reports mainnet.
+// Receive-only: the server holds no key for the receiver and never sends funds. A bad setting keeps checkout off.
+const saleConfig: SaleConfig = saleConfigSafe(env, saleConfigFromEnv);
+let mainnetUsdc: MainnetUsdcReceiver | undefined;
+const mainnetCfg = mainnetCheckoutConfig(env);
+if (mainnetCfg.on) {
+  try {
+    const rpc = new EarlyRpc(mainnetCfg.rpcUrl);
+    await assertMainnetCluster(rpc);
+    mainnetUsdc = new MainnetUsdcReceiver({ rpc, receiver: mainnetCfg.receiver });
+    if (mainnetCfg.publicRpc) console.warn("[garuda-checkout] CHECKOUT_RPC_URL is not set: using the public mainnet RPC (rate limited). Set a paid RPC for launch.");
+  } catch (e) {
+    console.error(`[garuda-checkout] mainnet checkout config rejected, checkout stays OFF: ${e instanceof Error ? e.message : e}`);
+    mainnetUsdc = undefined;
+  }
+} else if ((env.CHECKOUT_MAINNET ?? "").trim() === "true") {
+  console.error(`[garuda-checkout] mainnet checkout stays OFF: ${mainnetCfg.reason}`);
+}
+const squireSale = new SquireSale(saleConfig, slotStore, Boolean(mainnetUsdc));
+const tierWaitlist = new TierWaitlist(waitlistStore, saleConfig.waitlistTiers);
+
 // Admin API (approve, reject and retry payouts). Off (routes answer 404) unless GARUDA_ADMIN_TOKEN is set.
 const adminToken = env.GARUDA_ADMIN_TOKEN?.trim() || undefined;
 if (adminToken && adminToken.length < MIN_ADMIN_TOKEN_LENGTH) {
@@ -220,6 +257,8 @@ const service = new ChallengeService({
   // GARUDA_REQUIRE_PAYMENT=1: paid tiers and revives stay closed (402) even with the chain off, so a server whose
   // chain is not set up yet never hands them out free. Demo accounts still open.
   ...(!knights && env.GARUDA_REQUIRE_PAYMENT === "1" ? { requirePayment: true, payments: new PaymentRequiredProvider() } : {}),
+  // Mainnet checkout on: paid tiers only ever open through a verified payment, whatever GARUDA_REQUIRE_PAYMENT says.
+  ...(!knights && mainnetUsdc ? { requirePayment: true, payments: new PaymentRequiredProvider() } : {}),
 });
 try {
   router = await createRouterFromEnv(env, {
@@ -288,7 +327,15 @@ if (liveHolder.current?.mode === "live") {
 }
 const claimCodes = new ClaimCodeService(claimStore, service);
 const payouts = payoutExecutor ? new PayoutService({ service, executor: payoutExecutor, store: payoutStore }) : undefined;
-const purchases = usdc ? new PurchaseService({ service, usdc, store: orderStore }) : undefined;
+const purchases = usdc
+  ? new PurchaseService({ service, usdc, store: orderStore })
+  : mainnetUsdc
+    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale } })
+    : undefined;
+const sale0 = await squireSale.status().catch(() => undefined);
+console.log(
+  `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
+);
 const devnetFaucet = usdc ? { mint: usdc.mint, airdrop: (wallet: string, amountBaseUnits: bigint) => usdc!.airdropTest(wallet, amountBaseUnits) } : undefined;
 
 // Heal anything an RPC outage left half done: knights whose onchain state lags, paid orders not fulfilled, refunds owed.
@@ -310,6 +357,17 @@ if (chainOn) {
   void payouts!.reconcile().then((o) => console.log(`[garuda-chain] startup payout reconcile ${JSON.stringify(o)}`), (e) => console.error("[garuda-chain] startup payout reconcile failed:", e instanceof Error ? e.message : e));
   void service.reconcileKnights({ all: true }).catch((e) => console.error("[garuda-chain] startup sync failed:", e instanceof Error ? e.message : e));
   reconciler = setInterval(() => void run(), reconcileEveryMs);
+} else if (mainnetUsdc && purchases) {
+  // Mainnet: finish paid orders, pick up payments the browser did not report, expire stale quotes (frees their slot).
+  const run = async () => {
+    try {
+      const p = await purchases.reconcile();
+      if (p.fulfilled || p.stillOwed || p.expired || p.late) console.log(`[garuda-checkout] reconcile ${JSON.stringify(p)}`);
+    } catch (e) {
+      console.error("[garuda-checkout] reconcile failed:", e instanceof Error ? e.message : e);
+    }
+  };
+  reconciler = setInterval(() => void run(), Number(env.CHECKOUT_RECONCILE_MS ?? 20_000));
 }
 
 const feed = new PollingFeed({ provider: market, intervalMs: Number(env.GARUDA_POLL_MS ?? 1000) });
@@ -354,6 +412,7 @@ const app = buildApp({
   chat,
   service,
   purchases,
+  launch: { sale: squireSale, waitlist: tierWaitlist, blockhash: mainnetUsdc ? () => mainnetUsdc!.latestBlockhash() : undefined },
   devnetFaucet,
   payouts,
   adminToken,

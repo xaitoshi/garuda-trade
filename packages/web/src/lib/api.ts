@@ -58,6 +58,14 @@ async function call<T>(path: string, init: { method?: string; body?: unknown; he
 const post = <T>(path: string, body?: unknown, headers?: Record<string, string>, okStatuses?: number[]) => call<T>(path, { method: "POST", body: body ?? {}, headers, okStatuses });
 
 export const api = {
+  /** Squire launch state. null when the server has no launch routes (older server, stub). */
+  launch: () => call<import("./types").LaunchStatus>("/launch").catch((e) => {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }),
+  joinWaitlist: (tier: TierId, email: string) => post<{ status: "joined" | "already"; tier: TierId }>("/waitlist", { tier, email }, undefined, [200, 201]),
+  /** Mainnet blockhash from the server's RPC (mainnet checkout only). */
+  blockhash: () => call<{ blockhash: string; lastValidBlockHeight: number }>("/purchases/blockhash"),
   health: () => call<Health>("/health", { auth: false }),
   rules: () => call<Rules>("/rules", { auth: false }),
   market: (symbol: string, depth = 14) => call<MarketView>(`/markets/${symbol}?depth=${depth}`, { auth: false }),

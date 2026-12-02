@@ -70,7 +70,7 @@ export function LevelUpCelebration({ c }: { c: ChallengeState }) {
         </div>
         <p className="mute">
           {tierLevelLabel(rec.fromTier, rec.fromLevel)} {usd(rec.fromSize, rec.fromSize % 1 ? 2 : 0)} › {tierLevelLabel(rec.toTier, rec.toLevel)} {usd(rec.toSize, rec.toSize % 1 ? 2 : 0)}. Your drawdown floor and daily limit now follow the new size.
-          {graduated ? " Your knight NFT took the new tier and art." : ""}
+          {graduated ? " Your knight took the new tier and art." : ""}
         </p>
         <button className="btn btn-fire" onClick={close} data-testid="level-up-ok">
           Keep trading
