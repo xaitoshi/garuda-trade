@@ -31,12 +31,94 @@ type GradClaim = {
   drawdownUsedPct: number;
   claim: { status: string; reason?: string; fundedId?: string };
 };
+type FundedAccount = {
+  challengeId: string;
+  subaccountIndex: number;
+  status: string;
+  onchain?: boolean;
+  accountSizeUsd: number;
+  collateralUsd: number;
+  halted: boolean;
+  drift: boolean;
+  driftDetail?: string;
+  error?: string;
+  lastReconcileAt?: number;
+  positions: { symbol: string; size: number; price: number }[];
+};
 type Overview = {
   accountsByTier?: Record<string, number>;
   codes?: { issued: number; unused: number; claimed: number; expired: number; revoked: number };
   payouts?: { count: number; totalUsd: number };
-  fundedLive?: { mode: string; halted: boolean; reason?: string; markets?: string[] };
+  fundedLive?: {
+    mode: string;
+    halted: boolean;
+    reason?: string;
+    markets?: string[];
+    dryRun?: boolean;
+    fundingEnabled?: boolean;
+    mainnet?: boolean;
+    killSwitch?: boolean;
+    cluster?: string;
+    caps?: { maxOrderNotionalUsd: number; maxAccountNotionalUsd: number; maxGlobalNotionalUsd: number; maxLeverage: number };
+    accounts?: FundedAccount[];
+  };
 };
+
+function FundedDesk({ token, live, onDone, onError }: { token: string; live: Overview["fundedLive"]; onDone: () => void; onError: (m: string) => void }) {
+  const accounts = live?.accounts ?? [];
+  const caps = live?.caps;
+  const [note, setNote] = useState<string | null>(null);
+  const act = async (path: string) => {
+    setNote(null);
+    onError("");
+    try {
+      const out = await api.admin(token, path, "POST", {});
+      onDone();
+      const fund = out.fund as { ok?: boolean; reason?: string } | undefined;
+      if (fund && fund.ok === false) {
+        const msg = fund.reason === "funding_disabled" ? "Funding is off. Set FUNDED_SUBACCOUNT_FUNDING=true before USDC can move." : (fund.reason ?? "Funding did not move USDC.");
+        setNote(msg);
+        onError(msg);
+      }
+    } catch (e) {
+      const msg = errorText(e);
+      setNote(msg);
+      onError(msg);
+    }
+  };
+  return (
+    <section data-testid="funded-desk" style={{ paddingBottom: 24 }}>
+      <p className="mute">
+        Cluster {live?.cluster ?? "—"}. Dry run {live?.dryRun === false ? "off" : "on"}. Funding {live?.fundingEnabled ? "on" : "off"}. Mainnet {live?.mainnet ? "allowed" : "off"}. Kill switch {live?.killSwitch ? "on" : "off"}.
+        {caps ? ` Caps: ${usd(caps.maxOrderNotionalUsd)} per order, ${usd(caps.maxAccountNotionalUsd)} per account, ${usd(caps.maxGlobalNotionalUsd)} total, ${caps.maxLeverage}x.` : ""}
+      </p>
+      <p className="mute">Each row is one Phoenix isolated subaccount under the platform authority. Halt stops that account only. Flatten sends reduce-only orders and only when you click it.</p>
+      {accounts.length === 0 && <p className="empty-note" data-testid="funded-empty">No funded subaccounts yet. Approving a graduation reserves one.</p>}
+      {note && <p className="dn" data-testid="funded-note">{note}</p>}
+      {accounts.length > 0 && (
+        <div data-testid="funded-accounts">
+          {accounts.map((a) => (
+            <div key={a.challengeId} data-testid={`funded-${a.challengeId}`} className="panel" style={{ padding: 12, margin: "8px 0", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
+              <div><span className="mute">Account</span><div>{a.challengeId.slice(0, 8)}</div></div>
+              <div><span className="mute">Subaccount</span><div>{a.subaccountIndex}{a.onchain ? "" : " · not on chain"}</div></div>
+              <div><span className="mute">Status</span><div>{a.status}{a.halted ? " · halted" : ""}{a.error ? ` · ${a.error}` : ""}</div></div>
+              <div><span className="mute">Balance</span><div>{usd(a.collateralUsd)}</div></div>
+              <div><span className="mute">Positions</span><div>{a.positions.length === 0 ? "flat" : a.positions.map((p) => `${p.symbol} ${p.size > 0 ? "+" : ""}${p.size}`).join(", ")}</div></div>
+              <div><span className="mute">Reconcile</span><div>{when(a.lastReconcileAt)}</div></div>
+              <div><span className="mute">Drift</span><div>{a.drift ? a.driftDetail ?? "drift" : "—"}</div></div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "end" }}>
+                {a.status !== "funded" && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-fund-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/fund`)}>Fund</button>}
+                {a.halted
+                  ? <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-resume-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/resume`)}>Resume</button>
+                  : <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-halt-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/halt`)}>Halt</button>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
 
 export function when(ts?: number): string {
   if (!ts) return "—";
@@ -149,12 +231,15 @@ export function Admin() {
           <p>Codes issued {overview.codes?.issued ?? 0}, claimed {overview.codes?.claimed ?? 0}, unused {overview.codes?.unused ?? 0}.</p>
           <p>Payouts paid {overview.payouts?.count ?? 0} · ${overview.payouts?.totalUsd ?? 0}.</p>
           <p data-testid="admin-routing">Funded live routing: {overview.fundedLive?.mode}{overview.fundedLive?.halted ? " (halted)" : ""}{overview.fundedLive?.reason ? ` — ${overview.fundedLive.reason}` : ""}.</p>
-          <div style={{ display: "flex", gap: 8, margin: "8px 0 16px" }}>
+          <div style={{ display: "flex", gap: 8, margin: "8px 0 16px", flexWrap: "wrap" }}>
             <button className="btn btn-ghost btn-sm" type="button" onClick={() => void halt("/admin/funded-live/halt")}>Halt new exposure</button>
             <button className="btn btn-ghost btn-sm" type="button" onClick={() => void halt("/admin/funded-live/resume")}>Resume</button>
+            <button className="btn btn-ghost btn-sm" type="button" data-testid="funded-flatten" onClick={() => void halt("/admin/funded-live/flatten")}>Flatten funded positions</button>
           </div>
+          <h2>Funded accounts</h2>
+          <FundedDesk token={token} live={overview.fundedLive} onDone={() => void load()} onError={setErr} />
           <h2>Graduation</h2>
-          <p className="mute">Passed challenges waiting on a risk review. Approve opens a funded account at the same size. Execution stays simulated while funded live routing is off.</p>
+          <p className="mute">Passed challenges waiting on a risk review. Approve opens a funded account at the same size and reserves a Phoenix subaccount. Execution stays simulated until funded live routing is live. Moving USDC onto that subaccount is a separate switch and stays off until it is turned on.</p>
           {pending.length === 0 && <p className="empty-note" data-testid="grad-empty">No claims waiting.</p>}
           {pending.length > 0 && (
             <table className="verify-table" data-testid="grad-queue">

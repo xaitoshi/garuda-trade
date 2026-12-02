@@ -11,6 +11,25 @@ export interface FundedLiveOrder {
   reduceOnly: boolean;
   refPrice: number;
   positionSize: number;
+  type?: "market" | "limit";
+  limitPrice?: number;
+  accountSizeUsd?: number;
+}
+
+export interface FundedSubaccountView {
+  challengeId: string;
+  subaccountIndex: number;
+  traderPdaIndex: number;
+  status: string;
+  onchain: boolean;
+  accountSizeUsd: number;
+  collateralUsd: number;
+  halted: boolean;
+  drift: boolean;
+  driftDetail?: string;
+  error?: string;
+  lastReconcileAt?: number;
+  positions: { symbol: string; size: number; price: number }[];
 }
 
 export type FundedLiveResult =
@@ -25,7 +44,27 @@ export interface FundedLivePort {
   recordDryRun(order: FundedLiveOrder): Promise<void>;
   notePnl(challengeId: string, realizedNet: number, now?: number): Promise<void>;
   publicFills(challengeId: string): Promise<{ symbol: string; side?: "buy" | "sell"; size: number; price?: number; signature: string; ts: number }[]>;
-  status(): Promise<{ mode: string; halted: boolean; reason?: string; markets: string[]; dailyPnlUsd: number; exposureUsd: number }>;
+  status(): Promise<{
+    mode: string;
+    halted: boolean;
+    reason?: string;
+    markets: string[];
+    dailyPnlUsd: number;
+    exposureUsd: number;
+    dryRun?: boolean;
+    fundingEnabled?: boolean;
+    mainnet?: boolean;
+    killSwitch?: boolean;
+    cluster?: string;
+    caps?: { maxOrderNotionalUsd: number; maxAccountNotionalUsd: number; maxGlobalNotionalUsd: number; maxLeverage: number };
+    accounts?: FundedSubaccountView[];
+  }>;
   halt(actor: string): Promise<void>;
   resume(actor: string): Promise<void>;
+  assign?(input: { challengeId: string; accountSizeUsd: number }): Promise<{ subaccountIndex: number; status: string }>;
+  haltAccount?(challengeId: string, actor: string): Promise<void>;
+  resumeAccount?(challengeId: string, actor: string): Promise<void>;
+  fundAccount?(challengeId: string): Promise<{ ok: boolean; reason?: string; status: string }>;
+  flatten?(actor: string): Promise<{ planned: number; sent: number }>;
+  reconcile?(): Promise<{ drift: { challengeId: string; symbol: string; expected: number; actual: number }[] }>;
 }

@@ -127,8 +127,16 @@ export function verifyDocument(input: { payouts: Payout[]; reserve: ReserveView;
       evaluations: "simulated",
       funded: input.fundedLiveRouting === "live" || input.fundedLiveRouting === "live:halted" ? "phoenix" : "simulated",
       fundedLiveRouting: input.fundedLiveRouting,
+      subaccounts: subaccountCopy(input.fundedLiveRouting),
     },
   };
+}
+
+function subaccountCopy(label: string): string {
+  if (label === "live" || label.startsWith("live:")) {
+    return "Each funded account's trades execute on that trader's own Phoenix subaccount under the platform authority.";
+  }
+  return "Rolling out. Funded trades are still simulated. When funded live routing is on, each funded account's trades execute on that trader's own Phoenix subaccount.";
 }
 
 export function statsDocument(input: { payouts: Payout[]; fundedAccounts: number; fundedLiveRouting: string }) {

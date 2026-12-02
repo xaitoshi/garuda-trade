@@ -854,6 +854,37 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       }
       return opts.fundedLive.status();
     });
+    app.post("/admin/funded-live/flatten", async (req) => {
+      if (!opts.fundedLive?.flatten) throw new ServiceError(404, "not_found", "Not found");
+      return opts.fundedLive.flatten(actorOf(req));
+    });
+    app.post("/admin/funded-live/reconcile", async () => {
+      if (!opts.fundedLive?.reconcile) throw new ServiceError(404, "not_found", "Not found");
+      return { reconcile: await opts.fundedLive.reconcile() };
+    });
+    app.post<{ Params: { id: string } }>("/admin/funded-live/accounts/:id/halt", async (req) => {
+      if (!opts.fundedLive?.haltAccount) throw new ServiceError(404, "not_found", "Not found");
+      try {
+        await opts.fundedLive.haltAccount(req.params.id, actorOf(req));
+      } catch (e) {
+        throw new ServiceError(404, "subaccount_missing", e instanceof Error ? e.message : String(e));
+      }
+      return opts.fundedLive.status();
+    });
+    app.post<{ Params: { id: string } }>("/admin/funded-live/accounts/:id/resume", async (req) => {
+      if (!opts.fundedLive?.resumeAccount) throw new ServiceError(404, "not_found", "Not found");
+      try {
+        await opts.fundedLive.resumeAccount(req.params.id, actorOf(req));
+      } catch (e) {
+        throw new ServiceError(404, "subaccount_missing", e instanceof Error ? e.message : String(e));
+      }
+      return opts.fundedLive.status();
+    });
+    app.post<{ Params: { id: string } }>("/admin/funded-live/accounts/:id/fund", async (req) => {
+      if (!opts.fundedLive?.fundAccount) throw new ServiceError(404, "not_found", "Not found");
+      const result = await opts.fundedLive.fundAccount(req.params.id);
+      return { fund: result, ...(await opts.fundedLive.status()) };
+    });
   }
 }
 

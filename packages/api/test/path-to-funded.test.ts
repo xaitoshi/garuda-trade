@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FakeKnights } from "@garuda/chain";
 import { DEFAULT_PAYOUT_POLICY } from "@garuda/risk-engine";
 import { ServiceError, buildApp } from "../src/index.js";
+import type { FundedLivePort } from "../src/funded-live-port.js";
 import { DAY, makeRig, passEvaluation, type Rig } from "./helpers.js";
 import { WALLET_A, makePayoutRig } from "./payout-helpers.js";
 
@@ -194,7 +195,24 @@ describe("Path to Funded: claim and risk review (no identity check)", () => {
 
 describe("Path to Funded over HTTP", () => {
   it("POST /challenges/:id/claim lands in the admin review queue; approve opens a simulated funded account and reject records a reason", async () => {
-    const rig = makeRig({ fundedReview: "manual" });
+    const assigned: { challengeId: string; accountSizeUsd: number }[] = [];
+    const fundedPort: FundedLivePort = {
+      mode: "disabled",
+      healthLabel: () => "disabled",
+      halted: () => false,
+      submit: async () => ({ ok: false, reason: "funded_live_disabled" }),
+      recordDryRun: async () => undefined,
+      notePnl: async () => undefined,
+      publicFills: async () => [],
+      status: async () => ({ mode: "disabled", halted: false, markets: [], dailyPnlUsd: 0, exposureUsd: 0, accounts: [] }),
+      halt: async () => undefined,
+      resume: async () => undefined,
+      assign: async (input) => {
+        assigned.push(input);
+        return { subaccountIndex: assigned.length, status: "awaiting_funding" };
+      },
+    };
+    const rig = makeRig({ fundedReview: "manual", fundedLive: () => fundedPort });
     const app = buildApp({ service: rig.svc, adminToken: ADMIN, rateLimits: false });
     const admin = { authorization: `Bearer ${ADMIN}` };
     const c = await rig.svc.create({ tier: "knight", wallet: A });
@@ -233,6 +251,7 @@ describe("Path to Funded over HTTP", () => {
     expect(ok.json().pathToFunded.claim).toMatchObject({ status: "approved", reviewedBy: "ops@garuda" });
     const funded = await rig.svc.getState(ok.json().pathToFunded.claim.fundedId, { refresh: false });
     expect(funded).toMatchObject({ stage: "funded", status: "active", simulated: true });
+    expect(assigned).toEqual([{ challengeId: funded.id, accountSizeUsd: 10_000 }]);
     const history = (await app.inject({ method: "GET", url: "/admin/claims", headers: admin })).json().claims as { claim: { status: string } }[];
     expect(history.map((x) => x.claim.status).sort()).toEqual(["approved", "rejected"]);
     const rules = (await app.inject({ method: "GET", url: "/rules" })).json();

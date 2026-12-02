@@ -234,9 +234,23 @@ try {
       const builderAuthority = env.PHOENIX_BUILDER_AUTHORITY?.trim();
       return DevnetPhoenixVenue.create({
         apiUrl: cfg.apiUrl!,
-        rpcUrl: cfg.rpcUrl ?? "https://api.devnet.solana.com",
+        rpcUrl: cfg.rpcUrl ?? (cfg.cluster === "mainnet" ? "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com"),
         firmAuthority: env.FUNDED_FIRM_AUTHORITY?.trim() || "",
         delegateSecret: secret,
+        allowMainnet: cfg.allowMainnet,
+        ...(builderAuthority ? { builder: { authority: builderAuthority, pdaIndex: Number(env.PHOENIX_BUILDER_PDA_INDEX ?? 0), subaccountIndex: Number(env.PHOENIX_BUILDER_SUBACCOUNT_INDEX ?? 0) } } : {}),
+      });
+    },
+    openPreview: async (cfg) => {
+      const authority = env.FUNDED_FIRM_AUTHORITY?.trim() || "";
+      if (!authority) throw new Error("FUNDED_FIRM_AUTHORITY is not set");
+      const builderAuthority = env.PHOENIX_BUILDER_AUTHORITY?.trim();
+      return DevnetPhoenixVenue.create({
+        apiUrl: cfg.apiUrl!,
+        rpcUrl: cfg.rpcUrl ?? (cfg.cluster === "mainnet" ? "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com"),
+        firmAuthority: authority,
+        allowMainnet: cfg.allowMainnet,
+        previewOnly: true,
         ...(builderAuthority ? { builder: { authority: builderAuthority, pdaIndex: Number(env.PHOENIX_BUILDER_PDA_INDEX ?? 0), subaccountIndex: Number(env.PHOENIX_BUILDER_SUBACCOUNT_INDEX ?? 0) } } : {}),
       });
     },
@@ -244,6 +258,15 @@ try {
 } catch (e) {
   console.error(`[funded-live] config rejected, funded routing stays OFF: ${e instanceof Error ? e.message : e}`);
   liveHolder.current = undefined;
+}
+let fundedReconcile: ReturnType<typeof setInterval> | undefined;
+if (liveHolder.current?.mode === "live") {
+  const ms = Number(env.FUNDED_LIVE_RECONCILE_MS ?? 60_000);
+  if (Number.isFinite(ms) && ms > 0) {
+    fundedReconcile = setInterval(() => {
+      void liveHolder.current?.reconcile().catch((e) => console.error(`[funded-live] reconcile: ${e instanceof Error ? e.message : e}`));
+    }, ms);
+  }
 }
 const claimCodes = new ClaimCodeService(claimStore, service);
 const payouts = payoutExecutor ? new PayoutService({ service, executor: payoutExecutor, store: payoutStore }) : undefined;
@@ -318,6 +341,7 @@ const app = buildApp({
 
 const shutdown = async () => {
   if (reconciler) clearInterval(reconciler);
+  if (fundedReconcile) clearInterval(fundedReconcile);
   await payouts?.idle();
   await router?.stop();
   await worker.stop();

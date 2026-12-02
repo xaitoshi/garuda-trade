@@ -3,7 +3,7 @@ import { PAYOUT_ECONOMICS, quotePayout } from "@garuda/risk-engine";
 import { buildApp } from "../src/app.js";
 import { makeRig } from "./helpers.js";
 import type { FundedLivePort } from "../src/funded-live-port.js";
-import { readReserveBalance } from "../src/transparency.js";
+import { readReserveBalance, verifyDocument } from "../src/transparency.js";
 
 describe("public transparency", () => {
   it("verify and stats are empty of invented numbers, and a payout still resets equity", async () => {
@@ -21,6 +21,15 @@ describe("public transparency", () => {
     expect(body.reserve.address).toBeNull();
     expect(body.reserve.balanceUsd).toBeNull();
     expect(body.execution.fundedLiveRouting).toBe("disabled");
+    expect(body.execution.subaccounts).toMatch(/Rolling out/);
+    expect(body.execution.funded).toBe("simulated");
+    const liveCopy = verifyDocument({
+      payouts: [],
+      reserve: { address: null, cluster: "devnet", mint: null, balanceUsd: null },
+      fundedLiveRouting: "live",
+    });
+    expect(liveCopy.execution.subaccounts).toMatch(/own Phoenix subaccount/);
+    expect(liveCopy.execution.subaccounts).not.toMatch(/Rolling out/);
     expect(JSON.stringify(body)).not.toMatch(/@/);
     const stats = await app.inject({ method: "GET", url: "/stats" });
     expect(stats.json()).toMatchObject({ payouts: { count: 0, totalUsd: 0, medianTimeToPayMs: null }, fundedAccounts: 0 });
@@ -130,5 +139,94 @@ describe("funded orders follow the venue only when live", () => {
     expect(res.accepted).toBe(false);
     expect(res.reason).toBe("funded_live_halted");
     expect(res.state.account.balance).toBe(5_000);
+  });
+
+  it("sends a live limit to the venue and rejects a stop", async () => {
+    const seen: string[] = [];
+    const port: FundedLivePort = {
+      mode: "live",
+      healthLabel: () => "live",
+      halted: () => false,
+      async submit(o) {
+        seen.push(o.type ?? "market");
+        return { ok: true, price: o.limitPrice ?? 100, size: o.size, signature: "sig", subaccountIndex: 4, liquidity: "taker" };
+      },
+      async recordDryRun() {},
+      async notePnl() {},
+      async publicFills() {
+        return [];
+      },
+      async status() {
+        return { mode: "live", halted: false, markets: ["SOL"], dailyPnlUsd: 0, exposureUsd: 0 };
+      },
+      async halt() {},
+      async resume() {},
+    };
+    const { svc } = makeRig({ fundedLive: () => port });
+    const funded = await svc.create({ tier: "squire", stage: "funded", wallet: "w" });
+    const lim = await svc.placeOrder(funded.id, { symbol: "SOL", side: "buy", size: 1, type: "limit", limitPrice: 100 });
+    expect(lim.accepted).toBe(true);
+    expect(seen).toEqual(["limit"]);
+    const stop = await svc.placeOrder(funded.id, { symbol: "SOL", side: "sell", size: 1, type: "stop", triggerPrice: 90, reduceOnly: true });
+    expect(stop.accepted).toBe(false);
+    expect(stop.reason).toBe("live_routing_stop_unsupported");
+    expect(seen).toEqual(["limit"]);
+  });
+});
+
+describe("funded subaccount admin", () => {
+  it("halt, fund, and flatten are explicit admin actions", async () => {
+    const calls: string[] = [];
+    const port: FundedLivePort = {
+      mode: "dry_run",
+      healthLabel: () => "dry_run",
+      halted: () => false,
+      async submit() {
+        return { ok: false, reason: "no" };
+      },
+      async recordDryRun() {},
+      async notePnl() {},
+      async publicFills() {
+        return [];
+      },
+      async status() {
+        return {
+          mode: "dry_run",
+          halted: false,
+          markets: ["EURUSD"],
+          dailyPnlUsd: 0,
+          exposureUsd: 0,
+          fundingEnabled: false,
+          mainnet: false,
+          accounts: [{ challengeId: "ch1", subaccountIndex: 3, traderPdaIndex: 0, status: "awaiting_funding", onchain: false, accountSizeUsd: 5000, collateralUsd: 0, halted: false, drift: false, positions: [] }],
+        };
+      },
+      async halt() {
+        calls.push("halt");
+      },
+      async resume() {},
+      async haltAccount(id) {
+        calls.push(`halt:${id}`);
+      },
+      async fundAccount(id) {
+        calls.push(`fund:${id}`);
+        return { ok: false, reason: "funding_disabled", status: "awaiting_funding" };
+      },
+      async flatten() {
+        calls.push("flatten");
+        return { planned: 1, sent: 0 };
+      },
+    };
+    const { svc } = makeRig();
+    const app = buildApp({ service: svc, fundedLive: port, adminToken: "admin-token-for-tests-0123456789abcdef", rateLimits: false });
+    const headers = { authorization: "Bearer admin-token-for-tests-0123456789abcdef" };
+    expect((await app.inject({ method: "POST", url: "/admin/funded-live/accounts/ch1/halt", headers })).statusCode).toBe(200);
+    const fund = await app.inject({ method: "POST", url: "/admin/funded-live/accounts/ch1/fund", headers });
+    expect(fund.json().fund).toMatchObject({ ok: false, reason: "funding_disabled" });
+    const flat = await app.inject({ method: "POST", url: "/admin/funded-live/flatten", headers });
+    expect(flat.json()).toMatchObject({ planned: 1, sent: 0 });
+    expect(calls).toEqual(["halt:ch1", "fund:ch1", "flatten"]);
+    const overview = await app.inject({ method: "GET", url: "/admin/overview", headers });
+    expect(overview.json().fundedLive.accounts[0].subaccountIndex).toBe(3);
   });
 });

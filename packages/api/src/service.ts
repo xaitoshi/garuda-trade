@@ -1046,12 +1046,16 @@ export class ChallengeService {
       reduceOnly: req.reduceOnly ?? false,
       refPrice: snap.markPrice,
       positionSize: ch.account.positionSize(req.symbol),
+      type: req.type === "limit" ? ("limit" as const) : ("market" as const),
+      ...(req.limitPrice !== undefined ? { limitPrice: req.limitPrice } : {}),
+      accountSizeUsd: ch.account.startingBalance,
     };
     if (live.mode === "dry_run") {
       await live.recordDryRun(intent).catch(() => undefined);
       return this.engine.submit(ch.account, req, snap.book, t);
     }
-    if (req.type !== "market") return { rejected: "live_routing_market_only" };
+    if (req.type === "stop") return { rejected: "live_routing_stop_unsupported" };
+    if (req.type !== "market" && req.type !== "limit") return { rejected: "live_routing_market_only" };
     const sent = await live.submit(intent);
     if (!sent.ok) return { rejected: sent.reason };
     const applied = this.engine.applyExternalFill(ch.account, req, { price: sent.price, size: sent.size, now: t });
@@ -1381,7 +1385,13 @@ export class ChallengeService {
     const c = ch.claim;
     if (!c) throw new ServiceError(404, "claim_not_found", "No funded claim on this challenge");
     if ((c.status as string) === "kyc_pending") c.status = "under_review";
-    if (c.status === "approved") return this.view(ch);
+    if (c.status === "approved") {
+      if (c.fundedId) {
+        const existing = await this.store.get(c.fundedId);
+        if (existing) await this.fundedLive?.()?.assign?.({ challengeId: existing.id, accountSizeUsd: existing.account.startingBalance }).catch(() => undefined);
+      }
+      return this.view(ch);
+    }
     if (c.status !== "under_review") throw new ServiceError(409, "claim_not_under_review", `Claim is ${c.status}`);
     const t = this.now();
     if (a.decision === "reject") {
@@ -1407,6 +1417,7 @@ export class ChallengeService {
       ch.combatLog.push({ ts: t, kind: "dawn", text: `${ch.knight}'s funded account is live: ${usd(funded.account.startingBalance)}, 80% profit split` });
       await this.store.save(ch);
     });
+    await this.fundedLive?.()?.assign?.({ challengeId: funded.id, accountSizeUsd: funded.account.startingBalance }).catch(() => undefined);
     return this.view(ch);
   }
 
