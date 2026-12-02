@@ -283,9 +283,9 @@ function WaitlistForm({ tier, name }: { tier: TierId; name: string }) {
   }
   if (msg) return <div className="wl-done note" data-testid={`waitlist-done-${tier}`} style={{ marginTop: 10 }}>{msg}</div>;
   return (
-    <form className="wl-form" onSubmit={(e) => void join(e)} data-testid={`waitlist-${tier}`} style={{ display: "flex", gap: 8, marginTop: 10 }}>
-      <input type="email" required placeholder="you@email.com" value={email} onChange={(e) => setEmail(e.target.value)} aria-label={`Email for the ${name} waitlist`} style={{ flex: 1, minWidth: 0 }} />
-      <button className="btn btn-fire btn-sm" type="submit" disabled={busy || !email.trim()}>{busy ? "..." : "Join"}</button>
+    <form className="wl-form" onSubmit={(e) => void join(e)} data-testid={`waitlist-${tier}`} style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10, width: "100%" }}>
+      <input type="email" required placeholder="you@email.com" value={email} onChange={(e) => setEmail(e.target.value)} aria-label={`Email for the ${name} waitlist`} style={{ width: "100%", boxSizing: "border-box", minWidth: 0, padding: "9px 12px", borderRadius: 10, border: "1px solid rgba(255,255,255,.18)", background: "rgba(0,0,0,.45)", color: "inherit", font: "inherit" }} />
+      <button className="btn btn-fire btn-sm" type="submit" style={{ width: "100%" }} disabled={busy || !email.trim()}>{busy ? "Joining..." : "Join waitlist"}</button>
       {err && <div className="dn note" role="alert" style={{ flexBasis: "100%" }}>{err}</div>}
     </form>
   );
