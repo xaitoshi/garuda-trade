@@ -4,7 +4,7 @@
  * Source: docs/trading-rules.md. A change here is a changelog entry below.
  */
 
-export const RULES_VERSION = "1.4.0";
+export const RULES_VERSION = "1.5.0";
 
 export const SOURCE_URL = "https://github.com/xaitoshi/garuda-trade/blob/main/packages/rules/src/published.ts";
 
@@ -86,7 +86,7 @@ export const SCALING_RULES = {
   levelUpProfitPct: 0.05,
   levelUpPayouts: 1,
   ascendedStepUsd: 5_000,
-  ascendedMaxUsd: 100_000,
+  ascendedMaxUsd: 25_000,
 } as const;
 
 export type ScalingTier = Exclude<TierId, "demo">;
@@ -104,6 +104,13 @@ export const FUNDED_LIVE_MARKETS = ["EURUSD", "GBPUSD", "USDJPY"] as const;
 export const FX_LEVERAGE = 25;
 
 export const RULES_CHANGELOG: readonly { date: string; version: string; changes: readonly string[] }[] = [
+  {
+    date: "2026-12-02",
+    version: "1.5.0",
+    changes: [
+      "Ascended is a single $25,000 level. There is no scaling above it.",
+    ],
+  },
   {
     date: "2026-12-02",
     version: "1.4.0",

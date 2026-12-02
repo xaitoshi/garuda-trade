@@ -54,7 +54,7 @@ export function ScalingTile({ s }: { s: NonNullable<ChallengeState["scaling"]> }
           {s.payoutsSinceLevel} / {s.payoutsNeeded}
         </b>
         <span>Next size</span>
-        <b data-testid="scaling-next">{s.next ? usd(s.next.size, s.next.size % 1 ? 2 : 0) : "Max"}</b>
+        <b data-testid="scaling-next">{s.next ? usd(s.next.size, s.next.size % 1 ? 2 : 0) : "Max level"}</b>
       </div>
       <div className="note">{note}</div>
     </div>

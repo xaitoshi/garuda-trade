@@ -100,7 +100,7 @@ describe("knights", () => {
     expect(knightView(ch({ tier: "knight", stage: "funded" })).label).toBe("Knight Lv.1");
     expect(knightView(ch({ tier: "squire", stage: "funded", scaling: { level: 2 } })).title).toBe("Sir Pudding · Squire Lv.2");
     expect(knightView(ch({ tier: "paladin", stage: "funded", scaling: { level: 3 } })).level).toBe(3); // art number of the tier
-    expect(tierLevelLabel("ascended", 16)).toBe("Ascended Lv.16");
+    expect(tierLevelLabel("ascended", 1)).toBe("Ascended Lv.1");
     expect(displayName(undefined, true)).toBe("Demo recruit");
     expect(displayName("Sir Unnamed")).toBe("Sir Unnamed");
     expect(tierOfLevel(9)).toBe("ascended");
@@ -163,8 +163,8 @@ describe("tier eligibility", () => {
     const t = fallbackScalingTable();
     expect(t[0]!.levels.map((l) => l.size)).toEqual([5_000, 6_666.67, 8_333.33]);
     expect(t[2]!.levels.map((l) => l.size)).toEqual([15_000, 18_333.33, 21_666.67]);
-    expect(t[3]!.levels).toHaveLength(16);
-    expect(t[3]!.levels[15]!.size).toBe(100_000);
+    expect(t[3]!.levels).toHaveLength(1);
+    expect(t[3]!.levels[0]!.size).toBe(25_000);
   });
 });
 

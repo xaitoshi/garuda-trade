@@ -43,7 +43,7 @@ export interface LevelProgress {
   payoutsMet: boolean;
   /** Both conditions met. The level-up is applied when the book is flat. */
   eligible: boolean;
-  /** Undefined at the Ascended Lv.16 cap. */
+  /** Undefined at the Ascended cap (a single $25,000 level). */
   next?: TierLevel & { size: number; graduates: boolean; label: string };
   atCap: boolean;
 }

@@ -28,7 +28,7 @@ describe("rev projection", () => {
       ["Squire", 5_000, 39, 31.2, 800],
       ["Knight", 10_000, 79, 63.2, 1_400],
       ["Paladin", 15_000, 119, 95.2, 2_200],
-      ["Ascended", 25_000, 200, 160, 3_600],
+      ["Ascended", 25_000, 200, 160, 1_000],
     ]);
     expect(TIERS.some((t) => t.name === "Demo")).toBe(false);
   });
@@ -122,10 +122,10 @@ describe("rev projection", () => {
 
   it("keeps the level-up tail at the published minimums", () => {
     expect(levelUpTail()).toEqual({
-      ascendedGross: 45_000,
-      ascendedPaid: 36_000,
-      squirePathGross: 50_500,
-      squirePathPaid: 40_400,
+      ascendedGross: 0,
+      ascendedPaid: 0,
+      squirePathGross: 5_500,
+      squirePathPaid: 4_400,
     });
   });
 

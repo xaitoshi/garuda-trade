@@ -1,6 +1,6 @@
 /**
  * Client-side rev and cost projection.
- * Prices and the level-up sizes are the live rules as of 1 Dec 2026.
+ * Prices and the level-up sizes are the live rules as of 2 Dec 2026.
  * Percent inputs are plain numbers: 5 means 5%, not 0.05.
  * Demo is free and is not a tier here.
  */
@@ -19,12 +19,12 @@ export interface TierDef {
   levels: readonly number[];
 }
 
-/** Squire / Knight / Paladin graduate on the third level-up. Ascended steps +$5k. */
+/** Squire / Knight / Paladin graduate on the third level-up. Ascended is a single $25k level. */
 export const TIERS: readonly TierDef[] = [
   { id: "squire", name: "Squire", size: 5_000, fee: 39, levels: [5_000, 6_666.67, 8_333.33] },
   { id: "knight", name: "Knight", size: 10_000, fee: 79, levels: [10_000, 11_666.67, 13_333.33] },
   { id: "paladin", name: "Paladin", size: 15_000, fee: 119, levels: [15_000, 18_333.33, 21_666.67] },
-  { id: "ascended", name: "Ascended", size: 25_000, fee: 200, levels: [25_000, 30_000, 35_000] },
+  { id: "ascended", name: "Ascended", size: 25_000, fee: 200, levels: [25_000] },
 ];
 
 export const PAYOUT_SPLIT = 0.8;
@@ -256,11 +256,10 @@ export function project(input: RevInputs): Scenario {
   };
 }
 
-/** Ascended Lv.1 → Lv.16, and Squire all the way to Ascended Lv.16. Minimums the level-up rule requires. */
+/** Ascended has no further steps past $25k. Squire all the way to Ascended Lv.1. Minimums the level-up rule requires. */
 export function levelUpTail(): LevelTail {
-  const ascendedSizes = Array.from({ length: 15 }, (_, i) => 25_000 + 5_000 * i);
-  const ascendedGross = LEVEL_GROSS * ascendedSizes.reduce((a, b) => a + b, 0);
-  // Squire, Knight and Paladin each level three times to reach Ascended Lv.1. Ascended's own 15 steps are not in that ladder.
+  const ascendedGross = 0;
+  // Squire, Knight and Paladin each level three times to reach Ascended Lv.1. Ascended has no steps above $25k.
   const ladder = TIERS.filter((tier) => tier.id !== "ascended").flatMap((tier) => tier.levels);
   const squirePathGross = LEVEL_GROSS * ladder.reduce((a, b) => a + b, 0) + ascendedGross;
   return {

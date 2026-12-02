@@ -222,9 +222,9 @@ The level up is **applied automatically**, normally the moment the qualifying pa
 | Squire | $5,000 | $6,666.67 | $8,333.33 | Graduates to Knight Lv.1 ($10,000) |
 | Knight | $10,000 | $11,666.67 | $13,333.33 | Graduates to Paladin Lv.1 ($15,000) |
 | Paladin | $15,000 | $18,333.33 | $21,666.67 | Graduates to Ascended Lv.1 ($25,000) |
-| Ascended | $25,000 | +$5,000 per level | | Up to $100,000 at Lv.16 (cap) |
+| Ascended | $25,000 | — | — | Max level. No scaling above $25,000. |
 
-Ascended levels: Lv.1 $25,000, Lv.4 $40,000, Lv.7 $55,000, Lv.10 $70,000, Lv.13 $85,000, Lv.16 $100,000.
+Ascended is a single $25,000 level. There is no scaling above it.
 
 ### What a level up changes
 
@@ -237,7 +237,7 @@ Ascended levels: Lv.1 $25,000, Lv.4 $40,000, Lv.7 $55,000, Lv.10 $70,000, Lv.13 
 
 ### Caps and breaches
 
-- A level up that would take the trader over the **$300,000 funded aggregate** (Section 20) is **held** until there is room. The largest single account is $100,000.
+- A level up that would take the trader over the **$300,000 funded aggregate** (Section 20) is **held** until there is room. The largest single account is $25,000.
 - A breach ends the funded account (Section 8) and the knight becomes Wounded. A revive (Section 17) starts a **challenge at the knight's current tier**. The next funded account starts at **Lv.1** of that tier.
 - Accounts that were funded before scaling started are treated as **Lv.1** of their tier.
 
@@ -494,7 +494,7 @@ By purchasing a Garuda challenge, you acknowledge and accept:
 | Funded activation | Claim, then risk review (about 1 business day) | |
 | Inactivity | None | Dormant at 90 days, free reactivation |
 | Breach | Permanent for the account; knight Wounded | Same |
-| Scaling | N/A | Lv.1 at the challenge size; +1 level at 5% profit and 1 paid payout; Lv.3 graduates to the next tier; Ascended to $100k |
+| Scaling | N/A | Lv.1 at the challenge size; +1 level at 5% profit and 1 paid payout; Lv.3 graduates to the next tier; Ascended stays at $25k (max level) |
 | Revive | 20% off, current tier, 3 per knight, 24h cooldown | Revives into a challenge; re-funded at Lv.1 |
 | Caps | $200k evaluation / $300k funded aggregate | |
 
@@ -505,6 +505,9 @@ Support channel: Discord (to be set up). **(mirrors Propr; handle TBD)**
 ## 27. Changelog
 
 Every rule change is documented here with the date it took effect. We never change rules retroactively. **(mirrors Propr)**
+
+**2026-12-02 · v1.5 Ascended cap**
+- ✓ Ascended is a single $25,000 level. There is no scaling above it.
 
 **2026-12-02 · v1.4 Graduation**
 - ✓ A passed challenge is claimed, then an admin risk review opens the funded account

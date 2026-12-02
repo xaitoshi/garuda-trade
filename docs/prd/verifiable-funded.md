@@ -140,7 +140,7 @@ Phoenix's published perp API host is mainnet. This PR does not point the sender 
 ## 7. Acceptance criteria
 
 - [ ] `docs/prd/verifiable-funded.md` is this file.
-- [ ] `@garuda/rules` is the only copy of the ladder, the 3% / 6% / 10% / 80% figures, and the changelog. Tests lock the ladder: Squire 5_000 / 6_666.67 / 8_333.33, Knight 10_000 / 11_666.67 / 13_333.33, Paladin 15_000 / 18_333.33 / 21_666.67, Ascended 25_000 then +5_000 to 100_000.
+- [ ] `@garuda/rules` is the only copy of the ladder, the 3% / 6% / 10% / 80% figures, and the changelog. Tests lock the ladder: Squire 5_000 / 6_666.67 / 8_333.33, Knight 10_000 / 11_666.67 / 13_333.33, Paladin 15_000 / 18_333.33 / 21_666.67, Ascended 25_000 only (no scaling above it).
 - [ ] With the flag unset, existing order tests pass and health reports `fundedLiveRouting: "disabled"`.
 - [ ] A funded market order in `live` mode with the mock venue fills at the venue price. An evaluation order does not call the venue. A second submit with the same key does not call the venue again. A transient failure retries. Caps and the halt block increases. Logs contain no wallet. A mainnet URL throws before a client is built.
 - [ ] `/verify`, `/stats`, `/leaderboard`, `/a/:id` render real payloads and empty states. CSV has no wallet column. Opt-in hides a wallet.

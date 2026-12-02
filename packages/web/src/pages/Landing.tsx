@@ -18,7 +18,7 @@ const FALLBACK = {
   tiers: { squire: TIERS.squire, knight: TIERS.knight, paladin: TIERS.paladin, ascended: TIERS.ascended },
 };
 const kfmt = (n: number) => `$${n % 1000 ? (n / 1000).toFixed(1) : Math.round(n / 1000)}k`;
-const SUB = ["Lv.3 graduates to Knight", "Lv.3 graduates to Paladin", "Lv.3 graduates to Ascended", "Grows $5K a level"];
+const SUB = ["Lv.3 graduates to Knight", "Lv.3 graduates to Paladin", "Lv.3 graduates to Ascended", "Max level at $25K"];
 
 export function Landing() {
   const { rules } = useSession();
@@ -166,14 +166,16 @@ export function Landing() {
         <div className="stairs rv">
           {LEVELS.map((l, i) => {
             const row = (rules?.scaling?.table ?? fallbackScalingTable()).find((r) => r.tier === l.tier);
+            const n = row?.levels.length ?? 3;
             const first = row?.levels[0]?.size ?? 0;
-            const last = row?.levels[row.levels.length - 1]?.size ?? 0;
+            const last = row?.levels[n - 1]?.size ?? first;
+            const range = n > 1 ? `Lv.1 to ${n} · ${kfmt(first)} to ${kfmt(last)}` : `Lv.1 · ${kfmt(first)}`;
             return (
             <div className="lvl" style={{ ["--i" as string]: i }} key={l.tier}>
               <div className="lvl-art">
                 <img className="knight knight-fill" src={`/art/cards/${l.level}.png`} alt="" draggable={false} />
               </div>
-              <div className="lvl-meta"><span className="mono">Lv.1 to {row?.levels.length ?? 3} · {kfmt(first)} to {kfmt(last)}</span><h3>{l.name}</h3><p>{SUB[i]}</p></div>
+              <div className="lvl-meta"><span className="mono">{range}</span><h3>{l.name}</h3><p>{SUB[i]}</p></div>
             </div>
             );
           })}
@@ -210,7 +212,7 @@ export function Landing() {
             <details open><summary>What is Garuda?</summary><p>A gamified prop firm on Phoenix perps. Trade a challenge, fight the Phoenix, get funded.</p></details>
             <details><summary>When do I get funded?</summary><p>Bank {pct(c.profitTargetPct, 0)} in closed profit, end flat, trade on at least 3 days, and keep your best day under half of your profit. Then claim and pass a risk review of about one business day. No identity documents are required.</p></details>
             <details><summary>What does the NFT do?</summary><p>Every paid challenge mints a knight of that tier. It tracks your funded level and graduates to the next tier with new art. Rarity is cosmetic only.</p></details>
-            <details><summary>How do I level up?</summary><p>On a funded account, make {pct(rules?.scaling?.levelUpProfitPct ?? 0.05, 0)} of the current size in closed profit and get one payout paid. The account grows to the next level and the limits follow. Squire Lv.3 graduates to Knight Lv.1, and Ascended goes up to $100K.</p></details>
+            <details><summary>How do I level up?</summary><p>On a funded account, make {pct(rules?.scaling?.levelUpProfitPct ?? 0.05, 0)} of the current size in closed profit and get one payout paid. The account grows to the next level and the limits follow. Squire Lv.3 graduates to Knight Lv.1. Ascended is a single $25K level, with no scaling above it.</p></details>
             <details><summary>What if I fail?</summary><p>Your knight is wounded. Revive it at {pct(rules?.revive.discount ?? 0.2, 0)} off and retry.</p></details>
             <details><summary>How do payouts work?</summary><p>Funded accounts keep {pct(c.profitSplit, 0)} of profit, paid in USDC. Payouts are not switched on yet, so nothing can be withdrawn today.</p></details>
             <details><summary>Is this real money?</summary><p>Challenge accounts are simulated and fill against the live Phoenix orderbook. Challenge fees are paid in USDC.</p></details>

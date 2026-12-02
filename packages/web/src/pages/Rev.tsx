@@ -449,8 +449,7 @@ export function Rev() {
             Failed buyers who revive add revenue at 80% of the fee and can pass too.
           </li>
           <li>
-            <b>Level-up tail.</b> These are minimums the rule requires, not a forecast. Ascended from Lv.1 to Lv.16 ($100k) is {formatUsd(TAIL.ascendedPaid)} paid
-            ({formatUsd(TAIL.ascendedGross)} gross). Squire all the way to Ascended Lv.16 is {formatUsd(TAIL.squirePathPaid)} paid ({formatUsd(TAIL.squirePathGross)} gross).
+            <b>Level-up tail.</b> These are minimums the rule requires, not a forecast. Ascended stays at $25k, so there is no further level-up tail there ({formatUsd(TAIL.ascendedPaid)} paid, {formatUsd(TAIL.ascendedGross)} gross). Squire all the way to Ascended is {formatUsd(TAIL.squirePathPaid)} paid ({formatUsd(TAIL.squirePathGross)} gross).
           </li>
           <li>
             <b>Unknown opex is not modeled.</b> Infra, KYC, gas, mint, support, and team are not in any source. Other costs stays $0 until you type a number.

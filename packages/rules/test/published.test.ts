@@ -26,11 +26,11 @@ describe("published rules", () => {
     expect([1, 2, 3].map((l) => levelSize("squire", l))).toEqual([5_000, 6_666.67, 8_333.33]);
     expect([1, 2, 3].map((l) => levelSize("knight", l))).toEqual([10_000, 11_666.67, 13_333.33]);
     expect([1, 2, 3].map((l) => levelSize("paladin", l))).toEqual([15_000, 18_333.33, 21_666.67]);
-    expect(maxLevel("ascended")).toBe(16);
+    expect(maxLevel("ascended")).toBe(1);
     expect(levelSize("ascended", 1)).toBe(25_000);
-    expect(levelSize("ascended", 16)).toBe(100_000);
+    expect(levelSize("ascended", 99)).toBe(25_000);
     expect(nextStep("squire", 3)).toEqual({ tier: "knight", level: 1, size: 10_000, graduates: true });
-    expect(nextStep("ascended", 16)).toBeUndefined();
+    expect(nextStep("ascended", 1)).toBeUndefined();
   });
 
   it("states that a payout reduces account equity", () => {
@@ -43,11 +43,13 @@ describe("published rules", () => {
   it("publishes the FX allowlist, a source URL and a dated changelog", () => {
     expect(FUNDED_LIVE_MARKETS).toEqual(["EURUSD", "GBPUSD", "USDJPY"]);
     expect(SOURCE_URL).toMatch(/packages\/rules\/src\/published\.ts$/);
-    expect(RULES_VERSION).toBe("1.4.0");
+    expect(RULES_VERSION).toBe("1.5.0");
     const doc = publishedRules();
     expect(doc.changelog[0]?.date).toBe("2026-12-02");
+    expect(doc.changelog[0]?.version).toBe("1.5.0");
+    expect(doc.changelog[0]?.changes.join(" ")).toMatch(/Ascended is a single \$25,000 level/);
     expect(doc.changelog[0]?.changes.join(" ")).not.toMatch(/identity|KYC/i);
-    expect(doc.changelog.map((c) => c.date)).toEqual(["2026-12-02", "2026-11-30", "2026-11-11", "2026-11-11", "2026-11-04"]);
+    expect(doc.changelog.map((c) => c.date)).toEqual(["2026-12-02", "2026-12-02", "2026-11-30", "2026-11-11", "2026-11-11", "2026-11-04"]);
     expect(scalingTable().map((r) => r.tier)).toEqual(["squire", "knight", "paladin", "ascended"]);
   });
 });

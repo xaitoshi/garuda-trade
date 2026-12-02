@@ -41,7 +41,7 @@ function Shell({ title, kicker, lead, children }: { title: string; kicker: strin
   );
 }
 
-/** Funded scaling ladder: every level size per tier, Lv.3 graduating into the next tier, Ascended up to Lv.16. */
+/** Funded scaling ladder: every level size per tier, Lv.3 graduating into the next tier, Ascended a single $25K level. */
 function ScalingTable({ table }: { table: NonNullable<Rules["scaling"]>["table"] }) {
   const squad = table.filter((r) => r.graduatesTo);
   const asc = table.find((r) => r.tier === "ascended");
@@ -75,7 +75,9 @@ function ScalingTable({ table }: { table: NonNullable<Rules["scaling"]>["table"]
           <thead>
             <tr>
               <th>Ascended</th>
-              {asc.levels.filter((_, i) => i % 3 === 0 || i === asc.levels.length - 1).map((l) => <th key={l.level}>Lv.{l.level}</th>)}
+              {asc.levels.length === 1
+                ? <th key={asc.levels[0]!.level}>Lv.{asc.levels[0]!.level} · Max level</th>
+                : asc.levels.filter((_, i) => i % 3 === 0 || i === asc.levels.length - 1).map((l) => <th key={l.level}>Lv.{l.level}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -166,7 +168,7 @@ export function ChallengeRules() {
         <li>The level up is applied automatically, usually the moment that payout is paid. If you hold an open position at that time, it applies as soon as you are flat.</li>
         <li>Each level moves the account to the next size below. The {dd} max drawdown floor and the {daily} daily loss limit reset to the new size. The split stays {split}.</li>
         <li>Squire, Knight and Paladin have three levels. Levelling up from Lv.3 graduates your account into Lv.1 of the next tier, and your knight NFT becomes that tier, with its art.</li>
-        <li>Ascended grows {usd(scaling.ascendedStepUsd)} per level, up to {usd(scaling.ascendedMaxUsd)} at Lv.16.</li>
+        <li>Ascended is a single {usd(scaling.ascendedMaxUsd)} level. There is no scaling above it.</li>
         <li>A breach ends the funded account as usual. A revive restarts a challenge at your knight's current tier, and the next funded account starts at Lv.1.</li>
       </ul>
       <ScalingTable table={scaling.table} />
@@ -280,7 +282,7 @@ export function ChallengeFaq() {
     ],
     [
       "How does my funded account grow?",
-      `Each funded account has a level, shown as tier and level, for example Squire Lv.2. It levels up when you have made ${pct(scaling.levelUpProfitPct, 0)} of its current size in closed profit since the last level up, and a payout you requested since then has been paid. Squire, Knight and Paladin have three levels each, and levelling up from Lv.3 moves you into Lv.1 of the next tier. Ascended grows ${usd(scaling.ascendedStepUsd)} a level up to ${usd(scaling.ascendedMaxUsd)}. The limits move to the new size and the split stays ${split}.`,
+      `Each funded account has a level, shown as tier and level, for example Squire Lv.2. It levels up when you have made ${pct(scaling.levelUpProfitPct, 0)} of its current size in closed profit since the last level up, and a payout you requested since then has been paid. Squire, Knight and Paladin have three levels each, and levelling up from Lv.3 moves you into Lv.1 of the next tier. Ascended is a single ${usd(scaling.ascendedMaxUsd)} level, with no scaling above it. The limits move to the new size and the split stays ${split}.`,
     ],
     [
       "Is this live mainnet trading?",

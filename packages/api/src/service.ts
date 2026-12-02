@@ -1577,7 +1577,7 @@ export class ChallengeService {
    * on a flat, live account. Resize method: a `level_up` balance adjustment adds the size step to the balance and the
    * reference size together (profit above the size is unchanged), then the 6% static floor and the 3% daily limit are
    * re-measured from the NEW size. From Lv.3 of Squire, Knight or Paladin the account graduates to the next tier at
-   * Lv.1 (the account's tier and the knight's tier and art change). Ascended stops at Lv.16 ($100,000). A level-up that
+   * Lv.1 (the account's tier and the knight's tier and art change). Ascended is a single $25,000 level; a level-up there is a no-op. A level-up that
    * would push the wallet's live funded accounts over the $300,000 aggregate cap is held until there is room.
    */
   private async maybeLevelUp(ch: Challenge, t: number): Promise<boolean> {

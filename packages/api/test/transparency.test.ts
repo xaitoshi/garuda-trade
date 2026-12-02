@@ -12,7 +12,7 @@ describe("public transparency", () => {
     const verify = await app.inject({ method: "GET", url: "/verify" });
     expect(verify.statusCode).toBe(200);
     const body = verify.json();
-    expect(body.rules.version).toBe("1.4.0");
+    expect(body.rules.version).toBe("1.5.0");
     expect(body.rules.common.profitSplit).toBe(0.8);
     expect(body.payoutEconomics.reducesAccountEquity).toBe(true);
     expect(body.payoutEconomics.neverReducesEquity).toBe(false);
