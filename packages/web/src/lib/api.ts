@@ -137,8 +137,6 @@ export const api = {
   bindReferral: (code: string, capturedAt?: number) => post<{ bound: boolean; already?: boolean; reason?: string; code?: string }>("/account/referral/bind", { code, capturedAt }),
   referralDashboard: () => call<ReferralDashboard>("/account/referral"),
   claimReferralCode: (code?: string) => post<{ code: string; createdAt: number }>("/account/referral/code", code ? { code } : {}),
-  applyAffiliate: (body: { handle: string; audienceSize: string; links: string; note?: string }) =>
-    post<{ application: AffiliateApplication }>("/account/affiliate", body),
   personalKeys: () => call<{ keys: PersonalKey[] }>("/account/api-keys"),
   createPersonalKey: (name: string) => post<{ id: string; secret: string; secretShownOnce: boolean; mode: string; scopes: string[] }>("/account/api-keys", { name, scopes: ["read", "trade"] }),
   revokePersonalKey: (id: string) => call<{ id: string; revokedAt: number }>(`/account/api-keys/${id}`, { method: "DELETE" }),
@@ -149,20 +147,7 @@ export interface ReferralDashboard {
   rateBps: number;
   standardRateBps: number;
   affiliate: boolean;
-  application: AffiliateApplication | null;
   stats: { clicks: number; signups: number; purchases: number; earnedUsd: number; pendingUsd: number; paidUsd: number };
-}
-
-export interface AffiliateApplication {
-  id: string;
-  wallet: string;
-  handle: string;
-  audienceSize: string;
-  links: string;
-  note?: string;
-  status: "pending" | "approved" | "rejected";
-  createdAt: number;
-  reviewNote?: string;
 }
 
 export interface PersonalKey {

@@ -116,16 +116,10 @@ const verifyBody = z.object({ wallet: z.string().min(32).max(44), nonce: z.strin
 const referralCodeBody = z.object({ code: z.string().trim().max(32).optional() }).strict();
 const referralBindBody = z.object({ code: z.string().trim().min(1).max(32), capturedAt: z.number().int().optional() }).strict();
 const referralClickBody = z.object({ code: z.string().trim().min(1).max(32), visitorId: z.string().trim().min(8).max(64) }).strict();
-const affiliateBody = z.object({
-  handle: z.string().trim().min(1).max(40),
-  audienceSize: z.string().trim().min(1).max(40),
-  links: z.string().trim().min(1).max(500),
-  note: z.string().trim().max(500).optional(),
-}).strict();
 const rateBody = z.object({ rateBps: z.number().int() }).strict();
+const grantBody = z.object({ query: z.string().trim().min(1).max(64), rateBps: z.number().int() }).strict();
 const defaultRateBody = z.object({ defaultRateBps: z.number().int() }).strict();
 const paidBody = z.object({ signature: z.string().trim().min(32).max(128) }).strict();
-const rejectAffiliateBody = z.object({ note: z.string().trim().max(500).optional() }).strict();
 const personalKeyBody = z.object({
   name: z.string().trim().min(1).max(40),
   scopes: z.array(z.enum(["read", "trade"])).min(1).max(2),
@@ -201,7 +195,7 @@ export interface AppOptions {
   tradingLimits?: TradingLimits;
   /** Sandbox strategy chat (POST /v1/sandbox/chat). Absent = the chat routes do not exist. */
   chat?: ChatService;
-  /** Referral codes, affiliate applications, and the commission ledger. Absent = those routes do not exist. */
+  /** Referral codes, affiliate rates, and the commission ledger. Absent = those routes do not exist. */
   referrals?: ReferralService;
 }
 
@@ -827,24 +821,16 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       const body = referralBindBody.parse(req.body);
       return ref.bind(me(req), body.code, body.capturedAt);
     });
-    app.post("/account/affiliate", async (req, reply) => {
-      const body = affiliateBody.parse(req.body);
-      const row = await ref.apply(me(req), body);
-      return reply.status(201).send({ application: row });
-    });
     app.get("/admin/referrals", async () => ref.adminView());
     app.post("/admin/referrals/settings", async (req) => {
       const body = defaultRateBody.parse(req.body);
       return { defaultRateBps: await ref.setDefaultRate(body.defaultRateBps) };
     });
-    app.post<{ Params: { id: string } }>("/admin/affiliates/:id/approve", async (req) => {
-      const body = rateBody.parse(req.body);
-      return { application: await ref.approve(req.params.id, body.rateBps) };
+    app.post("/admin/affiliates", async (req) => {
+      const body = grantBody.parse(req.body);
+      return { affiliate: await ref.grantAffiliate(body.query, body.rateBps) };
     });
-    app.post<{ Params: { id: string } }>("/admin/affiliates/:id/reject", async (req) => {
-      const body = rejectAffiliateBody.parse(req.body ?? {});
-      return { application: await ref.reject(req.params.id, body.note) };
-    });
+    app.post<{ Params: { wallet: string } }>("/admin/affiliates/:wallet/revoke", async (req) => ref.revokeAffiliate(decodeURIComponent(req.params.wallet)));
     app.post<{ Params: { wallet: string } }>("/admin/affiliates/:wallet/rate", async (req) => {
       const body = rateBody.parse(req.body);
       return { rate: await ref.setAffiliateRate(decodeURIComponent(req.params.wallet), body.rateBps) };

@@ -13,8 +13,7 @@ The menu, top to bottom:
 1. **Get capital.** A primary button. It opens the existing challenge tier page (`/challenges`). That page already shows Squire $5,000 / $39, Knight $10,000 / $79, Paladin $15,000 / $119, and Ascended $25,000 / $200, and it already applies the launch state: Squire follows the sale window (prelaunch, open, sold out, closed) and Knight, Paladin, and Ascended sit on the waitlist when the server says they do. Choosing an open tier continues into the existing USDC checkout (quote, pay, confirm). This spec does not add a second checkout.
 2. **Barracks.** A short list of the signed-in wallet's challenge accounts (name, tier, status), each linking to the existing Barracks page. Empty state links to Barracks and to challenges.
 3. **Referral link.** The wallet claims one code. The share URL is `https://garuda.markets/?ref=CODE` (the current origin in local dev). The trader can copy it and see clicks, signups, purchases, and commission earned.
-4. **Apply to be an affiliate.** A short form: X handle, audience size, links, and an optional note. It creates a pending application.
-5. **Trading API for Claude.** Create and revoke personal API keys. The secret is shown once. Only its SHA-256 is stored. A link points at the existing `/sandbox/docs` page.
+4. **Trading API for Claude.** Create and revoke personal API keys. The secret is shown once. Only its SHA-256 is stored. A link points at the existing `/sandbox/docs` page.
 
 The wallet pill stays. Account appears only after a session exists.
 
@@ -60,22 +59,14 @@ The row stores the purchase amount, the rate in basis points, and the commission
 ### 3.2 Rates
 
 - The standard rate is a setting, default **1,000 bps (10%)**. Admins can set it from 0 to 5,000 bps.
-- An approved affiliate has their own rate, and it must be **higher than the current standard rate**. That rate is what their future referrals earn. Everyone else earns the standard rate.
-- Approving an application requires that higher rate. Editing an affiliate's rate has the same rule.
+- An affiliate has their own rate, and it must be **higher than the current standard rate**. That rate is what their future referrals earn. Everyone else earns the standard rate.
+- An admin marks a wallet as an affiliate by searching for the wallet address or its referral code and setting that higher rate. Editing the rate has the same rule. Revoking removes the custom rate. Later purchases then earn the standard rate. Rows already written keep the rate they were given.
 
 ### 3.3 Paying commission
 
 Admins mark a pending row paid by recording a transaction signature string (32–128 characters, no spaces). The server does not send tokens, does not call a payout executor, and does not touch the funded router. Marking the same signature again is a no-op. A different signature on an already-paid row is refused.
 
-## 4. Affiliate applications
-
-Fields: handle (X, without a required @), audience size (free text), links, optional note.
-
-One pending application per wallet. An approved wallet cannot apply again. A rejected wallet can submit a new one.
-
-Statuses: `pending`, `approved`, `rejected`.
-
-## 5. Personal API keys
+## 4. Personal API keys
 
 Created and revoked from the Account menu while signed in. No second wallet signature: the session is the authorization. This is separate from the sandbox-page key, which still requires a signed message and is still bound to one account.
 
@@ -90,16 +81,15 @@ Created and revoked from the Account menu while signed in. No second wallet sign
 
 The docs page states the same limits and links back to Account.
 
-## 6. Admin
+## 5. Admin
 
-`/admin` gains three blocks, behind the existing admin token or allowlisted wallet. Nothing here is linked from the public nav.
+`/admin` gains the affiliate desk, behind the existing admin token or allowlisted wallet. Nothing here is linked from the public nav. There is no application form and no application queue.
 
 - Standard rate: read and update.
-- Applications: list, approve with a rate, reject with an optional note.
-- Affiliate rates: edit the custom rate.
+- Affiliates: search by wallet address or referral code, set a higher custom rate, edit that rate, or revoke it.
 - Commission ledger: list, mark paid with a signature.
 
-## 7. Data
+## 6. Data
 
 Migration `020_referrals.sql` (runs on Postgres and on the in-memory test database):
 
@@ -109,15 +99,15 @@ Migration `020_referrals.sql` (runs on Postgres and on the in-memory test databa
 | `referral_codes` | one code per wallet |
 | `referral_clicks` | one row per code and visitor |
 | `referral_attributions` | one referred wallet, the code, the referrer |
-| `affiliate_applications` | the form and its status |
-| `affiliate_rates` | custom bps per approved affiliate |
+| `affiliate_rates` | custom bps per affiliate wallet. A row means the wallet is an affiliate. Deleting it revokes them |
 | `commission_ledger` | one row per fulfilled order, unique on `order_id` |
 
 Personal keys reuse `api_keys` (`mode = personal`). No new secret column.
 
-## 8. Out of scope
+## 7. Out of scope
 
 - Automatic USDC transfers for commission.
 - Changing checkout, sale caps, or live-money flags.
 - Keys that can buy a challenge, request a payout, or trade a funded account.
 - Public affiliate directory.
+- Traders applying to become affiliates. An admin assigns the rate.

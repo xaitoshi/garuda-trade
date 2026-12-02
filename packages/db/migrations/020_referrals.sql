@@ -1,4 +1,4 @@
--- Referral codes, first-touch attribution, affiliate applications, and a commission ledger.
+-- Referral codes, first-touch attribution, affiliate rates, and a commission ledger.
 -- Commission rows are written when a checkout order is fulfilled. Paying one is a manual note
 -- (a transaction signature). This migration does not move money.
 
@@ -32,21 +32,6 @@ CREATE TABLE referral_attributions (
 );
 CREATE INDEX referral_attr_code_idx ON referral_attributions (code);
 CREATE INDEX referral_attr_referrer_idx ON referral_attributions (referrer_wallet);
-
-CREATE TABLE affiliate_applications (
-  id text PRIMARY KEY,
-  wallet text NOT NULL,
-  handle text NOT NULL,
-  audience_size text NOT NULL,
-  links text NOT NULL,
-  note text,
-  status text NOT NULL,
-  created_at bigint NOT NULL,
-  reviewed_at bigint,
-  review_note text
-);
-CREATE INDEX affiliate_apps_wallet_idx ON affiliate_applications (wallet, created_at);
-CREATE INDEX affiliate_apps_status_idx ON affiliate_applications (status);
 
 CREATE TABLE affiliate_rates (
   wallet text PRIMARY KEY,

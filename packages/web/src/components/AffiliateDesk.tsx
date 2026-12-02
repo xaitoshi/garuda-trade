@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, errorText, type AffiliateApplication } from "../lib/api";
+import { api, errorText } from "../lib/api";
 import { shortAddr, usd } from "../lib/format";
 
-type Rate = { wallet: string; rateBps: number; updatedAt: number };
+type Rate = { wallet: string; code: string | null; rateBps: number; updatedAt: number };
 type Commission = {
   id: string;
   orderId: string;
@@ -26,10 +26,10 @@ function pct(bps: number): string {
 export function AffiliateDesk({ token, onError }: { token: string; onError: (m: string) => void }) {
   const [standard, setStandard] = useState<number | null>(null);
   const [draft, setDraft] = useState("");
-  const [apps, setApps] = useState<AffiliateApplication[]>([]);
+  const [query, setQuery] = useState("");
+  const [grantRate, setGrantRate] = useState("");
   const [rates, setRates] = useState<Rate[]>([]);
   const [rows, setRows] = useState<Commission[]>([]);
-  const [rateDraft, setRateDraft] = useState<Record<string, string>>({});
   const [sig, setSig] = useState<Record<string, string>>({});
   const [edit, setEdit] = useState<Record<string, string>>({});
 
@@ -38,7 +38,7 @@ export function AffiliateDesk({ token, onError }: { token: string; onError: (m: 
     const bps = Number(out.standardRateBps);
     setStandard(bps);
     setDraft((d) => d || String(bps / 100));
-    setApps((out.applications as AffiliateApplication[]) ?? []);
+    setGrantRate((d) => d || String(bps / 100 + 5));
     setRates((out.rates as Rate[]) ?? []);
     setRows((out.commissions as Commission[]) ?? []);
   };
@@ -57,19 +57,11 @@ export function AffiliateDesk({ token, onError }: { token: string; onError: (m: 
     }
   };
 
-  const approve = async (id: string) => {
+  const grant = async () => {
     try {
-      const rateBps = Math.round(Number(rateDraft[id] || ((standard ?? 1000) / 100 + 5)) * 100);
-      await api.admin(token, `/admin/affiliates/${id}/approve`, "POST", { rateBps });
-      await load();
-    } catch (e) {
-      onError(errorText(e));
-    }
-  };
-
-  const reject = async (id: string) => {
-    try {
-      await api.admin(token, `/admin/affiliates/${id}/reject`, "POST", {});
+      const rateBps = Math.round(Number(grantRate) * 100);
+      await api.admin(token, "/admin/affiliates", "POST", { query: query.trim(), rateBps });
+      setQuery("");
       await load();
     } catch (e) {
       onError(errorText(e));
@@ -80,6 +72,15 @@ export function AffiliateDesk({ token, onError }: { token: string; onError: (m: 
     try {
       const rateBps = Math.round(Number(edit[wallet]) * 100);
       await api.admin(token, `/admin/affiliates/${encodeURIComponent(wallet)}/rate`, "POST", { rateBps });
+      await load();
+    } catch (e) {
+      onError(errorText(e));
+    }
+  };
+
+  const revoke = async (wallet: string) => {
+    try {
+      await api.admin(token, `/admin/affiliates/${encodeURIComponent(wallet)}/revoke`, "POST", {});
       await load();
     } catch (e) {
       onError(errorText(e));
@@ -98,7 +99,7 @@ export function AffiliateDesk({ token, onError }: { token: string; onError: (m: 
   return (
     <section data-testid="admin-affiliates">
       <h2>Affiliates</h2>
-      <p className="mute">Standard referrals use the default rate. An approved affiliate uses a higher custom rate. Marking a commission paid only records a signature. Nothing is sent from here.</p>
+      <p className="mute">Standard referrals use the default rate. Mark a wallet as an affiliate to give it a higher rate. Revoking returns that wallet to the standard rate. Marking a commission paid only records a signature. Nothing is sent from here.</p>
       <div className="acct-actions" data-testid="admin-default-rate" style={{ margin: "8px 0 16px" }}>
         <label>Standard rate %
           <input aria-label="Standard rate percent" value={draft} onChange={(e) => setDraft(e.target.value)} style={{ width: 88, marginLeft: 8, padding: 8 }} data-testid="admin-rate-input" />
@@ -107,39 +108,28 @@ export function AffiliateDesk({ token, onError }: { token: string; onError: (m: 
         {standard !== null && <span className="mute">Now {pct(standard)}</span>}
       </div>
 
-      <h3>Applications</h3>
-      {apps.length === 0 && <p className="empty-note" data-testid="affiliate-apps-empty">No applications yet.</p>}
-      <div data-testid="affiliate-apps">
-        {apps.map((a) => (
-          <div key={a.id} className="panel acct-admin-card" data-testid={`affiliate-app-${a.id}`}>
-            <div><b>@{a.handle}</b> <span className="mute">{a.status}</span></div>
-            <div className="mute">{shortAddr(a.wallet)} · audience {a.audienceSize}</div>
-            <div>{a.links}</div>
-            {a.note && <div className="mute">{a.note}</div>}
-            {a.status !== "rejected" && (
-              <label>Rate %
-                <input aria-label={`Rate for ${a.handle}`} value={rateDraft[a.id] ?? ""} placeholder={String(((standard ?? 1000) / 100) + 5)} onChange={(e) => setRateDraft({ ...rateDraft, [a.id]: e.target.value })} data-testid={`affiliate-rate-${a.id}`} />
-              </label>
-            )}
-            {a.status === "pending" && (
-              <div className="acct-actions">
-                <button className="btn btn-fire btn-sm" type="button" data-testid={`affiliate-approve-${a.id}`} onClick={() => void approve(a.id)}>Approve</button>
-                <button className="btn btn-ghost btn-sm" type="button" data-testid={`affiliate-reject-${a.id}`} onClick={() => void reject(a.id)}>Reject</button>
-              </div>
-            )}
-          </div>
-        ))}
+      <h3>Make an affiliate</h3>
+      <div className="panel acct-admin-card" data-testid="affiliate-grant-form">
+        <label>Wallet or referral code
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="GARUDA or a wallet address" data-testid="affiliate-query" />
+        </label>
+        <label>Rate %
+          <input aria-label="New affiliate rate percent" value={grantRate} onChange={(e) => setGrantRate(e.target.value)} data-testid="affiliate-grant-rate" />
+        </label>
+        <button className="btn btn-fire btn-sm" type="button" disabled={!query.trim()} onClick={() => void grant()} data-testid="affiliate-grant">Make affiliate</button>
       </div>
 
       <h3>Affiliate rates</h3>
-      {rates.length === 0 && <p className="mute">No custom rates yet. Approving an application sets one.</p>}
+      {rates.length === 0 && <p className="mute" data-testid="affiliate-rates-empty">No affiliates yet.</p>}
       <div data-testid="affiliate-rates">
         {rates.map((r) => (
-          <div key={r.wallet} className="panel acct-admin-card">
-            <div className="mono">{shortAddr(r.wallet)} · {pct(r.rateBps)}</div>
+          <div key={r.wallet} className="panel acct-admin-card" data-testid={`affiliate-rate-row-${r.wallet}`}>
+            <div><b>{r.code ?? "No code yet"}</b> <span className="mute">{pct(r.rateBps)}</span></div>
+            <div className="mono mute">{shortAddr(r.wallet)}</div>
             <div className="acct-actions">
               <input aria-label={`Edit rate for ${r.wallet}`} value={edit[r.wallet] ?? ""} placeholder={String(r.rateBps / 100)} onChange={(e) => setEdit({ ...edit, [r.wallet]: e.target.value })} />
               <button className="btn btn-ghost btn-sm" type="button" onClick={() => void saveRate(r.wallet)}>Save</button>
+              <button className="btn btn-ghost btn-sm" type="button" data-testid={`affiliate-revoke-${r.wallet}`} onClick={() => void revoke(r.wallet)}>Revoke</button>
             </div>
           </div>
         ))}

@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { Db } from "@garuda/db";
+import { parseWallet } from "./auth.js";
 import { ServiceError } from "./service.js";
 
 /** Standard referral rate until an admin changes `referral_settings.default_rate_bps`. 1,000 bps = 10%. */
@@ -8,7 +9,6 @@ const RATE_KEY = "default_rate_bps";
 const CODE_RE = /^[A-Z0-9]{4,16}$/;
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
-export type ApplicationStatus = "pending" | "approved" | "rejected";
 export type CommissionStatus = "pending" | "paid";
 
 export interface ReferralCode {
@@ -23,19 +23,6 @@ export interface Attribution {
   referrerWallet: string;
   capturedAt?: number;
   boundAt: number;
-}
-
-export interface AffiliateApplication {
-  id: string;
-  wallet: string;
-  handle: string;
-  audienceSize: string;
-  links: string;
-  note?: string;
-  status: ApplicationStatus;
-  createdAt: number;
-  reviewedAt?: number;
-  reviewNote?: string;
 }
 
 export interface Commission {
@@ -74,13 +61,9 @@ export interface ReferralStore {
   /** False when this wallet is already attributed. */
   insertAttribution(row: Attribution): Promise<boolean>;
   countSignups(code: string): Promise<number>;
-  insertApplication(row: AffiliateApplication): Promise<void>;
-  latestApplication(wallet: string): Promise<AffiliateApplication | undefined>;
-  getApplication(id: string): Promise<AffiliateApplication | undefined>;
-  saveApplication(row: AffiliateApplication): Promise<void>;
-  listApplications(): Promise<AffiliateApplication[]>;
   getRate(wallet: string): Promise<number | undefined>;
   setRate(wallet: string, rateBps: number, at: number): Promise<void>;
+  deleteRate(wallet: string): Promise<void>;
   listRates(): Promise<AffiliateRate[]>;
   /** False when this order already has a commission row. */
   insertCommission(row: Commission): Promise<boolean>;
@@ -121,7 +104,6 @@ export class MemoryReferralStore implements ReferralStore {
   clickCounts = new Map<string, number>();
   attributions = new Map<string, Attribution>();
   signups = new Map<string, number>();
-  applications = new Map<string, AffiliateApplication>();
   rates = new Map<string, AffiliateRate>();
   commissions = new Map<string, Commission>();
   byOrder = new Map<string, string>();
@@ -170,28 +152,14 @@ export class MemoryReferralStore implements ReferralStore {
   async countSignups(code: string) {
     return this.signups.get(code) ?? 0;
   }
-  async insertApplication(row: AffiliateApplication) {
-    this.applications.set(row.id, { ...row });
-  }
-  async latestApplication(wallet: string) {
-    const rows = [...this.applications.values()].filter((a) => a.wallet === wallet).sort((a, b) => b.createdAt - a.createdAt);
-    return rows[0] && { ...rows[0] };
-  }
-  async getApplication(id: string) {
-    const row = this.applications.get(id);
-    return row && { ...row };
-  }
-  async saveApplication(row: AffiliateApplication) {
-    this.applications.set(row.id, { ...row });
-  }
-  async listApplications() {
-    return [...this.applications.values()].sort((a, b) => b.createdAt - a.createdAt).map((a) => ({ ...a }));
-  }
   async getRate(wallet: string) {
     return this.rates.get(wallet)?.rateBps;
   }
   async setRate(wallet: string, rateBps: number, at: number) {
     this.rates.set(wallet, { wallet, rateBps, updatedAt: at });
+  }
+  async deleteRate(wallet: string) {
+    this.rates.delete(wallet);
   }
   async listRates() {
     return [...this.rates.values()].map((r) => ({ ...r }));
@@ -224,21 +192,6 @@ export class MemoryReferralStore implements ReferralStore {
 
 function num(v: unknown): number {
   return typeof v === "number" ? v : Number(v);
-}
-
-function appFrom(r: Record<string, unknown>): AffiliateApplication {
-  return {
-    id: String(r.id),
-    wallet: String(r.wallet),
-    handle: String(r.handle),
-    audienceSize: String(r.audience_size),
-    links: String(r.links),
-    note: r.note == null ? undefined : String(r.note),
-    status: String(r.status) as ApplicationStatus,
-    createdAt: num(r.created_at),
-    reviewedAt: r.reviewed_at == null ? undefined : num(r.reviewed_at),
-    reviewNote: r.review_note == null ? undefined : String(r.review_note),
-  };
 }
 
 function commissionFrom(r: Record<string, unknown>): Commission {
@@ -327,31 +280,6 @@ export class PgReferralStore implements ReferralStore {
     const r = await this.db.query<{ n: number | string }>("SELECT COUNT(*) AS n FROM referral_attributions WHERE code = $1", [code]);
     return num(r.rows[0]?.n ?? 0);
   }
-  async insertApplication(row: AffiliateApplication) {
-    await this.db.query(
-      `INSERT INTO affiliate_applications (id, wallet, handle, audience_size, links, note, status, created_at, reviewed_at, review_note)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-      [row.id, row.wallet, row.handle, row.audienceSize, row.links, row.note ?? null, row.status, row.createdAt, row.reviewedAt ?? null, row.reviewNote ?? null],
-    );
-  }
-  async latestApplication(wallet: string) {
-    const r = await this.db.query<Record<string, unknown>>("SELECT * FROM affiliate_applications WHERE wallet = $1 ORDER BY created_at DESC LIMIT 1", [wallet]);
-    return r.rows[0] ? appFrom(r.rows[0]) : undefined;
-  }
-  async getApplication(id: string) {
-    const r = await this.db.query<Record<string, unknown>>("SELECT * FROM affiliate_applications WHERE id = $1", [id]);
-    return r.rows[0] ? appFrom(r.rows[0]) : undefined;
-  }
-  async saveApplication(row: AffiliateApplication) {
-    await this.db.query(
-      `UPDATE affiliate_applications SET status = $2, reviewed_at = $3, review_note = $4 WHERE id = $1`,
-      [row.id, row.status, row.reviewedAt ?? null, row.reviewNote ?? null],
-    );
-  }
-  async listApplications() {
-    const r = await this.db.query<Record<string, unknown>>("SELECT * FROM affiliate_applications ORDER BY created_at DESC");
-    return r.rows.map(appFrom);
-  }
   async getRate(wallet: string) {
     const r = await this.db.query<{ rate_bps: number }>("SELECT rate_bps FROM affiliate_rates WHERE wallet = $1", [wallet]);
     return r.rows[0] ? num(r.rows[0].rate_bps) : undefined;
@@ -362,6 +290,9 @@ export class PgReferralStore implements ReferralStore {
        ON CONFLICT (wallet) DO UPDATE SET rate_bps = $2, updated_at = $3`,
       [wallet, rateBps, at],
     );
+  }
+  async deleteRate(wallet: string) {
+    await this.db.query("DELETE FROM affiliate_rates WHERE wallet = $1", [wallet]);
   }
   async listRates() {
     const r = await this.db.query<Record<string, unknown>>("SELECT wallet, rate_bps, updated_at FROM affiliate_rates ORDER BY updated_at DESC");
@@ -409,7 +340,6 @@ export interface ReferralDashboard {
   rateBps: number;
   standardRateBps: number;
   affiliate: boolean;
-  application: AffiliateApplication | null;
   stats: { clicks: number; signups: number; purchases: number; earnedUsd: number; pendingUsd: number; paidUsd: number };
 }
 
@@ -513,15 +443,14 @@ export class ReferralService {
   }
 
   async dashboard(wallet: string): Promise<ReferralDashboard> {
-    const [code, application, custom, standard] = await Promise.all([
+    const [code, custom, standard] = await Promise.all([
       this.store.getCodeByWallet(wallet),
-      this.store.latestApplication(wallet),
       this.store.getRate(wallet),
       this.defaultRate(),
     ]);
     const empty = { clicks: 0, signups: 0, purchases: 0, earnedUsd: 0, pendingUsd: 0, paidUsd: 0 };
     if (!code) {
-      return { code: null, rateBps: custom ?? standard, standardRateBps: standard, affiliate: custom !== undefined, application: application ?? null, stats: empty };
+      return { code: null, rateBps: custom ?? standard, standardRateBps: standard, affiliate: custom !== undefined, stats: empty };
     }
     const rows = await this.store.commissionsForReferrer(wallet);
     const sum = (status?: CommissionStatus) => rows.filter((r) => !status || r.status === status).reduce((s, r) => s + r.commissionUsd, 0);
@@ -530,7 +459,6 @@ export class ReferralService {
       rateBps: custom ?? standard,
       standardRateBps: standard,
       affiliate: custom !== undefined,
-      application: application ?? null,
       stats: {
         clicks: await this.store.countClicks(code.code),
         signups: await this.store.countSignups(code.code),
@@ -542,60 +470,36 @@ export class ReferralService {
     };
   }
 
-  async apply(wallet: string, input: { handle: string; audienceSize: string; links: string; note?: string }): Promise<AffiliateApplication> {
-    const handle = input.handle.trim().replace(/^@/, "");
-    const audienceSize = input.audienceSize.trim();
-    const links = input.links.trim();
-    const note = input.note?.trim() || undefined;
-    if (handle.length < 1 || handle.length > 40) throw new ServiceError(400, "bad_handle", "Handle is 1 to 40 characters");
-    if (audienceSize.length < 1 || audienceSize.length > 40) throw new ServiceError(400, "bad_audience", "Audience size is 1 to 40 characters");
-    if (links.length < 1 || links.length > 500) throw new ServiceError(400, "bad_links", "Add a link, up to 500 characters");
-    if (note && note.length > 500) throw new ServiceError(400, "bad_note", "Note is at most 500 characters");
-    const latest = await this.store.latestApplication(wallet);
-    if (latest?.status === "pending") throw new ServiceError(409, "application_pending", "You already have an application waiting");
-    if (latest?.status === "approved") throw new ServiceError(409, "already_affiliate", "This wallet is already an affiliate");
-    const row: AffiliateApplication = {
-      id: `aff_${randomBytes(8).toString("hex")}`,
-      wallet,
-      handle,
-      audienceSize,
-      links,
-      note,
-      status: "pending",
-      createdAt: this.now(),
-    };
-    await this.store.insertApplication(row);
-    return row;
-  }
-
-  async approve(id: string, rateBps: number): Promise<AffiliateApplication> {
-    const app = await this.store.getApplication(id);
-    if (!app) throw new ServiceError(404, "not_found", "Unknown application");
-    const rate = await this.higherRate(rateBps);
-    if (app.status === "rejected") throw new ServiceError(409, "not_pending", "This application was rejected");
-    if (app.status === "pending") {
-      app.status = "approved";
-      app.reviewedAt = this.now();
-      await this.store.saveApplication(app);
+  /** A referral code resolves to its owner. Anything else must be a Solana address. */
+  async resolveAffiliate(query: string): Promise<{ wallet: string; code: string | null }> {
+    const raw = query.trim();
+    const code = normalizeCode(raw);
+    if (code) {
+      const row = await this.store.getCode(code);
+      if (row) return { wallet: row.wallet, code: row.code };
     }
-    await this.store.setRate(app.wallet, rate, this.now());
-    return app;
+    if (parseWallet(raw)) {
+      const owned = await this.store.getCodeByWallet(raw);
+      return { wallet: raw, code: owned?.code ?? null };
+    }
+    throw new ServiceError(404, "not_found", "No wallet or referral code matches that");
   }
 
-  async reject(id: string, note?: string): Promise<AffiliateApplication> {
-    const app = await this.store.getApplication(id);
-    if (!app) throw new ServiceError(404, "not_found", "Unknown application");
-    if (app.status !== "pending") throw new ServiceError(409, "not_pending", `Application is ${app.status}`);
-    const reviewNote = note?.trim() || undefined;
-    if (reviewNote && reviewNote.length > 500) throw new ServiceError(400, "bad_note", "Note is at most 500 characters");
-    app.status = "rejected";
-    app.reviewedAt = this.now();
-    app.reviewNote = reviewNote;
-    await this.store.saveApplication(app);
-    return app;
+  async grantAffiliate(query: string, rateBps: number): Promise<AffiliateRate & { code: string | null }> {
+    const found = await this.resolveAffiliate(query);
+    const rate = await this.setAffiliateRate(found.wallet, rateBps);
+    return { ...rate, code: found.code };
+  }
+
+  async revokeAffiliate(wallet: string): Promise<{ wallet: string; revoked: true }> {
+    if (!parseWallet(wallet)) throw new ServiceError(400, "invalid_wallet", "Not a Solana address");
+    if ((await this.store.getRate(wallet)) === undefined) throw new ServiceError(404, "not_affiliate", "That wallet is not an affiliate");
+    await this.store.deleteRate(wallet);
+    return { wallet, revoked: true };
   }
 
   async setAffiliateRate(wallet: string, rateBps: number): Promise<AffiliateRate> {
+    if (!parseWallet(wallet)) throw new ServiceError(400, "invalid_wallet", "Not a Solana address");
     const rate = await this.higherRate(rateBps);
     const at = this.now();
     await this.store.setRate(wallet, rate, at);
@@ -650,12 +554,12 @@ export class ReferralService {
   }
 
   async adminView() {
-    const [standardRateBps, applications, rates, commissions] = await Promise.all([
+    const [standardRateBps, rates, commissions] = await Promise.all([
       this.defaultRate(),
-      this.store.listApplications(),
       this.store.listRates(),
       this.store.listCommissions(),
     ]);
-    return { standardRateBps, applications, rates, commissions };
+    const withCodes = await Promise.all(rates.map(async (r) => ({ ...r, code: (await this.store.getCodeByWallet(r.wallet))?.code ?? null })));
+    return { standardRateBps, rates: withCodes, commissions };
   }
 }

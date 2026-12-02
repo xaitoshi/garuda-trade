@@ -126,19 +126,14 @@ describe("referrals", () => {
     expect(first.commissionUsd).toBe(commissionUsd(order.amountUsd, 1000));
     expect(first.status).toBe("pending");
 
-    const applied = await app.inject({
-      method: "POST",
-      url: "/account/affiliate",
-      headers: bearer(tokenR),
-      payload: { handle: "@knight", audienceSize: "12000", links: "https://x.com/knight", note: "posts daily" },
-    });
-    expect(applied.statusCode).toBe(201);
-    const appId = applied.json().application.id as string;
-    const tooLow = await app.inject({ method: "POST", url: `/admin/affiliates/${appId}/approve`, headers: bearer(ADMIN), payload: { rateBps: 1000 } });
+    const gone = await app.inject({ method: "POST", url: "/account/affiliate", headers: bearer(tokenR), payload: {} });
+    expect(gone.statusCode).toBe(404);
+    const tooLow = await app.inject({ method: "POST", url: "/admin/affiliates", headers: bearer(ADMIN), payload: { query: "RATE10", rateBps: 1000 } });
     expect(tooLow.statusCode).toBe(400);
     expect(tooLow.json().error).toBe("rate_not_higher");
-    const approved = await app.inject({ method: "POST", url: `/admin/affiliates/${appId}/approve`, headers: bearer(ADMIN), payload: { rateBps: 2000 } });
+    const approved = await app.inject({ method: "POST", url: "/admin/affiliates", headers: bearer(ADMIN), payload: { query: "rate10", rateBps: 2000 } });
     expect(approved.statusCode).toBe(200);
+    expect(approved.json().affiliate).toMatchObject({ wallet: referrer.address, code: "RATE10", rateBps: 2000 });
 
     const tokenB2 = await signIn(app, buyer2);
     await app.inject({ method: "POST", url: "/account/referral/bind", headers: bearer(tokenB2), payload: { code: "RATE10" } });
@@ -167,6 +162,22 @@ describe("referrals", () => {
     await buy(app, usdc, tokenF, friend.address);
     const latest = (await app.inject({ method: "GET", url: "/admin/referrals", headers: bearer(ADMIN) })).json().commissions as { referredWallet: string; rateBps: number }[];
     expect(latest.find((c) => c.referredWallet === friend.address)?.rateBps).toBe(500);
+
+    const byWallet = await app.inject({ method: "POST", url: "/admin/affiliates", headers: bearer(ADMIN), payload: { query: stranger.address, rateBps: 1500 } });
+    expect(byWallet.statusCode).toBe(200);
+    expect(byWallet.json().affiliate.wallet).toBe(stranger.address);
+    const unknown = await app.inject({ method: "POST", url: "/admin/affiliates", headers: bearer(ADMIN), payload: { query: "NOPE", rateBps: 1500 } });
+    expect(unknown.statusCode).toBe(404);
+    const revoked = await app.inject({ method: "POST", url: `/admin/affiliates/${encodeURIComponent(referrer.address)}/revoke`, headers: bearer(ADMIN), payload: {} });
+    expect(revoked.statusCode).toBe(200);
+    const buyer3 = newWallet();
+    const tokenB3 = await signIn(app, buyer3);
+    await app.inject({ method: "POST", url: "/account/referral/bind", headers: bearer(tokenB3), payload: { code: "RATE10" } });
+    await buy(app, usdc, tokenB3, buyer3.address);
+    const afterRevoke = (await app.inject({ method: "GET", url: "/admin/referrals", headers: bearer(ADMIN) })).json();
+    const reverted = (afterRevoke.commissions as { referredWallet: string; rateBps: number }[]).find((c) => c.referredWallet === buyer3.address);
+    expect(reverted?.rateBps).toBe(500);
+    expect((afterRevoke.rates as { wallet: string }[]).some((r) => r.wallet === referrer.address)).toBe(false);
 
     const paid = await app.inject({ method: "POST", url: `/admin/commissions/${standard.id}/paid`, headers: bearer(ADMIN), payload: { signature: SIG } });
     expect(paid.statusCode).toBe(200);
