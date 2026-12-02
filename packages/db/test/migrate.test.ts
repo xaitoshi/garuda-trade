@@ -6,7 +6,7 @@ afterAll(() => stopEmbeddedPostgres());
 describe("migrations", () => {
   it("loads numbered .sql files in order and flags pg-only ones", () => {
     const ms = loadMigrations();
-    expect(ms.map((m) => m.id)).toEqual(["001_ledger", "002_auth", "003_account_idempotency", "004_append_only", "005_payment_orders", "006_payouts", "007_payouts_append_only", "008_routing", "009_funded_scaling", "010_early_access", "011_calledit_uploads", "012_order_take_profit", "013_stop_orders", "014_claim_and_funded_live"]);
+    expect(ms.map((m) => m.id)).toEqual(["001_ledger", "002_auth", "003_account_idempotency", "004_append_only", "005_payment_orders", "006_payouts", "007_payouts_append_only", "008_routing", "009_funded_scaling", "010_early_access", "011_calledit_uploads", "012_order_take_profit", "013_stop_orders", "014_claim_and_funded_live", "015_drop_kyc_claim"]);
     expect(ms.find((m) => m.id === "004_append_only")!.pgOnly).toBe(true);
     expect(ms.find((m) => m.id === "001_ledger")!.pgOnly).toBe(false);
   });
@@ -20,7 +20,28 @@ describe("migrations", () => {
       }
       expect(await migrate(t.db)).toEqual([]);
       const ids = (await t.db.query<{ id: string }>("SELECT id FROM schema_migrations ORDER BY id")).rows.map((r) => r.id);
-      expect(ids.length).toBe(t.db.kind === "postgres" ? 14 : 12);
+      expect(ids.length).toBe(t.db.kind === "postgres" ? 15 : 12);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it.runIf(realPostgresRequested())("moves a kyc_pending claim into the risk-review queue", async () => {
+    const t = await createTestDb();
+    try {
+      await t.db.query(
+        `INSERT INTO challenges (id, tier, stage, knight, created_at, starting_balance, status, lifecycle, last_activity_at, balance, state, updated_at)
+         VALUES ('old-kyc', 'squire', 'evaluation', 'Pip', 1, 5000, 'passed', 'active', 1, 5500, $1, 1)`,
+        [JSON.stringify({ claim: { status: "kyc_pending", kyc: "pending", claimedAt: 1 } })],
+      );
+      await t.db.query(`UPDATE challenges SET state = jsonb_set(state, '{claim,status}', '"under_review"') WHERE state->'claim'->>'status' = 'kyc_pending'`);
+      const row = (await t.db.query<{ state: { claim: { status: string } } }>("SELECT state FROM challenges WHERE id = 'old-kyc'")).rows[0]!;
+      const state = typeof row.state === "string" ? JSON.parse(row.state) : row.state;
+      expect(state.claim.status).toBe("under_review");
+      await t.db.query(`UPDATE challenges SET state = jsonb_set(state, '{claim,status}', '"under_review"') WHERE state->'claim'->>'status' = 'kyc_pending'`);
+      const again = (await t.db.query<{ state: { claim: { status: string } } }>("SELECT state FROM challenges WHERE id = 'old-kyc'")).rows[0]!;
+      const state2 = typeof again.state === "string" ? JSON.parse(again.state) : again.state;
+      expect(state2.claim.status).toBe("under_review");
     } finally {
       await t.close();
     }

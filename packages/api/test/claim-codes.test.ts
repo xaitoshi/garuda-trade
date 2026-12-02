@@ -69,4 +69,19 @@ describe("claim codes", () => {
     expect(overview.json().accountsByTier.squire).toBe(1);
     expect(overview.json().fundedLive.mode).toBe("disabled");
   });
+
+  it("GET /claim/lookup maps an unknown code to 404, not 500", async () => {
+    const { rig, codes } = setup();
+    const app = buildApp({ service: rig.svc, claimCodes: codes, rateLimits: false });
+    const missing = await app.inject({ method: "GET", url: "/claim/lookup?code=NOTACODE" });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toMatchObject({ error: "code_not_found" });
+    const empty = await app.inject({ method: "GET", url: "/claim/lookup?code=" });
+    expect(empty.statusCode).toBe(404);
+    expect(empty.json().error).toBe("code_not_found");
+    const [code] = await codes.generate({ actor: "ops" });
+    const found = await app.inject({ method: "GET", url: `/claim/lookup?code=${code!.code}` });
+    expect(found.statusCode).toBe(200);
+    expect(found.json().code).toBe(code!.code);
+  });
 });

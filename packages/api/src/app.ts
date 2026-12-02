@@ -23,13 +23,13 @@ import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance
 import { CANDLE_TIMEFRAMES, type CandleTimeframe, type MarketSnapshot } from "@garuda/market-data";
 import type { AuthService } from "./auth.js";
 import { DEFAULT_RATE_LIMITS, RateLimiter, type RateLimitConfig } from "./rate-limit.js";
-import { DEFAULT_ART_DIR, collectionMetadata, isKnightTierName, readArt, tierMetadata } from "@garuda/chain";
+import { DEFAULT_ART_DIR, collectionMetadata, isKnightTierName, readArt, tierMetadata, usdToBaseUnits } from "@garuda/chain";
 import { payoutView, type Payout, type PayoutService, type PayoutStatus } from "./payouts.js";
 import type { PurchaseService } from "./purchases.js";
 import { ChallengeService, ServiceError } from "./service.js";
 import { MediaProxy, TweetLookup } from "./tweets.js";
 import { InMemoryUploadStore, registerUploadRoutes, type UploadStore } from "./uploads.js";
-import { registerEarlyRoutes, type EarlyAccessService } from "./early.js";
+import { isSolanaAddress, registerEarlyRoutes, type EarlyAccessService } from "./early.js";
 
 const tierEnum = z.enum(TIER_IDS as [string, ...string[]]);
 
@@ -71,8 +71,11 @@ const orderBody = z
 
 const payoutStatusEnum = z.enum(["pending_approval", "approved", "sending", "submitted", "paid", "rejected", "failed"]);
 const rejectPayoutBody = z.object({ reason: z.string().trim().min(1).max(500) });
-const claimStatusQuery = z.enum(["kyc_pending", "under_review", "approved", "rejected"]).optional();
-const kycBody = z.object({ decision: z.enum(["approve", "reject"]), reason: z.string().trim().min(1).max(500).optional() });
+const claimStatusQuery = z.enum(["under_review", "approved", "rejected"]).optional();
+const airdropBody = z.object({
+  wallet: z.string().min(32).max(44),
+  amountUsd: z.number().positive().max(10_000),
+});
 const routingTraderBody = z.object({
   enabled: z.boolean(),
   multiplier: z.number().positive().max(10).optional(),
@@ -121,6 +124,11 @@ export interface AppOptions {
   health?: () => Record<string, unknown> | Promise<Record<string, unknown>>;
   /** USDC checkout (M4). Enables the /purchases routes. */
   purchases?: PurchaseService;
+  /**
+   * Devnet test-USDC airdrop. Present only when the server key is the mint authority of GARUDA_USDC_MINT.
+   * Admin routes only. Never wired for mainnet.
+   */
+  devnetFaucet?: { mint: string; airdrop(wallet: string, amountBaseUnits: bigint): Promise<{ tokenAccount: string }> };
   /** USDC payouts (M8). Enables the /payouts routes. */
   payouts?: PayoutService;
   /**
@@ -323,7 +331,6 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       minTradingDays: COMMON_RULES.minTradingDays,
       bestDayMaxShare: COMMON_RULES.bestDayMaxShare,
       claimRequired: true,
-      kyc: svc.kycMode,
       riskReview: svc.fundedReview,
       riskReviewTarget: "about 1 business day",
       payoutWaitingPeriodDays: 0,
@@ -540,7 +547,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return reply.status(res.replayed ? 200 : 201).send(res);
   });
 
-  /** Path to Funded step 5: claim the funded account on a passed challenge (then KYC, then the risk review). */
+  /** Path to Funded: claim the funded account on a passed challenge (then the risk review). */
   app.post<{ Params: { id: string } }>("/challenges/:id/claim", async (req, reply) => {
     await authorize(req, req.params.id);
     const state = await svc.claimFunded(req.params.id, { actorWallet: auth ? walletOf.get(req) : undefined });
@@ -609,16 +616,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post<{ Params: { id: string } }>("/admin/payouts/:id/retry", async (req) => adminResult(await payouts().retryNow(req.params.id, actorOf(req))));
 
   // ------------------------------------------------------------ Path to Funded admin (GARUDA_ADMIN_TOKEN)
-  // KYC is a manual ops step until a vendor (e.g. Sumsub) is integrated. TODO: replace /kyc with the vendor webhook.
+  // Graduation is a risk review. There is no identity check.
 
   app.get<{ Querystring: { status?: string } }>("/admin/claims", async (req) => {
     const st = claimStatusQuery.parse(req.query.status ?? undefined);
     return { claims: await svc.listClaims(st) };
-  });
-
-  app.post<{ Params: { id: string } }>("/admin/claims/:id/kyc", async (req) => {
-    const b = kycBody.parse(req.body ?? {});
-    return svc.setClaimKyc(req.params.id, { decision: b.decision, reason: b.reason, actor: actorOf(req) });
   });
 
   app.post<{ Params: { id: string } }>("/admin/claims/:id/approve", async (req) => svc.reviewClaim(req.params.id, { decision: "approve", actor: actorOf(req) }));
@@ -626,6 +628,21 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post<{ Params: { id: string } }>("/admin/claims/:id/reject", async (req) =>
     svc.reviewClaim(req.params.id, { decision: "reject", reason: rejectPayoutBody.parse(req.body ?? {}).reason, actor: actorOf(req) }),
   );
+
+  /** Mint test USDC from the server's devnet mint authority. Refused when checkout is off. Capped at $10,000 per call. */
+  app.post("/admin/devnet-usdc/airdrop", async (req) => {
+    const faucet = opts.devnetFaucet;
+    if (!faucet) throw new ServiceError(404, "payments_disabled", "Devnet USDC checkout is not configured on this server");
+    const body = airdropBody.parse(req.body ?? {});
+    if (!isSolanaAddress(body.wallet)) throw new ServiceError(400, "bad_wallet", "wallet must be a Solana address");
+    try {
+      const sent = await faucet.airdrop(body.wallet, usdToBaseUnits(body.amountUsd));
+      return { cluster: "devnet" as const, mint: faucet.mint, wallet: body.wallet, amountUsd: body.amountUsd, tokenAccount: sent.tokenAccount };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Airdrop failed";
+      throw new ServiceError(409, "airdrop_failed", `Could not mint test USDC. The server key must be the mint authority (pnpm chain:setup). Circle devnet USDC cannot be minted here. ${msg}`.slice(0, 400));
+    }
+  });
 
   // ------------------------------------------------------------ Phase 2: Phoenix routing admin (GARUDA_ADMIN_TOKEN)
 
@@ -757,7 +774,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     app.get<{ Querystring: { code?: string } }>("/claim/lookup", async (req, reply) => {
       if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
       limit(req, reply, claimLimiter, `claim:${req.ip}`, "claim");
-      return opts.claimCodes.lookup(req.query.code ?? "");
+      try {
+        return await opts.claimCodes.lookup(req.query.code ?? "");
+      } catch (e) {
+        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        throw e;
+      }
     });
     app.post("/claim/redeem", async (req, reply) => {
       if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");

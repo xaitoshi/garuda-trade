@@ -130,6 +130,10 @@ button.wallet{cursor:pointer}
 .pg-challenges .cb input:checked + u{background:var(--fire);border-color:var(--fire)}
 .pg-challenges .cb input:checked + u::after{content:"";position:absolute;left:6px;top:2px;width:5px;height:10px;border:solid var(--ink);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .pg-challenges .cb input:focus-visible + u{outline:2px solid var(--violet);outline-offset:2px}
+.devnet-note{margin:16px 0;padding:14px 16px;border:1px solid rgba(255,150,30,.5);border-radius:12px;background:rgba(255,150,30,.1);font-size:14px;line-height:1.45}
+.devnet-note b{display:block;margin-bottom:4px;letter-spacing:.02em}
+.devnet-note p{margin:6px 0 0}
+.devnet-note a{color:var(--fire)}
 
 /* barracks */
 .pg-barracks button.kc{text-align:left;width:100%;color:inherit;cursor:pointer}

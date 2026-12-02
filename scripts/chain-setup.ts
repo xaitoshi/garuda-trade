@@ -18,6 +18,7 @@ import {
   MetaplexCoreKnights,
   SolanaUsdc,
   assertDevnetCluster,
+  assertDevnetUrl,
   createTestMint,
   loadOrCreateKeypairFile,
   newSigner,
@@ -26,6 +27,7 @@ import {
 } from "@garuda/chain";
 
 const rpcUrl = process.env.CHAIN_RPC ?? process.env.GARUDA_SOLANA_RPC_URL ?? "https://api.devnet.solana.com";
+assertDevnetUrl(rpcUrl);
 const local = /127\.0\.0\.1|localhost/.test(rpcUrl);
 const keyDir = resolve(process.cwd(), ".keys");
 const { keypair, created } = loadOrCreateKeypairFile(resolve(keyDir, "platform.json"));
@@ -70,11 +72,19 @@ const usdc = new SolanaUsdc({ rpcUrl, rpc: new HttpRpc(rpcUrl), mint: state.usdc
 console.log(`treasury token account: ${await usdc.ensureTreasuryAta()}`);
 
 console.log(`
-Add to your environment:
+Add to the server environment (devnet only; any other GARUDA_CHAIN value refuses to start):
 GARUDA_CHAIN=devnet
 GARUDA_SOLANA_RPC_URL=${rpcUrl}
 GARUDA_KEYPAIR_PATH=.keys/platform.json
 GARUDA_KNIGHT_COLLECTION=${state.collection}
 GARUDA_USDC_MINT=${state.usdcMint}
 GARUDA_PUBLIC_URL=${baseUrl}
+
+The mint above is a test mint. This key is its mint authority, so an admin can airdrop test USDC
+(POST /admin/devnet-usdc/airdrop, bearer GARUDA_ADMIN_TOKEN, max $10,000). Traders still need devnet SOL
+for fees: https://faucet.solana.com
+
+To take Circle devnet USDC instead, set GARUDA_USDC_MINT=4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU
+and point traders at https://faucet.circle.com. The admin airdrop cannot mint that token.
+Do not point GARUDA_SOLANA_RPC_URL at mainnet. The process exits if the URL or the genesis hash is not devnet.
 `);

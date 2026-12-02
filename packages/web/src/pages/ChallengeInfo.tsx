@@ -152,8 +152,7 @@ export function ChallengeRules() {
         <li><b>At least {minDays} trading days.</b> A UTC day counts when you open or close at least one position. The days do not need to be in a row, so hitting {target} on day one is not enough.</li>
         <li><b>Best day rule.</b> Your best single UTC day can be at most {best} of the total profit from all your profitable days. Losing days are ignored. This never ends the account: if one day is too big, keep trading until the profit is spread out.</li>
         <li><b>Claim your funded account.</b> Once 1 to 4 are met, press Claim. Nothing opens on its own.</li>
-        <li><b>Verify your identity.</b> A government ID and a live selfie are checked before funded trading starts.</li>
-        <li><b>Risk review, about one business day.</b> Garuda checks for hedging across accounts or outside Garuda, collusion, feed or latency exploits, account sharing, and all in lottery style cycling. Approval opens the funded account.</li>
+        <li><b>Risk review, about one business day.</b> Garuda checks for hedging across accounts or outside Garuda, collusion, feed or latency exploits, account sharing, and all in lottery style cycling. Approval opens the funded account. No identity documents are required.</li>
         <li><b>First payout on demand.</b> Once funded and in profit, with every position closed, at least {usd(common.minPayoutUsd)} due to you, and the best day rule met for the payout cycle, request a payout. There is no waiting period.</li>
       </ol>
       <ul>
@@ -257,7 +256,7 @@ export function ChallengeFaq() {
     ],
     [
       "When do I get a funded account?",
-      `You pass when four things are true at once: your closed balance is up ${pct(common.profitTargetPct, 0)} (open profit does not count), you have no open positions, you traded on at least ${common.minTradingDays ?? 3} UTC days, and your best day is no more than ${pct(common.bestDayMaxShare ?? 0.5, 0)} of your profitable days. Then you claim the funded account, verify your identity, and Garuda runs a risk review that takes about one business day. Approval opens the funded account at Lv.1 of your tier, at the same starting balance.`,
+      `You pass when four things are true at once: your closed balance is up ${pct(common.profitTargetPct, 0)} (open profit does not count), you have no open positions, you traded on at least ${common.minTradingDays ?? 3} UTC days, and your best day is no more than ${pct(common.bestDayMaxShare ?? 0.5, 0)} of your profitable days. Then you claim the funded account and Garuda runs a risk review that takes about one business day. Approval opens the funded account at Lv.1 of your tier, at the same starting balance. No identity documents are required.`,
     ],
     [
       "Does passing pay me anything?",
@@ -285,7 +284,7 @@ export function ChallengeFaq() {
     ],
     [
       "How do I sign in?",
-      "Sign in with a Solana wallet, or with email through Privy. Email creates an embedded Solana wallet for you. Signing in needs no identity check; claiming a funded account does. Payouts go to the wallet you are signed in with.",
+      "Sign in with a Solana wallet, or with email through Privy. Email creates an embedded Solana wallet for you. Signing in does not ask for identity documents, and neither does claiming a funded account. Payouts go to the wallet you are signed in with.",
     ],
   ];
   return (

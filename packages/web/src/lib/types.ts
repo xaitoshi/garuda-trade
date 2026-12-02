@@ -139,19 +139,17 @@ export interface BestDayCheck {
   ok: boolean;
 }
 
-export type ClaimStatus = "kyc_pending" | "under_review" | "approved" | "rejected";
+export type ClaimStatus = "under_review" | "approved" | "rejected";
 
 export interface FundedClaim {
   status: ClaimStatus;
-  kyc: "pending" | "approved" | "rejected";
   claimedAt: number;
-  kycAt?: number;
   reviewedAt?: number;
   reason?: string;
   fundedId?: string;
 }
 
-/** Path to Funded (rulebook section 9): the four pass requirements, then claim, identity check and risk review. */
+/** Path to Funded (rulebook section 9): the four pass requirements, then claim and a risk review. */
 export interface PathToFunded {
   targetBalance: number;
   closedProfit: number;
@@ -165,7 +163,7 @@ export interface PathToFunded {
   bestDay: BestDayCheck;
   eligible: boolean;
   claim?: FundedClaim;
-  next: "trade" | "claim" | "verify_identity" | "under_review" | "funded" | "rejected" | "none";
+  next: "trade" | "claim" | "under_review" | "funded" | "rejected" | "none";
 }
 
 export type ScalingTier = Exclude<TierId, "demo">;
@@ -232,7 +230,7 @@ export interface TierSpec {
 
 export interface Rules {
   common: { profitTargetPct: number; dailyLossPct: number; maxDrawdownPct: number; profitSplit: number; minPayoutUsd: number; minTradingDays?: number; bestDayMaxShare?: number };
-  pathToFunded?: { minTradingDays: number; bestDayMaxShare: number; kyc: "auto" | "manual"; riskReview: "auto" | "manual"; riskReviewTarget: string; payoutWaitingPeriodDays: number };
+  pathToFunded?: { minTradingDays: number; bestDayMaxShare: number; riskReview: "auto" | "manual"; riskReviewTarget: string; payoutWaitingPeriodDays: number };
   tiers: Record<TierId, TierSpec>;
   fees: { takerFeeRate: number; makerFeeRate: number };
   markets: { symbol: string; class: string; maxLeverage: number }[];
@@ -250,7 +248,7 @@ export interface Health {
   marketData: string;
   marketDataReachable: boolean;
   /** "off", a devnet descriptor, or "stub" (the local stub server: payments are simulated). */
-  chain?: "off" | "stub" | { cluster: string; collection: string; usdcMint: string; treasury: string };
+  chain?: "off" | "stub" | { cluster: string; collection: string; usdcMint: string; treasury: string; solFaucet?: string; usdcFaucet?: string | null };
 }
 
 export interface MarketView {

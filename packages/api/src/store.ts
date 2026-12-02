@@ -35,7 +35,7 @@ export interface Challenge {
   scars: number;
   reviveFeeUsd?: number;
   paymentRef?: string;
-  /** Path to Funded claim on a PASSED evaluation (rulebook section 9): KYC, then risk review, then the funded account. */
+  /** Path to Funded claim on a PASSED evaluation: risk review, then the funded account. */
   claim?: FundedClaim;
   /** Funded accounts only: the funded level and its level-up history (rulebook section 16, Funded scaling). */
   scaling?: FundedScaling;
@@ -111,22 +111,33 @@ export const defaultListing = (updatedAt = 0): PublicListing => ({ listed: false
 /** Funded scaling state for an account that has none yet (opened before Funded scaling): Lv.1 counted from its opening. */
 export const defaultScaling = (createdAt: number): FundedScaling => ({ level: 1, levelSince: createdAt, payoutsSinceLevel: [], history: [] });
 
+/** @deprecated Kept so old JSON still parses. New claims do not write it. */
 export type KycStatus = "pending" | "approved" | "rejected";
-export type ClaimStatus = "kyc_pending" | "under_review" | "approved" | "rejected";
+export type ClaimStatus = "under_review" | "approved" | "rejected";
 
 export interface FundedClaim {
   status: ClaimStatus;
-  kyc: KycStatus;
   claimedAt: number;
   /** Who claimed (the signed-in wallet, or the knight holder). The funded account opens for this wallet. */
   wallet?: string;
-  kycAt?: number;
-  kycBy?: string;
   reviewedAt?: number;
   reviewedBy?: string;
   reason?: string;
   /** The funded account opened when the review was approved. */
   fundedId?: string;
+  /** Legacy rows from when graduation required an identity check. Ignored. Not written for new claims. */
+  kyc?: KycStatus;
+  kycAt?: number;
+  kycBy?: string;
+}
+
+const shortWallet = (wallet: string): string => (wallet.length < 10 ? "••••" : `${wallet.slice(0, 4)}…${wallet.slice(-4)}`);
+
+/** Old rows used `kyc_pending` while ops checked identity. That step is gone: they wait on the risk review. The wallet is shortened; the full address stays on the stored claim. */
+export function presentClaim(claim: FundedClaim): FundedClaim {
+  const status = (claim.status as string) === "kyc_pending" ? "under_review" : claim.status;
+  const { kyc: _kyc, kycAt: _kycAt, kycBy: _kycBy, wallet, ...rest } = claim;
+  return { ...rest, status, ...(wallet ? { wallet: shortWallet(wallet) } : {}) };
 }
 
 /** Light row used for caps, revive counts and the worker's active list (no ledger load). */

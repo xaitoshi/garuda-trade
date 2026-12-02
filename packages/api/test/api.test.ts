@@ -171,10 +171,10 @@ describe("rule engine through the API", () => {
     expect(st.combatLog.some((e: any) => /slays the boss/.test(e.text))).toBe(true);
     const again = await order(c.id, { symbol: "SOL", side: "buy", size: 1, type: "market" });
     expect(again.status).toBe(409);
-    // claim (library default: KYC and review auto) opens the funded account
+    // claim (library default: review auto) opens the funded account
     const cl = await app.inject({ method: "POST", url: `/challenges/${c.id}/claim` });
     expect(cl.statusCode).toBe(200);
-    expect(cl.json().pathToFunded).toMatchObject({ next: "funded", claim: { status: "approved", kyc: "approved" } });
+    expect(cl.json().pathToFunded).toMatchObject({ next: "funded", claim: { status: "approved" } });
     const fid = cl.json().pathToFunded.claim.fundedId;
     expect((await state(fid))).toMatchObject({ stage: "funded", status: "active", pathToFunded: null });
   });

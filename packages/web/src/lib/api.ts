@@ -74,7 +74,7 @@ export const api = {
   challenge: (id: string) => call<ChallengeState>(`/challenges/${id}`),
   createDemo: (knight?: string, wallet?: string) => post<ChallengeState>("/challenges", { tier: "demo", knight, wallet }),
   createFunded: (tier: TierId, knightAsset?: string, wallet?: string) => post<ChallengeState>("/challenges", { tier, stage: "funded", knightAsset, wallet }),
-  /** Path to Funded: claim the funded account on a passed challenge (then identity check and risk review). */
+  /** Path to Funded: claim the funded account on a passed challenge (then the risk review). */
   claimFunded: (id: string) => post<ChallengeState>(`/challenges/${id}/claim`),
   placeOrder: (id: string, o: { symbol: string; side: "buy" | "sell"; size: number; type: "market" | "limit" | "stop"; limitPrice?: number; triggerPrice?: number; reduceOnly?: boolean; takeProfit?: number; stopLoss?: number }) =>
     post<PlaceOrderResult>(`/challenges/${id}/orders`, o, undefined, [422]),

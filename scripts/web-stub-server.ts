@@ -14,8 +14,10 @@ import { randomBytes } from "node:crypto";
 import {
   AuthService,
   ChallengeService,
+  ClaimCodeService,
   InMemoryAuthStore,
   InMemoryChallengeStore,
+  InMemoryClaimStore,
   PayoutService,
   PaymentRequiredProvider,
   PurchaseService,
@@ -39,10 +41,11 @@ const service = new ChallengeService({
   knights,
   requirePayment: true,
   payments: new PaymentRequiredProvider(),
-  // STUB_CLAIM=manual shows the identity check and risk review steps; the default opens the funded account on claim.
-  ...(process.env.STUB_CLAIM === "manual" ? { kycMode: "manual" as const, fundedReview: "manual" as const } : {}),
+  // STUB_CLAIM=manual leaves the claim under review; the default opens the funded account on claim.
+  ...(process.env.STUB_CLAIM === "manual" ? { fundedReview: "manual" as const } : {}),
 });
 const purchases = new PurchaseService({ service, usdc });
+const claimCodes = new ClaimCodeService(new InMemoryClaimStore(), service, () => Date.now() + skewMs);
 // Payouts run for real through the service and ledger; only the USDC transfer is a fake (instant, no chain).
 // Same skewed clock as the service, so a payout requested now counts toward the funded level up (rulebook 10A).
 const payouts = new PayoutService({ service, executor: new FakePayoutExecutor({ name: "stub-treasury" }), now: () => Date.now() + skewMs });
@@ -55,12 +58,21 @@ const app = buildApp({
   service,
   purchases,
   payouts,
+  claimCodes,
   logger: false,
   corsOrigins: process.env.GARUDA_CORS_ORIGIN ? process.env.GARUDA_CORS_ORIGIN.split(",") : undefined,
   // any origin: wallets (Phantom, Solflare) refuse a sign-in message whose domain is not the page's host, and the stub
   // is opened from localhost, a LAN address or a tunnel
   auth: new AuthService({ store: new InMemoryAuthStore(), domain: "garuda", allowedOrigins: "*" }),
-  health: () => ({ storage: "memory", worker: worker.metrics().running, market: market.name, chain: "stub" }),
+  adminToken: process.env.GARUDA_ADMIN_TOKEN,
+  health: () => ({
+    storage: "memory",
+    worker: worker.metrics().running,
+    market: market.name,
+    chain: process.env.STUB_CHAIN === "devnet"
+      ? { cluster: "devnet", collection: "DevnetKnightCollection11111111111111111111", usdcMint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", treasury: "Treasury11111111111111111111111111111111111", solFaucet: "https://faucet.solana.com", usdcFaucet: "https://faucet.circle.com" }
+      : "stub",
+  }),
   metrics: () => worker.metrics(),
 });
 
@@ -127,7 +139,7 @@ app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>
     skewMs += 25 * 3_600_000; // revive has a 24h cooldown after the breach
     return reply.send({ id: c.id, status: st.status });
   }
-  if (scenario === "progress" || scenario === "passed" || scenario === "funded") {
+  if (scenario === "progress" || scenario === "passed" || scenario === "funded" || scenario === "review") {
     // Path to Funded: one closed winning SOL trade per UTC day (the stub clock jumps a day between them).
     const c = await service.create({ tier: "knight", wallet, knight: "Lady Ember" }, { paid: paid() });
     const days = scenario === "progress" ? 2 : 10;
@@ -141,7 +153,7 @@ app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>
       setLevel("SOL", 0);
     }
     if (scenario === "progress") await openLong(c.id, 6000); // an open position: shows the "flat" requirement unmet
-    if (scenario === "funded" && st.status === "passed") st = await service.claimFunded(c.id, { actorWallet: wallet });
+    if ((scenario === "funded" || scenario === "review") && st.status === "passed") st = await service.claimFunded(c.id, { actorWallet: wallet });
     return reply.send({ id: c.id, status: st.status, fundedId: st.pathToFunded?.claim?.fundedId });
   }
   return reply.code(400).send({ error: "unknown scenario" });

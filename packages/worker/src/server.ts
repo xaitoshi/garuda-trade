@@ -32,7 +32,7 @@ import {
   PgUploadStore,
   type UploadStore,
 } from "@garuda/api";
-import { DEFAULT_ART_DIR, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, loadKeypairFile } from "@garuda/chain";
+import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, loadKeypairFile, resolveChainMode } from "@garuda/chain";
 import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, keypairFromSecret, verifyUsdcPayment, type EarlyCluster } from "@garuda/chain";
 import { openDb } from "@garuda/db";
 import { payoutPolicyFromEnv } from "@garuda/risk-engine";
@@ -89,33 +89,39 @@ if (env.DATABASE_URL) {
   storage = "postgres";
 }
 
-// M3/M4: knight NFTs and USDC checkout on Solana DEVNET. Off unless GARUDA_CHAIN=devnet (mainnet is refused by the chain code).
-const chainOn = env.GARUDA_CHAIN === "devnet";
+// M3/M4: knight NFTs and USDC checkout on Solana DEVNET only. Off unless GARUDA_CHAIN=devnet.
+// Any other value (including mainnet) refuses to start. A mainnet RPC URL or a non-devnet genesis hash also refuses.
+let chainMode: ReturnType<typeof resolveChainMode>;
+try {
+  chainMode = resolveChainMode(env);
+} catch (e) {
+  console.error(`[garuda] ${e instanceof Error ? e.message : e}`);
+  process.exit(1);
+}
+const chainOn = chainMode.on;
 let knights: MetaplexCoreKnights | undefined;
 let usdc: SolanaUsdc | undefined;
 let payoutExecutor: SolanaTreasuryPayout | undefined;
 const publicUrl = env.GARUDA_PUBLIC_URL ?? `http://localhost:${port}`;
-if (chainOn) {
-  const rpcUrl = env.GARUDA_SOLANA_RPC_URL ?? "https://api.devnet.solana.com";
+if (chainMode.on) {
+  const rpcUrl = chainMode.rpcUrl;
   const need = (k: string) => env[k] ?? (() => { throw new Error(`${k} is required when GARUDA_CHAIN=devnet (run scripts/chain-setup.ts)`); })();
-  // GARUDA_CHAIN_ALLOW_LOCAL=1 skips the genesis check for a LOCAL validator on loopback (dry runs only). Mainnet URLs are always refused.
-  const loopback = /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(rpcUrl);
-  if (!(env.GARUDA_CHAIN_ALLOW_LOCAL === "1" && loopback)) await assertDevnetCluster(new HttpRpc(rpcUrl));
-  const authority = loadKeypairFile(env.GARUDA_KEYPAIR_PATH ?? ".keys/platform.json");
-  knights = new MetaplexCoreKnights({ rpcUrl, authority, baseUrl: publicUrl, collection: need("GARUDA_KNIGHT_COLLECTION") });
-  usdc = new SolanaUsdc({ rpcUrl, rpc: new HttpRpc(rpcUrl), mint: need("GARUDA_USDC_MINT"), treasury: authority });
-  // M8 payouts: the treasury sends USDC from the platform key on devnet. "squads" (multisig proposals) is a stub that
-  // is refused here until it is built, so a mainnet launch cannot silently run on a hot key.
-  const executorKind = env.GARUDA_PAYOUT_EXECUTOR ?? "treasury-key";
-  if (executorKind === "squads") {
-    console.error("[garuda] GARUDA_PAYOUT_EXECUTOR=squads is not implemented yet (use treasury-key on devnet)");
+  try {
+    // GARUDA_CHAIN_ALLOW_LOCAL=1 skips the genesis check for a LOCAL validator on loopback (dry runs only). Mainnet URLs are already refused.
+    if (!chainMode.skipGenesis) await assertDevnetCluster(new HttpRpc(rpcUrl));
+    const authority = loadKeypairFile(env.GARUDA_KEYPAIR_PATH ?? ".keys/platform.json");
+    knights = new MetaplexCoreKnights({ rpcUrl, authority, baseUrl: publicUrl, collection: need("GARUDA_KNIGHT_COLLECTION") });
+    usdc = new SolanaUsdc({ rpcUrl, rpc: new HttpRpc(rpcUrl), mint: need("GARUDA_USDC_MINT"), treasury: authority });
+    // M8 payouts: the treasury sends USDC from the platform key on devnet. "squads" (multisig proposals) is a stub that
+    // is refused here until it is built, so a mainnet launch cannot silently run on a hot key.
+    const executorKind = env.GARUDA_PAYOUT_EXECUTOR ?? "treasury-key";
+    if (executorKind === "squads") throw new Error("GARUDA_PAYOUT_EXECUTOR=squads is not implemented yet (use treasury-key on devnet)");
+    if (executorKind !== "treasury-key") throw new Error(`unknown GARUDA_PAYOUT_EXECUTOR "${executorKind}" (treasury-key)`);
+    payoutExecutor = new SolanaTreasuryPayout({ rpcUrl, rpc: new HttpRpc(rpcUrl), mint: usdc.mint, treasury: authority });
+  } catch (e) {
+    console.error(`[garuda] refusing to start chain mode: ${e instanceof Error ? e.message : e}`);
     process.exit(1);
   }
-  if (executorKind !== "treasury-key") {
-    console.error(`[garuda] unknown GARUDA_PAYOUT_EXECUTOR "${executorKind}" (treasury-key)`);
-    process.exit(1);
-  }
-  payoutExecutor = new SolanaTreasuryPayout({ rpcUrl, rpc: new HttpRpc(rpcUrl), mint: usdc.mint, treasury: authority });
 }
 
 // Payout policy: GARUDA_PAYOUT_SPLIT (default 0.8), GARUDA_PAYOUT_AUTO_MAX (default 500 USD). Invalid values stop the boot.
@@ -186,8 +192,7 @@ const service = new ChallengeService({
     if (liveHolder.current?.mode === "live" && ev.stage === "funded" && !ev.demo) return;
     router?.onFills(ev);
   },
-  // Path to Funded (rulebook section 9): KYC and the risk review are manual ops steps unless set to "auto" (dev only).
-  kycMode: env.GARUDA_KYC_MODE === "auto" ? "auto" : "manual",
+  // Path to Funded: the risk review is a manual ops step unless set to "auto" (dev only). There is no identity check.
   fundedReview: env.GARUDA_FUNDED_REVIEW === "auto" ? "auto" : "manual",
   market,
   store,
@@ -243,6 +248,7 @@ try {
 const claimCodes = new ClaimCodeService(claimStore, service);
 const payouts = payoutExecutor ? new PayoutService({ service, executor: payoutExecutor, store: payoutStore }) : undefined;
 const purchases = usdc ? new PurchaseService({ service, usdc, store: orderStore }) : undefined;
+const devnetFaucet = usdc ? { mint: usdc.mint, airdrop: (wallet: string, amountBaseUnits: bigint) => usdc!.airdropTest(wallet, amountBaseUnits) } : undefined;
 
 // Heal anything an RPC outage left half done: knights whose onchain state lags, paid orders not fulfilled, refunds owed.
 const reconcileEveryMs = Number(env.GARUDA_RECONCILE_MS ?? 30_000);
@@ -280,6 +286,7 @@ if (env.GARUDA_WORKER !== "off") await worker.start();
 const app = buildApp({
   service,
   purchases,
+  devnetFaucet,
   payouts,
   adminToken,
   adminWallets: (env.GARUDA_ADMIN_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
@@ -304,7 +311,7 @@ const app = buildApp({
     worker: worker.metrics().running,
     market: market.name,
     early: earlyLabel,
-    chain: chainOn ? { cluster: "devnet", collection: knights!.collection, usdcMint: usdc!.mint, treasury: usdc!.treasury, dirtyKnights: service.dirtyKnightIds().length } : "off",
+    chain: chainOn ? { cluster: "devnet", collection: knights!.collection, usdcMint: usdc!.mint, treasury: usdc!.treasury, solFaucet: DEVNET_SOL_FAUCET, usdcFaucet: usdc!.mint === CIRCLE_DEVNET_USDC_MINT ? CIRCLE_DEVNET_USDC_FAUCET : null, dirtyKnights: service.dirtyKnightIds().length } : "off",
   }),
   metrics: () => worker.metrics(),
 });

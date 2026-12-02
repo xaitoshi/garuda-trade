@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, errorText } from "../lib/api";
 import { API_URL } from "../lib/config";
+import { pct, usd } from "../lib/format";
 
 const TOKEN_KEY = "garuda.admin.token";
 
@@ -16,12 +17,31 @@ async function downloadCsv(token: string) {
 }
 
 type CodeRow = { code: string; status: string; uses: number; maxUses: number; label?: string; expiresAt?: number };
+type GradClaim = {
+  challengeId: string;
+  tier: string;
+  knight: string;
+  accountSize: number;
+  wallet?: string;
+  claimedAt: number;
+  passedAt?: number;
+  closedProfitPct: number;
+  tradingDays: number;
+  bestDayShare: number | null;
+  drawdownUsedPct: number;
+  claim: { status: string; reason?: string; fundedId?: string };
+};
 type Overview = {
   accountsByTier?: Record<string, number>;
   codes?: { issued: number; unused: number; claimed: number; expired: number; revoked: number };
   payouts?: { count: number; totalUsd: number };
   fundedLive?: { mode: string; halted: boolean; reason?: string; markets?: string[] };
 };
+
+export function when(ts?: number): string {
+  if (!ts) return "—";
+  return new Date(ts).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+}
 
 export function Admin() {
   const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? "");
@@ -31,15 +51,24 @@ export function Admin() {
   const [label, setLabel] = useState("");
   const [count, setCount] = useState(1);
   const [maxUses, setMaxUses] = useState(1);
+  const [claims, setClaims] = useState<GradClaim[]>([]);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [airWallet, setAirWallet] = useState("");
+  const [airAmt, setAirAmt] = useState(100);
+  const [airMsg, setAirMsg] = useState<string | null>(null);
 
   const load = async (bearer = token) => {
     setErr(null);
     try {
-      const ov = await api.admin(bearer, "/admin/overview");
-      const list = await api.admin(bearer, "/admin/claim-codes");
+      const [ov, list, queue] = await Promise.all([
+        api.admin(bearer, "/admin/overview"),
+        api.admin(bearer, "/admin/claim-codes"),
+        api.admin(bearer, "/admin/claims"),
+      ]);
       sessionStorage.setItem(TOKEN_KEY, bearer);
       setOverview(ov as Overview);
       setCodes(((list.codes as CodeRow[]) ?? []));
+      setClaims(((queue.claims as GradClaim[]) ?? []));
     } catch (e) {
       setOverview(null);
       setErr(errorText(e));
@@ -65,6 +94,38 @@ export function Admin() {
     await api.admin(token, path, "POST", {});
     await load();
   };
+
+  const decide = async (id: string, decision: "approve" | "reject") => {
+    setErr(null);
+    try {
+      if (decision === "approve") await api.admin(token, `/admin/claims/${id}/approve`, "POST", {});
+      else {
+        const reason = (reasons[id] ?? "").trim();
+        if (!reason) {
+          setErr("A rejection needs a reason.");
+          return;
+        }
+        await api.admin(token, `/admin/claims/${id}/reject`, "POST", { reason });
+      }
+      await load();
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+
+  const airdrop = async () => {
+    setAirMsg(null);
+    setErr(null);
+    try {
+      const out = await api.admin(token, "/admin/devnet-usdc/airdrop", "POST", { wallet: airWallet.trim(), amountUsd: airAmt });
+      setAirMsg(`Sent ${out.amountUsd} test USDC on devnet to ${String(out.wallet).slice(0, 4)}…${String(out.wallet).slice(-4)}.`);
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+
+  const pending = claims.filter((c) => c.claim.status === "under_review");
+  const history = claims.filter((c) => c.claim.status === "approved" || c.claim.status === "rejected").slice(-12).reverse();
 
   return (
     <main className="pg-admin" data-testid="admin">
@@ -92,6 +153,67 @@ export function Admin() {
             <button className="btn btn-ghost btn-sm" type="button" onClick={() => void halt("/admin/funded-live/halt")}>Halt new exposure</button>
             <button className="btn btn-ghost btn-sm" type="button" onClick={() => void halt("/admin/funded-live/resume")}>Resume</button>
           </div>
+          <h2>Graduation</h2>
+          <p className="mute">Passed challenges waiting on a risk review. Approve opens a funded account at the same size. Execution stays simulated while funded live routing is off.</p>
+          {pending.length === 0 && <p className="empty-note" data-testid="grad-empty">No claims waiting.</p>}
+          {pending.length > 0 && (
+            <table className="verify-table" data-testid="grad-queue">
+              <thead>
+                <tr><th>Trader</th><th>Tier</th><th>Size</th><th>Closed</th><th>Days</th><th>Best day</th><th>DD used</th><th>Passed</th><th>Claimed</th><th></th></tr>
+              </thead>
+              <tbody>
+                {pending.map((c) => (
+                  <tr key={c.challengeId} data-testid={`grad-${c.challengeId}`}>
+                    <td>{c.wallet ?? "—"}<div className="mute">{c.knight}</div></td>
+                    <td>{c.tier}</td>
+                    <td>{usd(c.accountSize)}</td>
+                    <td>{pct(c.closedProfitPct, 1)}</td>
+                    <td>{c.tradingDays}</td>
+                    <td>{c.bestDayShare === null ? "—" : pct(c.bestDayShare, 0)}</td>
+                    <td>{pct(c.drawdownUsedPct, 0)}</td>
+                    <td>{when(c.passedAt)}</td>
+                    <td>{when(c.claimedAt)}</td>
+                    <td>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                        <button className="btn btn-fire btn-sm" type="button" data-testid={`grad-approve-${c.challengeId}`} onClick={() => void decide(c.challengeId, "approve")}>Approve</button>
+                        <input aria-label={`Reject reason for ${c.knight}`} placeholder="Reason" value={reasons[c.challengeId] ?? ""} onChange={(e) => setReasons((m) => ({ ...m, [c.challengeId]: e.target.value }))} style={{ width: 140, padding: 6 }} />
+                        <button className="btn btn-ghost btn-sm" type="button" data-testid={`grad-reject-${c.challengeId}`} onClick={() => void decide(c.challengeId, "reject")}>Reject</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <h3>Recent decisions</h3>
+          {history.length === 0 && <p className="empty-note">No approvals or rejections yet.</p>}
+          {history.length > 0 && (
+            <table className="verify-table" data-testid="grad-history">
+              <thead><tr><th>Trader</th><th>Tier</th><th>Size</th><th>Decision</th><th>When</th><th>Reason</th></tr></thead>
+              <tbody>
+                {history.map((c) => (
+                  <tr key={c.challengeId}>
+                    <td>{c.wallet ?? "—"}</td>
+                    <td>{c.tier}</td>
+                    <td>{usd(c.accountSize)}</td>
+                    <td>{c.claim.status}</td>
+                    <td>{when(c.claimedAt)}</td>
+                    <td>{c.claim.reason ?? ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          <h2>Devnet test USDC</h2>
+          <p className="mute">Mints test USDC from this server's devnet mint authority. It fails if the mint is Circle's. Capped at $10,000 per call. Not real money.</p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0 16px" }}>
+            <input aria-label="Airdrop wallet" value={airWallet} placeholder="Wallet" onChange={(e) => setAirWallet(e.target.value)} style={{ padding: 8, minWidth: 280 }} data-testid="airdrop-wallet" />
+            <input aria-label="Airdrop amount" type="number" min={1} max={10000} value={airAmt} onChange={(e) => setAirAmt(Number(e.target.value))} style={{ width: 100, padding: 8 }} />
+            <button className="btn btn-ghost btn-sm" type="button" onClick={() => void airdrop()} data-testid="airdrop-send">Airdrop test USDC</button>
+          </div>
+          {airMsg && <p data-testid="airdrop-ok">{airMsg}</p>}
+
           <h2>Squire codes</h2>
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
             <input aria-label="How many" type="number" min={1} max={50} value={count} onChange={(e) => setCount(Number(e.target.value))} style={{ width: 80, padding: 8 }} />

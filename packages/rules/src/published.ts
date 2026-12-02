@@ -4,7 +4,7 @@
  * Source: docs/trading-rules.md. A change here is a changelog entry below.
  */
 
-export const RULES_VERSION = "1.3.0";
+export const RULES_VERSION = "1.4.0";
 
 export const SOURCE_URL = "https://github.com/xaitoshi/garuda-trade/blob/main/packages/rules/src/published.ts";
 
@@ -105,6 +105,14 @@ export const FX_LEVERAGE = 25;
 
 export const RULES_CHANGELOG: readonly { date: string; version: string; changes: readonly string[] }[] = [
   {
+    date: "2026-12-02",
+    version: "1.4.0",
+    changes: [
+      "A passed challenge is claimed, then an admin risk review opens the funded account. No documents are collected before funded trading.",
+      "Pass rules are unchanged: 10% closed profit, flat, 3 UTC days, best day at most 50%.",
+    ],
+  },
+  {
     date: "2026-11-30",
     version: "1.3.0",
     changes: [
@@ -127,7 +135,7 @@ export const RULES_CHANGELOG: readonly { date: string; version: string; changes:
     version: "1.1.0",
     changes: [
       "Profit target counts closed balance only. Flat to pass. At least 3 UTC trading days. Best day at most 50% of profitable days.",
-      "Funded account opens only after the trader claims it and the identity check and risk review pass.",
+      "Funded account opens only after the trader claims it and the risk review passes.",
       "Fees: Squire 39, Knight 79, Paladin 119, Ascended 200.",
     ],
   },

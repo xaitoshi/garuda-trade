@@ -44,7 +44,7 @@ Garuda offers one challenge type (one-step) across five account sizes. **(Garuda
 
 ## 3. How It Works
 
-STEP 1 Purchase · STEP 2 Trade · STEP 3 Pass · STEP 4 Claim, verify, review · STEP 5 Get Funded
+STEP 1 Purchase · STEP 2 Trade · STEP 3 Pass · STEP 4 Claim, review · STEP 5 Get Funded
 
 ### Step 1: Purchase
 Choose your tier and pay the challenge fee in USDC. A knight NFT of that tier is minted (Section 16). Every tier is open to buy. Demo needs no payment. **(Garuda-specific)**
@@ -55,8 +55,8 @@ Reach the profit target on closed trades over at least 3 trading days while stay
 ### Step 3: Pass
 Meet all four pass requirements (Section 9) without breaching any equity limit: closed profit target, flat book, 3 trading days, best-day rule. The challenge passes. Nothing is closed for you, and the knight's tier and level do not change. **(Path to Funded)**
 
-### Step 4: Claim, verify, review
-Press Claim on the passed challenge. Verify your identity (government ID and live selfie), then Garuda runs a risk review that takes about one business day. **(Path to Funded; mirrors FTMO, Propr, Breakout and HyroTrader identity checks)**
+### Step 4: Claim, then review
+Press Claim on the passed challenge. Garuda runs a risk review that takes about one business day. No identity documents are required. **(Path to Funded)**
 
 ### Step 5: Get Funded
 On approval you receive a funded account at **Lv.1** of your tier, with the same starting balance and no profit target, bound to your knight. It then scales by level (Section 10A). Sign in with the wallet that holds the knight (Section 19), trade freely and request on-demand payouts. Challenge profit is never paid or carried over. **(mirrors Propr)**
@@ -170,16 +170,15 @@ To pass the challenge you must grow the **closed** balance by the profit target 
 | Paladin | $1,500 | $16,500 |
 | Ascended | $2,500 | $27,500 |
 
-### Path to Funded (8 rules)
+### Path to Funded (7 rules)
 
 1. **Profit target counts closed profit only.** Your balance (realized P&L after fees and funding) must reach the target. Open profit does not pass, so a floating spike never passes. The equity limits (Sections 6 and 7) are still measured on equity. **(mirrors FTMO, OWNIT and Bitfunded)**
 2. **Be flat to pass.** You must have no open positions. Garuda never closes positions for you on a pass, and the funded account never opens on its own. **(in line with peers)**
 3. **At least 3 trading days.** A UTC day counts when at least one position is opened or closed. Days do not need to be consecutive. Hitting +10% on day one is not enough. **(mirrors HyroTrader's 3 days)**
 4. **Best-day rule.** Your best single UTC day's realized profit may be at most **50%** of the sum of all your profitable days' realized profit; losing days are ignored. It is a soft gate, never a breach: if one day is too big you simply keep trading until the profit is spread out. It applies to the pass and to payout requests. **(mirrors OWNIT)**
 5. **Claim the funded account.** When rules 1 to 4 are met the challenge passes and the dashboard shows "Eligible: claim funded account". You press Claim; nothing opens automatically. **(Garuda-specific flow)**
-6. **Identity check (KYC) before funded trading starts.** A government ID and a live selfie are verified. **(mirrors FTMO, Propr, Breakout and HyroTrader)** *Implementation note: no KYC vendor is integrated yet; Garuda ops approve the check manually. Vendor integration (for example Sumsub) is a TODO.*
-7. **Risk review, target about 1 business day.** The claim goes under review. Checks: hedging across Garuda accounts or with external venues, collusion or third-party coordination, feed or latency exploits, account sharing, and all-in lottery-style account cycling (Section 15). Approval opens the funded account. **(in line with FTMO and HyroTrader reviews)**
-8. **First payout on demand.** Once funded and in profit, with all positions closed, at least $20 due to you and the best-day rule met for the payout cycle, you can request a payout immediately. There is no waiting period. Challenge profit is never paid out or carried over. **(in line with crypto peers; tighter option of a 14-day first payout like FTMO was not adopted)**
+6. **Risk review, target about 1 business day.** The claim goes straight to review. Checks: hedging across Garuda accounts or with external venues, collusion or third-party coordination, feed or latency exploits, account sharing, and all-in lottery-style account cycling (Section 15). Approval opens the funded account. No identity documents are collected. **(in line with FTMO and HyroTrader reviews; Garuda does not add an identity-document step)**
+7. **First payout on demand.** Once funded and in profit, with all positions closed, at least $20 due to you and the best-day rule met for the payout cycle, you can request a payout immediately. There is no waiting period. Challenge profit is never paid out or carried over. **(in line with crypto peers; tighter option of a 14-day first payout like FTMO was not adopted)**
 
 - There is no time limit to meet these requirements. **(mirrors Propr)**
 - The dashboard shows progress on each requirement: closed target, flat, days x/3, best-day share. **(Garuda-specific)**
@@ -187,7 +186,7 @@ To pass the challenge you must grow the **closed** balance by the profit target 
 
 ## 10. Funded Account Rules
 
-After passing the challenge, claiming it, verifying your identity and clearing the risk review (Section 9), you receive a funded account at Lv.1 of your tier, with the same starting balance. **(mirrors Propr; claim, KYC and review per Path to Funded)**
+After passing the challenge, claiming it and clearing the risk review (Section 9), you receive a funded account at Lv.1 of your tier, with the same starting balance. **(mirrors Propr; claim and review per Path to Funded)**
 
 ### Rules That Carry Over
 - ✓ Maximum daily loss (3% of start-of-day balance) **(mirrors Propr)**
@@ -198,7 +197,7 @@ After passing the challenge, claiming it, verifying your identity and clearing t
 
 ### What Changes
 - No profit target. You trade freely and withdraw profits when you choose. **(mirrors Propr)**
-- Payouts become available as soon as the account is funded and in profit, subject to Section 11 (including the best-day rule). No waiting period. **(Path to Funded rule 8)**
+- Payouts become available as soon as the account is funded and in profit, subject to Section 11 (including the best-day rule). No waiting period. **(Path to Funded rule 7)**
 - A funded breach makes the knight Wounded. Reviving it returns you to a **challenge** at the same tier, not straight to a funded account. **(Garuda-specific)**
 - A funded account is bound to its knight NFT. **(Garuda-specific)**
 - The account grows by level: 5% profit of the current size plus 1 paid payout since the last level up (Section 10A). **(Garuda-specific)**
@@ -258,7 +257,7 @@ You keep 80% of all profits generated on your funded account. Garuda retains 20%
 | Destination | The wallet you are signed in with when you request the payout (for email sign-in, your embedded Solana wallet). It must be the wallet that owns the account. | Garuda-specific |
 | Processing | Within 24 hours. Phase 1 is manually reviewed from a treasury multisig; Phase 2 targets automated payouts under 1 hour with manual review above $10,000 | mirrors Propr's 24h; review thresholds are Garuda-specific |
 | Fees | No withdrawal fee. Network fees are paid by Garuda. | mirrors Propr (no withdrawal fee) |
-| Identity checks | Completed once, before the funded account opens (Section 9, rule 6). A payout is sent to the authenticated wallet only. | Path to Funded |
+| Identity checks | None. A payout is sent to the authenticated wallet only. | Garuda-specific |
 | Best-day rule | Best UTC day's realized profit at most 50% of the profitable days' total, counted over the current payout cycle (since the funded account opened or since the last payout) | Path to Funded (mirrors OWNIT) |
 
 Payout = (Current Balance − Account Size) × 0.80
@@ -371,7 +370,7 @@ All of this section is **Garuda-specific**.
 
 - **All tiers open:** Squire, Knight, Paladin and Ascended can all be bought directly. There is no gating and no knight is needed to buy a challenge.
 - **Mint:** every paid challenge mints a new knight NFT (Metaplex Core) of the purchased tier: a Paladin challenge mints a Paladin knight. Rarity is cosmetic only and never changes rules, size or payout.
-- **Passing does not change the knight.** Meeting the Path to Funded requirements (Section 9) earns the right to claim a funded account at **Lv.1 of the same tier**. The claim, identity check and review do not change the tier or level.
+- **Passing does not change the knight.** Meeting the Path to Funded requirements (Section 9) earns the right to claim a funded account at **Lv.1 of the same tier**. The claim and the risk review do not change the tier or level.
 - **Onchain attributes:** **tier** (Squire, Knight, Paladin, Ascended), **level** (the funded level, 1 when there is no funded account) and **status** (Active, Funded, Wounded, Idle), plus wins and revives. The art follows the tier.
 - **Scaling:** when the funded account levels up (Section 10A), the knight's level follows. When it graduates, the knight's tier and art change to the next tier.
 - **Transfers:** locked while Active or Funded. Allowed only while Wounded or when the knight has no live or funded account. Funded accounts belong to the knight; because the knight is locked, the funded account stays with the wallet that earned it.
@@ -401,18 +400,18 @@ All of this section is **Garuda-specific**; Propr has no resets.
 
 ## 19. Sign-in and Wallets
 
-Signing in needs no identity verification. You sign in with a wallet, or with an email that is linked to a wallet, through Privy. A one-time identity check is required before a funded account opens (Section 9, rule 6).
+Signing in needs no identity verification. You sign in with a wallet, or with an email that is linked to a wallet, through Privy. Claiming a funded account does not ask for identity documents either. The gate is the risk review (Section 9, rule 6).
 
 | Rule | Value | Source |
 | --- | --- | --- |
 | Sign-in methods | Connect a Solana wallet (Phantom, Solflare, Backpack), or sign in with an email. Email sign-in creates an embedded Solana wallet for you on first login. Signing a message with a browser wallet remains available as a fallback. | Garuda-specific |
 | Provider | Privy. Garuda verifies the Privy login on the server and maps it to your Solana wallet address. | Garuda-specific |
 | Before purchase and trading | Sign in, nothing else. Trade immediately after purchase. | Garuda-specific |
-| Before funded activation | Pass the challenge (Section 9 rules 1 to 4), claim it, complete the identity check (government ID and live selfie) and clear the risk review (about 1 business day) | Path to Funded |
-| Before payout | Being signed in with the account's wallet; the identity check was already done at funded activation | Garuda-specific |
+| Before funded activation | Pass the challenge (Section 9 rules 1 to 4), claim it, and clear the risk review (about 1 business day). No identity documents. | Path to Funded |
+| Before payout | Being signed in with the account's wallet | Garuda-specific |
 | Payout destination | The wallet you are signed in with. A payout is never sent to a different wallet than the one that requested it. | Garuda-specific |
 | Paying | USDC from either kind of wallet. The embedded wallet signs the same USDC transfer as an external wallet; it needs USDC (and a little SOL for network fees) deposited to it. | Garuda-specific |
-| Identity documents | Collected once for the funded-account identity check (Section 9, rule 6), not for sign-in or challenges | Path to Funded |
+| Identity documents | Not collected for sign-in, challenges, graduation, or payouts | Garuda-specific |
 
 Your account follows your wallet address. If you sign in with email, keep access to that email: losing it means losing access to the embedded wallet, and Garuda cannot recover it for you.
 
@@ -486,11 +485,11 @@ By purchasing a Garuda challenge, you acknowledge and accept:
 | Markets | 46 whitelisted Phoenix markets, weekly review | Same |
 | Profit split | N/A | 80% to trader |
 | Payouts | Not available | On demand, USDC, within 24h, $20 min |
-| Identity checks | None to buy or trade | Once, before the funded account opens; payouts go to the signed-in wallet |
+| Identity checks | None to buy, trade, graduate, or get paid | Payouts go to the signed-in wallet |
 | Time limit | None | None |
 | Minimum trading days | 3 UTC days with a position opened or closed | None |
 | Best-day rule | Best day at most 50% of profitable days (soft gate on pass) | Same, per payout cycle (soft gate on payouts) |
-| Funded activation | Claim, identity check, risk review (about 1 business day) | |
+| Funded activation | Claim, then risk review (about 1 business day) | |
 | Inactivity | None | Dormant at 90 days, free reactivation |
 | Breach | Permanent for the account; knight Wounded | Same |
 | Scaling | N/A | Lv.1 at the challenge size; +1 level at 5% profit and 1 paid payout; Lv.3 graduates to the next tier; Ascended to $100k |
@@ -504,6 +503,11 @@ Support channel: Discord (to be set up). **(mirrors Propr; handle TBD)**
 ## 27. Changelog
 
 Every rule change is documented here with the date it took effect. We never change rules retroactively. **(mirrors Propr)**
+
+**2026-12-02 · v1.4 Graduation**
+- ✓ A passed challenge is claimed, then an admin risk review opens the funded account
+- ✓ No identity documents are collected before funded trading
+- ✓ Pass rules unchanged: 10% closed, flat, 3 UTC days, best day at most 50%
 
 **2026-11-11 · v1.2 Funded scaling**
 - ✓ All four tiers open to buy; no knight gating. Every paid challenge mints a knight of the purchased tier
@@ -520,7 +524,7 @@ Every rule change is documented here with the date it took effect. We never chan
 - ✓ Must be flat to pass; no auto close on pass, no automatic funded account
 - ✓ Minimum 3 UTC trading days (a position opened or closed; non-consecutive)
 - ✓ Best-day rule: best day at most 50% of profitable days (soft gate on pass and payouts)
-- ✓ Trader claims the funded account; identity check (KYC) and a risk review of about 1 business day before it opens
+- ✓ Trader claims the funded account; a risk review of about 1 business day before it opens
 - ✓ First payout on demand once funded, in profit, flat, $20 minimum and best-day rule met; no waiting period
 - ✓ Tier table corrected to the live pricing: Squire $5k/$39, Knight $10k/$79, Paladin $15k/$119, Ascended $25k/$200
 

@@ -208,7 +208,7 @@ export function Landing() {
           <div className="rv"><div className="eyebrow">FAQ</div><h2>Questions.</h2></div>
           <div className="faq rv">
             <details open><summary>What is Garuda?</summary><p>A gamified prop firm on Phoenix perps. Trade a challenge, fight the Phoenix, get funded.</p></details>
-            <details><summary>When do I get funded?</summary><p>Bank {pct(c.profitTargetPct, 0)} in closed profit, end flat, trade on at least 3 days, and keep your best day under half of your profit. Then claim, verify your identity, and pass a risk review of about one business day.</p></details>
+            <details><summary>When do I get funded?</summary><p>Bank {pct(c.profitTargetPct, 0)} in closed profit, end flat, trade on at least 3 days, and keep your best day under half of your profit. Then claim and pass a risk review of about one business day. No identity documents are required.</p></details>
             <details><summary>What does the NFT do?</summary><p>Every paid challenge mints a knight of that tier. It tracks your funded level and graduates to the next tier with new art. Rarity is cosmetic only.</p></details>
             <details><summary>How do I level up?</summary><p>On a funded account, make {pct(rules?.scaling?.levelUpProfitPct ?? 0.05, 0)} of the current size in closed profit and get one payout paid. The account grows to the next level and the limits follow. Squire Lv.3 graduates to Knight Lv.1, and Ascended goes up to $100K.</p></details>
             <details><summary>What if I fail?</summary><p>Your knight is wounded. Revive it at {pct(rules?.revive.discount ?? 0.2, 0)} off and retry.</p></details>

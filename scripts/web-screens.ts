@@ -186,7 +186,7 @@ try {
   // ---- funded account for payouts: claim on the passed knight, add a winning trade
   await go(`/terminal/${passed.id}`);
   await page.getByTestId("claim-funded").click();
-  await page.getByTestId("open-funded").click(); // auto KYC and review on the stub (STUB_CLAIM=manual shows the steps)
+  await page.getByTestId("open-funded").click(); // auto review on the stub (STUB_CLAIM=manual leaves the claim under review)
   await page.waitForURL((u: URL) => !u.pathname.endsWith(String(passed.id)), { timeout: 15_000 });
   await page.getByTestId("terminal").waitFor();
   const fundedId = page.url().split("/").pop()!;

@@ -181,6 +181,16 @@ export class SolanaUsdc implements UsdcChain {
     return verifyUsdcPayment(this.o.rpc, { mint: this.mint, treasury: this.treasury, commitment: this.commitment }, i);
   }
 
+  /**
+   * Mint test USDC to a wallet. Only succeeds when this process's key is the mint authority (the mint from
+   * `pnpm chain:setup`). Circle's devnet USDC mint rejects it. Devnet only: the constructor already refused mainnet.
+   */
+  async airdropTest(owner: string, amountBaseUnits: bigint): Promise<{ tokenAccount: string }> {
+    if (amountBaseUnits <= 0n) throw new Error("amount must be positive");
+    const tokenAccount = await mintTestTokens(this.umi, this.mint, owner, amountBaseUnits);
+    return { tokenAccount };
+  }
+
   async refund(i: RefundInput): Promise<{ signature: string; alreadyRefunded: boolean }> {
     const ref = refundReferenceKeypair(this.umi, this.o.treasury.secretKey, i.orderId);
     // A refund tx carries a key derived from the order id, so an earlier (possibly unrecorded) refund can be found.

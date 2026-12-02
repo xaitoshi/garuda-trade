@@ -7,7 +7,7 @@ import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
 import { eligibilityFor } from "../lib/eligibility";
 import { LEVELS, randomKnightName, type KnightLevel } from "../lib/knight";
 import { pct, shortAddr, usd } from "../lib/format";
-import type { Rules, TierId, TierSpec } from "../lib/types";
+import type { Health, Rules, TierId, TierSpec } from "../lib/types";
 import { Check, KnightImg, Lock, Logo, Spark } from "../components/Art";
 import { WalletButton } from "../components/TopBar";
 import { PageSkeleton } from "../components/Skeleton";
@@ -81,6 +81,7 @@ export function Challenges() {
         </div>
         <span className="wbtn">View challenge</span>
       </button>
+      <DevnetNote chain={health?.chain} />
       <div className="tabrow">
         <div className="seg2" role="tablist">
           {(["challenges", "revive"] as const).map((t) => (
@@ -215,6 +216,25 @@ function TierCard({ id, spec, rules, pill, note, btn, locked, selected, onPick, 
   );
 }
 
+function DevnetNote({ chain }: { chain: Health["chain"] }) {
+  if (!chain || chain === "off" || chain === "stub") return null;
+  const mint = chain.usdcMint;
+  const short = mint.length > 10 ? `${mint.slice(0, 4)}…${mint.slice(-4)}` : mint;
+  const sol = chain.solFaucet ?? "https://faucet.solana.com";
+  return (
+    <aside className="devnet-note" data-testid="devnet-note">
+      <b>Solana devnet · test USDC</b>
+      <p>Fees are test USDC on Solana devnet, paid from Phantom, Solflare, or Backpack. Set the wallet to Devnet before you sign. No real dollars move.</p>
+      {chain.usdcFaucet ? (
+        <p>Get test USDC from the <a href={chain.usdcFaucet} target="_blank" rel="noreferrer">Circle devnet faucet</a>. Mint {short}.</p>
+      ) : (
+        <p>This server uses its own test mint ({short}), not Circle USDC. An admin can airdrop it from the admin desk. The Circle faucet will not credit this mint.</p>
+      )}
+      <p>You also need a little devnet SOL for the network fee. <a href={sol} target="_blank" rel="noreferrer">Solana devnet faucet</a>.</p>
+    </aside>
+  );
+}
+
 const Row = ({ k, v }: { k: string; v: string }) => (
   <div className="rw">
     <span>{k}</span>
@@ -265,7 +285,8 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
       <button className="btn btn-fire" style={{ width: "100%" }} disabled={!can} onClick={onPay} data-testid="pay-btn">
         {buy.busy ? STEP_TEXT[buy.step] : done ? "Paid" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
       </button>
-      {net && <div className="dim note mono" style={{ marginTop: 10 }}>{net === "stub" ? "Stub server: the payment is simulated, no wallet transfer happens." : `Solana ${net}: test USDC only. Real-money checkout is not open.`}</div>}
+      {net === "stub" && <div className="dim note mono" style={{ marginTop: 10 }}>Stub server: the payment is simulated, no wallet transfer happens.</div>}
+      {net && net !== "stub" && <p className="devnet-note" data-testid="devnet-pay-note" style={{ marginTop: 12 }}>Solana {net}. Test USDC only. Set your wallet to Devnet before you pay.</p>}
       {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in (email or wallet) to pay.</div>}
       {buy.error && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{buy.error}</div>}
     </div>

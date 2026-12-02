@@ -11,6 +11,13 @@ import { ClaimFunded } from "../components/PathToFunded";
 
 const LEVEL_COLOR: Record<number, string> = { 1: "#d9d3d4", 2: "#bbb4fb", 3: "#8fd3ff", 4: "#ffc24a" };
 
+function claimStatusLabel(next?: string): string {
+  if (next === "funded") return "Approved";
+  if (next === "under_review") return "Under review";
+  if (next === "rejected") return "Rejected";
+  return "Eligible";
+}
+
 /** Shown instead of the terminal when a challenge is passed: "The Phoenix falls." (mock 04) */
 export function Ascension({ c, onState }: { c: ChallengeState; onState?: (s: ChallengeState) => void }) {
   const { rules, wallet } = useSession();
@@ -116,7 +123,7 @@ export function Ascension({ c, onState }: { c: ChallengeState; onState?: (s: Cha
           <div className="panel">
             <div className="ph">
               <b>{k.demo ? "Demo account" : "Funded account"}</b>
-              <span className={`st ${k.demo ? "active" : "funded"}`}>{k.demo ? "Demo" : c.pathToFunded?.next === "funded" ? "Funded" : "Eligible"}</span>
+              <span className={`st ${k.demo ? "active" : c.pathToFunded?.next === "rejected" ? "wounded" : c.pathToFunded?.next === "funded" ? "funded" : "active"}`} data-testid="funded-status">{k.demo ? "Demo" : claimStatusLabel(c.pathToFunded?.next)}</span>
             </div>
             <div className="acc">
               {!k.demo && <div className="rw"><span>Starts at</span><b>{fundedLabel}</b></div>}

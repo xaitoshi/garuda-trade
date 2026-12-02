@@ -43,10 +43,11 @@ describe("published rules", () => {
   it("publishes the FX allowlist, a source URL and a dated changelog", () => {
     expect(FUNDED_LIVE_MARKETS).toEqual(["EURUSD", "GBPUSD", "USDJPY"]);
     expect(SOURCE_URL).toMatch(/packages\/rules\/src\/published\.ts$/);
-    expect(RULES_VERSION).toBe("1.3.0");
+    expect(RULES_VERSION).toBe("1.4.0");
     const doc = publishedRules();
-    expect(doc.changelog[0]?.date).toBe("2026-11-30");
-    expect(doc.changelog.map((c) => c.date)).toEqual(["2026-11-30", "2026-11-11", "2026-11-11", "2026-11-04"]);
+    expect(doc.changelog[0]?.date).toBe("2026-12-02");
+    expect(doc.changelog[0]?.changes.join(" ")).not.toMatch(/identity|KYC/i);
+    expect(doc.changelog.map((c) => c.date)).toEqual(["2026-12-02", "2026-11-30", "2026-11-11", "2026-11-11", "2026-11-04"]);
     expect(scalingTable().map((r) => r.tier)).toEqual(["squire", "knight", "paladin", "ascended"]);
   });
 });
