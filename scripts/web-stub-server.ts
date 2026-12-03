@@ -159,6 +159,32 @@ app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>
     for (const s of SYMS) setLevel(s, 0);
     return reply.send({ ok: true });
   }
+  if (scenario === "backtests") {
+    if (!wallet) return reply.code(400).send({ error: "wallet required" });
+    await trading.ensurePaper(wallet, "squire");
+    const save = (id: string, symbol: string, kind: string, pnl: number, ago: number) => trading.store.saveBacktest({
+      id,
+      owner: wallet,
+      createdAt: Date.now() - ago,
+      request: JSON.stringify({ symbol, timeframe: "1h", tier: "squire", template: { name: kind, stopLossPct: 2, takeProfitPct: 4 } }),
+      result: JSON.stringify({
+        passed: pnl > 0,
+        status: pnl > 0 ? "passed" : "failed",
+        summary: pnl > 0 ? "The closed profit cleared 10% with a flat book." : "The drawdown rule failed before the target.",
+        endingBalance: 5000 + pnl,
+        startingBalance: 5000,
+        funding: "unavailable",
+        fillModel: { caveat: "Results approximate real Phoenix fills.", spreadBps: 2, slippageBps: 1, takerFeeRate: 0.00035, makerFeeRate: 0.00005 },
+        rules: [{ id: "profit_target", label: "10% closed profit", passed: pnl > 0, detail: "Shown from the saved backtest." }],
+        equityCurve: [0, 1, 2, 3, 4, 5].map((i) => ({ time: Date.now() - (6 - i) * 3_600_000, equity: 5000 + pnl * (i / 5), balance: 5000 })),
+        trades: [{ ts: Date.now() - ago, side: "buy", size: 0.25, price: 100, fee: 1.2, realizedPnl: pnl, reason: "signal" }],
+        stats: { startingBalance: 5000, endingBalance: 5000 + pnl, pnl, pnlPct: Math.round((pnl / 5000) * 10000) / 100, roundTrips: 3, wins: pnl > 0 ? 2 : 1, losses: 1, winRate: pnl > 0 ? 0.667 : 0.333, fills: 6, fees: 12, maxDrawdown: 40, maxDrawdownPct: 0.8, funding: "unavailable", openPosition: false },
+      }),
+    });
+    await save("bt_screen_btc", "BTC", "rsi", 320.5, 86_400_000);
+    await save("bt_screen_eth", "ETH", "ma_cross", -48.2, 3_600_000);
+    return reply.send({ ok: true });
+  }
   if (!wallet) return reply.code(400).send({ error: "wallet required" });
   if (scenario === "wounded") {
     const c = await service.create({ tier: "squire", wallet, knight: "Sir Pudding" }, { paid: paid() });

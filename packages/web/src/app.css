@@ -264,6 +264,11 @@ button.wallet{cursor:pointer}
 .acct-secret code{display:block;font-size:12px;word-break:break-all;margin:6px 0}
 .acct-keys{list-style:none;margin:8px 0 0;padding:0;display:flex;flex-direction:column;gap:6px}
 .acct-keys li{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:13px}
+.acct-paper{margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.acct-paper p{margin:0}
+.acct-tiers{display:flex;flex-wrap:wrap;gap:6px}
+.acct-tiers button{font:12px Inter,sans-serif;color:var(--mute);background:#18191b;border:1px solid var(--line);border-radius:999px;padding:5px 9px;cursor:pointer}
+.acct-tiers button.on{color:#16120e;background:var(--fire);border-color:var(--fire)}
 .acct-admin-card{padding:12px;margin:8px 0;display:flex;flex-direction:column;gap:6px;font-size:14px}
 .acct-admin-card input{max-width:160px;padding:8px;border-radius:8px;border:1px solid var(--line);background:#18191b;color:var(--bone)}
 @media (max-width:820px){

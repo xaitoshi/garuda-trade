@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, type BacktestStats, type ParsedSpec } from "../src/lib/api";
-import { CHAT_EXAMPLES, CHAT_SOON, chatErrorText, specRows, statItems } from "../src/lib/sandboxChat";
+import { CHAT_EXAMPLES, CHAT_SOON, chatErrorText, exampleAt, ghostSuffix, specRows, statItems, suggestExamples } from "../src/lib/sandboxChat";
 
 const stats: BacktestStats = { startingBalance: 5000, endingBalance: 5123.45, pnl: 123.45, pnlPct: 2.47, roundTrips: 4, wins: 3, losses: 1, winRate: 0.75, fills: 8, fees: 12.3, maxDrawdown: 80.5, maxDrawdownPct: 1.6, funding: "unavailable", openPosition: false };
 
@@ -44,5 +44,17 @@ describe("sandbox chat helpers", () => {
 
   it("ships the example prompt from the brief", () => {
     expect(CHAT_EXAMPLES[0]).toBe("Buy BTC when RSI < 30, 2% stop, 4% take profit, last 90 days");
+  });
+
+  it("rotates one example at a time and suggests as you type", () => {
+    expect(exampleAt(0)).toBe(CHAT_EXAMPLES[0]);
+    expect(exampleAt(4)).toBe(CHAT_EXAMPLES[0]);
+    expect(exampleAt(-1)).toBe(CHAT_EXAMPLES[3]);
+    expect(suggestExamples("")).toEqual([]);
+    expect(suggestExamples("rsi").map((s) => s.includes("RSI"))).toEqual([true, true]);
+    expect(suggestExamples(CHAT_EXAMPLES[0])).toEqual([]);
+    expect(ghostSuffix("Buy BTC")).toBe(CHAT_EXAMPLES[0].slice("Buy BTC".length));
+    expect(ghostSuffix("zzz")).toBe("");
+    expect(ghostSuffix("")).toBe("");
   });
 });

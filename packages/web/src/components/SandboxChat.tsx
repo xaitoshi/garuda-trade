@@ -1,19 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { api, type ChatMessageView, type ParsedSpec, type RunCard, type SandboxBacktest } from "../lib/api";
-import { CHAT_EXAMPLES, CHAT_SOON, chatErrorText, specRows, statItems } from "../lib/sandboxChat";
+import { CHAT_SOON, PLACEHOLDER_MS, chatErrorText, exampleAt, ghostSuffix, specRows, statItems, suggestExamples } from "../lib/sandboxChat";
 
 interface Props {
   signedIn: boolean;
   onSignIn: () => void;
-  /** A run finished (or a saved one was restored). The page shows it in the results pane. */
+  /** A run finished (or a saved one was restored). The page shows it under the thread. */
   onResult: (result: SandboxBacktest, run: RunCard | null) => void;
   /** Copy a parsed strategy into the form. */
   onEditInForm: (spec: ParsedSpec, range?: { from: number; to: number }) => void;
-  /** Tells the page whether chat is available, so it can pick the default view. */
-  onAvailability: (enabled: boolean) => void;
+  /** Chat is off, so the page opens the form. */
+  onNeedForm: () => void;
+  /** True once the thread has a message, so the page stops centering the composer. */
+  onThread: (active: boolean) => void;
+  /** A backtest was saved. The sidebar reloads. */
+  onRan: () => void;
 }
 
-export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onAvailability }: Props) {
+export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onNeedForm, onThread, onRan }: Props) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [soon, setSoon] = useState(CHAT_SOON);
   const [messages, setMessages] = useState<ChatMessageView[]>([]);
@@ -21,7 +25,11 @@ export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onAvai
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const end = useRef<HTMLDivElement>(null);
+  const [ph, setPh] = useState(0);
+  const [reduced, setReduced] = useState(false);
+  const [hi, setHi] = useState(-1);
+  const [dismissed, setDismissed] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -30,17 +38,14 @@ export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onAvai
         if (!live) return;
         setEnabled(s.enabled);
         if (s.message) setSoon(s.message);
-        onAvailability(s.enabled);
       })
       .catch(() => {
         if (!live) return;
         setEnabled(false);
-        onAvailability(false);
       });
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -52,6 +57,7 @@ export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onAvai
         setThreadId(r.thread.threadId);
         setMessages(r.thread.messages);
         if (r.thread.result) onResult(r.thread.result, r.thread.run);
+        if (r.thread.messages.length) onRan();
       })
       .catch(() => undefined);
     return () => {
@@ -61,29 +67,82 @@ export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onAvai
   }, [enabled, signedIn]);
 
   useEffect(() => {
-    end.current?.scrollIntoView?.({ block: "nearest" });
-  }, [messages, busy]);
+    onThread(messages.length > 0);
+  }, [messages.length, onThread]);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const apply = () => setReduced(mq.matches);
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, []);
+
+  useEffect(() => {
+    if (text || reduced) return;
+    const id = window.setInterval(() => setPh((n) => n + 1), PLACEHOLDER_MS);
+    return () => window.clearInterval(id);
+  }, [text, reduced]);
+
+  useEffect(() => {
+    setHi(-1);
+    setDismissed(false);
+  }, [text]);
+
+  const fit = () => {
+    const el = field.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+  };
+
+  const suggestions = suggestExamples(text);
+  const ghost = ghostSuffix(text);
+  const showList = !dismissed && suggestions.length > 0;
+
+  const accept = (value: string) => {
+    setText(value);
+    setHi(-1);
+    setDismissed(true);
+    requestAnimationFrame(fit);
+  };
 
   const send = useCallback(
     async (raw: string) => {
       const message = raw.trim();
       if (!message || busy) return;
+      if (!signedIn) {
+        onSignIn();
+        return;
+      }
+      if (enabled === false) {
+        setErr(soon);
+        onNeedForm();
+        return;
+      }
       setErr(null);
+      setDismissed(true);
       setBusy(true);
       setText("");
+      requestAnimationFrame(fit);
       setMessages((m) => [...m, { id: `local_${m.length}`, role: "user", content: message, createdAt: Date.now() }]);
       try {
         const out = await api.v1Chat(message, threadId);
         setThreadId(out.threadId);
         setMessages((m) => [...m, { id: `reply_${m.length}`, role: "assistant", content: out.reply, run: out.run ?? undefined, createdAt: Date.now() }]);
-        if (out.result) onResult(out.result, out.run);
+        if (out.result) {
+          onResult(out.result, out.run);
+          onRan();
+        }
       } catch (e) {
-        setErr(chatErrorText(e));
+        const msg = chatErrorText(e);
+        setErr(msg);
+        if (msg === CHAT_SOON || msg === soon) onNeedForm();
       } finally {
         setBusy(false);
       }
     },
-    [busy, threadId, onResult],
+    [busy, threadId, onResult, onRan, signedIn, onSignIn, enabled, soon, onNeedForm],
   );
 
   const newChat = () => {
@@ -92,83 +151,133 @@ export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onAvai
     setErr(null);
   };
 
-  if (enabled === null) return <div className="chat-panel"><p className="mute">Checking chat</p></div>;
-  if (!enabled) {
-    return (
-      <div className="chat-panel" data-testid="chat-soon">
-        <b>{soon}</b>
-        <p className="mute">The form below still runs every backtest. Chat will take a plain sentence like "buy BTC when RSI &lt; 30, 2% stop, 4% take profit, last 90 days" and run it for you.</p>
-      </div>
-    );
-  }
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Escape") {
+      setDismissed(true);
+      setHi(-1);
+      return;
+    }
+    if (e.key === "ArrowDown" && showList) {
+      e.preventDefault();
+      setHi((i) => Math.min(suggestions.length - 1, i + 1));
+      return;
+    }
+    if (e.key === "ArrowUp" && showList) {
+      e.preventDefault();
+      setHi((i) => Math.max(-1, i - 1));
+      return;
+    }
+    if (e.key === "Tab" && (ghost || showList)) {
+      const pick = hi >= 0 ? suggestions[hi] : suggestions.find((s) => s.toLowerCase().startsWith(text.toLowerCase()));
+      if (pick) {
+        e.preventDefault();
+        accept(pick);
+      }
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      if (showList && hi >= 0 && suggestions[hi]) {
+        e.preventDefault();
+        accept(suggestions[hi]);
+        return;
+      }
+      e.preventDefault();
+      void send(text);
+    }
+  };
+
+  const placeholder = reduced ? exampleAt(0) : exampleAt(ph);
 
   return (
     <div className="chat-panel" data-testid="sandbox-chat">
-      <div className="chat-thread" aria-live="polite">
-        {messages.length === 0 && (
-          <div className="chat-empty">
-            <p className="mute">Describe a strategy. This runs a sandbox backtest on candles. It never places an order.</p>
-            <div className="chips">
-              {CHAT_EXAMPLES.map((ex) => (
-                <button key={ex} type="button" disabled={!signedIn || busy} onClick={() => void send(ex)} data-testid="chat-example">{ex}</button>
-              ))}
-            </div>
-          </div>
-        )}
-        {messages.map((m) => (
-          <div key={m.id} className={`chat-msg ${m.role}`}>
-            <p className="chat-text">{m.content}</p>
-            {m.run && (
-              <div className="chat-run" data-testid="chat-run">
-                <div className="lbl">What ran</div>
-                <dl className="spec-rows" data-testid="parsed-spec">
-                  {specRows(m.run.spec, m.run.range).map(([k, v]) => (
-                    <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
-                  ))}
-                </dl>
-                <dl className="spec-rows stat-rows">
-                  {statItems(m.run.stats).map((s) => (
-                    <div key={s.label}><dt>{s.label}</dt><dd className={s.tone}>{s.value}</dd></div>
-                  ))}
-                </dl>
-                <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEditInForm(m.run!.spec, m.run!.range)}>Edit in form</button>
+      <form
+        className="composer"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send(text);
+        }}
+      >
+        <div className="composer-bar">
+          <div className="composer-field">
+            {ghost && text && (
+              <div className="composer-mirror" aria-hidden="true">
+                <span>{text}</span>
+                <span className="composer-ghost-text">{ghost}</span>
               </div>
             )}
+            <textarea
+              ref={field}
+              value={text}
+              rows={1}
+              maxLength={1000}
+              placeholder={placeholder}
+              className={ghost && text ? "has-ghost" : ""}
+              aria-label="Strategy"
+              aria-autocomplete="list"
+              aria-expanded={showList}
+              onChange={(e) => {
+                setText(e.target.value);
+                requestAnimationFrame(fit);
+              }}
+              onKeyDown={onKeyDown}
+              data-testid="chat-input"
+            />
           </div>
-        ))}
-        {busy && <p className="mute chat-status" data-testid="chat-busy">Parsing, fetching candles, running the backtest</p>}
-        <div ref={end} />
-      </div>
-      {err && <p className="dn" data-testid="chat-error">{err}</p>}
-      {!signedIn ? (
-        <button className="btn btn-fire" type="button" onClick={onSignIn}>Sign in to chat</button>
-      ) : (
-        <form
-          className="chat-input"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void send(text);
-          }}
-        >
-          <textarea
-            value={text}
-            maxLength={1000}
-            rows={2}
-            placeholder="Buy BTC when RSI < 30, 2% stop, 4% take profit, last 90 days"
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void send(text);
-              }
-            }}
-            data-testid="chat-input"
-          />
-          <div className="cta-row">
-            <button className="btn btn-fire btn-sm" type="submit" disabled={busy || !text.trim()} data-testid="chat-send">{busy ? "Running" : "Send"}</button>
-            {messages.length > 0 && <button className="btn btn-ghost btn-sm" type="button" onClick={newChat}>New chat</button>}
-          </div>
-        </form>
+          <button className="composer-send" type="submit" disabled={busy || !text.trim()} aria-label="Send" data-testid="chat-send">
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 19V5M12 5l-6 6M12 5l6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </div>
+        {showList && (
+          <ul className="composer-suggest" role="listbox" data-testid="chat-suggest">
+            {suggestions.map((ex, i) => (
+              <li key={ex}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={i === hi}
+                  className={i === hi ? "on" : ""}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => accept(ex)}
+                >
+                  {ex}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="composer-foot">
+          {!signedIn && <button className="composer-link" type="button" onClick={onSignIn}>Sign in to backtest</button>}
+          {messages.length > 0 && <button className="composer-link" type="button" onClick={newChat}>New chat</button>}
+        </div>
+      </form>
+      {err && <p className="dn chat-status" data-testid={err === soon || err === CHAT_SOON ? "chat-soon" : "chat-error"}>{err}</p>}
+      {messages.length > 0 && (
+        <div className="chat-thread" aria-live="polite">
+          {messages.map((m) => (
+            <div key={m.id} className={`chat-msg ${m.role}`}>
+              <p className="chat-text">{m.content}</p>
+              {m.run && (
+                <div className="chat-run" data-testid="chat-run">
+                  <div className="lbl">What ran</div>
+                  <dl className="spec-rows" data-testid="parsed-spec">
+                    {specRows(m.run.spec, m.run.range).map(([k, v]) => (
+                      <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
+                    ))}
+                  </dl>
+                  <dl className="spec-rows stat-rows">
+                    {statItems(m.run.stats).map((s) => (
+                      <div key={s.label}><dt>{s.label}</dt><dd className={s.tone}>{s.value}</dd></div>
+                    ))}
+                  </dl>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => onEditInForm(m.run!.spec, m.run!.range)}>Edit in form</button>
+                </div>
+              )}
+            </div>
+          ))}
+          {busy && <p className="mute chat-status" data-testid="chat-busy">Parsing, fetching candles, running the backtest</p>}
+        </div>
       )}
     </div>
   );

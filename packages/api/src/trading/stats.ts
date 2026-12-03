@@ -71,3 +71,57 @@ export function summarizeBacktest(result: Pick<BacktestResult, "startingBalance"
     openPosition: prev !== 0,
   };
 }
+
+const TEMPLATE_LABEL: Record<string, string> = { ma_cross: "MA cross", breakout: "Breakout", rsi: "RSI" };
+
+export interface BacktestListItem {
+  id: string;
+  createdAt: number;
+  name: string;
+  symbol: string;
+  timeframe: string;
+  tier: string;
+  passed: boolean;
+  pnl: number;
+  pnlPct: number;
+  status: string;
+}
+
+function asRecord(raw: string): Record<string, unknown> {
+  try {
+    const v = JSON.parse(raw) as unknown;
+    return v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Sidebar row. Derived from the stored request and result. A bad JSON blob still lists. */
+export function backtestListItem(row: { id: string; request: string; result: string; createdAt: number }): BacktestListItem {
+  const req = asRecord(row.request);
+  const result = asRecord(row.result);
+  const template = req.template && typeof req.template === "object" && !Array.isArray(req.template) ? req.template as Record<string, unknown> : undefined;
+  const symbol = typeof req.symbol === "string" && req.symbol ? req.symbol : "";
+  const timeframe = typeof req.timeframe === "string" ? req.timeframe : "";
+  const kind = template ? TEMPLATE_LABEL[String(template.name)] ?? (String(template.name) || "Strategy") : symbol ? "JSON orders" : "";
+  const name = [symbol || "Strategy", timeframe, kind].filter(Boolean).join(" · ");
+  const stats = result.stats && typeof result.stats === "object" ? result.stats as Record<string, unknown> : {};
+  const ending = Number(result.endingBalance);
+  const starting = Number(result.startingBalance);
+  const pnlRaw = Number(stats.pnl);
+  const pnl = Number.isFinite(pnlRaw) ? pnlRaw : Number.isFinite(ending) && Number.isFinite(starting) ? ending - starting : 0;
+  const pnlPctRaw = Number(stats.pnlPct);
+  const pnlPct = Number.isFinite(pnlPctRaw) ? pnlPctRaw : 0;
+  return {
+    id: row.id,
+    createdAt: row.createdAt,
+    name,
+    symbol: symbol || "Strategy",
+    timeframe,
+    tier: typeof req.tier === "string" ? req.tier : "",
+    passed: result.passed === true,
+    pnl,
+    pnlPct,
+    status: typeof result.status === "string" ? result.status : "",
+  };
+}

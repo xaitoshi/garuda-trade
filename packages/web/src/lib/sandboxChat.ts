@@ -11,6 +11,29 @@ export const CHAT_EXAMPLES = [
   "Short SOL when RSI > 70, 3% stop, last 45 days",
 ] as const;
 
+/** How long each example stays in the empty composer before the next one. */
+export const PLACEHOLDER_MS = 3200;
+
+export function exampleAt(index: number, examples: readonly string[] = CHAT_EXAMPLES): string {
+  const n = examples.length;
+  if (!n) return "";
+  return examples[((index % n) + n) % n]!;
+}
+
+/** Examples that contain the query, excluding an exact match. Empty query returns nothing so the placeholder can rotate. */
+export function suggestExamples(query: string, examples: readonly string[] = CHAT_EXAMPLES): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  return examples.filter((ex) => ex.toLowerCase().includes(q) && ex.toLowerCase() !== q).slice(0, 4);
+}
+
+/** The untyped tail of the first example that starts with the query. */
+export function ghostSuffix(query: string, examples: readonly string[] = CHAT_EXAMPLES): string {
+  if (!query || !query.trim()) return "";
+  const hit = examples.find((ex) => ex.length > query.length && ex.toLowerCase().startsWith(query.toLowerCase()));
+  return hit ? hit.slice(query.length) : "";
+}
+
 export interface StatItem {
   label: string;
   value: string;

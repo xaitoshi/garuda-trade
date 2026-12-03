@@ -271,6 +271,13 @@ export function registerTradingRoutes(app: FastifyInstance, opts: TradingRouteOp
       });
     }
 
+    app.get(`${prefix}/sandbox/backtests`, async (req, reply) => {
+      const actor = await actorOf(req);
+      if (opts.auth && !actor) throw new ServiceError(401, "unauthorized", "Sign in or send an API key");
+      budget(reply, actor?.key?.id ?? actor?.wallet ?? `ip:${req.ip}`, "read", actor?.key?.mode);
+      return trading.listBacktests(actor);
+    });
+
     app.post(`${prefix}/sandbox/backtests`, async (req, reply) => {
       const body = backtestBody.parse(req.body);
       const actor = await actorOf(req);

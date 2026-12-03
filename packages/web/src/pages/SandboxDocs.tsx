@@ -29,7 +29,7 @@ export function SandboxDocs() {
     <main className="pg-sandbox docs" data-testid="sandbox-docs">
       <div className="eyebrow">Sandbox</div>
       <h1 className="pt">Connect Claude, or call the API.</h1>
-      <p className="mute">Start with a sandbox key from <Link to="/sandbox">/sandbox</Link>, or a personal key from the Account menu. A personal key uses your sandbox by default. Send <code>X-Garuda-Account</code> with an evaluation id to trade that challenge. Funded accounts, payouts, and checkout are refused (<code>funded_api_disabled</code> on a funded account). Garuda does not host your strategy.</p>
+      <p className="mute">Keys are created in the Account menu. A personal key uses your sandbox by default. A sandbox key cannot touch a challenge. A connected key trades one challenge you own. Send <code>X-Garuda-Account</code> with an evaluation id to trade that challenge. Funded accounts, payouts, and checkout are refused (<code>funded_api_disabled</code> on a funded account). Garuda does not host your strategy.</p>
       <section className="panel" style={{ padding: 18 }}>
         <h2>Claude</h2>
         <p>On claude.ai, open Settings, then Connectors, then add a custom connector. The URL is <code>https://garuda.markets/api/mcp</code>. Put the secret in the Authorization header as <code>Bearer gks_…</code>.</p>
@@ -39,7 +39,7 @@ export function SandboxDocs() {
       </section>
       <section className="panel" style={{ padding: 18 }}>
         <h2>Chat on /sandbox</h2>
-        <p>The Chat tab on <Link to="/sandbox">/sandbox</Link> takes a sentence such as "buy BTC when RSI &lt; 30, 2% stop, 4% take profit, last 90 days", shows the strategy it understood, runs the same backtest as <code>run_backtest</code>, and answers with PnL, win rate, drawdown and fees. Follow-ups like "tighten the stop to 1%" rerun it. Chat only runs backtests. It cannot place an order. Your own Claude can use the MCP tools below instead.</p>
+        <p>The prompt on <Link to="/sandbox">/sandbox</Link> takes a sentence such as "buy BTC when RSI &lt; 30, 2% stop, 4% take profit, last 90 days", shows the strategy it understood, runs the same backtest as <code>run_backtest</code>, and answers with PnL, win rate, drawdown and fees. Follow-ups like "tighten the stop to 1%" rerun it. Earlier runs stay in the left sidebar. Chat only runs backtests. It cannot place an order. Your own Claude can use the MCP tools below instead.</p>
         <p>Templates for <code>run_backtest</code>: <code>rsi</code> (period, entryBelow, entryAbove, exitLevel), <code>ma_cross</code> and <code>breakout</code>, each with <code>side</code> (long, short, both), <code>stopLossPct</code> and <code>takeProfitPct</code>.</p>
       </section>
       <section className="panel" style={{ padding: 18 }}>

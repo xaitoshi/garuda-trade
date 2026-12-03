@@ -12,6 +12,7 @@ import {
   OpenRouterClient,
   PgChatStore,
   TradingService,
+  backtestListItem,
   buildApp,
   chatConfigFromEnv,
   chatToolDefs,
@@ -449,6 +450,51 @@ describe("OpenRouter client", () => {
     const down = new OpenRouterClient(SECRET, cfg, { fetchImpl: (async () => { throw new Error(`connect ${SECRET}`); }) as typeof fetch });
     const err2 = await down.complete({ messages: [], tools: [], maxTokens: 10 }).catch((e) => e as Error);
     expect((err2 as Error).message).not.toContain(SECRET);
+  });
+});
+
+describe("saved backtests", () => {
+  it("names a row from the request and survives a bad blob", () => {
+    const row = backtestListItem({
+      id: "bt_x",
+      createdAt: 5,
+      request: JSON.stringify({ symbol: "SOL", timeframe: "15m", tier: "knight", template: { name: "breakout" } }),
+      result: JSON.stringify({ passed: false, status: "failed", stats: { pnl: -12.5, pnlPct: -0.25 } }),
+    });
+    expect(row.name).toBe("SOL · 15m · Breakout");
+    expect(row.pnl).toBe(-12.5);
+    expect(row.passed).toBe(false);
+    expect(backtestListItem({ id: "bt_y", createdAt: 1, request: "{", result: "nope" }).name).toBe("Strategy");
+  });
+
+  it("lists a wallet's backtests newest first and refuses another wallet", async () => {
+    let t = 1_700_000_000_000;
+    const { app } = boot({ now: () => (t += 1000) });
+    const a = await user(app);
+    const b = await user(app);
+    const body = { symbol: "BTC", timeframe: "1h", from: Date.now() - 5 * 86_400_000, to: Date.now(), tier: "squire", template: { name: "rsi", stopLossPct: 2 } };
+    const first = await post(app, a.h, body, "/api/v1/sandbox/backtests");
+    expect(first.statusCode).toBe(201);
+    const second = await post(app, a.h, { ...body, symbol: "ETH" }, "/api/v1/sandbox/backtests");
+    expect(second.statusCode).toBe(201);
+    await post(app, b.h, body, "/api/v1/sandbox/backtests");
+    const list = await app.inject({ method: "GET", url: "/api/v1/sandbox/backtests", headers: a.h });
+    expect(list.statusCode).toBe(200);
+    const rows = list.json().backtests as { id: string; name: string; pnl: number }[];
+    expect(rows.map((r) => r.id)).toEqual([second.json().id, first.json().id]);
+    expect(rows[0]!.name).toBe("ETH · 1h · RSI");
+    expect(typeof rows[0]!.pnl).toBe("number");
+    expect(list.json().backtests[0]).not.toHaveProperty("equityCurve");
+    const other = await app.inject({ method: "GET", url: "/api/v1/sandbox/backtests", headers: b.h });
+    expect(other.json().backtests).toHaveLength(1);
+    const one = await app.inject({ method: "GET", url: `/api/v1/sandbox/backtests/${rows[0]!.id}`, headers: a.h });
+    expect(one.statusCode).toBe(200);
+    expect(one.json().request.symbol).toBe("ETH");
+    expect(one.json().result.summary).toBeTruthy();
+    const denied = await app.inject({ method: "GET", url: `/api/v1/sandbox/backtests/${rows[0]!.id}`, headers: b.h });
+    expect(denied.statusCode).toBe(403);
+    const anon = await app.inject({ method: "GET", url: "/api/v1/sandbox/backtests" });
+    expect(anon.statusCode).toBe(401);
   });
 });
 

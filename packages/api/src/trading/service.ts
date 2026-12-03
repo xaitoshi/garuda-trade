@@ -21,7 +21,7 @@ import {
 import { SimAccount, SimEngine, type Fill, type L2Book, type Order } from "@garuda/sim-engine";
 import { ChallengeService, ServiceError } from "../service.js";
 import { runBacktest, signalsFromTemplate, TIMEFRAMES, type BacktestResult, type CandleBar, type SimOrder, type TemplateName, type TemplateParams, type Timeframe } from "./backtest.js";
-import { summarizeBacktest, type BacktestStats } from "./stats.js";
+import { backtestListItem, summarizeBacktest, type BacktestListItem, type BacktestStats } from "./stats.js";
 import { CandleHub } from "./candles.js";
 import { hashMessage, hashSecret, newKeyMaterial, verifyKeySignature, type ApiKeyRecord, type KeyCaps, type KeyMode, type KeyScope } from "./keys.js";
 import type { TradingStore } from "./store.js";
@@ -449,12 +449,27 @@ export class TradingService {
     return { id, result: full };
   }
 
+  private ownerOf(actor: TradingActor | undefined): string {
+    return actor?.key?.id ?? actor?.wallet ?? "public";
+  }
+
+  async listBacktests(actor: TradingActor | undefined): Promise<{ backtests: BacktestListItem[] }> {
+    const rows = await this.store.listBacktests(this.ownerOf(actor), 40);
+    return { backtests: rows.map(backtestListItem) };
+  }
+
   async getBacktest(actor: TradingActor | undefined, id: string) {
     const row = await this.store.getBacktest(id);
     if (!row) throw new ServiceError(404, "backtest_not_found", "No such backtest");
-    const owner = actor?.key?.id ?? actor?.wallet ?? "public";
+    const owner = this.ownerOf(actor);
     if (row.owner !== owner && row.owner !== "public") throw new ServiceError(403, "not_owner", "That backtest belongs to another key");
-    return { id: row.id, createdAt: row.createdAt, result: JSON.parse(row.result) as BacktestResult };
+    let request: unknown = null;
+    try {
+      request = JSON.parse(row.request) as unknown;
+    } catch {
+      request = null;
+    }
+    return { id: row.id, createdAt: row.createdAt, request, result: JSON.parse(row.result) as BacktestResult };
   }
 
   private rejectClientPrice(body: Record<string, unknown>) {

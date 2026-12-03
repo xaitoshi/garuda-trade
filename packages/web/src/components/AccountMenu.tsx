@@ -1,10 +1,32 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
-import { api, errorText, type PersonalKey, type ReferralDashboard } from "../lib/api";
+import { useWallet } from "@solana/wallet-adapter-react";
+import bs58 from "bs58";
+import { api, ApiError, errorText, type ReferralDashboard, type SandboxAccount } from "../lib/api";
 import { shareLink } from "../lib/ref";
 import { usd } from "../lib/format";
+import { useSession } from "../lib/session";
 import type { ChallengeState } from "../lib/types";
+
+const PAPER_TIERS = [
+  ["squire", "Squire"],
+  ["knight", "Knight"],
+  ["paladin", "Paladin"],
+  ["ascended", "Ascended"],
+] as const;
+
+/** Must match apiKeyMessage in packages/api/src/trading/keys.ts. */
+function keyMessage(p: { wallet: string; name: string; mode: string; scopes: string[]; accountId: string; timestamp: number; caps: string }): string {
+  return ["Garuda API key", `wallet: ${p.wallet}`, `name: ${p.name}`, `mode: ${p.mode}`, `scopes: ${[...p.scopes].sort().join(",")}`, `account: ${p.accountId}`, `caps: ${p.caps}`, `timestamp: ${p.timestamp}`].join("\n");
+}
+
+interface ListedKey {
+  id: string;
+  name: string;
+  mode: string;
+  revokedAt?: number;
+}
 
 const EMPTY: ReferralDashboard = {
   code: null,
@@ -20,12 +42,16 @@ function pct(bps: number): string {
 }
 
 export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { wallet: sessionWallet } = useSession();
+  const { signMessage } = useWallet();
   const [accounts, setAccounts] = useState<ChallengeState[] | null>(null);
   const [dash, setDash] = useState<ReferralDashboard | null>(null);
   const [codeDraft, setCodeDraft] = useState("");
-  const [keys, setKeys] = useState<PersonalKey[] | null>(null);
+  const [keys, setKeys] = useState<ListedKey[] | null>(null);
   const [secret, setSecret] = useState<string | null>(null);
   const [keyName, setKeyName] = useState("Claude");
+  const [paper, setPaper] = useState<SandboxAccount | null | undefined>(undefined);
+  const [tier, setTier] = useState<(typeof PAPER_TIERS)[number][0]>("squire");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -36,16 +62,17 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
     document.documentElement.style.setProperty("--acct-top", `${Math.round(h)}px`);
     let live = true;
     setErr(null);
-    void Promise.all([api.challenges(), api.referralDashboard(), api.personalKeys()])
-      .then(([list, referral, keyList]) => {
-        if (!live) return;
-        setAccounts(list);
-        setDash(referral);
-        setKeys(keyList.keys);
-      })
-      .catch((e) => {
-        if (live) setErr(errorText(e));
-      });
+    void Promise.allSettled([api.challenges(), api.referralDashboard(), api.v1Keys(), api.v1Account()]).then((results) => {
+      if (!live) return;
+      const [accountsR, referralR, keysR, paperR] = results;
+      if (accountsR.status === "fulfilled") setAccounts(accountsR.value);
+      if (referralR.status === "fulfilled") setDash(referralR.value);
+      if (keysR.status === "fulfilled") setKeys(keysR.value.keys);
+      if (paperR.status === "fulfilled") setPaper(paperR.value.account);
+      else setPaper(null);
+      const failed = [accountsR, referralR, keysR].find((r) => r.status === "rejected");
+      if (failed?.status === "rejected" && !(failed.reason instanceof ApiError && failed.reason.status === 404)) setErr(errorText(failed.reason));
+    });
     return () => {
       live = false;
     };
@@ -84,24 +111,52 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
     }
   };
 
+  const refreshKeys = async () => {
+    const list = await api.v1Keys();
+    setKeys(list.keys);
+  };
+
   const createKey = () =>
     run("key", async () => {
       const made = await api.createPersonalKey(keyName.trim() || "Claude");
       setSecret(made.secret);
-      const list = await api.personalKeys();
-      setKeys(list.keys);
+      await refreshKeys();
     });
 
   const revoke = (id: string) =>
     run("revoke", async () => {
-      await api.revokePersonalKey(id);
+      await api.v1RevokeKey(id);
       if (secret) setSecret(null);
-      const list = await api.personalKeys();
-      setKeys(list.keys);
+      await refreshKeys();
+    });
+
+  const openPaper = (reset: boolean) =>
+    run(reset ? "reset" : "paper", async () => {
+      const out = await api.v1Paper(tier, reset);
+      setPaper(out.account);
+    });
+
+  const mintKey = (keyMode: "sandbox" | "connected") =>
+    run(keyMode, async () => {
+      if (!sessionWallet || !signMessage) throw new Error("Connect a wallet that can sign, then try again.");
+      const accountId = keyMode === "sandbox" ? "sandbox" : accounts?.[0]?.id;
+      if (!accountId) throw new Error(keyMode === "sandbox" ? "Open a sandbox account first." : "You have no challenge to bind.");
+      const timestamp = Date.now();
+      const scopes = ["read", "trade"];
+      const name = keyMode === "sandbox" ? "Sandbox" : "Challenge";
+      const message = keyMessage({ wallet: sessionWallet, name, mode: keyMode, scopes, accountId, timestamp, caps: "none" });
+      const sig = await signMessage(new TextEncoder().encode(message));
+      const made = await api.v1CreateKey({ wallet: sessionWallet, name, mode: keyMode, scopes, accountId, timestamp, signature: bs58.encode(sig), caps: undefined });
+      setSecret(made.secret);
+      await refreshKeys();
+      if (keyMode === "sandbox") {
+        const acct = await api.v1Account().catch(() => null);
+        if (acct) setPaper(acct.account);
+      }
     });
 
   const link = dash?.code ? shareLink(dash.code) : "";
-  const activeKeys = (keys ?? []).filter((k) => !k.revokedAt);
+  const activePersonal = (keys ?? []).filter((k) => !k.revokedAt && k.mode === "personal");
 
   return createPortal(
     <>
@@ -132,6 +187,22 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
           {accounts && accounts.length > 0 && (
             <Link className="acct-more" to="/barracks" onClick={onClose}>All accounts</Link>
           )}
+          <div className="acct-paper" data-testid="account-paper">
+            <div className="lbl">Paper account</div>
+            <p className="mute">One paper account per wallet. It marks on the live Phoenix book and uses the same risk engine. It cannot pass you into a funded account.</p>
+            {paper === undefined && <p className="mute">Loading…</p>}
+            {paper === null && <p className="mute">No paper account yet.</p>}
+            {paper && <p data-testid="paper-account">{paper.id} · {paper.status} · equity {paper.equity.toFixed(2)} · {paper.positions.length} positions</p>}
+            <div className="acct-tiers">
+              {PAPER_TIERS.map(([id, label]) => (
+                <button key={id} type="button" className={tier === id ? "on" : ""} onClick={() => setTier(id)}>{label}</button>
+              ))}
+            </div>
+            <div className="acct-actions">
+              <button className="btn btn-ghost btn-sm" type="button" disabled={busy === "paper"} onClick={() => void openPaper(false)} data-testid="paper-open">{busy === "paper" ? "Opening…" : `Open ${tier}`}</button>
+              <button className="btn btn-ghost btn-sm" type="button" disabled={busy === "reset"} onClick={() => void openPaper(true)} data-testid="paper-reset">{busy === "reset" ? "Resetting…" : "Reset"}</button>
+            </div>
+          </div>
         </section>
 
         <section className="acct-sec" data-testid="account-referral">
@@ -168,20 +239,25 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
           {secret && (
             <div className="acct-secret" data-testid="api-key-secret">
               <div className="lbl">Secret, shown once</div>
-              <code>{secret}</code>
+              <code data-testid="api-secret">{secret}</code>
               <button className="btn btn-ghost btn-sm" type="button" onClick={() => void copy(secret)}>Copy secret</button>
             </div>
           )}
           <label className="acct-field">Name
             <input value={keyName} onChange={(e) => setKeyName(e.target.value)} maxLength={40} data-testid="api-key-name" />
           </label>
-          <button className="btn btn-fire btn-sm" type="button" disabled={busy === "key" || activeKeys.length >= 3} onClick={() => void createKey()} data-testid="api-key-create">
+          <button className="btn btn-fire btn-sm" type="button" disabled={busy === "key" || activePersonal.length >= 3} onClick={() => void createKey()} data-testid="api-key-create">
             {busy === "key" ? "Creating…" : "Create key"}
           </button>
+          <p className="mute">A sandbox key cannot touch a challenge. A connected key trades one challenge you own. Both need a wallet signature. Funded accounts are refused.</p>
+          <div className="acct-actions">
+            <button className="btn btn-ghost btn-sm" type="button" disabled={busy === "sandbox"} onClick={() => void mintKey("sandbox")} data-testid="sandbox-key">{busy === "sandbox" ? "Signing…" : "Sandbox key"}</button>
+            <button className="btn btn-ghost btn-sm" type="button" disabled={busy === "connected"} onClick={() => void mintKey("connected")} data-testid="challenge-key">{busy === "connected" ? "Signing…" : "Challenge key"}</button>
+          </div>
           <ul className="acct-keys">
             {(keys ?? []).map((k) => (
               <li key={k.id} data-testid="api-key-row">
-                <span>{k.name} <span className="mute">{k.revokedAt ? "revoked" : k.id}</span></span>
+                <span>{k.name} <span className="mute">{k.revokedAt ? "revoked" : `${k.mode} · ${k.id}`}</span></span>
                 {!k.revokedAt && <button className="btn btn-ghost btn-sm" type="button" onClick={() => void revoke(k.id)} data-testid={`api-key-revoke-${k.id}`}>Revoke</button>}
               </li>
             ))}

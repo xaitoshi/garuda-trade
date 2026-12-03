@@ -93,7 +93,12 @@ function fbm(x: number, y: number, k: number, oct: number) {
   return sum / norm;
 }
 
-export function attachSandboxHeroField(canvas: HTMLCanvasElement) {
+export interface HeroFieldOptions {
+  /** Pointer wash and ripples. Defaults to the canvas. The page background listens on window so the canvas can ignore clicks. */
+  pointerTarget?: EventTarget;
+}
+
+export function attachSandboxHeroField(canvas: HTMLCanvasElement, options: HeroFieldOptions = {}) {
   const maybe = canvas.getContext("2d", { alpha: false });
   if (!maybe) return () => {};
   const ctx: CanvasRenderingContext2D = maybe;
@@ -486,11 +491,14 @@ export function attachSandboxHeroField(canvas: HTMLCanvasElement) {
     else stop();
   }, { threshold: 0 });
   vis.observe(canvas);
-  canvas.addEventListener("pointermove", onMove);
-  canvas.addEventListener("pointerdown", onDown);
-  canvas.addEventListener("pointerleave", onLeave);
-  canvas.addEventListener("pointerup", onUp);
-  canvas.addEventListener("pointercancel", onLeave);
+  const pointerTarget = options.pointerTarget ?? canvas;
+  const on = (type: string, fn: EventListener) => pointerTarget.addEventListener(type, fn);
+  const off = (type: string, fn: EventListener) => pointerTarget.removeEventListener(type, fn);
+  on("pointermove", onMove as EventListener);
+  on("pointerdown", onDown as EventListener);
+  on("pointerleave", onLeave);
+  on("pointerup", onUp as EventListener);
+  on("pointercancel", onLeave);
   document.addEventListener("visibilitychange", onVisibility);
   motion.addEventListener("change", start);
   resize();
@@ -500,11 +508,11 @@ export function attachSandboxHeroField(canvas: HTMLCanvasElement) {
     stop();
     observer.disconnect();
     vis.disconnect();
-    canvas.removeEventListener("pointermove", onMove);
-    canvas.removeEventListener("pointerdown", onDown);
-    canvas.removeEventListener("pointerleave", onLeave);
-    canvas.removeEventListener("pointerup", onUp);
-    canvas.removeEventListener("pointercancel", onLeave);
+    off("pointermove", onMove as EventListener);
+    off("pointerdown", onDown as EventListener);
+    off("pointerleave", onLeave);
+    off("pointerup", onUp as EventListener);
+    off("pointercancel", onLeave);
     document.removeEventListener("visibilitychange", onVisibility);
     motion.removeEventListener("change", start);
   };

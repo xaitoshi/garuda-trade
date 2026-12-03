@@ -64,6 +64,8 @@ export interface TradingStore {
   getPaper(id: string): Promise<PaperRecord | undefined>;
   saveBacktest(b: BacktestRecord): Promise<void>;
   getBacktest(id: string): Promise<BacktestRecord | undefined>;
+  /** Newest first, capped. The owner is the session wallet or the key id that ran it. */
+  listBacktests(owner: string, limit: number): Promise<BacktestRecord[]>;
   saveOrderLog(row: OrderLog): Promise<void>;
   orderLogFor(keyId: string): Promise<OrderLog[]>;
   putCache(key: string, body: string, expiresAt: number, now: number): Promise<void>;
@@ -124,6 +126,12 @@ export class MemoryTradingStore implements TradingStore {
   }
   async getBacktest(id: string) {
     return this.backtests.get(id);
+  }
+  async listBacktests(owner: string, limit: number) {
+    return [...this.backtests.values()]
+      .filter((b) => b.owner === owner)
+      .sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? 1 : -1))
+      .slice(0, limit);
   }
   async saveOrderLog(row: OrderLog) {
     this.logs.push({ ...row });
@@ -233,7 +241,14 @@ export class PgTradingStore implements TradingStore {
   async getBacktest(id: string) {
     const r = await this.db.query<Record<string, unknown>>("SELECT * FROM sandbox_backtests WHERE id = $1", [id]);
     const row = r.rows[0];
-    return row ? { id: String(row.id), owner: String(row.owner), request: String(row.request), result: String(row.result), createdAt: Number(row.created_at) } : undefined;
+    return row ? backtestFrom(row) : undefined;
+  }
+  async listBacktests(owner: string, limit: number) {
+    const r = await this.db.query<Record<string, unknown>>(
+      "SELECT * FROM sandbox_backtests WHERE owner = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
+      [owner, limit],
+    );
+    return r.rows.map(backtestFrom);
   }
   async saveOrderLog(row: OrderLog) {
     await this.db.query(
@@ -296,6 +311,10 @@ export class PgTradingStore implements TradingStore {
     const row = r.rows[0];
     return row ? { keyId, idemKey, status: Number(row.status), body: String(row.body), createdAt: Number(row.created_at) } : undefined;
   }
+}
+
+function backtestFrom(row: Record<string, unknown>): BacktestRecord {
+  return { id: String(row.id), owner: String(row.owner), request: String(row.request), result: String(row.result), createdAt: Number(row.created_at) };
 }
 
 function paperFrom(row: Record<string, unknown>): PaperRecord {

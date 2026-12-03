@@ -123,6 +123,8 @@ export const api = {
 
   v1Markets: () => call<{ markets: { symbol: string; class?: string; maxLeverage?: number; tradable: boolean }[] }>("/v1/markets", { auth: false }),
   v1Backtest: (body: Record<string, unknown>) => post<{ id: string; result: SandboxBacktest }>("/v1/sandbox/backtests", body),
+  v1Backtests: () => call<{ backtests: BacktestListItem[] }>("/v1/sandbox/backtests"),
+  v1BacktestById: (id: string) => call<{ id: string; createdAt: number; request: Record<string, unknown> | null; result: SandboxBacktest }>(`/v1/sandbox/backtests/${encodeURIComponent(id)}`),
   v1ChatStatus: () => call<{ enabled: boolean; message?: string }>("/v1/sandbox/chat/status", { auth: false }),
   v1ChatThread: () => call<{ enabled: boolean; thread: ChatSnapshot | null }>("/v1/sandbox/chat/thread"),
   v1Chat: (message: string, threadId?: string) => call<ChatReply>("/v1/sandbox/chat", { method: "POST", body: { message, threadId }, timeoutMs: 120_000 }),
@@ -249,6 +251,19 @@ export interface ChatReply {
   spec: ParsedSpec | null;
   run: RunCard | null;
   result: SandboxBacktest | null;
+}
+
+export interface BacktestListItem {
+  id: string;
+  createdAt: number;
+  name: string;
+  symbol: string;
+  timeframe: string;
+  tier: string;
+  passed: boolean;
+  pnl: number;
+  pnlPct: number;
+  status: string;
 }
 
 export interface SandboxBacktest {
