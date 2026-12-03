@@ -4,6 +4,7 @@ import { Link, NavLink, useLocation } from "react-router-dom";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useSession } from "../lib/session";
+import { usePrivyState } from "../lib/privyState";
 import { shortAddr } from "../lib/format";
 import { Logo } from "./Art";
 import { AccountMenu } from "./AccountMenu";
@@ -164,21 +165,25 @@ export function TopBar({ landing }: { landing: boolean }) {
         </nav>
       )}
       <div className="top-r">
-        <AccountButton />
-        <WalletButton />
+        <HeaderAccount />
       </div>
     </header>
   );
 }
 
-function AccountButton() {
-  const { signedIn } = useSession();
+/** One header control. Signed in, it is the wallet pill and it opens Account. Signed out, it is Connect wallet. */
+function HeaderAccount() {
+  const { signedIn, wallet, via } = useSession();
+  const privy = usePrivyState();
   const [open, setOpen] = useState(false);
-  if (!signedIn) return null;
+  if (!signedIn) return <WalletButton label="Connect wallet" />;
+  const embedded = via === "privy" && privy.wallets.some((w) => w.address === wallet && w.embedded);
+  const label = embedded && privy.email ? privy.email : shortAddr(wallet ?? "");
   return (
     <>
-      <button className="btn btn-ghost btn-sm acct-btn" type="button" aria-haspopup="dialog" aria-expanded={open} data-testid="account-button" onClick={() => setOpen((v) => !v)}>
-        Account
+      <button className="wallet" type="button" aria-haspopup="dialog" aria-expanded={open} data-testid="account-button" onClick={() => setOpen((v) => !v)}>
+        <i className="chain" />
+        <span className="wallet-id" data-testid="wallet-pill">{label}</span>
       </button>
       <AccountMenu open={open} onClose={() => setOpen(false)} />
     </>

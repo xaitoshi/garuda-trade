@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
-import { Link } from "react-router-dom";
 import { api, ApiError, errorText, type BacktestListItem, type ParsedSpec, type SandboxBacktest } from "../lib/api";
 import { SandboxChat } from "../components/SandboxChat";
 import { SandboxHeroField } from "../components/SandboxHeroField";
@@ -247,7 +246,6 @@ export function Sandbox() {
               </div>
             )}
             {err && <p className="dn" data-testid="sandbox-error">{err}</p>}
-            <p className="mute sand-note">Same Garuda rules as a challenge. Nothing here touches a paid account, a funded account, or Phoenix orders. <Link to="/sandbox/docs">API and Claude docs</Link></p>
           </div>
           {result && (
             <div className="sand-results" data-testid="backtest-result">

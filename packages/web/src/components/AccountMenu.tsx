@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { useWallet } from "@solana/wallet-adapter-react";
+import { WalletReadyState } from "@solana/wallet-adapter-base";
 import bs58 from "bs58";
 import { api, ApiError, errorText, type ReferralDashboard, type SandboxAccount } from "../lib/api";
 import { shareLink } from "../lib/ref";
-import { usd } from "../lib/format";
+import { shortAddr, usd } from "../lib/format";
 import { useSession } from "../lib/session";
 import type { ChallengeState } from "../lib/types";
 
@@ -42,8 +43,8 @@ function pct(bps: number): string {
 }
 
 export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { wallet: sessionWallet } = useSession();
-  const { signMessage } = useWallet();
+  const { wallet: sessionWallet, signOut, privyEnabled, privyLogin } = useSession();
+  const { signMessage, wallets, select, wallet: adapterWallet } = useWallet();
   const [accounts, setAccounts] = useState<ChallengeState[] | null>(null);
   const [dash, setDash] = useState<ReferralDashboard | null>(null);
   const [codeDraft, setCodeDraft] = useState("");
@@ -55,6 +56,7 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [addrCopied, setAddrCopied] = useState(false);
 
   useEffect(() => {
     if (!open) return;
@@ -157,6 +159,24 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
 
   const link = dash?.code ? shareLink(dash.code) : "";
   const activePersonal = (keys ?? []).filter((k) => !k.revokedAt && k.mode === "personal");
+  const otherWallets = wallets.filter((w) => (w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable) && w.adapter.name !== adapterWallet?.adapter.name);
+  const canSwitch = otherWallets.length > 0 || privyEnabled;
+
+  const copyAddress = async () => {
+    if (!sessionWallet) return;
+    try {
+      await navigator.clipboard.writeText(sessionWallet);
+      setAddrCopied(true);
+      window.setTimeout(() => setAddrCopied(false), 1600);
+    } catch {
+      setErr("Copy was blocked by the browser. Select the address and copy it.");
+    }
+  };
+
+  const disconnect = () => {
+    onClose();
+    void signOut();
+  };
 
   return createPortal(
     <>
@@ -263,7 +283,29 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
             ))}
           </ul>
         </section>
+        <section className="acct-sec acct-wallet" data-testid="account-wallet">
+          <h3>Wallet</h3>
+          {sessionWallet && <code className="acct-link" data-testid="wallet-address">{shortAddr(sessionWallet)}</code>}
+          <div className="acct-actions">
+            <button className="btn btn-ghost btn-sm" type="button" onClick={() => void copyAddress()} data-testid="copy-address">{addrCopied ? "Copied" : "Copy address"}</button>
+          </div>
+          {canSwitch && (
+            <div className="acct-switch" data-testid="switch-wallet">
+              <div className="lbl">Switch wallet</div>
+              {otherWallets.map((w) => (
+                <button key={w.adapter.name} className="wopt" type="button" onClick={() => { select(w.adapter.name); onClose(); }}>
+                  <img src={w.adapter.icon} width={22} height={22} alt="" />
+                  {w.adapter.name}
+                </button>
+              ))}
+              {privyEnabled && (
+                <button className="btn btn-ghost btn-sm" type="button" onClick={() => { onClose(); privyLogin(); }}>Email or another wallet</button>
+              )}
+            </div>
+          )}
+        </section>
         {err && <p className="dn" data-testid="account-error">{err}</p>}
+        <button className="btn btn-ghost acct-disconnect" type="button" onClick={disconnect} data-testid="disconnect">Disconnect</button>
       </div>
     </>,
     document.body,
