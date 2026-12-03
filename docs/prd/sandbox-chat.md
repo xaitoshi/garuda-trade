@@ -62,7 +62,7 @@ The paper-account and API-key sections stay below, unchanged.
 
 ### 3.2 Conversation
 
-1. Empty state shows three or four tappable example prompts, plus a one-line reminder that this is a sandbox backtest, not a live order.
+1. Empty state shows one example at a time inside the input (see `docs/prd/strategy-chat-placeholder.md`), plus a one-line reminder that this is a sandbox backtest, not a live order. The earlier stack of tappable chips is retired.
 2. The trader types a message and sends. The thread shows the message, then a short status line: parsing, fetching candles, running backtest.
 3. Before or with the run, the thread shows the **parsed strategy** as a compact card (market, timeframe, range, tier, entry rule, stop, take profit, size, side). The trader can see and, if needed, switch to the form with those fields filled.
 4. The assistant reply is short: the rules summary (`result.summary`), then PnL, win rate, max drawdown, fees, trade count, and whether funding was applied. It also notes the fill caveat in one line and the CoinGecko attribution when the series used it.

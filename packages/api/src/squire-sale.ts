@@ -5,9 +5,15 @@ import type { TierId } from "@garuda/risk-engine";
  * Squire launch sale: a hard cap on how many Squire challenges are sold, and the time the sale opens.
  *
  * The cap is enforced by the database, not by a counter in this process: every sold or reserved Squire owns one row in
- * `sale_slots`, and the primary key (sale, slot) with slot in 1..cap means a 101st row cannot exist. Two buyers racing
- * for the last slot both try to insert the same (sale, slot): one wins, the other gets a unique violation, re-reads
- * and finds no free slot. A quote holds a slot until it expires; an expired or failed order releases it.
+ * `sale_slots`, and the primary key (sale, slot) with slot in 1..cap means a row past the enforced cap cannot exist.
+ * Two buyers racing for the last slot both try to insert the same (sale, slot): one wins, the other gets a unique
+ * violation, re-reads and finds no free slot. A quote holds a slot until it expires; an expired or failed order
+ * releases it.
+ *
+ * SQUIRE_SALE_CAP is the enforced sold limit (default 101). SQUIRE_DISPLAY_CAP is what GET /launch reports as `cap`
+ * (default 100). The public page shows "X of {display} left" and switches to sold out once sold+held reaches the
+ * display cap; one extra slot past that is reserved for wallets on SQUIRE_SALE_TEST_WALLETS so a launch test buy
+ * can still complete.
  */
 export const SQUIRE_SALE = "squire-launch";
 /** Fri 4 Dec 2026 22:00 SGT (UTC+8). */
@@ -16,7 +22,10 @@ export const DEFAULT_SQUIRE_OPENS_AT = Date.parse("2026-12-04T22:00:00+08:00");
 export interface SaleConfig {
   sale: string;
   tier: TierId;
+  /** Enforced sold/held limit (SQUIRE_SALE_CAP). Slot 1..cap may be taken. */
   cap: number;
+  /** Public cap shown on /launch and the challenges page (SQUIRE_DISPLAY_CAP). Must be <= cap. */
+  displayCap: number;
   opensAt: number;
   /** SQUIRE_SALE_OPEN: "open" opens now, "closed" keeps it closed after opensAt, "auto" follows the clock. */
   override: "auto" | "open" | "closed";
@@ -28,10 +37,23 @@ export interface SaleConfig {
 
 const PAID: TierId[] = ["squire", "knight", "paladin", "ascended"];
 
+/** Enforced Squire sold limit when SQUIRE_SALE_CAP is unset. */
+export const DEFAULT_SQUIRE_SALE_CAP = 101;
+/** Public cap shown in the UI when SQUIRE_DISPLAY_CAP is unset, capped by the enforced cap. */
+export const DEFAULT_SQUIRE_DISPLAY_CAP = 100;
+
+function wholeCap(raw: string, name: string): number {
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 0 || n > 100_000) throw new Error(`${name} must be a whole number, got "${raw}"`);
+  return n;
+}
+
 export function saleConfigFromEnv(env: Record<string, string | undefined>): SaleConfig {
   const capRaw = (env.SQUIRE_SALE_CAP ?? "").trim();
-  const cap = capRaw ? Number(capRaw) : 100;
-  if (!Number.isInteger(cap) || cap < 0 || cap > 100_000) throw new Error(`SQUIRE_SALE_CAP must be a whole number, got "${capRaw}"`);
+  const cap = capRaw ? wholeCap(capRaw, "SQUIRE_SALE_CAP") : DEFAULT_SQUIRE_SALE_CAP;
+  const displayRaw = (env.SQUIRE_DISPLAY_CAP ?? "").trim();
+  const displayCap = displayRaw ? wholeCap(displayRaw, "SQUIRE_DISPLAY_CAP") : Math.min(DEFAULT_SQUIRE_DISPLAY_CAP, cap);
+  if (displayCap > cap) throw new Error(`SQUIRE_DISPLAY_CAP (${displayCap}) cannot be above SQUIRE_SALE_CAP (${cap})`);
   const atRaw = (env.SQUIRE_SALE_OPENS_AT ?? "").trim();
   const opensAt = atRaw ? Date.parse(atRaw) : DEFAULT_SQUIRE_OPENS_AT;
   if (!Number.isFinite(opensAt)) throw new Error(`SQUIRE_SALE_OPENS_AT is not a date: "${atRaw}"`);
@@ -39,7 +61,7 @@ export function saleConfigFromEnv(env: Record<string, string | undefined>): Sale
   const override = ov === "true" ? "open" : ov === "false" ? "closed" : "auto";
   const testWallets = new Set((env.SQUIRE_SALE_TEST_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
   const wl = (env.WAITLIST_TIERS ?? "knight,paladin,ascended").split(",").map((s) => s.trim().toLowerCase()).filter((t): t is TierId => (PAID as string[]).includes(t) && t !== "squire");
-  return { sale: SQUIRE_SALE, tier: "squire", cap, opensAt, override, testWallets, waitlistTiers: wl };
+  return { sale: SQUIRE_SALE, tier: "squire", cap, displayCap, opensAt, override, testWallets, waitlistTiers: wl };
 }
 
 export interface SlotStore {
@@ -216,16 +238,22 @@ export class SquireSale {
     return t >= this.config.opensAt;
   }
 
+  /** Public buyers stop at the display cap; test wallets may use the extra enforced slots. */
+  slotLimit(wallet: string): number {
+    return this.config.testWallets.has(wallet) ? this.config.cap : this.config.displayCap;
+  }
+
   async status(): Promise<SaleStatus> {
     const t = this.now();
     const { sold, held } = await this.slots.counts(this.config.sale, t);
-    const left = Math.max(0, this.config.cap - sold - held);
+    const left = Math.max(0, this.config.displayCap - sold - held);
     let state: SaleState;
     if (!this.windowOpen(t)) state = this.config.override === "closed" && t >= this.config.opensAt ? "closed" : "prelaunch";
     else if (!this.checkoutOn) state = "closed";
     else if (left <= 0) state = "sold_out";
     else state = "open";
-    return { tier: this.config.tier, state, opensAt: this.config.opensAt, cap: this.config.cap, left, sold, checkout: this.checkoutOn };
+    // `cap` and `left` are the public figures. `sold` is clamped so the page never reads 101/100.
+    return { tier: this.config.tier, state, opensAt: this.config.opensAt, cap: this.config.displayCap, left, sold: Math.min(sold, this.config.displayCap), checkout: this.checkoutOn };
   }
 
   /** May this wallet start a checkout right now? Returns the reason it may not. */
@@ -235,11 +263,11 @@ export class SquireSale {
     return { ok: false, reason: this.config.override === "closed" && t >= this.config.opensAt ? "sale_closed" : "sale_not_open" };
   }
 
-  hold(orderId: string, expiresAt: number) {
-    return this.slots.hold(this.config.sale, this.config.cap, orderId, this.now(), expiresAt);
+  hold(orderId: string, expiresAt: number, wallet: string) {
+    return this.slots.hold(this.config.sale, this.slotLimit(wallet), orderId, this.now(), expiresAt);
   }
-  sell(orderId: string) {
-    return this.slots.sell(this.config.sale, this.config.cap, orderId, this.now());
+  sell(orderId: string, wallet: string) {
+    return this.slots.sell(this.config.sale, this.slotLimit(wallet), orderId, this.now());
   }
   release(orderId: string) {
     return this.slots.release(orderId);

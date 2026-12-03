@@ -250,7 +250,7 @@ export class PurchaseService {
     };
     if (this.sale && o.kind === "challenge") {
       // The slot is taken before the order exists, so a sold-out sale never leaves a payable quote behind.
-      if (!(await this.sale.hold(o.id, o.expiresAt))) throw new ServiceError(409, "sold_out", "Squire is sold out");
+      if (!(await this.sale.hold(o.id, o.expiresAt, o.wallet))) throw new ServiceError(409, "sold_out", "Squire is sold out");
       try {
         await this.store.save(o);
       } catch (e) {
@@ -378,7 +378,7 @@ export class PurchaseService {
     if (this.sale && o.kind === "challenge" && !o.challengeId) {
       // The money is in. Turn the held slot into a sale, or take a free one if the hold lapsed. None left: the
       // buyer paid after the sale sold out, so the order is flagged for a manual refund (never sent automatically).
-      if (!(await this.sale.sell(o.id))) {
+      if (!(await this.sale.sell(o.id, o.wallet))) {
         o = await this.update(o, { status: "refund_due", failure: "sold_out_after_payment" });
         return { status: "refund_pending", order: o };
       }
