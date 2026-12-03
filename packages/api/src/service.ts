@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { FundedLivePort } from "./funded-live-port.js";
 import { deriveKnightState, isLive, type KnightHistoryRow, type KnightInfo, type KnightNft, type KnightTier } from "@garuda/chain";
 import type { MarketDataProvider, MarketSnapshot } from "@garuda/market-data";
 import {
@@ -51,6 +52,7 @@ import {
   type L2Book,
   type Order,
   type OrderRequest,
+  type OrderResult,
   type RestingFillGate,
 } from "@garuda/sim-engine";
 import { StubPaymentProvider, type PaymentProvider } from "./payments.js";
@@ -58,12 +60,14 @@ import {
   InMemoryChallengeStore,
   defaultScaling,
   summarize,
+  type Ceremony,
   type Challenge,
   type ChallengeStore,
   type ChallengeSummary,
+  type PublicListing,
+  presentClaim,
   type FundedClaim,
   type FundedScaling,
-  type KycStatus,
   type LevelUpRecord,
 } from "./store.js";
 
@@ -129,15 +133,9 @@ export interface ServiceDeps {
   /** Payout split, minimum and auto-approve ceiling (M8). Default: the rulebook numbers. */
   payoutPolicy?: PayoutPolicy;
   /**
-   * Path to Funded identity check (rulebook section 9, step 6). "manual": a claim waits in kyc_pending until ops
-   * approves it (POST /admin/claims/:id/kyc). "auto": KYC is approved on claim (dev and tests). Default "auto" for
-   * library use; the HTTP server defaults to "manual". TODO: vendor integration (e.g. Sumsub) replaces the manual step.
-   */
-  kycMode?: "auto" | "manual";
-  /**
-   * Path to Funded risk review (step 7, target about 1 business day). "manual": a claim waits in under_review until ops
+   * Path to Funded risk review (target about 1 business day). "manual": a claim waits in under_review until ops
    * approves it (POST /admin/claims/:id/approve), which opens the funded account. "auto": approved at once (dev, tests).
-   * When either step is manual, a funded account can ONLY be opened through an approved claim.
+   * When manual, a funded account can ONLY be opened through an approved claim. There is no identity check.
    */
   fundedReview?: "auto" | "manual";
   /**
@@ -145,6 +143,11 @@ export interface ServiceDeps {
    * Must not throw or block; the router filters to selected FUNDED accounts and queues its own work.
    */
   onFills?: (ev: FillsEvent) => void;
+  /**
+   * Funded live routing. Absent, or mode `disabled`: funded orders stay simulated.
+   * A getter so the server can attach the router after the service exists.
+   */
+  fundedLive?: () => FundedLivePort | undefined;
 }
 
 /** Simulated fills on one account plus its signed position per filled symbol afterwards (the routing hook's input). */
@@ -158,11 +161,33 @@ export interface FillsEvent {
   positions: Record<string, number>;
 }
 
-/** Path to Funded view of an account: progress on the four pass requirements plus the claim (KYC and review). */
+/** One graduation claim for the admin queue. `wallet` is shortened; the full address stays on the challenge. */
+export interface ClaimQueueRow {
+  challengeId: string;
+  tier: TierId;
+  knight: string;
+  knightId?: string;
+  wallet?: string;
+  accountSize: number;
+  claimedAt: number;
+  passedAt?: number;
+  /** Closed profit / starting balance. 0.1 is +10%. */
+  closedProfitPct: number;
+  tradingDays: number;
+  bestDayShare: number | null;
+  /** Share of the static drawdown buffer consumed at the current equity. 0 when the account is in profit. */
+  drawdownUsedPct: number;
+  claim: FundedClaim;
+  pathToFunded: PathToFunded | null;
+}
+
+const shortWallet = (wallet: string): string => (wallet.length < 10 ? "••••" : `${wallet.slice(0, 4)}…${wallet.slice(-4)}`);
+
+/** Path to Funded view of an account: progress on the four pass requirements plus the claim (risk review). */
 export interface PathToFunded extends FundedProgress {
   claim?: FundedClaim;
   /** What the trader should do next. */
-  next: "trade" | "claim" | "verify_identity" | "under_review" | "funded" | "rejected" | "none";
+  next: "trade" | "claim" | "under_review" | "funded" | "rejected" | "none";
 }
 
 export interface CreateOpts {
@@ -172,6 +197,8 @@ export interface CreateOpts {
   paid?: { orderId: string; ref: string; amountUsd?: number };
   /** Internal: an approved Path to Funded claim is opening this funded account. */
   claimApproved?: boolean;
+  /** A Squire claim code. Skips the USDC fee and records an unlock ceremony. */
+  claimCode?: string;
 }
 
 export interface CreateChallengeInput {
@@ -217,6 +244,8 @@ export interface PlaceOrderResult {
 export interface ChallengeState {
   id: string;
   simulated: true;
+  /** `phoenix` only when this funded account's orders are sent live. Evaluations stay `simulated`. */
+  execution: "simulated" | "phoenix";
   tier: TierId;
   stage: Stage;
   knight: string;
@@ -236,6 +265,8 @@ export interface ChallengeState {
   pathToFunded: PathToFunded | null;
   /** Funded accounts: funded level, progress to the next level, and level-up history (Funded scaling). Null otherwise. */
   scaling: ScalingView | null;
+  ceremonies: Ceremony[];
+  listing: PublicListing;
   reviveOf?: string;
   revivedBy?: string;
   scars: number;
@@ -351,12 +382,13 @@ export class ChallengeService {
   private liveIds = new Set<string>();
   private haltedSymbols = new Set<string>();
   private createChains = new Map<string, Promise<unknown>>();
-  readonly kycMode: "auto" | "manual";
   readonly fundedReview: "auto" | "manual";
   private readonly onFills?: (ev: FillsEvent) => void;
+  private readonly fundedLive?: () => FundedLivePort | undefined;
 
   constructor(deps: ServiceDeps) {
     this.onFills = deps.onFills;
+    this.fundedLive = deps.fundedLive;
     this.market = deps.market;
     this.store = deps.store ?? new InMemoryChallengeStore();
     this.engine = new SimEngine(deps.engine);
@@ -367,13 +399,12 @@ export class ChallengeService {
     this.knights = deps.knights;
     this.requirePayment = deps.requirePayment ?? false;
     this.payoutPolicy = deps.payoutPolicy ?? DEFAULT_PAYOUT_POLICY;
-    this.kycMode = deps.kycMode ?? "auto";
     this.fundedReview = deps.fundedReview ?? "auto";
   }
 
-  /** True when funded accounts may only open through an approved claim (KYC or review is a manual step). */
+  /** True when funded accounts may only open through an approved claim (the risk review is a manual step). */
   get claimGate(): boolean {
-    return this.kycMode === "manual" || this.fundedReview === "manual";
+    return this.fundedReview === "manual";
   }
 
   // ------------------------------------------------------------------ create
@@ -385,12 +416,12 @@ export class ChallengeService {
     const isDemo = input.tier === "demo";
     if (isDemo && stage !== "evaluation") throw new ServiceError(400, "demo_evaluation_only", "Demo has no funded stage");
     if (isDemo && this.requireWalletForDemo && !input.wallet) throw new ServiceError(400, "wallet_required", "Demo needs a signed-in wallet");
-    // Path to Funded: with KYC or the risk review switched on, the only door to a funded account is an approved claim.
+    // Path to Funded: with the risk review switched on, the only door to a funded account is an approved claim.
     if (stage === "funded" && this.claimGate && !opts.claimApproved) {
       throw new ServiceError(403, "claim_required", "Funded accounts open through the Path to Funded claim: POST /challenges/:id/claim on your passed challenge");
     }
     // Real money mode: a paid evaluation only opens through a verified payment (PurchaseService passes `paid`).
-    if (!isDemo && stage === "evaluation" && this.requirePayment && !opts.paid) {
+    if (!isDemo && stage === "evaluation" && this.requirePayment && !opts.paid && !opts.claimCode) {
       throw new ServiceError(402, "payment_required", "Paid tiers are bought with USDC: POST /purchases/challenge, pay, then confirm", { quote: "/purchases/challenge" });
     }
     // Every tier is open to buy (rulebook section 16): no knight-level gate.
@@ -410,6 +441,33 @@ export class ChallengeService {
       });
       if (!isDemo && this.knights) await this.attachKnight(ch, input, stage, opts);
       if (opts.paid) ch.paymentRef = opts.paid.ref;
+      if (opts.claimCode) ch.paymentRef = `claim:${opts.claimCode}`;
+      const tOpen = this.now();
+      if (opts.claimCode && ch.tier === "squire") {
+        ch.ceremonies.push({
+          id: `unlock:${ch.id}`,
+          kind: "unlock",
+          ts: tOpen,
+          fromTier: "none",
+          fromLevel: 0,
+          fromSize: 0,
+          toTier: "squire",
+          toLevel: 1,
+          toSize: ch.account.startingBalance,
+        });
+      } else if (stage === "funded" && !isDemo) {
+        ch.ceremonies.push({
+          id: `funded:${ch.id}`,
+          kind: "funded",
+          ts: tOpen,
+          fromTier: ch.tier,
+          fromLevel: 0,
+          fromSize: ch.account.startingBalance,
+          toTier: ch.tier,
+          toLevel: 1,
+          toSize: ch.account.startingBalance,
+        });
+      }
       await this.store.save(ch);
       this.reindex(ch);
       if (ch.knightId && this.knights) await this.syncKnightSafe(ch.knightId);
@@ -601,6 +659,8 @@ export class ChallengeService {
       // Funded accounts open at Lv.1 of their tier (Funded scaling); the tier's account size IS the Lv.1 size.
       scaling: a.stage === "funded" ? defaultScaling(t) : undefined,
       combatLog: [],
+      ceremonies: [],
+      listing: { listed: false, showWallet: false, updatedAt: t },
       riskEvents: [],
       books: new Map(),
       fundingRates: new Map(),
@@ -910,7 +970,7 @@ export class ChallengeService {
     ch.riskEvents.push(...events);
     if (events.some((e) => e.type === "breach")) ch.breachAt = t;
     if (events.some((e) => e.type === "pass")) {
-      combat.push({ ts: t, kind: "dawn", text: `${ch.knight} may now claim a funded account: verify identity, then a risk review of about one business day` });
+      combat.push({ ts: t, kind: "dawn", text: `${ch.knight} may now claim a funded account. A risk review of about one business day follows the claim` });
       ch.combatLog.push(combat[combat.length - 1]!);
       // the challenge is over: resting orders can never fill now, so they are cancelled rather than left hanging
       for (const o of ch.account.openOrders()) this.engine.cancel(ch.account, o.id, t);
@@ -957,16 +1017,58 @@ export class ChallengeService {
 
   // ------------------------------------------------------------------ orders
 
-  async placeOrder(id: string, input: PlaceOrderInput): Promise<PlaceOrderResult> {
+  async placeOrder(id: string, input: PlaceOrderInput, opts: { clientOrderId?: string } = {}): Promise<PlaceOrderResult> {
     const ch = await this.get(id);
-    return this.mutate(ch, () => this.placeOrderInner(ch, input));
+    return this.mutate(ch, () => this.placeOrderInner(ch, input, opts.clientOrderId));
+  }
+
+  /**
+   * Funded + live: the venue fill is the fill. Funded + dry_run: audit, then simulate.
+   * Everything else simulates. A live failure does not fall back to the book.
+   */
+  private async routeOrSimulate(
+    ch: Challenge,
+    req: OrderRequest,
+    snap: MarketSnapshot,
+    t: number,
+    clientOrderId?: string,
+  ): Promise<OrderResult | { rejected: string }> {
+    const live = this.fundedLive?.();
+    const funded = ch.stage === "funded" && ch.tier !== "demo";
+    if (!live || live.mode === "disabled" || !funded) return this.engine.submit(ch.account, req, snap.book, t);
+    const key = clientOrderId?.trim() || `auto_${ch.id}_${ch.account.seq + 1}`;
+    const intent = {
+      challengeId: ch.id,
+      clientOrderId: key,
+      symbol: req.symbol,
+      side: req.side,
+      size: req.size,
+      reduceOnly: req.reduceOnly ?? false,
+      refPrice: snap.markPrice,
+      positionSize: ch.account.positionSize(req.symbol),
+      type: req.type === "limit" ? ("limit" as const) : ("market" as const),
+      ...(req.limitPrice !== undefined ? { limitPrice: req.limitPrice } : {}),
+      accountSizeUsd: ch.account.startingBalance,
+    };
+    if (live.mode === "dry_run") {
+      await live.recordDryRun(intent).catch(() => undefined);
+      return this.engine.submit(ch.account, req, snap.book, t);
+    }
+    if (req.type === "stop") return { rejected: "live_routing_stop_unsupported" };
+    if (req.type !== "market" && req.type !== "limit") return { rejected: "live_routing_market_only" };
+    const sent = await live.submit(intent);
+    if (!sent.ok) return { rejected: sent.reason };
+    const applied = this.engine.applyExternalFill(ch.account, req, { price: sent.price, size: sent.size, now: t });
+    const net = applied.fills.reduce((s, f) => s + f.realizedPnl - f.fee, 0);
+    await live.notePnl(ch.id, net, t).catch(() => undefined);
+    return applied;
   }
 
   private reject(ch: Challenge, reason: string, events: RiskEvent[] = [], combat: CombatLogEntry[] = []): PlaceOrderResult {
     return { accepted: false, reason, fills: [], events, combat, state: this.view(ch) };
   }
 
-  private async placeOrderInner(ch: Challenge, input: PlaceOrderInput): Promise<PlaceOrderResult> {
+  private async placeOrderInner(ch: Challenge, input: PlaceOrderInput, clientOrderId?: string): Promise<PlaceOrderResult> {
     if (ch.lifecycle === "archived") throw new ServiceError(409, "account_archived", "Archived accounts cannot trade");
     if (ch.risk.status !== "active") throw new ServiceError(409, "challenge_not_active", `challenge is ${ch.risk.status}`);
     const symbol = normalizeSymbol(input.symbol);
@@ -1032,7 +1134,13 @@ export class ChallengeService {
     if (input.stopLoss !== undefined && !reduceOnly) {
       if (input.side === "buy" ? input.stopLoss >= entryRef : input.stopLoss <= entryRef) return this.reject(ch, "stop_loss_wrong_side");
     }
-    const res = this.engine.submit(ch.account, req, snap.book, t);
+    const liveNow = this.fundedLive?.();
+    if (liveNow?.mode === "live" && ch.stage === "funded" && ch.tier !== "demo" && (input.takeProfit !== undefined || input.stopLoss !== undefined)) {
+      return this.reject(ch, "live_routing_bracket_unsupported");
+    }
+    const routed = await this.routeOrSimulate(ch, req, snap, t, clientOrderId);
+    if ("rejected" in routed) return this.reject(ch, routed.rejected);
+    const res = routed;
     if (res.order.status === "rejected") return this.reject(ch, res.order.rejectReason ?? "rejected");
     if ((input.takeProfit !== undefined || input.stopLoss !== undefined) && !reduceOnly) {
       if (input.takeProfit !== undefined) res.order.takeProfit = input.takeProfit;
@@ -1206,13 +1314,12 @@ export class ChallengeService {
   private pathView(ch: Challenge): PathToFunded | null {
     if (ch.stage !== "evaluation") return null;
     const p = this.progressOf(ch);
-    const c = ch.claim;
+    const c = ch.claim ? presentClaim(ch.claim) : undefined;
     let next: PathToFunded["next"] = "none";
     if (ch.tier === "demo") next = ch.risk.status === "active" ? "trade" : "none";
     else if (ch.risk.status === "active") next = "trade";
     else if (ch.risk.status === "passed") {
       if (!c) next = "claim";
-      else if (c.status === "kyc_pending") next = "verify_identity";
       else if (c.status === "under_review") next = "under_review";
       else if (c.status === "approved") next = "funded";
       else next = "rejected";
@@ -1223,9 +1330,9 @@ export class ChallengeService {
   }
 
   /**
-   * Step 5: the trader claims the funded account on a PASSED evaluation. Then step 6 (KYC) and step 7 (risk review,
-   * about one business day). In "auto" modes (dev, tests) those steps pass at once and the funded account opens now.
-   * Idempotent: a second claim returns the current state.
+   * The trader claims the funded account on a PASSED evaluation. The claim goes straight to the risk review
+   * (about one business day). In "auto" review mode (dev, tests) the funded account opens now.
+   * Idempotent: a second claim returns the current state. There is no identity check.
    */
   async claimFunded(id: string, opts: { actorWallet?: string } = {}): Promise<ChallengeState> {
     const ch = await this.get(id);
@@ -1249,7 +1356,7 @@ export class ChallengeService {
       if (legacy) {
         await this.locked(ch, async () => {
           const t = this.now();
-          ch.claim = { status: "approved", kyc: "approved", claimedAt: t, wallet: ch.wallet, kycAt: t, kycBy: "legacy", reviewedAt: t, reviewedBy: "legacy", fundedId: legacy.id };
+          ch.claim = { status: "approved", claimedAt: t, wallet: ch.wallet, reviewedAt: t, reviewedBy: "legacy", fundedId: legacy.id };
           await this.store.save(ch);
         });
         return this.view(ch);
@@ -1259,50 +1366,33 @@ export class ChallengeService {
       if (ch.claim && ch.claim.status !== "rejected") return;
       if (ch.claim?.status === "rejected") throw new ServiceError(409, "claim_rejected", ch.claim.reason ? `Claim rejected: ${ch.claim.reason}` : "This claim was rejected");
       const t = this.now();
-      const kyc: KycStatus = this.kycMode === "auto" ? "approved" : "pending";
-      ch.claim = { status: kyc === "approved" ? "under_review" : "kyc_pending", kyc, claimedAt: t, wallet: opts.actorWallet ?? holder, ...(kyc === "approved" ? { kycAt: t, kycBy: "auto" } : {}) };
-      ch.combatLog.push({ ts: t, kind: "dawn", text: `${ch.knight} claims a funded account: ${kyc === "approved" ? "risk review started" : "verify identity next"}` });
+      ch.claim = { status: "under_review", claimedAt: t, wallet: opts.actorWallet ?? holder };
+      ch.combatLog.push({ ts: t, kind: "dawn", text: `${ch.knight} claims a funded account: risk review started` });
       await this.store.save(ch);
     });
-    if (ch.claim?.status === "under_review" && this.fundedReview === "auto") await this.reviewClaim(id, { decision: "approve", actor: "auto" });
+    if (ch.claim && presentClaim(ch.claim).status === "under_review" && this.fundedReview === "auto") await this.reviewClaim(id, { decision: "approve", actor: "auto" });
     return this.view((await this.store.get(id))!);
   }
 
-  /** Step 6 (ops / KYC vendor webhook later): record the identity check result. TODO: Sumsub (or similar) integration. */
-  async setClaimKyc(id: string, a: { decision: "approve" | "reject"; actor?: string; reason?: string }): Promise<ChallengeState> {
-    const ch = await this.get(id);
-    await this.locked(ch, async () => {
-      const c = ch.claim;
-      if (!c) throw new ServiceError(404, "claim_not_found", "No funded claim on this challenge");
-      if (c.status !== "kyc_pending") throw new ServiceError(409, "claim_not_kyc_pending", `Claim is ${c.status}`);
-      const t = this.now();
-      c.kyc = a.decision === "approve" ? "approved" : "rejected";
-      c.kycAt = t;
-      c.kycBy = a.actor ?? "admin";
-      if (a.decision === "approve") c.status = "under_review";
-      else {
-        c.status = "rejected";
-        c.reason = a.reason ?? "identity check failed";
-      }
-      ch.combatLog.push({ ts: t, kind: "dawn", text: a.decision === "approve" ? `${ch.knight}'s identity is verified: risk review started` : `${ch.knight}'s identity check failed` });
-      await this.store.save(ch);
-    });
-    if (ch.claim?.status === "under_review" && this.fundedReview === "auto") return this.reviewClaim(id, { decision: "approve", actor: "auto" });
-    return this.view(ch);
-  }
-
   /**
-   * Step 7: risk review decision. Approve opens the funded account on the same knight at the same starting balance
-   * (status under_review -> approved, the funded account is live). Checks done by ops: cross-account or external
-   * hedging, collusion, feed or latency exploits, account sharing, all-in lottery cycling.
+   * Risk review decision. Approve opens the funded account on the same knight at the same starting balance
+   * (status under_review -> approved, the funded account is live and simulated unless funded live routing is on).
+   * Checks done by ops: cross-account or external hedging, collusion, feed or latency exploits, account sharing,
+   * all-in lottery cycling. A row still stored as `kyc_pending` is treated as under review.
    */
   async reviewClaim(id: string, a: { decision: "approve" | "reject"; actor?: string; reason?: string }): Promise<ChallengeState> {
     const ch = await this.get(id);
     const c = ch.claim;
     if (!c) throw new ServiceError(404, "claim_not_found", "No funded claim on this challenge");
-    if (c.status === "approved") return this.view(ch);
+    if ((c.status as string) === "kyc_pending") c.status = "under_review";
+    if (c.status === "approved") {
+      if (c.fundedId) {
+        const existing = await this.store.get(c.fundedId);
+        if (existing) await this.fundedLive?.()?.assign?.({ challengeId: existing.id, accountSizeUsd: existing.account.startingBalance }).catch(() => undefined);
+      }
+      return this.view(ch);
+    }
     if (c.status !== "under_review") throw new ServiceError(409, "claim_not_under_review", `Claim is ${c.status}`);
-    if (c.kyc !== "approved") throw new ServiceError(409, "kyc_not_approved", "Identity check must be approved first");
     const t = this.now();
     if (a.decision === "reject") {
       await this.locked(ch, async () => {
@@ -1327,19 +1417,41 @@ export class ChallengeService {
       ch.combatLog.push({ ts: t, kind: "dawn", text: `${ch.knight}'s funded account is live: ${usd(funded.account.startingBalance)}, 80% profit split` });
       await this.store.save(ch);
     });
+    await this.fundedLive?.()?.assign?.({ challengeId: funded.id, accountSizeUsd: funded.account.startingBalance }).catch(() => undefined);
     return this.view(ch);
   }
 
-  /** Ops queue: claims, optionally by status. */
-  async listClaims(status?: FundedClaim["status"]): Promise<{ challengeId: string; tier: TierId; knight: string; knightId?: string; wallet?: string; claim: FundedClaim; pathToFunded: PathToFunded | null }[]> {
+  /** Ops queue: claims, optionally by status. Wallets are shortened. A stored `kyc_pending` row is listed as under review. */
+  async listClaims(status?: FundedClaim["status"]): Promise<ClaimQueueRow[]> {
     const rows = (await this.store.summaries({ status: "passed" })).filter((r) => r.stage === "evaluation" && r.tier !== "demo");
-    const out = [];
+    const out: ClaimQueueRow[] = [];
     for (const r of rows) {
       const ch = await this.store.get(r.id);
-      if (!ch?.claim || (status && ch.claim.status !== status)) continue;
-      out.push({ challengeId: ch.id, tier: ch.tier, knight: ch.knight, knightId: ch.knightId, wallet: ch.wallet, claim: ch.claim, pathToFunded: this.pathView(ch) });
+      if (!ch?.claim) continue;
+      const claim = presentClaim(ch.claim);
+      if (status && claim.status !== status) continue;
+      const path = this.pathView(ch);
+      const start = ch.account.startingBalance;
+      const snap = ch.risk.snapshot();
+      const passedAt = ch.riskEvents.find((e) => e.type === "pass")?.ts;
+      out.push({
+        challengeId: ch.id,
+        tier: ch.tier,
+        knight: ch.knight,
+        knightId: ch.knightId,
+        wallet: ch.wallet ? shortWallet(ch.wallet) : claim.wallet ? shortWallet(claim.wallet) : undefined,
+        accountSize: start,
+        claimedAt: claim.claimedAt,
+        passedAt,
+        closedProfitPct: start > 0 ? Math.round(((path?.closedProfit ?? 0) / start) * 10_000) / 10_000 : 0,
+        tradingDays: path?.tradingDays ?? 0,
+        bestDayShare: path?.bestDay.share ?? null,
+        drawdownUsedPct: Math.max(0, Math.round(snap.drawdownUsedPct * 10_000) / 10_000),
+        claim: { ...claim, wallet: ch.wallet ? shortWallet(ch.wallet) : claim.wallet ? shortWallet(claim.wallet) : undefined },
+        pathToFunded: path,
+      });
     }
-    return out.sort((x, y) => x.claim.claimedAt - y.claim.claimedAt);
+    return out.sort((x, y) => x.claimedAt - y.claimedAt);
   }
 
   /**
@@ -1465,7 +1577,7 @@ export class ChallengeService {
    * on a flat, live account. Resize method: a `level_up` balance adjustment adds the size step to the balance and the
    * reference size together (profit above the size is unchanged), then the 6% static floor and the 3% daily limit are
    * re-measured from the NEW size. From Lv.3 of Squire, Knight or Paladin the account graduates to the next tier at
-   * Lv.1 (the account's tier and the knight's tier and art change). Ascended stops at Lv.16 ($100,000). A level-up that
+   * Lv.1 (the account's tier and the knight's tier and art change). Ascended is a single $25,000 level; a level-up there is a no-op. A level-up that
    * would push the wallet's live funded accounts over the $300,000 aggregate cap is held until there is room.
    */
   private async maybeLevelUp(ch: Challenge, t: number): Promise<boolean> {
@@ -1497,6 +1609,17 @@ export class ChallengeService {
     sc.fillsFrom = ch.account.fills.length;
     sc.fundingFrom = ch.account.fundingPayments.length;
     sc.payoutsSinceLevel = [];
+    ch.ceremonies.push({
+      id: `level_up:${sc.history.length}`,
+      kind: "level_up",
+      ts: t,
+      fromTier: rec.fromTier,
+      fromLevel: rec.fromLevel,
+      fromSize: rec.fromSize,
+      toTier: rec.toTier,
+      toLevel: rec.toLevel,
+      toSize: rec.toSize,
+    });
     const floor = cents(p.next.size * (1 - COMMON_RULES.maxDrawdownPct));
     ch.combatLog.push({
       ts: t,
@@ -1513,6 +1636,24 @@ export class ChallengeService {
     if (!p) return null;
     const sc = ch.scaling ?? defaultScaling(ch.createdAt);
     return { ...p, levelSince: sc.levelSince, history: sc.history, capHeld: Boolean(sc.capHeld), waitingForFlat: p.eligible && ch.account.positions.size > 0 };
+  }
+
+  async markCeremonySeen(id: string, ceremonyId: string): Promise<ChallengeState> {
+    const ch = await this.get(id);
+    return this.mutate(ch, async () => {
+      const c = ch.ceremonies.find((x) => x.id === ceremonyId);
+      if (!c) throw new ServiceError(404, "ceremony_not_found", "No ceremony with that id");
+      if (!c.seenAt) c.seenAt = this.now();
+      return this.view(ch);
+    });
+  }
+
+  async setListing(id: string, listing: { listed: boolean; showWallet: boolean }): Promise<ChallengeState> {
+    const ch = await this.get(id);
+    return this.mutate(ch, async () => {
+      ch.listing = { listed: listing.listed, showWallet: listing.listed && listing.showWallet, updatedAt: this.now() };
+      return this.view(ch);
+    });
   }
 
   /** Put a line in the account's combat log (payout paid, and so on). */
@@ -1654,6 +1795,7 @@ export class ChallengeService {
     return {
       id: ch.id,
       simulated: true,
+      execution: this.fundedLive?.()?.mode === "live" && ch.stage === "funded" && ch.tier !== "demo" ? "phoenix" : "simulated",
       tier: ch.tier,
       stage: ch.stage,
       knight: ch.knight,
@@ -1668,6 +1810,8 @@ export class ChallengeService {
       payoutsEnabled: TIERS[ch.tier].payouts && ch.stage === "funded" && ch.risk.status !== "wounded",
       pathToFunded: this.pathView(ch),
       scaling: this.scalingView(ch),
+      ceremonies: ch.ceremonies.map((c) => ({ ...c })),
+      listing: { ...ch.listing },
       reviveOf: ch.reviveOf,
       revivedBy: ch.revivedBy,
       scars: ch.scars,

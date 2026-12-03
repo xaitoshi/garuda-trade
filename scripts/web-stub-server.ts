@@ -14,12 +14,23 @@ import { randomBytes } from "node:crypto";
 import {
   AuthService,
   ChallengeService,
+  ClaimCodeService,
   InMemoryAuthStore,
   InMemoryChallengeStore,
+  InMemoryClaimStore,
+  InMemorySlotStore,
+  InMemoryWaitlistStore,
+  MemoryReferralStore,
+  MemoryTradingStore,
   PayoutService,
   PaymentRequiredProvider,
   PurchaseService,
+  ReferralService,
+  SquireSale,
+  TierWaitlist,
+  TradingService,
   buildApp,
+  saleConfigFromEnv,
 } from "@garuda/api";
 import { FakeKnights, FakePayoutExecutor, FakeUsdc } from "@garuda/chain";
 import { PollingFeed, ReplayProvider, loadRecordedMarkets } from "@garuda/market-data";
@@ -39,10 +50,29 @@ const service = new ChallengeService({
   knights,
   requirePayment: true,
   payments: new PaymentRequiredProvider(),
-  // STUB_CLAIM=manual shows the identity check and risk review steps; the default opens the funded account on claim.
-  ...(process.env.STUB_CLAIM === "manual" ? { kycMode: "manual" as const, fundedReview: "manual" as const } : {}),
+  // STUB_CLAIM=manual leaves the claim under review; the default opens the funded account on claim.
+  ...(process.env.STUB_CLAIM === "manual" ? { fundedReview: "manual" as const } : {}),
 });
-const purchases = new PurchaseService({ service, usdc });
+const referrals = new ReferralService({ store: new MemoryReferralStore() });
+const purchases = new PurchaseService({
+  service,
+  usdc,
+  onFulfilled: async (o) => {
+    await referrals.recordPurchase({ orderId: o.id, wallet: o.wallet, kind: o.kind, amountUsd: o.amountUsd });
+  },
+});
+const trading = new TradingService({ store: new MemoryTradingStore(), market, challenges: service });
+const launchOn = process.env.STUB_LAUNCH === "1";
+const launch = launchOn
+  ? (() => {
+      const config = saleConfigFromEnv(process.env);
+      return {
+        sale: new SquireSale(config, new InMemorySlotStore(), false),
+        waitlist: new TierWaitlist(new InMemoryWaitlistStore(), config.waitlistTiers),
+      };
+    })()
+  : undefined;
+const claimCodes = new ClaimCodeService(new InMemoryClaimStore(), service, () => Date.now() + skewMs);
 // Payouts run for real through the service and ledger; only the USDC transfer is a fake (instant, no chain).
 // Same skewed clock as the service, so a payout requested now counts toward the funded level up (rulebook 10A).
 const payouts = new PayoutService({ service, executor: new FakePayoutExecutor({ name: "stub-treasury" }), now: () => Date.now() + skewMs });
@@ -55,12 +85,24 @@ const app = buildApp({
   service,
   purchases,
   payouts,
+  trading,
+  referrals,
+  launch,
+  claimCodes,
   logger: false,
   corsOrigins: process.env.GARUDA_CORS_ORIGIN ? process.env.GARUDA_CORS_ORIGIN.split(",") : undefined,
   // any origin: wallets (Phantom, Solflare) refuse a sign-in message whose domain is not the page's host, and the stub
   // is opened from localhost, a LAN address or a tunnel
   auth: new AuthService({ store: new InMemoryAuthStore(), domain: "garuda", allowedOrigins: "*" }),
-  health: () => ({ storage: "memory", worker: worker.metrics().running, market: market.name, chain: "stub" }),
+  adminToken: process.env.GARUDA_ADMIN_TOKEN,
+  health: () => ({
+    storage: "memory",
+    worker: worker.metrics().running,
+    market: market.name,
+    chain: process.env.STUB_CHAIN === "devnet"
+      ? { cluster: "devnet", collection: "DevnetKnightCollection11111111111111111111", usdcMint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", treasury: "Treasury11111111111111111111111111111111111", solFaucet: "https://faucet.solana.com", usdcFaucet: "https://faucet.circle.com" }
+      : "stub",
+  }),
   metrics: () => worker.metrics(),
 });
 
@@ -117,6 +159,32 @@ app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>
     for (const s of SYMS) setLevel(s, 0);
     return reply.send({ ok: true });
   }
+  if (scenario === "backtests") {
+    if (!wallet) return reply.code(400).send({ error: "wallet required" });
+    await trading.ensurePaper(wallet, "squire");
+    const save = (id: string, symbol: string, kind: string, pnl: number, ago: number) => trading.store.saveBacktest({
+      id,
+      owner: wallet,
+      createdAt: Date.now() - ago,
+      request: JSON.stringify({ symbol, timeframe: "1h", tier: "squire", template: { name: kind, stopLossPct: 2, takeProfitPct: 4 } }),
+      result: JSON.stringify({
+        passed: pnl > 0,
+        status: pnl > 0 ? "passed" : "failed",
+        summary: pnl > 0 ? "The closed profit cleared 10% with a flat book." : "The drawdown rule failed before the target.",
+        endingBalance: 5000 + pnl,
+        startingBalance: 5000,
+        funding: "unavailable",
+        fillModel: { caveat: "Results approximate real Phoenix fills.", spreadBps: 2, slippageBps: 1, takerFeeRate: 0.00035, makerFeeRate: 0.00005 },
+        rules: [{ id: "profit_target", label: "10% closed profit", passed: pnl > 0, detail: "Shown from the saved backtest." }],
+        equityCurve: [0, 1, 2, 3, 4, 5].map((i) => ({ time: Date.now() - (6 - i) * 3_600_000, equity: 5000 + pnl * (i / 5), balance: 5000 })),
+        trades: [{ ts: Date.now() - ago, side: "buy", size: 0.25, price: 100, fee: 1.2, realizedPnl: pnl, reason: "signal" }],
+        stats: { startingBalance: 5000, endingBalance: 5000 + pnl, pnl, pnlPct: Math.round((pnl / 5000) * 10000) / 100, roundTrips: 3, wins: pnl > 0 ? 2 : 1, losses: 1, winRate: pnl > 0 ? 0.667 : 0.333, fills: 6, fees: 12, maxDrawdown: 40, maxDrawdownPct: 0.8, funding: "unavailable", openPosition: false },
+      }),
+    });
+    await save("bt_screen_btc", "BTC", "rsi", 320.5, 86_400_000);
+    await save("bt_screen_eth", "ETH", "ma_cross", -48.2, 3_600_000);
+    return reply.send({ ok: true });
+  }
   if (!wallet) return reply.code(400).send({ error: "wallet required" });
   if (scenario === "wounded") {
     const c = await service.create({ tier: "squire", wallet, knight: "Sir Pudding" }, { paid: paid() });
@@ -127,7 +195,7 @@ app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>
     skewMs += 25 * 3_600_000; // revive has a 24h cooldown after the breach
     return reply.send({ id: c.id, status: st.status });
   }
-  if (scenario === "progress" || scenario === "passed" || scenario === "funded") {
+  if (scenario === "progress" || scenario === "passed" || scenario === "funded" || scenario === "review") {
     // Path to Funded: one closed winning SOL trade per UTC day (the stub clock jumps a day between them).
     const c = await service.create({ tier: "knight", wallet, knight: "Lady Ember" }, { paid: paid() });
     const days = scenario === "progress" ? 2 : 10;
@@ -141,7 +209,7 @@ app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>
       setLevel("SOL", 0);
     }
     if (scenario === "progress") await openLong(c.id, 6000); // an open position: shows the "flat" requirement unmet
-    if (scenario === "funded" && st.status === "passed") st = await service.claimFunded(c.id, { actorWallet: wallet });
+    if ((scenario === "funded" || scenario === "review") && st.status === "passed") st = await service.claimFunded(c.id, { actorWallet: wallet });
     return reply.send({ id: c.id, status: st.status, fundedId: st.pathToFunded?.claim?.fundedId });
   }
   return reply.code(400).send({ error: "unknown scenario" });

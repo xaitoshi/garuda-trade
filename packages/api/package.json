@@ -13,8 +13,10 @@
     "@garuda/db": "workspace:*",
     "@garuda/market-data": "workspace:*",
     "@garuda/risk-engine": "workspace:*",
+    "@ellipsis-labs/rise": "^0.7.4",
     "@garuda/sim-engine": "workspace:*",
     "fastify": "^5.0.0",
+    "ws": "8.18.0",
     "jose": "^6.2.15",
     "zod": "^3.23.8"
   }

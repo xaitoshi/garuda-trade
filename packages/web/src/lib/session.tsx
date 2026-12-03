@@ -6,6 +6,7 @@ import { api, ApiError, errorText, setApiToken, setUnauthorizedHandler } from ".
 import type { Health, Rules } from "./types";
 import { usePoll } from "./hooks";
 import { usePrivyState } from "./privyState";
+import { storedRef } from "./ref";
 
 const KEY = "garuda.session";
 
@@ -143,7 +144,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           const accessToken = await privy.getAccessToken();
           if (!accessToken) throw new Error("Privy did not return an access token. Sign in again.");
           try {
-            const out = await api.privyLogin(accessToken, privyAddresses[0]);
+            const out = await api.privyLogin(accessToken, privyAddresses[0], storedRef());
             if (!cancelled) apply({ token: out.token, wallet: out.wallet, expiresAt: out.expiresAt, via: "privy" });
             return;
           } catch (e) {
@@ -176,7 +177,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       const { nonce, message } = await api.nonce(adapterAddress);
       const sig = await signMessage(new TextEncoder().encode(message));
-      const out = await api.verify(adapterAddress, nonce, bs58.encode(sig));
+      const out = await api.verify(adapterAddress, nonce, bs58.encode(sig), storedRef());
       apply({ token: out.token, wallet: out.wallet, expiresAt: out.expiresAt, via: "wallet" });
     } catch (e) {
       setError(errorText(e));
@@ -194,6 +195,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     attempted.current = adapterAddress;
     void signIn();
   }, [adapterConnected, adapterAddress, stored, signingIn, health.data, signIn]);
+
+  useEffect(() => {
+    if (!stored?.token) return;
+    const ref = storedRef();
+    if (!ref) return;
+    void api.bindReferral(ref.code, ref.capturedAt).catch(() => undefined);
+  }, [stored?.token]);
 
   const signOut = useCallback(async () => {
     try {

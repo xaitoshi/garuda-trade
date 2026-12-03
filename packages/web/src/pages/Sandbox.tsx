@@ -1,0 +1,324 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { api, ApiError, errorText, type BacktestListItem, type ParsedSpec, type SandboxBacktest } from "../lib/api";
+import { SandboxChat } from "../components/SandboxChat";
+import { SandboxHeroField } from "../components/SandboxHeroField";
+import { SandboxHistory } from "../components/SandboxHistory";
+import { statItems } from "../lib/sandboxChat";
+import { useSession } from "../lib/session";
+
+const TIERS = [
+  ["squire", "Squire $5K"],
+  ["knight", "Knight $10K"],
+  ["paladin", "Paladin $15K"],
+  ["ascended", "Ascended $25K"],
+] as const;
+
+const TFS = ["5m", "15m", "1h", "4h", "1d"] as const;
+const SIDES = ["long", "short", "both"] as const;
+
+function dayStart(daysAgo: number): number {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() - daysAgo);
+  d.setUTCHours(0, 0, 0, 0);
+  return d.getTime();
+}
+
+export function Sandbox() {
+  const { signedIn, signIn } = useSession();
+  const [markets, setMarkets] = useState<string[]>(["EURUSD", "GBPUSD", "USDJPY", "BTC", "ETH", "SOL"]);
+  const [symbol, setSymbol] = useState("EURUSD");
+  const [tf, setTf] = useState<(typeof TFS)[number]>("1h");
+  const [from, setFrom] = useState(() => new Date(dayStart(14)).toISOString().slice(0, 10));
+  const [to, setTo] = useState(() => new Date().toISOString().slice(0, 10));
+  const [tier, setTier] = useState<(typeof TIERS)[number][0]>("squire");
+  const [view, setView] = useState<"chat" | "form">("chat");
+  const [mode, setMode] = useState<"ma_cross" | "breakout" | "rsi" | "json">("ma_cross");
+  const [side, setSide] = useState<(typeof SIDES)[number]>("long");
+  const [stopPct, setStopPct] = useState("");
+  const [tpPct, setTpPct] = useState("");
+  const [rsiPeriod, setRsiPeriod] = useState(14);
+  const [rsiBelow, setRsiBelow] = useState(30);
+  const [rsiAbove, setRsiAbove] = useState(70);
+  const [fast, setFast] = useState(10);
+  const [slow, setSlow] = useState(30);
+  const [lookback, setLookback] = useState(20);
+  const [json, setJson] = useState("[\n  \n]");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [result, setResult] = useState<SandboxBacktest | null>(null);
+  const [savedLabel, setSavedLabel] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [chatting, setChatting] = useState(false);
+  const [historyRev, setHistoryRev] = useState(0);
+
+  useEffect(() => {
+    document.body.classList.add("sand-page");
+    return () => document.body.classList.remove("sand-page");
+  }, []);
+
+  useEffect(() => {
+    api.v1Markets().then((r) => {
+      const syms = r.markets.map((m) => m.symbol);
+      if (syms.length) setMarkets(syms);
+    }).catch(() => undefined);
+  }, []);
+
+  const curve = useMemo(() => result?.equityCurve ?? [], [result]);
+  const centered = !result && !chatting && view === "chat";
+
+  const bumpHistory = useCallback(() => setHistoryRev((n) => n + 1), []);
+  const onThread = useCallback((active: boolean) => setChatting(active), []);
+  const onNeedForm = useCallback(() => setView("form"), []);
+
+  const run = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const fromMs = Date.parse(`${from}T00:00:00.000Z`);
+      const toMs = Date.parse(`${to}T23:59:59.000Z`);
+      const body: Record<string, unknown> = { symbol, timeframe: tf, from: fromMs, to: toMs, tier };
+      if (mode === "json") body.orders = JSON.parse(json);
+      else {
+        const base: Record<string, unknown> = mode === "ma_cross" ? { name: "ma_cross", fast, slow } : mode === "rsi" ? { name: "rsi", period: rsiPeriod, entryBelow: rsiBelow, entryAbove: rsiAbove } : { name: "breakout", lookback };
+        if (side !== "long") base.side = side;
+        if (Number(stopPct) > 0) base.stopLossPct = Number(stopPct);
+        if (Number(tpPct) > 0) base.takeProfitPct = Number(tpPct);
+        body.template = base;
+      }
+      const out = await api.v1Backtest(body);
+      setResult(out.result);
+      setSavedLabel(null);
+      setActiveId(out.id);
+      bumpHistory();
+    } catch (e) {
+      setErr(errorText(e));
+      if (e instanceof ApiError && e.status === 401) setErr("Sign in to run a backtest on this server.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onChatResult = useCallback((r: SandboxBacktest) => {
+    setResult(r);
+    setSavedLabel(null);
+    setActiveId(null);
+  }, []);
+
+  const editInForm = useCallback((spec: ParsedSpec, range?: { from: number; to: number }) => {
+    setSymbol(spec.symbol);
+    if ((TFS as readonly string[]).includes(spec.timeframe)) setTf(spec.timeframe as (typeof TFS)[number]);
+    if (TIERS.some(([id]) => id === spec.tier)) setTier(spec.tier as (typeof TIERS)[number][0]);
+    const f = range?.from ?? spec.from;
+    const t = range?.to ?? spec.to;
+    if (f) setFrom(new Date(f).toISOString().slice(0, 10));
+    if (t) setTo(new Date(t).toISOString().slice(0, 10));
+    const tpl = spec.template;
+    setMode(tpl.name);
+    if (tpl.fast) setFast(tpl.fast);
+    if (tpl.slow) setSlow(tpl.slow);
+    if (tpl.lookback) setLookback(tpl.lookback);
+    if (tpl.period) setRsiPeriod(tpl.period);
+    if (tpl.entryBelow) setRsiBelow(tpl.entryBelow);
+    if (tpl.entryAbove) setRsiAbove(tpl.entryAbove);
+    setSide(tpl.side ?? "long");
+    setStopPct(tpl.stopLossPct ? String(tpl.stopLossPct) : "");
+    setTpPct(tpl.takeProfitPct ? String(tpl.takeProfitPct) : "");
+    setView("form");
+  }, []);
+
+  const openSaved = useCallback(async (item: BacktestListItem) => {
+    setErr(null);
+    try {
+      const full = await api.v1BacktestById(item.id);
+      setResult(full.result);
+      setSavedLabel(item.name);
+      setActiveId(item.id);
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  }, []);
+
+  return (
+    <main className={`pg-sandbox has-hero${centered ? " is-empty" : ""}`} data-testid="sandbox">
+      {createPortal(
+        <>
+          <SandboxHeroField className="sand-field" listenOnWindow />
+          <div className="sand-veil" aria-hidden="true" />
+        </>,
+        document.body,
+      )}
+      <div className="sand-shell">
+        <SandboxHistory signedIn={signedIn} onSignIn={() => void signIn()} revision={historyRev} activeId={activeId} onOpen={(item) => void openSaved(item)} />
+        <div className="sand-stage">
+          <div className="sand-center">
+            <div className="eyebrow">Sandbox</div>
+            <h1 className="pt sand-headline"><span>Backtest a strategy.</span><br /><span>Then trade it.</span></h1>
+            <div className="sand-hero-powered">
+              <span className="sand-hero-powered-label">Powered by</span>
+              <a href="https://www.coingecko.com" target="_blank" rel="noopener" aria-label="CoinGecko">
+                <img className="sand-hero-logo sand-hero-logo-cg" src="/brand/coingecko-mark.svg" width={1000} height={1011} alt="CoinGecko" decoding="async" />
+              </a>
+              <a href="https://www.phoenix.trade" target="_blank" rel="noopener" aria-label="Phoenix">
+                <img className="sand-hero-logo sand-hero-logo-px" src="/brand/phoenix-mark-orange.svg" width={48} height={52} alt="Phoenix" decoding="async" />
+              </a>
+            </div>
+            <SandboxChat
+              signedIn={signedIn}
+              onSignIn={() => void signIn()}
+              onResult={onChatResult}
+              onEditInForm={editInForm}
+              onNeedForm={onNeedForm}
+              onThread={onThread}
+              onRan={bumpHistory}
+            />
+            <div className="sand-mode" role="tablist" aria-label="Strategy input">
+              <button type="button" role="tab" aria-selected={view === "chat"} className={view === "chat" ? "on" : ""} onClick={() => setView("chat")} data-testid="view-chat">Chat</button>
+              <button type="button" role="tab" aria-selected={view === "form"} className={view === "form" ? "on" : ""} onClick={() => setView("form")} data-testid="view-form">Form</button>
+            </div>
+            {view === "form" && (
+              <div className="panel sand-form sand-fields">
+                <label>Market
+                  <select value={symbol} onChange={(e) => setSymbol(e.target.value)} data-testid="sandbox-market">
+                    {markets.map((m) => <option key={m}>{m}</option>)}
+                  </select>
+                </label>
+                <label>Timeframe
+                  <select value={tf} onChange={(e) => setTf(e.target.value as (typeof TFS)[number])}>
+                    {TFS.map((t) => <option key={t}>{t}</option>)}
+                  </select>
+                </label>
+                <label>From <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} data-testid="sandbox-from" /></label>
+                <label>To <input type="date" value={to} onChange={(e) => setTo(e.target.value)} data-testid="sandbox-to" /></label>
+                <div>
+                  <div className="lbl">Tier</div>
+                  <div className="chips">
+                    {TIERS.map(([id, label]) => (
+                      <button key={id} type="button" className={tier === id ? "on" : ""} onClick={() => setTier(id)}>{label}</button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div className="lbl">Strategy</div>
+                  <div className="chips">
+                    <button type="button" className={mode === "ma_cross" ? "on" : ""} onClick={() => setMode("ma_cross")}>MA cross</button>
+                    <button type="button" className={mode === "breakout" ? "on" : ""} onClick={() => setMode("breakout")}>Breakout</button>
+                    <button type="button" className={mode === "rsi" ? "on" : ""} onClick={() => setMode("rsi")}>RSI</button>
+                    <button type="button" className={mode === "json" ? "on" : ""} onClick={() => setMode("json")}>JSON orders</button>
+                  </div>
+                </div>
+                {mode === "ma_cross" && (
+                  <div className="chips">
+                    <label>Fast <input type="number" value={fast} min={2} onChange={(e) => setFast(Number(e.target.value))} /></label>
+                    <label>Slow <input type="number" value={slow} min={3} onChange={(e) => setSlow(Number(e.target.value))} /></label>
+                  </div>
+                )}
+                {mode === "rsi" && (
+                  <div className="chips">
+                    <label>Period <input type="number" value={rsiPeriod} min={2} onChange={(e) => setRsiPeriod(Number(e.target.value))} /></label>
+                    <label>Long below <input type="number" value={rsiBelow} min={1} max={99} onChange={(e) => setRsiBelow(Number(e.target.value))} /></label>
+                    <label>Short above <input type="number" value={rsiAbove} min={1} max={99} onChange={(e) => setRsiAbove(Number(e.target.value))} /></label>
+                  </div>
+                )}
+                {mode !== "json" && (
+                  <div className="chips">
+                    <label>Side
+                      <select value={side} onChange={(e) => setSide(e.target.value as (typeof SIDES)[number])} data-testid="sandbox-side">
+                        {SIDES.map((x) => <option key={x}>{x}</option>)}
+                      </select>
+                    </label>
+                    <label>Stop % <input type="number" value={stopPct} min={0} step="0.1" placeholder="none" onChange={(e) => setStopPct(e.target.value)} data-testid="sandbox-stop" /></label>
+                    <label>Take profit % <input type="number" value={tpPct} min={0} step="0.1" placeholder="none" onChange={(e) => setTpPct(e.target.value)} data-testid="sandbox-tp" /></label>
+                  </div>
+                )}
+                {mode === "breakout" && <label>Lookback <input type="number" value={lookback} min={2} onChange={(e) => setLookback(Number(e.target.value))} /></label>}
+                {mode === "json" && (
+                  <label>Orders
+                    <textarea data-testid="sandbox-json" value={json} onChange={(e) => setJson(e.target.value)} spellCheck={false} />
+                    <input type="file" accept="application/json" onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (file) setJson(await file.text());
+                    }} />
+                  </label>
+                )}
+                <button className="btn btn-fire" type="button" disabled={busy} onClick={() => void run()} data-testid="sandbox-run">{busy ? "Running" : "Run backtest"}</button>
+                {!signedIn && <button className="btn btn-ghost" type="button" onClick={() => void signIn()}>Sign in</button>}
+              </div>
+            )}
+            {err && <p className="dn" data-testid="sandbox-error">{err}</p>}
+          </div>
+          {result && (
+            <div className="sand-results" data-testid="backtest-result">
+              {savedLabel && <p className="sand-reopen">Reopened · {savedLabel}</p>}
+              <div className="panel" style={{ marginBottom: 16 }}>
+                <div className="ph"><b>{result.passed ? "Would have passed" : "Would not have passed"}</b><span>{result.status}</span></div>
+                <EquityCurve points={curve} />
+                {result.stats && (
+                  <dl className="spec-rows stat-rows stat-grid" data-testid="backtest-stats">
+                    {statItems(result.stats).map((s) => (
+                      <div key={s.label}><dt>{s.label}</dt><dd className={s.tone}>{s.value}</dd></div>
+                    ))}
+                  </dl>
+                )}
+                <p className="caveat" style={{ padding: "0 16px 14px" }} data-testid="fill-caveat">{result.fillModel.caveat}</p>
+                {result.attribution && <p style={{ padding: "0 16px 14px" }} data-testid="cg-attribution">{result.attribution}</p>}
+                {result.candleNote && <p className="mute" style={{ padding: "0 16px 14px" }}>{result.candleNote}</p>}
+              </div>
+              <div className="panel verdict">
+                <p>{result.summary}</p>
+                {result.rules.map((r) => (
+                  <div className="rule" key={r.id} data-testid={`rule-${r.id}`}>
+                    <b className={r.passed ? "up" : "dn"}>{r.passed ? "Passed" : "Failed"}</b>
+                    <div>
+                      <div>{r.label}{r.at ? ` · ${new Date(r.at).toISOString().slice(0, 16).replace("T", " ")} UTC` : ""}</div>
+                      <div className="mute">{r.detail}</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="panel" style={{ marginTop: 16 }}>
+                <div className="ph"><b>Trades</b><span>{result.trades.length}</span></div>
+                <table className="tbl">
+                  <thead><tr><th>Time</th><th>Side</th><th>Size</th><th>Price</th><th>PnL</th><th>Why</th></tr></thead>
+                  <tbody>
+                    {result.trades.slice(0, 40).map((t, i) => (
+                      <tr key={i}>
+                        <td>{new Date(t.ts).toISOString().slice(0, 16).replace("T", " ")}</td>
+                        <td>{t.side}</td>
+                        <td>{t.size.toFixed(4)}</td>
+                        <td>{t.price.toFixed(4)}</td>
+                        <td className={t.realizedPnl >= 0 ? "up" : "dn"}>{t.realizedPnl.toFixed(2)}</td>
+                        <td>{t.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function EquityCurve({ points }: { points: { time: number; equity: number }[] }) {
+  if (points.length < 2) return <p className="mute" style={{ padding: 16 }}>Not enough points for a curve.</p>;
+  const w = 720;
+  const h = 220;
+  const pad = 16;
+  const ys = points.map((p) => p.equity);
+  const min = Math.min(...ys);
+  const max = Math.max(...ys);
+  const span = max - min || 1;
+  const d = points.map((p, i) => {
+    const x = pad + (i / (points.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((p.equity - min) / span) * (h - pad * 2);
+    return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+  }).join(" ");
+  return (
+    <svg className="curve" viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Equity curve" data-testid="equity-curve">
+      <path d={d} fill="none" stroke="#ff5f01" strokeWidth="2" />
+    </svg>
+  );
+}

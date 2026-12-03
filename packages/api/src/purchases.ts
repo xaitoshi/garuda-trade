@@ -5,14 +5,17 @@ import { TIERS, type TierId } from "@garuda/risk-engine";
 import { base58Encode } from "./base58.js";
 import { ChallengeService, ServiceError, reviveChallengeId } from "./service.js";
 import type { PaymentProvider, PaymentReceipt, PaymentRequest } from "./payments.js";
+import type { SquireSale } from "./squire-sale.js";
 
 export type OrderKind = "challenge" | "revive";
 /**
  * pending: quoted, waiting for the transfer. paid: transfer verified, fulfilment not finished (a retry or the
  * reconciler finishes it). fulfilled: knight minted / revive account open. refund_pending / refund_failed: money taken
  * but nothing delivered, refund owed. refunded: refund sent. expired: never paid.
+ * refund_due (mainnet checkout): money taken but nothing delivered (for example it landed after the sale sold out).
+ * Nothing is sent automatically: an admin refunds it by hand from the receiver wallet and marks it refunded.
  */
-export type OrderStatus = "pending" | "paid" | "fulfilled" | "refund_pending" | "refund_failed" | "refunded" | "expired";
+export type OrderStatus = "pending" | "paid" | "fulfilled" | "refund_pending" | "refund_failed" | "refunded" | "expired" | "refund_due";
 
 export interface PaymentOrder {
   id: string;
@@ -36,6 +39,8 @@ export interface PaymentOrder {
   updatedAt: number;
   expiresAt: number;
   signature?: string;
+  /** Mainnet: a signature the buyer submitted before it finalized. The reconciler re-checks it. */
+  submittedSignature?: string;
   payerTokenAccount?: string;
   paidBaseUnits?: string;
   /** Result. */
@@ -138,7 +143,7 @@ export interface PaymentInstructions {
   treasury: string;
   reference: string;
   expiresAt: number;
-  cluster: "devnet";
+  cluster: "devnet" | "mainnet-beta";
 }
 
 export type ConfirmOutcome =
@@ -152,9 +157,27 @@ export interface PurchaseOptions {
   usdc: UsdcChain;
   store?: OrderStore;
   now?: () => number;
-  /** Quote validity. Default 30 minutes. */
+  /** Quote validity. Default 30 minutes (15 in mainnet mode). */
   quoteTtlMs?: number;
+  /**
+   * Called once a checkout order is fulfilled (account opened or revive applied).
+   * Used for referral commission. Must not move money. A throw does not roll the order back;
+   * callers that need the purchase to succeed even if the hook fails should catch.
+   */
+  onFulfilled?: (order: PaymentOrder) => Promise<void>;
+  /**
+   * Squire launch on Solana MAINNET: only the sale's tier can be bought, a quote must win a slot of the capped sale,
+   * revives are closed, and nothing is ever sent back automatically (refunds become `refund_due` for an admin).
+   */
+  mainnet?: { sale: SquireSale };
 }
+
+/** Mainnet receivers can look up a payment by the order's reference key (Solana Pay), without the buyer's signature. */
+interface FindsSignatures {
+  findSignatures(reference: string): Promise<string[]>;
+}
+const canFind = (u: unknown): u is FindsSignatures => typeof (u as FindsSignatures)?.findSignatures === "function";
+const LATE_PAYMENT_LOOKBACK_MS = 24 * 60 * 60_000;
 
 const QUOTE_TTL_MS = 30 * 60_000;
 
@@ -167,13 +190,21 @@ export class PurchaseService {
   private readonly now: () => number;
   private readonly ttl: number;
   private chains = new Map<string, Promise<unknown>>();
+  readonly sale?: SquireSale;
+  private readonly onFulfilled?: (order: PaymentOrder) => Promise<void>;
 
   constructor(o: PurchaseOptions) {
     this.svc = o.service;
     this.usdc = o.usdc;
     this.store = o.store ?? new InMemoryOrderStore();
     this.now = o.now ?? Date.now;
-    this.ttl = o.quoteTtlMs ?? QUOTE_TTL_MS;
+    this.sale = o.mainnet?.sale;
+    this.ttl = o.quoteTtlMs ?? (this.sale ? 15 * 60_000 : QUOTE_TTL_MS);
+    this.onFulfilled = o.onFulfilled;
+  }
+
+  get cluster(): "devnet" | "mainnet-beta" {
+    return this.sale ? "mainnet-beta" : "devnet";
   }
 
   private serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -201,7 +232,7 @@ export class PurchaseService {
       treasury: this.usdc.treasury,
       reference: o.reference,
       expiresAt: o.expiresAt,
-      cluster: "devnet",
+      cluster: this.cluster,
     };
   }
 
@@ -217,6 +248,17 @@ export class PurchaseService {
       updatedAt: t,
       expiresAt: t + this.ttl,
     };
+    if (this.sale && o.kind === "challenge") {
+      // The slot is taken before the order exists, so a sold-out sale never leaves a payable quote behind.
+      if (!(await this.sale.hold(o.id, o.expiresAt, o.wallet))) throw new ServiceError(409, "sold_out", "Squire is sold out");
+      try {
+        await this.store.save(o);
+      } catch (e) {
+        await this.sale.release(o.id);
+        throw e;
+      }
+      return o;
+    }
     await this.store.save(o);
     return o;
   }
@@ -224,6 +266,14 @@ export class PurchaseService {
   /** Quote a challenge purchase. Fails now (before anyone pays) when the account could not be opened: caps, tier gating, knight ownership. */
   async quoteChallenge(a: { wallet: string; tier: TierId; knightAsset?: string; knightName?: string }): Promise<PaymentInstructions> {
     if (a.tier === "demo" || !(a.tier in CHALLENGE_FEES_USD)) throw new ServiceError(400, "unknown_tier", "Only paid tiers are bought");
+    if (this.sale) {
+      if (a.tier !== this.sale.config.tier) throw new ServiceError(409, "waitlist_only", "Only Squire is on sale. Join the waitlist for this tier.");
+      const g = this.sale.gate(a.wallet, this.now());
+      if (!g.ok) throw new ServiceError(403, g.reason, g.reason === "sale_not_open" ? "Squire is not on sale yet" : "Squire checkout is closed", { opensAt: this.sale.config.opensAt });
+      // One open quote per wallet: asking again returns the same quote instead of taking another slot.
+      const open = (await this.store.list({ wallet: a.wallet, status: ["pending"] })).find((x) => x.kind === "challenge" && x.tier === a.tier && x.expiresAt > this.now());
+      if (open) return this.instructions(open);
+    }
     await this.svc.assertCanCreate({ tier: a.tier, wallet: a.wallet, knightAsset: a.knightAsset });
     const fee = CHALLENGE_FEES_USD[a.tier];
     const o = await this.newOrder({ kind: "challenge", wallet: a.wallet, tier: a.tier, knightAsset: a.knightAsset, knightName: a.knightName?.trim().slice(0, 24) || undefined, listUsd: fee, discountPct: 0, amountUsd: fee });
@@ -232,6 +282,7 @@ export class PurchaseService {
 
   /** Quote a revive: 20% off the tier fee (rulebook section 17). Only the current holder of a Wounded knight can buy it. */
   async quoteRevive(a: { wallet: string; challengeId: string }): Promise<PaymentInstructions> {
+    if (this.sale) throw new ServiceError(409, "revive_closed", "Revives are not on sale yet");
     if (!(await this.svc.canAct(a.challengeId, a.wallet))) throw new ServiceError(403, "not_owner", "This knight is not yours");
     const info = await this.svc.reviveInfo(a.challengeId);
     if (!info.eligible) throw new ServiceError(info.reason === "revive_cooldown" ? 429 : 409, info.reason!, `Revive unavailable: ${info.reason}`, info);
@@ -268,32 +319,52 @@ export class PurchaseService {
       let o = await this.get(orderId, a.wallet);
       if (o.signature && o.signature !== a.signature) throw new ServiceError(409, "order_already_paid", "This order is already settled by a different transfer");
       if (o.status === "fulfilled" || o.status === "refunded") return { status: o.status, order: o };
-      if (o.status === "pending") {
-        if (this.now() > o.expiresAt) {
+      if (o.status === "refund_due") return { status: "refund_pending", order: o };
+      // Mainnet: a payment that lands after the quote expired is still verified (it gets a slot if one is free,
+      // otherwise it is flagged for a manual refund). Devnet keeps the old rule: an expired quote is refused.
+      const late = Boolean(this.sale) && o.status === "expired";
+      if (o.status === "expired" && !late) throw new ServiceError(410, "order_expired", "This quote has expired: request a new one");
+      if (o.status === "pending" || late) {
+        if (!this.sale && this.now() > o.expiresAt) {
           o = await this.update(o, { status: "expired" });
           throw new ServiceError(410, "order_expired", "This quote has expired: request a new one (a late payment can be refunded: contact support with the signature)");
         }
-        const other = await this.store.findBySignature(a.signature);
-        if (other && other.id !== o.id) throw new ServiceError(409, "signature_reused", "That transfer already paid for another order");
-        const v = await this.usdc.verifyPayment({
-          signature: a.signature,
-          wallet: o.wallet,
-          reference: o.reference,
-          amountBaseUnits: BigInt(o.amountBaseUnits),
-          notBeforeMs: o.createdAt,
-        });
-        if (v.status === "pending") return { status: "pending", order: o };
-        if (v.status === "invalid") throw new ServiceError(402, `payment_${v.reason}`, `Payment rejected: ${v.reason}`, v.detail);
-        try {
-          o = await this.update(o, { status: "paid", signature: a.signature, payerTokenAccount: v.payerTokenAccount, paidBaseUnits: v.paidBaseUnits.toString() });
-        } catch (e) {
-          if ((e as Error).message === "signature_taken") throw new ServiceError(409, "signature_reused", "That transfer already paid for another order");
-          throw e;
+        const r = await this.tryPay(o, a.signature);
+        if (r.kind === "pending") {
+          if (this.sale && o.submittedSignature !== a.signature) o = await this.update(o, { submittedSignature: a.signature });
+          return { status: "pending", order: o };
         }
+        if (r.kind === "invalid") throw new ServiceError(402, `payment_${r.reason}`, `Payment rejected: ${r.reason}`, r.detail);
+        o = r.order;
       }
       if (o.status === "paid") return this.fulfil(o);
       return this.refund(o);
     });
+  }
+
+  /** Verify one signature against the order on chain; on success the order becomes `paid` (the signature is claimed once, ever). */
+  private async tryPay(
+    o: PaymentOrder,
+    signature: string,
+  ): Promise<{ kind: "paid"; order: PaymentOrder } | { kind: "pending" } | { kind: "invalid"; reason: string; detail?: Record<string, unknown> }> {
+    const other = await this.store.findBySignature(signature);
+    if (other && other.id !== o.id) throw new ServiceError(409, "signature_reused", "That transfer already paid for another order");
+    const v = await this.usdc.verifyPayment({
+      signature,
+      wallet: o.wallet,
+      reference: o.reference,
+      amountBaseUnits: BigInt(o.amountBaseUnits),
+      notBeforeMs: o.createdAt,
+    });
+    if (v.status === "pending") return { kind: "pending" };
+    if (v.status === "invalid") return { kind: "invalid", reason: v.reason, detail: v.detail };
+    try {
+      const order = await this.update(o, { status: "paid", signature, payerTokenAccount: v.payerTokenAccount, paidBaseUnits: v.paidBaseUnits.toString() });
+      return { kind: "paid", order };
+    } catch (e) {
+      if ((e as Error).message === "signature_taken") throw new ServiceError(409, "signature_reused", "That transfer already paid for another order");
+      throw e;
+    }
   }
 
   private async update(o: PaymentOrder, patch: Partial<PaymentOrder>): Promise<PaymentOrder> {
@@ -304,6 +375,14 @@ export class PurchaseService {
 
   /** Mint / open the account. Any failure after the money is taken goes to refund; success is fulfilled. Idempotent by order id. */
   private async fulfil(o: PaymentOrder): Promise<ConfirmOutcome> {
+    if (this.sale && o.kind === "challenge" && !o.challengeId) {
+      // The money is in. Turn the held slot into a sale, or take a free one if the hold lapsed. None left: the
+      // buyer paid after the sale sold out, so the order is flagged for a manual refund (never sent automatically).
+      if (!(await this.sale.sell(o.id, o.wallet))) {
+        o = await this.update(o, { status: "refund_due", failure: "sold_out_after_payment" });
+        return { status: "refund_pending", order: o };
+      }
+    }
     try {
       if (o.kind === "challenge") {
         const st = await this.svc.create(
@@ -318,9 +397,11 @@ export class PurchaseService {
         });
         o = await this.update(o, { status: "fulfilled", challengeId: res.state.id, knightId: res.state.knightId, failure: undefined });
       }
+      if (this.onFulfilled) await this.onFulfilled(o);
       return { status: "fulfilled", order: o };
     } catch (e) {
       const msg = e instanceof ServiceError ? `${e.code}: ${e.message}` : (e as Error).message;
+      if (this.sale) await this.sale.free(o.id);
       o = await this.update(o, { status: "refund_pending", failure: msg });
       return this.refund(o);
     }
@@ -328,6 +409,11 @@ export class PurchaseService {
 
   /** Send the money back to the payer's token account. Idempotent per order. A failed send keeps the order in refund_failed for a retry. */
   private async refund(o: PaymentOrder): Promise<ConfirmOutcome> {
+    if (this.sale) {
+      // Receive-only mainnet checkout: never send money from here. An admin refunds by hand and marks it refunded.
+      if (o.status !== "refund_due") o = await this.update(o, { status: "refund_due" });
+      return { status: "refund_pending", order: o };
+    }
     try {
       const r = await this.usdc.refund({ orderId: o.id, toTokenAccount: o.payerTokenAccount!, amountBaseUnits: BigInt(o.paidBaseUnits ?? o.amountBaseUnits) });
       o = await this.update(o, { status: "refunded", refundSignature: r.signature });
@@ -342,16 +428,26 @@ export class PurchaseService {
    * Finish what a crash or an RPC outage left half done: paid orders are fulfilled (or refunded), owed refunds are
    * retried, stale quotes expire. The worker calls this on an interval.
    */
-  async reconcile(): Promise<{ fulfilled: number; refunded: number; expired: number; stillOwed: number }> {
-    const out = { fulfilled: 0, refunded: 0, expired: 0, stillOwed: 0 };
+  async reconcile(): Promise<{ fulfilled: number; refunded: number; expired: number; stillOwed: number; late?: number }> {
+    const out = { fulfilled: 0, refunded: 0, expired: 0, stillOwed: 0, late: 0 };
     const open = await this.store.list({ status: ["pending", "paid", "refund_pending", "refund_failed"] });
     for (const o of open) {
       await this.serial(o.id, async () => {
         const cur = await this.store.get(o.id);
         if (!cur) return;
         if (cur.status === "pending") {
+          if (this.sale) {
+            const paid = await this.findPayment(cur);
+            if (paid) {
+              const r = await this.fulfil(paid);
+              if (r.status === "fulfilled") out.fulfilled++;
+              else out.stillOwed++;
+              return;
+            }
+          }
           if (this.now() > cur.expiresAt) {
             await this.update(cur, { status: "expired" });
+            if (this.sale) await this.sale.release(cur.id);
             out.expired++;
           }
           return;
@@ -362,6 +458,61 @@ export class PurchaseService {
         else out.stillOwed++;
       });
     }
+    if (this.sale) {
+      // Late payments: a buyer who paid after the quote expired (and closed the tab) is still picked up.
+      const since = this.now() - LATE_PAYMENT_LOOKBACK_MS;
+      const expired = (await this.store.list({ status: ["expired"] })).filter((o) => o.createdAt >= since);
+      for (const o of expired) {
+        await this.serial(o.id, async () => {
+          const cur = await this.store.get(o.id);
+          if (!cur || cur.status !== "expired") return;
+          const paid = await this.findPayment(cur);
+          if (!paid) return;
+          out.late++;
+          const r = await this.fulfil(paid);
+          if (r.status === "fulfilled") out.fulfilled++;
+          else out.stillOwed++;
+        });
+      }
+      await this.sale.releaseExpired();
+    }
     return out;
+  }
+
+  /** Mainnet: look for a finalized payment for this order (the submitted signature, then the reference key). */
+  private async findPayment(o: PaymentOrder): Promise<PaymentOrder | undefined> {
+    const sigs = new Set<string>();
+    if (o.submittedSignature) sigs.add(o.submittedSignature);
+    if (canFind(this.usdc)) {
+      try {
+        for (const s of await this.usdc.findSignatures(o.reference)) sigs.add(s);
+      } catch {
+        /* RPC hiccup: the next run tries again */
+      }
+    }
+    for (const sig of sigs) {
+      try {
+        const r = await this.tryPay(o, sig);
+        if (r.kind === "paid") return r.order;
+      } catch {
+        /* reused or RPC error: try the next one */
+      }
+    }
+    return undefined;
+  }
+
+  /** Admin: orders that need a manual refund (mainnet), oldest first. */
+  refundsDue(): Promise<PaymentOrder[]> {
+    return this.store.list({ status: ["refund_due"] });
+  }
+
+  /** Admin: record a refund that was sent by hand from the receiver wallet. */
+  markRefunded(orderId: string, refundSignature: string): Promise<PaymentOrder> {
+    return this.serial(orderId, async () => {
+      const o = await this.get(orderId);
+      if (o.status === "refunded") return o;
+      if (o.status !== "refund_due") throw new ServiceError(409, "not_refund_due", `Order is ${o.status}, not refund_due`);
+      return this.update(o, { status: "refunded", refundSignature });
+    });
   }
 }

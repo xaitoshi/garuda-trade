@@ -4,7 +4,7 @@
  */
 import { resolve } from "node:path";
 import { readFileSync } from "node:fs";
-import { MetaplexCoreKnights, loadKeypairFile, mintTestTokens, usdToBaseUnits } from "@garuda/chain";
+import { MetaplexCoreKnights, assertDevnetUrl, loadKeypairFile, mintTestTokens, usdToBaseUnits } from "@garuda/chain";
 
 const [wallet, amt = "1000"] = process.argv.slice(2);
 if (!wallet) {
@@ -12,6 +12,7 @@ if (!wallet) {
   process.exit(1);
 }
 const rpcUrl = process.env.CHAIN_RPC ?? process.env.GARUDA_SOLANA_RPC_URL ?? "https://api.devnet.solana.com";
+assertDevnetUrl(rpcUrl);
 const keyDir = resolve(process.cwd(), ".keys");
 const state = JSON.parse(readFileSync(resolve(keyDir, "chain.json"), "utf8")) as { usdcMint: string };
 const k = new MetaplexCoreKnights({ rpcUrl, authority: loadKeypairFile(resolve(keyDir, "platform.json")), baseUrl: "http://x" });

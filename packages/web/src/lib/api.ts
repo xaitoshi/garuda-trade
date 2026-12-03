@@ -58,6 +58,14 @@ async function call<T>(path: string, init: { method?: string; body?: unknown; he
 const post = <T>(path: string, body?: unknown, headers?: Record<string, string>, okStatuses?: number[]) => call<T>(path, { method: "POST", body: body ?? {}, headers, okStatuses });
 
 export const api = {
+  /** Squire launch state. null when the server has no launch routes (older server, stub). */
+  launch: () => call<import("./types").LaunchStatus>("/launch").catch((e) => {
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  }),
+  joinWaitlist: (tier: TierId, email: string) => post<{ status: "joined" | "already"; tier: TierId }>("/waitlist", { tier, email }, undefined, [200, 201]),
+  /** Mainnet blockhash from the server's RPC (mainnet checkout only). */
+  blockhash: () => call<{ blockhash: string; lastValidBlockHeight: number }>("/purchases/blockhash"),
   health: () => call<Health>("/health", { auth: false }),
   rules: () => call<Rules>("/rules", { auth: false }),
   market: (symbol: string, depth = 14) => call<MarketView>(`/markets/${symbol}?depth=${depth}`, { auth: false }),
@@ -65,16 +73,18 @@ export const api = {
   candles: (symbol: string, tf: string, limit = 120) => call<{ candles: Candle[]; source: string }>(`/markets/${symbol}/candles?tf=${tf}&limit=${limit}`, { auth: false }),
 
   nonce: (wallet: string) => post<{ nonce: string; message: string }>("/auth/nonce", { wallet }),
-  verify: (wallet: string, nonce: string, signature: string) => post<{ token: string; wallet: string; expiresAt: number }>("/auth/verify", { wallet, nonce, signature }),
+  verify: (wallet: string, nonce: string, signature: string, ref?: { code: string; capturedAt?: number }) =>
+    post<{ token: string; wallet: string; expiresAt: number }>("/auth/verify", { wallet, nonce, signature, ref: ref?.code, capturedAt: ref?.capturedAt }),
   /** Privy sign-in: trade a Privy access token for a Garuda session on one of the user's Solana wallets. */
-  privyLogin: (accessToken: string, wallet?: string) => post<{ token: string; wallet: string; expiresAt: number; embedded: boolean }>("/auth/privy", { accessToken, wallet }),
+  privyLogin: (accessToken: string, wallet?: string, ref?: { code: string; capturedAt?: number }) =>
+    post<{ token: string; wallet: string; expiresAt: number; embedded: boolean }>("/auth/privy", { accessToken, wallet, ref: ref?.code, capturedAt: ref?.capturedAt }),
   logout: () => post<{ ok: true }>("/auth/logout"),
 
   challenges: () => call<{ challenges: ChallengeState[] }>("/challenges").then((r) => r.challenges),
   challenge: (id: string) => call<ChallengeState>(`/challenges/${id}`),
   createDemo: (knight?: string, wallet?: string) => post<ChallengeState>("/challenges", { tier: "demo", knight, wallet }),
   createFunded: (tier: TierId, knightAsset?: string, wallet?: string) => post<ChallengeState>("/challenges", { tier, stage: "funded", knightAsset, wallet }),
-  /** Path to Funded: claim the funded account on a passed challenge (then identity check and risk review). */
+  /** Path to Funded: claim the funded account on a passed challenge (then the risk review). */
   claimFunded: (id: string) => post<ChallengeState>(`/challenges/${id}/claim`),
   placeOrder: (id: string, o: { symbol: string; side: "buy" | "sell"; size: number; type: "market" | "limit" | "stop"; limitPrice?: number; triggerPrice?: number; reduceOnly?: boolean; takeProfit?: number; stopLoss?: number }) =>
     post<PlaceOrderResult>(`/challenges/${id}/orders`, o, undefined, [422]),
@@ -99,6 +109,177 @@ export const api = {
     call<EarlyOutcome | { status: "pending"; claimId: string }>(`/early/claim/${claimId}/confirm`, { method: "POST", body: { signature, payer }, auth: false, okStatuses: [202] }),
   /** Stub server only: registers a simulated USDC transfer for the quote and returns its signature. */
   stubPay: (orderId: string) => post<{ signature: string }>("/dev/stub-pay", { orderId }),
+
+  transparency: () => call<Record<string, unknown>>("/verify", { auth: false }),
+  stats: () => call<{ payouts: { count: number; totalUsd: number; medianTimeToPayMs: number | null }; fundedAccounts: number; fundedLiveRouting: string; note: string }>("/stats", { auth: false }),
+  leaderboard: () => call<{ rows: { id: string; knight: string; tier: string; level: number | null; size: number; returnPct: number; payoutsUsd: number; wallet?: string }[] }>("/leaderboard", { auth: false }),
+  publicAccount: (id: string) => call<Record<string, unknown>>(`/public/accounts/${id}`, { auth: false }),
+  markCeremony: (id: string, ceremonyId: string) => post<ChallengeState>(`/challenges/${id}/ceremonies/${ceremonyId}/seen`),
+  setListing: (id: string, listed: boolean, showWallet: boolean) => call<ChallengeState>(`/challenges/${id}/listing`, { method: "PUT", body: { listed, showWallet } }),
+  lookupCode: (code: string) => call<{ code: string; status: string; tier: string; accountSize: number }>(`/claim/lookup?code=${encodeURIComponent(code)}`, { auth: false }),
+  redeemCode: (code: string, knight?: string) => post<{ state: ChallengeState }>(`/claim/redeem`, { code, knight }),
+  admin: (token: string, path: string, method = "GET", body?: unknown) =>
+    call<Record<string, unknown>>(path, { method, body, auth: false, headers: { authorization: `Bearer ${token}` } }),
+
+  v1Markets: () => call<{ markets: { symbol: string; class?: string; maxLeverage?: number; tradable: boolean }[] }>("/v1/markets", { auth: false }),
+  v1Backtest: (body: Record<string, unknown>) => post<{ id: string; result: SandboxBacktest }>("/v1/sandbox/backtests", body),
+  v1Backtests: () => call<{ backtests: BacktestListItem[] }>("/v1/sandbox/backtests"),
+  v1BacktestById: (id: string) => call<{ id: string; createdAt: number; request: Record<string, unknown> | null; result: SandboxBacktest }>(`/v1/sandbox/backtests/${encodeURIComponent(id)}`),
+  v1ChatStatus: () => call<{ enabled: boolean; message?: string }>("/v1/sandbox/chat/status", { auth: false }),
+  v1ChatThread: () => call<{ enabled: boolean; thread: ChatSnapshot | null }>("/v1/sandbox/chat/thread"),
+  v1Chat: (message: string, threadId?: string) => call<ChatReply>("/v1/sandbox/chat", { method: "POST", body: { message, threadId }, timeoutMs: 120_000 }),
+  v1CreateKey: (body: Record<string, unknown>) => post<{ id: string; secret: string; mode: string; scopes: string[]; accountId: string }>("/v1/keys", body),
+  v1Keys: () => call<{ keys: { id: string; name: string; mode: string; scopes: string[]; accountId: string; revokedAt?: number }[] }>("/v1/keys"),
+  v1RevokeKey: (id: string) => call<{ id: string }>(`/v1/keys/${id}`, { method: "DELETE" }),
+  v1Paper: (tier: string, reset = false) => post<{ account: SandboxAccount }>("/v1/sandbox/accounts", { tier, reset }),
+  v1Account: () => call<{ account: SandboxAccount }>("/v1/account"),
+  v1Place: (body: Record<string, unknown>) => post<{ accepted: boolean; account: SandboxAccount }>("/v1/orders", body),
+
+  referralClick: (code: string, visitorId: string) => post<{ counted: boolean }>("/referrals/click", { code, visitorId }),
+  bindReferral: (code: string, capturedAt?: number) => post<{ bound: boolean; already?: boolean; reason?: string; code?: string }>("/account/referral/bind", { code, capturedAt }),
+  referralDashboard: () => call<ReferralDashboard>("/account/referral"),
+  claimReferralCode: (code?: string) => post<{ code: string; createdAt: number }>("/account/referral/code", code ? { code } : {}),
+  personalKeys: () => call<{ keys: PersonalKey[] }>("/account/api-keys"),
+  createPersonalKey: (name: string) => post<{ id: string; secret: string; secretShownOnce: boolean; mode: string; scopes: string[] }>("/account/api-keys", { name, scopes: ["read", "trade"] }),
+  revokePersonalKey: (id: string) => call<{ id: string; revokedAt: number }>(`/account/api-keys/${id}`, { method: "DELETE" }),
 };
+
+export interface ReferralDashboard {
+  code: string | null;
+  rateBps: number;
+  standardRateBps: number;
+  affiliate: boolean;
+  stats: { clicks: number; signups: number; purchases: number; earnedUsd: number; pendingUsd: number; paidUsd: number };
+}
+
+export interface PersonalKey {
+  id: string;
+  name: string;
+  mode: string;
+  scopes: string[];
+  accountId: string;
+  createdAt: number;
+  revokedAt?: number;
+}
+
+export interface SandboxAccount {
+  id: string;
+  mode: string;
+  tier: string;
+  status: string;
+  balance: number;
+  equity: number;
+  startingBalance: number;
+  positions: { symbol: string; side: string; size: number; entryPrice: number; unrealizedPnl: number }[];
+}
+
+export interface BacktestStats {
+  startingBalance: number;
+  endingBalance: number;
+  pnl: number;
+  pnlPct: number;
+  roundTrips: number;
+  wins: number;
+  losses: number;
+  winRate: number | null;
+  fills: number;
+  fees: number;
+  maxDrawdown: number;
+  maxDrawdownPct: number;
+  funding: "applied" | "unavailable";
+  openPosition: boolean;
+}
+
+export interface TemplateSpec {
+  name: "rsi" | "ma_cross" | "breakout";
+  fast?: number;
+  slow?: number;
+  lookback?: number;
+  notionalUsd?: number;
+  period?: number;
+  entryBelow?: number;
+  entryAbove?: number;
+  exitLevel?: number;
+  side?: "long" | "short" | "both";
+  stopLossPct?: number;
+  takeProfitPct?: number;
+}
+
+export interface ParsedSpec {
+  symbol: string;
+  timeframe: string;
+  tier: string;
+  lastDays?: number;
+  from?: number;
+  to?: number;
+  template: TemplateSpec;
+  spreadBps?: number;
+  slippageBps?: number;
+}
+
+export interface RunCard {
+  backtestId: string;
+  spec: ParsedSpec;
+  range: { from: number; to: number };
+  stats: BacktestStats;
+  summary: string;
+  passed: boolean;
+  status: string;
+  attribution?: string;
+  candleNote?: string;
+}
+
+export interface ChatMessageView {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  run?: RunCard;
+  createdAt: number;
+}
+
+export interface ChatSnapshot {
+  threadId: string;
+  messages: ChatMessageView[];
+  spec: ParsedSpec | null;
+  run: RunCard | null;
+  result: SandboxBacktest | null;
+}
+
+export interface ChatReply {
+  threadId: string;
+  reply: string;
+  spec: ParsedSpec | null;
+  run: RunCard | null;
+  result: SandboxBacktest | null;
+}
+
+export interface BacktestListItem {
+  id: string;
+  createdAt: number;
+  name: string;
+  symbol: string;
+  timeframe: string;
+  tier: string;
+  passed: boolean;
+  pnl: number;
+  pnlPct: number;
+  status: string;
+}
+
+export interface SandboxBacktest {
+  passed: boolean;
+  stats?: BacktestStats;
+  summary: string;
+  status: string;
+  endingBalance: number;
+  startingBalance: number;
+  attribution?: string;
+  candleNote?: string;
+  funding: string;
+  fillModel: { caveat: string; spreadBps: number; slippageBps: number; takerFeeRate: number; makerFeeRate: number };
+  rules: { id: string; label: string; passed: boolean; at?: number; detail: string }[];
+  equityCurve: { time: number; equity: number; balance: number }[];
+  trades: { ts: number; side: string; size: number; price: number; fee: number; realizedPnl: number; reason: string }[];
+}
 
 export const errorText = (e: unknown): string => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : "Something went wrong");

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { FakeKnights } from "@garuda/chain";
 import { DEFAULT_PAYOUT_POLICY } from "@garuda/risk-engine";
 import { ServiceError, buildApp } from "../src/index.js";
+import type { FundedLivePort } from "../src/funded-live-port.js";
 import { DAY, makeRig, passEvaluation, type Rig } from "./helpers.js";
 import { WALLET_A, makePayoutRig } from "./payout-helpers.js";
 
@@ -94,10 +95,10 @@ describe("Path to Funded: the four pass requirements (service)", () => {
   });
 });
 
-describe("Path to Funded: claim, KYC and risk review", () => {
+describe("Path to Funded: claim and risk review (no identity check)", () => {
   const manual = () => {
     const knights = new FakeKnights();
-    const rig = makeRig({ knights, enforceGating: true, kycMode: "manual", fundedReview: "manual" });
+    const rig = makeRig({ knights, enforceGating: true, fundedReview: "manual" });
     return { ...rig, knights };
   };
 
@@ -107,7 +108,7 @@ describe("Path to Funded: claim, KYC and risk review", () => {
     expect(await code(r.svc.claimFunded(c.id, { actorWallet: A }))).toBe("409:not_eligible");
   });
 
-  it("claim -> KYC pending -> under review -> funded on approval; the pass never promotes the knight; the funded account opens at Lv.1 of its tier on the same knight", async () => {
+  it("claim goes straight to risk review, then funded on approval; the pass never promotes the knight; the funded account opens at Lv.1 of its tier on the same knight", async () => {
     const r = manual();
     const c = await r.svc.create({ tier: "squire", wallet: A });
     const passed = await passEvaluation(r, c.id);
@@ -118,14 +119,11 @@ describe("Path to Funded: claim, KYC and risk review", () => {
     expect(await code(r.svc.create({ tier: "squire", stage: "funded", wallet: A, knightAsset: c.knightId }))).toBe("403:claim_required");
 
     let st = await r.svc.claimFunded(c.id, { actorWallet: A });
-    expect(st.pathToFunded).toMatchObject({ next: "verify_identity", claim: { status: "kyc_pending", kyc: "pending" } });
+    expect(st.pathToFunded).toMatchObject({ next: "under_review", claim: { status: "under_review" } });
+    expect(st.pathToFunded!.claim).not.toHaveProperty("kyc");
+    expect(st.pathToFunded!.next).not.toBe("verify_identity");
     // idempotent
     expect((await r.svc.claimFunded(c.id, { actorWallet: A })).pathToFunded!.claim!.claimedAt).toBe(st.pathToFunded!.claim!.claimedAt);
-    // review cannot jump the identity check
-    expect(await code(r.svc.reviewClaim(c.id, { decision: "approve" }))).toBe("409:claim_not_under_review");
-
-    st = await r.svc.setClaimKyc(c.id, { decision: "approve", actor: "ops" });
-    expect(st.pathToFunded).toMatchObject({ next: "under_review", claim: { status: "under_review", kyc: "approved", kycBy: "ops" } });
     expect((await r.svc.listClaims("under_review")).map((x) => x.challengeId)).toEqual([c.id]);
 
     st = await r.svc.reviewClaim(c.id, { decision: "approve", actor: "ops" });
@@ -136,26 +134,35 @@ describe("Path to Funded: claim, KYC and risk review", () => {
     expect(f).toMatchObject({ stage: "funded", status: "active", knightId: c.knightId, wallet: A, pathToFunded: null });
     expect(f.account.balance).toBe(5_000);
     expect(f.risk.targetEquity).toBeNull();
+    expect(f.simulated).toBe(true);
     expect(await r.knights.get(c.knightId!)).toMatchObject({ status: "funded", frozen: true, tier: "squire", level: 1 });
   });
 
-  it("KYC rejection and review rejection end the claim", async () => {
+  it("a stored kyc_pending claim is already in the review queue and can be approved", async () => {
+    const r = manual();
+    const c = await r.svc.create({ tier: "squire", wallet: A });
+    await passEvaluation(r, c.id);
+    await r.svc.claimFunded(c.id, { actorWallet: A });
+    const stored = await r.svc.store.get(c.id);
+    stored!.claim!.status = "kyc_pending" as "under_review";
+    await r.svc.store.save(stored!);
+    const listed = await r.svc.listClaims("under_review");
+    expect(listed.map((x) => x.challengeId)).toEqual([c.id]);
+    expect(listed[0]!.claim.status).toBe("under_review");
+    expect(listed[0]!.wallet).not.toBe(A);
+    const st = await r.svc.reviewClaim(c.id, { decision: "approve", actor: "ops" });
+    expect(st.pathToFunded!.claim!.status).toBe("approved");
+  });
+
+  it("review rejection ends the claim", async () => {
     const r = manual();
     const c1 = await r.svc.create({ tier: "squire", wallet: A });
     await passEvaluation(r, c1.id);
     await r.svc.claimFunded(c1.id, { actorWallet: A });
-    const st1 = await r.svc.setClaimKyc(c1.id, { decision: "reject", reason: "document unreadable" });
-    expect(st1.pathToFunded).toMatchObject({ next: "rejected", claim: { status: "rejected", kyc: "rejected", reason: "document unreadable" } });
+    const st1 = await r.svc.reviewClaim(c1.id, { decision: "reject", reason: "hedged across accounts" });
+    expect(st1.pathToFunded).toMatchObject({ next: "rejected", claim: { status: "rejected", reason: "hedged across accounts" } });
     expect(await code(r.svc.claimFunded(c1.id, { actorWallet: A }))).toBe("409:claim_rejected");
-
-    const r2 = manual();
-    const c2 = await r2.svc.create({ tier: "squire", wallet: A });
-    await passEvaluation(r2, c2.id);
-    await r2.svc.claimFunded(c2.id, { actorWallet: A });
-    await r2.svc.setClaimKyc(c2.id, { decision: "approve" });
-    const st2 = await r2.svc.reviewClaim(c2.id, { decision: "reject", reason: "hedged across accounts" });
-    expect(st2.pathToFunded!.claim).toMatchObject({ status: "rejected", reason: "hedged across accounts" });
-    expect((await r2.svc.list({ wallet: A })).filter((x) => x.stage === "funded")).toHaveLength(0);
+    expect((await r.svc.list({ wallet: A })).filter((x) => x.stage === "funded")).toHaveLength(0);
   });
 
   it("only the knight holder can claim", async () => {
@@ -181,13 +188,31 @@ describe("Path to Funded: claim, KYC and risk review", () => {
     const c = await r.svc.create({ tier: "knight", wallet: A });
     await passEvaluation(r, c.id);
     const st = await r.svc.claimFunded(c.id);
-    expect(st.pathToFunded).toMatchObject({ next: "funded", claim: { status: "approved", kyc: "approved", kycBy: "auto", reviewedBy: "auto" } });
+    expect(st.pathToFunded).toMatchObject({ next: "funded", claim: { status: "approved", reviewedBy: "auto" } });
+    expect(st.pathToFunded!.claim).not.toHaveProperty("kyc");
   });
 });
 
 describe("Path to Funded over HTTP", () => {
-  it("POST /challenges/:id/claim and the admin queue (KYC, approve) behind GARUDA_ADMIN_TOKEN", async () => {
-    const rig = makeRig({ kycMode: "manual", fundedReview: "manual" });
+  it("POST /challenges/:id/claim lands in the admin review queue; approve opens a simulated funded account and reject records a reason", async () => {
+    const assigned: { challengeId: string; accountSizeUsd: number }[] = [];
+    const fundedPort: FundedLivePort = {
+      mode: "disabled",
+      healthLabel: () => "disabled",
+      halted: () => false,
+      submit: async () => ({ ok: false, reason: "funded_live_disabled" }),
+      recordDryRun: async () => undefined,
+      notePnl: async () => undefined,
+      publicFills: async () => [],
+      status: async () => ({ mode: "disabled", halted: false, markets: [], dailyPnlUsd: 0, exposureUsd: 0, accounts: [] }),
+      halt: async () => undefined,
+      resume: async () => undefined,
+      assign: async (input) => {
+        assigned.push(input);
+        return { subaccountIndex: assigned.length, status: "awaiting_funding" };
+      },
+    };
+    const rig = makeRig({ fundedReview: "manual", fundedLive: () => fundedPort });
     const app = buildApp({ service: rig.svc, adminToken: ADMIN, rateLimits: false });
     const admin = { authorization: `Bearer ${ADMIN}` };
     const c = await rig.svc.create({ tier: "knight", wallet: A });
@@ -196,24 +221,87 @@ describe("Path to Funded over HTTP", () => {
     await passEvaluation(rig, c.id);
     const cl = await app.inject({ method: "POST", url: `/challenges/${c.id}/claim` });
     expect(cl.statusCode).toBe(200);
-    expect(cl.json().pathToFunded.claim.status).toBe("kyc_pending");
+    expect(cl.json().pathToFunded.claim.status).toBe("under_review");
+    expect(cl.json().pathToFunded.next).toBe("under_review");
+    expect(JSON.stringify(cl.json().pathToFunded)).not.toMatch(/kyc|verify_identity/i);
     expect((await app.inject({ method: "GET", url: "/admin/claims" })).statusCode).toBe(401);
-    expect((await app.inject({ method: "GET", url: "/admin/claims?status=kyc_pending", headers: admin })).json().claims).toHaveLength(1);
-    expect((await app.inject({ method: "POST", url: `/admin/claims/${c.id}/kyc`, headers: admin, payload: { decision: "maybe" } })).statusCode).toBe(400);
-    expect((await app.inject({ method: "POST", url: `/admin/claims/${c.id}/kyc`, headers: admin, payload: { decision: "approve" } })).json().pathToFunded.claim.status).toBe("under_review");
+    const queue = await app.inject({ method: "GET", url: "/admin/claims?status=under_review", headers: admin });
+    expect(queue.json().claims).toHaveLength(1);
+    const row = queue.json().claims[0];
+    expect(row.tier).toBe("knight");
+    expect(row.accountSize).toBe(10_000);
+    expect(row.tradingDays).toBeGreaterThanOrEqual(3);
+    expect(row.closedProfitPct).toBeGreaterThanOrEqual(0.1);
+    expect(row.bestDayShare).toBeLessThanOrEqual(0.5);
+    expect(row.wallet).not.toBe(A);
+    expect(row.wallet).toMatch(/^.{4}….{4}$/);
+    expect(JSON.stringify(row)).not.toContain(A);
+    expect(row.claimedAt).toEqual(expect.any(Number));
+    expect((await app.inject({ method: "POST", url: `/admin/claims/${c.id}/kyc`, headers: admin, payload: { decision: "approve" } })).statusCode).toBe(404);
+    const rejected = await rig.svc.create({ tier: "squire", wallet: A });
+    await passEvaluation(rig, rejected.id);
+    await app.inject({ method: "POST", url: `/challenges/${rejected.id}/claim` });
+    const no = await app.inject({ method: "POST", url: `/admin/claims/${rejected.id}/reject`, headers: admin, payload: {} });
+    expect(no.statusCode).toBe(400);
+    const denied = await app.inject({ method: "POST", url: `/admin/claims/${rejected.id}/reject`, headers: { ...admin, "x-admin-actor": "ops@garuda" }, payload: { reason: "hedged across accounts" } });
+    expect(denied.statusCode).toBe(200);
+    expect(denied.json().pathToFunded).toMatchObject({ next: "rejected", claim: { status: "rejected", reason: "hedged across accounts" } });
     const ok = await app.inject({ method: "POST", url: `/admin/claims/${c.id}/approve`, headers: { ...admin, "x-admin-actor": "ops@garuda" } });
     expect(ok.statusCode).toBe(200);
     expect(ok.json().pathToFunded.claim).toMatchObject({ status: "approved", reviewedBy: "ops@garuda" });
+    const funded = await rig.svc.getState(ok.json().pathToFunded.claim.fundedId, { refresh: false });
+    expect(funded).toMatchObject({ stage: "funded", status: "active", simulated: true });
+    expect(assigned).toEqual([{ challengeId: funded.id, accountSizeUsd: 10_000 }]);
+    const history = (await app.inject({ method: "GET", url: "/admin/claims", headers: admin })).json().claims as { claim: { status: string } }[];
+    expect(history.map((x) => x.claim.status).sort()).toEqual(["approved", "rejected"]);
     const rules = (await app.inject({ method: "GET", url: "/rules" })).json();
-    expect(rules.pathToFunded).toMatchObject({ targetCounts: "closed_balance", mustBeFlat: true, minTradingDays: 3, bestDayMaxShare: 0.5, kyc: "manual", riskReview: "manual", payoutWaitingPeriodDays: 0 });
+    expect(rules.pathToFunded).toMatchObject({ targetCounts: "closed_balance", mustBeFlat: true, minTradingDays: 3, bestDayMaxShare: 0.5, riskReview: "manual", payoutWaitingPeriodDays: 0 });
+    expect(rules.pathToFunded).not.toHaveProperty("kyc");
   });
 
   it("POST /challenges with stage funded is refused (403 claim_required) when the claim gate is on", async () => {
-    const rig = makeRig({ kycMode: "manual" });
+    const rig = makeRig({ fundedReview: "manual" });
     const app = buildApp({ service: rig.svc, rateLimits: false });
     const r = await app.inject({ method: "POST", url: "/challenges", payload: { tier: "knight", stage: "funded" } });
     expect(r.statusCode).toBe(403);
     expect(r.json()).toMatchObject({ error: "claim_required" });
+  });
+
+  it("devnet test USDC airdrop is admin-only, capped, and absent when checkout is off", async () => {
+    const rig = makeRig();
+    const off = buildApp({ service: rig.svc, adminToken: ADMIN, rateLimits: false });
+    const headers = { authorization: `Bearer ${ADMIN}` };
+    const wallet = "So11111111111111111111111111111111111111112";
+    expect((await off.inject({ method: "POST", url: "/admin/devnet-usdc/airdrop", headers, payload: { wallet, amountUsd: 25 } })).statusCode).toBe(404);
+    const calls: { wallet: string; amount: bigint }[] = [];
+    const app = buildApp({
+      service: rig.svc,
+      adminToken: ADMIN,
+      rateLimits: false,
+      devnetFaucet: {
+        mint: "TestMint1111111111111111111111111111111111",
+        airdrop: async (w, amount) => {
+          calls.push({ wallet: w, amount });
+          return { tokenAccount: "ata" };
+        },
+      },
+    });
+    expect((await app.inject({ method: "POST", url: "/admin/devnet-usdc/airdrop", payload: { wallet, amountUsd: 25 } })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: "/admin/devnet-usdc/airdrop", headers, payload: { wallet, amountUsd: 20_000 } })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: "/admin/devnet-usdc/airdrop", headers, payload: { wallet: "not-a-wallet", amountUsd: 25 } })).statusCode).toBe(400);
+    const ok = await app.inject({ method: "POST", url: "/admin/devnet-usdc/airdrop", headers, payload: { wallet, amountUsd: 25 } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json()).toMatchObject({ cluster: "devnet", amountUsd: 25, tokenAccount: "ata", wallet });
+    expect(calls[0]!.amount).toBe(25_000_000n);
+    const boom = buildApp({
+      service: rig.svc,
+      adminToken: ADMIN,
+      rateLimits: false,
+      devnetFaucet: { mint: "m", airdrop: async () => { throw new Error("mint authority mismatch"); } },
+    });
+    const failed = await boom.inject({ method: "POST", url: "/admin/devnet-usdc/airdrop", headers, payload: { wallet, amountUsd: 10 } });
+    expect(failed.statusCode).toBe(409);
+    expect(failed.json().error).toBe("airdrop_failed");
   });
 });
 

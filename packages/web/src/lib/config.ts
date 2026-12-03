@@ -1,8 +1,10 @@
 /** Base URL of the Garuda API. Default "/api" (Vite dev/preview proxy); set VITE_API_URL for a deployed API. */
 export const API_URL: string = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ?? "/api";
 
-/** Solana RPC the browser uses to send the USDC transfer. Devnet only (the API refuses mainnet). */
-export const SOLANA_RPC: string = (import.meta.env.VITE_SOLANA_RPC as string | undefined) ?? "https://api.devnet.solana.com";
+/** Solana RPC the browser uses to send the USDC transfer. Devnet only (the API refuses mainnet). A mainnet-looking URL is ignored. */
+const RAW_SOLANA_RPC = ((import.meta.env.VITE_SOLANA_RPC as string | undefined) ?? "").trim();
+const rpcLooksMainnet = ["mainnet", "api.mainnet-beta", "solana-mainnet"].some((h) => RAW_SOLANA_RPC.toLowerCase().includes(h));
+export const SOLANA_RPC: string = !RAW_SOLANA_RPC || rpcLooksMainnet ? "https://api.devnet.solana.com" : RAW_SOLANA_RPC;
 
 /** Adds a local "Garuda Dev Wallet" (an in-browser throwaway key) next to Phantom/Solflare. Dev and screenshots only. */
 export const DEV_WALLET: boolean = import.meta.env.VITE_DEV_WALLET === "1";

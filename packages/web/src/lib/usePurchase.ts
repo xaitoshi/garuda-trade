@@ -34,8 +34,10 @@ export function usePurchase() {
         setQuote(q);
         const sig = await payQuote(q, { signer: paySigner, connection, stub: health?.chain === "stub" }, (s) => setStep(s));
         setStep("confirming");
-        const out = await confirmPayment(q.orderId, sig);
+        // Mainnet is checked at finalized commitment (about 15 to 30 s): poll longer, about 2 minutes.
+        const out = q.cluster.startsWith("mainnet") ? await confirmPayment(q.orderId, sig, 60, 2000) : await confirmPayment(q.orderId, sig);
         if (out.status === "refunded" || out.status === "refund_pending") {
+          if (out.order.status === "refund_due") throw new Error("Squire sold out before your payment landed. Your payment is recorded and will be refunded to your wallet.");
           throw new Error(out.order.failure ? `Payment could not be completed (${out.order.failure.replace(/_/g, " ")}). ${out.status === "refunded" ? "You were refunded." : "A refund is on its way."}` : "Payment could not be completed. A refund is on its way.");
         }
         setStep("done");

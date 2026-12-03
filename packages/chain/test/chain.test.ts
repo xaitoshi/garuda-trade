@@ -12,6 +12,7 @@ import {
   SolanaUsdc,
   assertDevnetCluster,
   assertDevnetUrl,
+  resolveChainMode,
   deriveKnightState,
   fromAttributeList,
   imageUrl,
@@ -45,6 +46,20 @@ describe("devnet-only guard", () => {
   it("checks the genesis hash of whatever RPC it is given", async () => {
     await expect(assertDevnetCluster({ call: async () => DEVNET_GENESIS_HASH })).resolves.toBeUndefined();
     await expect(assertDevnetCluster({ call: async () => "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d" })).rejects.toThrow(MainnetRefusedError);
+  });
+
+  it("refuses to start chain mode unless the setting and the RPC are devnet", () => {
+    expect(resolveChainMode({})).toEqual({ on: false });
+    expect(resolveChainMode({ GARUDA_CHAIN: "off" })).toEqual({ on: false });
+    expect(() => resolveChainMode({ GARUDA_CHAIN: "mainnet" })).toThrow(MainnetRefusedError);
+    expect(() => resolveChainMode({ GARUDA_CHAIN: "mainnet-beta" })).toThrow(/devnet only/);
+    expect(() => resolveChainMode({ GARUDA_CHAIN: "devnet", GARUDA_SOLANA_RPC_URL: "https://api.mainnet-beta.solana.com" })).toThrow(MainnetRefusedError);
+    expect(resolveChainMode({ GARUDA_CHAIN: "devnet" })).toEqual({ on: true, rpcUrl: "https://api.devnet.solana.com", skipGenesis: false });
+    expect(resolveChainMode({ GARUDA_CHAIN: "devnet", GARUDA_SOLANA_RPC_URL: "https://api.devnet.solana.com" }).on).toBe(true);
+    // A local validator may skip the genesis check. A mainnet-looking URL never can, even on loopback.
+    expect(resolveChainMode({ GARUDA_CHAIN: "devnet", GARUDA_SOLANA_RPC_URL: "http://127.0.0.1:8899", GARUDA_CHAIN_ALLOW_LOCAL: "1" })).toEqual({ on: true, rpcUrl: "http://127.0.0.1:8899", skipGenesis: true });
+    expect(resolveChainMode({ GARUDA_CHAIN: "devnet", GARUDA_SOLANA_RPC_URL: "http://127.0.0.1:8899" })).toMatchObject({ on: true, skipGenesis: false });
+    expect(() => resolveChainMode({ GARUDA_CHAIN: "devnet", GARUDA_SOLANA_RPC_URL: "http://127.0.0.1:8899/mainnet", GARUDA_CHAIN_ALLOW_LOCAL: "1" })).toThrow(MainnetRefusedError);
   });
 });
 

@@ -1,0 +1,32 @@
+.ceremony{position:fixed;inset:0;z-index:800;display:grid;place-items:center;padding:24px;background:#08090a}
+.ceremony-bg{position:absolute;inset:0;background:
+  radial-gradient(ellipse at 50% 40%, rgba(255,95,1,.18), transparent 55%),
+  repeating-linear-gradient(0deg, transparent, transparent 18px, rgba(244,244,245,.03) 19px),
+  #08090a}
+.ceremony-card{position:relative;width:min(880px,100%);text-align:center;color:#f4f4f5;font-family:Inter,ui-sans-serif,system-ui,sans-serif}
+.ceremony .eyebrow{justify-content:center}
+.ceremony-preview{display:inline-block;margin-bottom:12px;border:1px solid #948f90;color:#948f90;border-radius:999px;padding:4px 10px;font-size:12px}
+.ceremony h2{font-size:clamp(40px,6vw,72px);letter-spacing:-.05em;font-weight:600;margin:8px 0 0}
+.ceremony-size{font-size:28px;color:#ff5f01;margin:8px 0 12px}
+.ceremony-knights{display:flex;align-items:flex-end;justify-content:center;gap:28px;min-height:260px;margin:12px 0 8px}
+.ceremony-knights figure{margin:0}
+.ceremony-knights figcaption{color:#948f90;font-size:13px;margin-top:8px}
+.ceremony-knights .to{transform:translateY(8px)}
+.ceremony.on .ceremony-knights .to{animation:ceremony-rise .7s ease both}
+.ceremony-empty{width:140px;height:180px;border:1px dashed #948f90;border-radius:16px}
+.ceremony-fire{width:72px;height:2px;background:#ff5f01;box-shadow:0 0 24px #ff5f01;margin-bottom:100px;transform-origin:left center}
+.ceremony.on .ceremony-fire{animation:ceremony-slash .6s ease both}
+.ceremony-actions{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-top:22px}
+@keyframes ceremony-rise{from{opacity:0;transform:translateY(28px) scale(.92)}to{opacity:1;transform:none}}
+@keyframes ceremony-slash{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+.pg-verify,.pg-stats,.pg-admin,.pg-claim,.pg-public{font-family:Inter,ui-sans-serif,system-ui,sans-serif}
+.pg-verify h1,.pg-stats h1,.pg-admin h1,.pg-claim h1{letter-spacing:-.04em}
+.verify-grid{display:grid;grid-template-columns:1.2fr .8fr;gap:16px}
+@media(max-width:900px){.verify-grid{grid-template-columns:1fr}}
+.verify-table{width:100%;border-collapse:collapse;font-size:14px}
+.verify-table th,.verify-table td{text-align:left;padding:8px 10px;border-bottom:1px solid rgba(148,143,144,.25)}
+.empty-note{color:#948f90;padding:18px}
+.admin-gate{max-width:480px;margin:40px auto}
+.admin-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
+@media(max-width:800px){.admin-stats{grid-template-columns:1fr 1fr}}
+.admin-stats b{display:block;font-size:22px}

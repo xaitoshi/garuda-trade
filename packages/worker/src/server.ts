@@ -31,13 +31,43 @@ import {
   InMemoryUploadStore,
   PgUploadStore,
   type UploadStore,
+  MemoryTradingStore,
+  PgTradingStore,
+  MemoryChatStore,
+  PgChatStore,
+  ChatService,
+  OpenRouterClient,
+  chatConfigFromEnv,
+  openRouterKey,
+  type ChatStore,
+  TradingService,
+  TickRecorder,
+  phoenixTickSource,
+  recorderFromEnv,
+  type TradingStore,
+  InMemorySlotStore,
+  PgSlotStore,
+  InMemoryWaitlistStore,
+  PgWaitlistStore,
+  SquireSale,
+  TierWaitlist,
+  saleConfigFromEnv,
+  type SaleConfig,
+  type SlotStore,
+  type WaitlistStore,
+  ReferralService,
+  MemoryReferralStore,
+  PgReferralStore,
+  type ReferralStore,
 } from "@garuda/api";
-import { DEFAULT_ART_DIR, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, loadKeypairFile } from "@garuda/chain";
+import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, loadKeypairFile, resolveChainMode } from "@garuda/chain";
 import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, keypairFromSecret, verifyUsdcPayment, type EarlyCluster } from "@garuda/chain";
+import { MainnetUsdcReceiver, assertMainnetCluster, mainnetCheckoutConfig, saleConfigSafe } from "./launch-env.js";
 import { openDb } from "@garuda/db";
 import { payoutPolicyFromEnv } from "@garuda/risk-engine";
 import { CachedProvider, PhoenixSdkProvider, PollingFeed, ReplayProvider, loadRecordedMarkets, type MarketDataProvider } from "@garuda/market-data";
-import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, type PhoenixRouter, type RoutingStore } from "@garuda/router";
+import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
+import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
 import { RiskWorker } from "./worker.js";
 
 const env = process.env;
@@ -67,8 +97,15 @@ let authStore: AuthStore = new InMemoryAuthStore();
 let orderStore: OrderStore = new InMemoryOrderStore();
 let payoutStore: PayoutStore = new InMemoryPayoutStore();
 let routingStore: RoutingStore = new InMemoryRoutingStore();
+let fundedLiveStore: FundedLiveStore = new InMemoryFundedLiveStore();
+let claimStore: ClaimStore = new InMemoryClaimStore();
 let earlyStore: EarlyStore = new InMemoryEarlyStore();
 let uploadStore: UploadStore = new InMemoryUploadStore();
+let tradingStore: TradingStore = new MemoryTradingStore();
+let chatStore: ChatStore = new MemoryChatStore();
+let slotStore: SlotStore = new InMemorySlotStore();
+let waitlistStore: WaitlistStore = new InMemoryWaitlistStore();
+let referralStore: ReferralStore = new MemoryReferralStore();
 let storage = "memory (state is lost on restart: set DATABASE_URL)";
 let closeDb: () => Promise<void> = async () => {};
 if (env.DATABASE_URL) {
@@ -78,39 +115,52 @@ if (env.DATABASE_URL) {
   orderStore = new PgOrderStore(db);
   payoutStore = new PgPayoutStore(db);
   routingStore = new PgRoutingStore(db);
+  fundedLiveStore = new PgFundedLiveStore(db);
+  claimStore = new PgClaimStore(db);
   earlyStore = new PgEarlyStore(db);
   uploadStore = new PgUploadStore(db);
+  tradingStore = new PgTradingStore(db);
+  chatStore = new PgChatStore(db);
+  slotStore = new PgSlotStore(db);
+  waitlistStore = new PgWaitlistStore(db);
+  referralStore = new PgReferralStore(db);
   closeDb = () => db.close();
   storage = "postgres";
 }
 
-// M3/M4: knight NFTs and USDC checkout on Solana DEVNET. Off unless GARUDA_CHAIN=devnet (mainnet is refused by the chain code).
-const chainOn = env.GARUDA_CHAIN === "devnet";
+// M3/M4: knight NFTs and USDC checkout on Solana DEVNET only. Off unless GARUDA_CHAIN=devnet.
+// Any other value (including mainnet) refuses to start. A mainnet RPC URL or a non-devnet genesis hash also refuses.
+let chainMode: ReturnType<typeof resolveChainMode>;
+try {
+  chainMode = resolveChainMode(env);
+} catch (e) {
+  console.error(`[garuda] ${e instanceof Error ? e.message : e}`);
+  process.exit(1);
+}
+const chainOn = chainMode.on;
 let knights: MetaplexCoreKnights | undefined;
 let usdc: SolanaUsdc | undefined;
 let payoutExecutor: SolanaTreasuryPayout | undefined;
 const publicUrl = env.GARUDA_PUBLIC_URL ?? `http://localhost:${port}`;
-if (chainOn) {
-  const rpcUrl = env.GARUDA_SOLANA_RPC_URL ?? "https://api.devnet.solana.com";
+if (chainMode.on) {
+  const rpcUrl = chainMode.rpcUrl;
   const need = (k: string) => env[k] ?? (() => { throw new Error(`${k} is required when GARUDA_CHAIN=devnet (run scripts/chain-setup.ts)`); })();
-  // GARUDA_CHAIN_ALLOW_LOCAL=1 skips the genesis check for a LOCAL validator on loopback (dry runs only). Mainnet URLs are always refused.
-  const loopback = /^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(rpcUrl);
-  if (!(env.GARUDA_CHAIN_ALLOW_LOCAL === "1" && loopback)) await assertDevnetCluster(new HttpRpc(rpcUrl));
-  const authority = loadKeypairFile(env.GARUDA_KEYPAIR_PATH ?? ".keys/platform.json");
-  knights = new MetaplexCoreKnights({ rpcUrl, authority, baseUrl: publicUrl, collection: need("GARUDA_KNIGHT_COLLECTION") });
-  usdc = new SolanaUsdc({ rpcUrl, rpc: new HttpRpc(rpcUrl), mint: need("GARUDA_USDC_MINT"), treasury: authority });
-  // M8 payouts: the treasury sends USDC from the platform key on devnet. "squads" (multisig proposals) is a stub that
-  // is refused here until it is built, so a mainnet launch cannot silently run on a hot key.
-  const executorKind = env.GARUDA_PAYOUT_EXECUTOR ?? "treasury-key";
-  if (executorKind === "squads") {
-    console.error("[garuda] GARUDA_PAYOUT_EXECUTOR=squads is not implemented yet (use treasury-key on devnet)");
+  try {
+    // GARUDA_CHAIN_ALLOW_LOCAL=1 skips the genesis check for a LOCAL validator on loopback (dry runs only). Mainnet URLs are already refused.
+    if (!chainMode.skipGenesis) await assertDevnetCluster(new HttpRpc(rpcUrl));
+    const authority = loadKeypairFile(env.GARUDA_KEYPAIR_PATH ?? ".keys/platform.json");
+    knights = new MetaplexCoreKnights({ rpcUrl, authority, baseUrl: publicUrl, collection: need("GARUDA_KNIGHT_COLLECTION") });
+    usdc = new SolanaUsdc({ rpcUrl, rpc: new HttpRpc(rpcUrl), mint: need("GARUDA_USDC_MINT"), treasury: authority });
+    // M8 payouts: the treasury sends USDC from the platform key on devnet. "squads" (multisig proposals) is a stub that
+    // is refused here until it is built, so a mainnet launch cannot silently run on a hot key.
+    const executorKind = env.GARUDA_PAYOUT_EXECUTOR ?? "treasury-key";
+    if (executorKind === "squads") throw new Error("GARUDA_PAYOUT_EXECUTOR=squads is not implemented yet (use treasury-key on devnet)");
+    if (executorKind !== "treasury-key") throw new Error(`unknown GARUDA_PAYOUT_EXECUTOR "${executorKind}" (treasury-key)`);
+    payoutExecutor = new SolanaTreasuryPayout({ rpcUrl, rpc: new HttpRpc(rpcUrl), mint: usdc.mint, treasury: authority });
+  } catch (e) {
+    console.error(`[garuda] refusing to start chain mode: ${e instanceof Error ? e.message : e}`);
     process.exit(1);
   }
-  if (executorKind !== "treasury-key") {
-    console.error(`[garuda] unknown GARUDA_PAYOUT_EXECUTOR "${executorKind}" (treasury-key)`);
-    process.exit(1);
-  }
-  payoutExecutor = new SolanaTreasuryPayout({ rpcUrl, rpc: new HttpRpc(rpcUrl), mint: usdc.mint, treasury: authority });
 }
 
 // Payout policy: GARUDA_PAYOUT_SPLIT (default 0.8), GARUDA_PAYOUT_AUTO_MAX (default 500 USD). Invalid values stop the boot.
@@ -162,6 +212,28 @@ try {
   early = new EarlyAccessService({ ...earlyBase, enabled: false });
 }
 
+// Squire launch: mainnet USDC checkout for Squire only, capped by SQUIRE_SALE_CAP (UI uses SQUIRE_DISPLAY_CAP), opening at SQUIRE_SALE_OPENS_AT.
+// OFF unless CHECKOUT_MAINNET=true (exact) AND GARUDA_PAYMENT_RECEIVER is a valid address AND the RPC reports mainnet.
+// Receive-only: the server holds no key for the receiver and never sends funds. A bad setting keeps checkout off.
+const saleConfig: SaleConfig = saleConfigSafe(env, saleConfigFromEnv);
+let mainnetUsdc: MainnetUsdcReceiver | undefined;
+const mainnetCfg = mainnetCheckoutConfig(env);
+if (mainnetCfg.on) {
+  try {
+    const rpc = new EarlyRpc(mainnetCfg.rpcUrl);
+    await assertMainnetCluster(rpc);
+    mainnetUsdc = new MainnetUsdcReceiver({ rpc, receiver: mainnetCfg.receiver });
+    if (mainnetCfg.publicRpc) console.warn("[garuda-checkout] CHECKOUT_RPC_URL is not set: using the public mainnet RPC (rate limited). Set a paid RPC for launch.");
+  } catch (e) {
+    console.error(`[garuda-checkout] mainnet checkout config rejected, checkout stays OFF: ${e instanceof Error ? e.message : e}`);
+    mainnetUsdc = undefined;
+  }
+} else if ((env.CHECKOUT_MAINNET ?? "").trim() === "true") {
+  console.error(`[garuda-checkout] mainnet checkout stays OFF: ${mainnetCfg.reason}`);
+}
+const squireSale = new SquireSale(saleConfig, slotStore, Boolean(mainnetUsdc));
+const tierWaitlist = new TierWaitlist(waitlistStore, saleConfig.waitlistTiers);
+
 // Admin API (approve, reject and retry payouts). Off (routes answer 404) unless GARUDA_ADMIN_TOKEN is set.
 const adminToken = env.GARUDA_ADMIN_TOKEN?.trim() || undefined;
 if (adminToken && adminToken.length < MIN_ADMIN_TOKEN_LENGTH) {
@@ -172,11 +244,16 @@ if (adminToken && adminToken.length < MIN_ADMIN_TOKEN_LENGTH) {
 // Phase 2 Phoenix routing (packages/router, docs/phoenix-routing.md). OFF unless ROUTING_ENABLED=true; DRY_RUN by default
 // once enabled. Bound late because the router reads books through the service and the service feeds it fills.
 let router: PhoenixRouter | undefined;
+const liveHolder: { current?: FundedLiveRouter } = {};
 
 const service = new ChallengeService({
-  onFills: (ev) => router?.onFills(ev),
-  // Path to Funded (rulebook section 9): KYC and the risk review are manual ops steps unless set to "auto" (dev only).
-  kycMode: env.GARUDA_KYC_MODE === "auto" ? "auto" : "manual",
+  fundedLive: () => liveHolder.current,
+  // A live funded fill is already the Phoenix order. Do not also copy it through the A-book router.
+  onFills: (ev) => {
+    if (liveHolder.current?.mode === "live" && ev.stage === "funded" && !ev.demo) return;
+    router?.onFills(ev);
+  },
+  // Path to Funded: the risk review is a manual ops step unless set to "auto" (dev only). There is no identity check.
   fundedReview: env.GARUDA_FUNDED_REVIEW === "auto" ? "auto" : "manual",
   market,
   store,
@@ -186,6 +263,8 @@ const service = new ChallengeService({
   // GARUDA_REQUIRE_PAYMENT=1: paid tiers and revives stay closed (402) even with the chain off, so a server whose
   // chain is not set up yet never hands them out free. Demo accounts still open.
   ...(!knights && env.GARUDA_REQUIRE_PAYMENT === "1" ? { requirePayment: true, payments: new PaymentRequiredProvider() } : {}),
+  // Mainnet checkout on: paid tiers only ever open through a verified payment, whatever GARUDA_REQUIRE_PAYMENT says.
+  ...(!knights && mainnetUsdc ? { requirePayment: true, payments: new PaymentRequiredProvider() } : {}),
 });
 try {
   router = await createRouterFromEnv(env, {
@@ -209,8 +288,69 @@ try {
   router = undefined;
 }
 if (router?.mode !== "disabled") router?.start();
+
+try {
+  liveHolder.current = await createFundedLiveFromEnv(env, {
+    store: fundedLiveStore,
+    log: (m) => console.log(`[funded-live] ${m}`),
+    openVenue: async (cfg, secret) => {
+      const builderAuthority = env.PHOENIX_BUILDER_AUTHORITY?.trim();
+      return DevnetPhoenixVenue.create({
+        apiUrl: cfg.apiUrl!,
+        rpcUrl: cfg.rpcUrl ?? (cfg.cluster === "mainnet" ? "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com"),
+        firmAuthority: env.FUNDED_FIRM_AUTHORITY?.trim() || "",
+        delegateSecret: secret,
+        allowMainnet: cfg.allowMainnet,
+        ...(builderAuthority ? { builder: { authority: builderAuthority, pdaIndex: Number(env.PHOENIX_BUILDER_PDA_INDEX ?? 0), subaccountIndex: Number(env.PHOENIX_BUILDER_SUBACCOUNT_INDEX ?? 0) } } : {}),
+      });
+    },
+    openPreview: async (cfg) => {
+      const authority = env.FUNDED_FIRM_AUTHORITY?.trim() || "";
+      if (!authority) throw new Error("FUNDED_FIRM_AUTHORITY is not set");
+      const builderAuthority = env.PHOENIX_BUILDER_AUTHORITY?.trim();
+      return DevnetPhoenixVenue.create({
+        apiUrl: cfg.apiUrl!,
+        rpcUrl: cfg.rpcUrl ?? (cfg.cluster === "mainnet" ? "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com"),
+        firmAuthority: authority,
+        allowMainnet: cfg.allowMainnet,
+        previewOnly: true,
+        ...(builderAuthority ? { builder: { authority: builderAuthority, pdaIndex: Number(env.PHOENIX_BUILDER_PDA_INDEX ?? 0), subaccountIndex: Number(env.PHOENIX_BUILDER_SUBACCOUNT_INDEX ?? 0) } } : {}),
+      });
+    },
+  });
+} catch (e) {
+  console.error(`[funded-live] config rejected, funded routing stays OFF: ${e instanceof Error ? e.message : e}`);
+  liveHolder.current = undefined;
+}
+let fundedReconcile: ReturnType<typeof setInterval> | undefined;
+if (liveHolder.current?.mode === "live") {
+  const ms = Number(env.FUNDED_LIVE_RECONCILE_MS ?? 60_000);
+  if (Number.isFinite(ms) && ms > 0) {
+    fundedReconcile = setInterval(() => {
+      void liveHolder.current?.reconcile().catch((e) => console.error(`[funded-live] reconcile: ${e instanceof Error ? e.message : e}`));
+    }, ms);
+  }
+}
+const claimCodes = new ClaimCodeService(claimStore, service);
 const payouts = payoutExecutor ? new PayoutService({ service, executor: payoutExecutor, store: payoutStore }) : undefined;
-const purchases = usdc ? new PurchaseService({ service, usdc, store: orderStore }) : undefined;
+const referrals = new ReferralService({ store: referralStore });
+const onFulfilled = async (o: { id: string; wallet: string; kind: string; amountUsd: number }) => {
+  try {
+    await referrals.recordPurchase({ orderId: o.id, wallet: o.wallet, kind: o.kind, amountUsd: o.amountUsd });
+  } catch (e) {
+    console.error("[garuda-referrals] commission was not recorded:", e instanceof Error ? e.message : e);
+  }
+};
+const purchases = usdc
+  ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled })
+  : mainnetUsdc
+    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled })
+    : undefined;
+const sale0 = await squireSale.status().catch(() => undefined);
+console.log(
+  `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} display ${saleConfig.displayCap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
+);
+const devnetFaucet = usdc ? { mint: usdc.mint, airdrop: (wallet: string, amountBaseUnits: bigint) => usdc!.airdropTest(wallet, amountBaseUnits) } : undefined;
 
 // Heal anything an RPC outage left half done: knights whose onchain state lags, paid orders not fulfilled, refunds owed.
 const reconcileEveryMs = Number(env.GARUDA_RECONCILE_MS ?? 30_000);
@@ -231,6 +371,17 @@ if (chainOn) {
   void payouts!.reconcile().then((o) => console.log(`[garuda-chain] startup payout reconcile ${JSON.stringify(o)}`), (e) => console.error("[garuda-chain] startup payout reconcile failed:", e instanceof Error ? e.message : e));
   void service.reconcileKnights({ all: true }).catch((e) => console.error("[garuda-chain] startup sync failed:", e instanceof Error ? e.message : e));
   reconciler = setInterval(() => void run(), reconcileEveryMs);
+} else if (mainnetUsdc && purchases) {
+  // Mainnet: finish paid orders, pick up payments the browser did not report, expire stale quotes (frees their slot).
+  const run = async () => {
+    try {
+      const p = await purchases.reconcile();
+      if (p.fulfilled || p.stillOwed || p.expired || p.late) console.log(`[garuda-checkout] reconcile ${JSON.stringify(p)}`);
+    } catch (e) {
+      console.error("[garuda-checkout] reconcile failed:", e instanceof Error ? e.message : e);
+    }
+  };
+  reconciler = setInterval(() => void run(), Number(env.CHECKOUT_RECONCILE_MS ?? 20_000));
 }
 
 const feed = new PollingFeed({ provider: market, intervalMs: Number(env.GARUDA_POLL_MS ?? 1000) });
@@ -245,11 +396,49 @@ const worker = new RiskWorker({
 });
 if (env.GARUDA_WORKER !== "off") await worker.start();
 
+const trading = new TradingService({ store: tradingStore, market, challenges: service, env });
+// Sandbox strategy chat. Without OPENROUTER_API_KEY the chat stays off and /sandbox shows 'coming soon'.
+const chatConfig = chatConfigFromEnv(env);
+const chatKey = openRouterKey(env);
+const chat = new ChatService({
+  trading,
+  store: chatStore,
+  config: chatConfig,
+  llm: chatKey ? new OpenRouterClient(chatKey, chatConfig, { referer: env.GARUDA_PUBLIC_URL ? new URL(env.GARUDA_PUBLIC_URL).origin : undefined }) : undefined,
+});
+console.log(`[garuda] sandbox chat ${chat.enabled() ? `on (${chatConfig.model})` : "off (no provider key)"}`);
+const tape = recorderFromEnv(env);
+let recorder: TickRecorder | undefined;
+if (tape.enabled) {
+  recorder = new TickRecorder({
+    store: tradingStore,
+    symbols: tape.symbols,
+    source: phoenixTickSource(env.PHOENIX_API_URL),
+    retentionMs: tape.retentionMs,
+    maxRows: tape.maxRows,
+  });
+  await recorder.start();
+  console.log(`[garuda] sandbox recorder on: ${tape.symbols.join(",")}`);
+}
+
 const app = buildApp({
+  trading,
+  chat,
+  referrals,
   service,
   purchases,
+  launch: { sale: squireSale, waitlist: tierWaitlist, blockhash: mainnetUsdc ? () => mainnetUsdc!.latestBlockhash() : undefined },
+  devnetFaucet,
   payouts,
   adminToken,
+  adminWallets: (env.GARUDA_ADMIN_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+  claimCodes,
+  fundedLive: liveHolder.current,
+  reserve: {
+    address: env.GARUDA_RESERVE_ADDRESS?.trim() || undefined,
+    mint: env.GARUDA_RESERVE_MINT?.trim() || undefined,
+    rpcUrl: env.GARUDA_RESERVE_RPC_URL?.trim() || undefined,
+  },
   nft: knights ? { baseUrl: publicUrl, artDir: env.GARUDA_ART_DIR ?? DEFAULT_ART_DIR } : undefined,
   logger: true,
   routing: router,
@@ -264,13 +453,16 @@ const app = buildApp({
     worker: worker.metrics().running,
     market: market.name,
     early: earlyLabel,
-    chain: chainOn ? { cluster: "devnet", collection: knights!.collection, usdcMint: usdc!.mint, treasury: usdc!.treasury, dirtyKnights: service.dirtyKnightIds().length } : "off",
+    chain: chainOn ? { cluster: "devnet", collection: knights!.collection, usdcMint: usdc!.mint, treasury: usdc!.treasury, solFaucet: DEVNET_SOL_FAUCET, usdcFaucet: usdc!.mint === CIRCLE_DEVNET_USDC_MINT ? CIRCLE_DEVNET_USDC_FAUCET : null, dirtyKnights: service.dirtyKnightIds().length } : "off",
+    sandbox: { recorder: tape.enabled, coingecko: Boolean(env.COINGECKO_API_KEY?.trim()) },
   }),
   metrics: () => worker.metrics(),
 });
 
 const shutdown = async () => {
+  await recorder?.close();
   if (reconciler) clearInterval(reconciler);
+  if (fundedReconcile) clearInterval(fundedReconcile);
   await payouts?.idle();
   await router?.stop();
   await worker.stop();

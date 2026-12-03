@@ -107,7 +107,13 @@ type ParsedTx = {
  */
 export async function verifyUsdcPayment(
   rpc: JsonRpc,
-  cfg: { mint: string; treasury: string; commitment?: "confirmed" | "finalized" },
+  cfg: {
+    mint: string;
+    treasury: string;
+    commitment?: "confirmed" | "finalized";
+    /** When set, only USDC that lands in THIS token account (the treasury's associated token account) counts as paid. */
+    treasuryTokenAccount?: string;
+  },
   i: VerifyPaymentInput,
 ): Promise<VerifyPaymentResult> {
   if (!/^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(i.signature)) return { status: "invalid", reason: "bad_signature" };
@@ -132,7 +138,7 @@ export async function verifyUsdcPayment(
   let payerIdx: number | undefined;
   let payerDelta = 0n;
   for (const [idx, e] of delta) {
-    if (e.owner === cfg.treasury) toTreasury += e.d;
+    if (e.owner === cfg.treasury && (!cfg.treasuryTokenAccount || keys[idx]?.pubkey === cfg.treasuryTokenAccount)) toTreasury += e.d;
     if (e.owner === i.wallet && e.d < payerDelta) {
       payerDelta = e.d;
       payerIdx = idx;
@@ -179,6 +185,16 @@ export class SolanaUsdc implements UsdcChain {
 
   async verifyPayment(i: VerifyPaymentInput): Promise<VerifyPaymentResult> {
     return verifyUsdcPayment(this.o.rpc, { mint: this.mint, treasury: this.treasury, commitment: this.commitment }, i);
+  }
+
+  /**
+   * Mint test USDC to a wallet. Only succeeds when this process's key is the mint authority (the mint from
+   * `pnpm chain:setup`). Circle's devnet USDC mint rejects it. Devnet only: the constructor already refused mainnet.
+   */
+  async airdropTest(owner: string, amountBaseUnits: bigint): Promise<{ tokenAccount: string }> {
+    if (amountBaseUnits <= 0n) throw new Error("amount must be positive");
+    const tokenAccount = await mintTestTokens(this.umi, this.mint, owner, amountBaseUnits);
+    return { tokenAccount };
   }
 
   async refund(i: RefundInput): Promise<{ signature: string; alreadyRefunded: boolean }> {

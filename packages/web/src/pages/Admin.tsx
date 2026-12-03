@@ -1,0 +1,385 @@
+import { useEffect, useState } from "react";
+import { api, errorText } from "../lib/api";
+import { AffiliateDesk } from "../components/AffiliateDesk";
+import { API_URL } from "../lib/config";
+import { pct, usd } from "../lib/format";
+
+const TOKEN_KEY = "garuda.admin.token";
+
+async function downloadCsv(token: string) {
+  const res = await fetch(`${API_URL}/admin/claim-codes.csv`, { headers: { authorization: `Bearer ${token}` } });
+  const text = await res.text();
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "garuda-claim-codes.csv";
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+type CodeRow = { code: string; status: string; uses: number; maxUses: number; label?: string; expiresAt?: number };
+type GradClaim = {
+  challengeId: string;
+  tier: string;
+  knight: string;
+  accountSize: number;
+  wallet?: string;
+  claimedAt: number;
+  passedAt?: number;
+  closedProfitPct: number;
+  tradingDays: number;
+  bestDayShare: number | null;
+  drawdownUsedPct: number;
+  claim: { status: string; reason?: string; fundedId?: string };
+};
+type FundedAccount = {
+  challengeId: string;
+  subaccountIndex: number;
+  status: string;
+  onchain?: boolean;
+  accountSizeUsd: number;
+  collateralUsd: number;
+  halted: boolean;
+  drift: boolean;
+  driftDetail?: string;
+  error?: string;
+  lastReconcileAt?: number;
+  positions: { symbol: string; size: number; price: number }[];
+};
+type Overview = {
+  accountsByTier?: Record<string, number>;
+  codes?: { issued: number; unused: number; claimed: number; expired: number; revoked: number };
+  payouts?: { count: number; totalUsd: number };
+  fundedLive?: {
+    mode: string;
+    halted: boolean;
+    reason?: string;
+    markets?: string[];
+    dryRun?: boolean;
+    fundingEnabled?: boolean;
+    mainnet?: boolean;
+    killSwitch?: boolean;
+    cluster?: string;
+    caps?: { maxOrderNotionalUsd: number; maxAccountNotionalUsd: number; maxGlobalNotionalUsd: number; maxLeverage: number };
+    accounts?: FundedAccount[];
+  };
+};
+
+function FundedDesk({ token, live, onDone, onError }: { token: string; live: Overview["fundedLive"]; onDone: () => void; onError: (m: string) => void }) {
+  const accounts = live?.accounts ?? [];
+  const caps = live?.caps;
+  const [note, setNote] = useState<string | null>(null);
+  const act = async (path: string) => {
+    setNote(null);
+    onError("");
+    try {
+      const out = await api.admin(token, path, "POST", {});
+      onDone();
+      const fund = out.fund as { ok?: boolean; reason?: string } | undefined;
+      if (fund && fund.ok === false) {
+        const msg = fund.reason === "funding_disabled" ? "Funding is off. Set FUNDED_SUBACCOUNT_FUNDING=true before USDC can move." : (fund.reason ?? "Funding did not move USDC.");
+        setNote(msg);
+        onError(msg);
+      }
+    } catch (e) {
+      const msg = errorText(e);
+      setNote(msg);
+      onError(msg);
+    }
+  };
+  return (
+    <section data-testid="funded-desk" style={{ paddingBottom: 24 }}>
+      <p className="mute">
+        Cluster {live?.cluster ?? "—"}. Dry run {live?.dryRun === false ? "off" : "on"}. Funding {live?.fundingEnabled ? "on" : "off"}. Mainnet {live?.mainnet ? "allowed" : "off"}. Kill switch {live?.killSwitch ? "on" : "off"}.
+        {caps ? ` Caps: ${usd(caps.maxOrderNotionalUsd)} per order, ${usd(caps.maxAccountNotionalUsd)} per account, ${usd(caps.maxGlobalNotionalUsd)} total, ${caps.maxLeverage}x.` : ""}
+      </p>
+      <p className="mute">Each row is one Phoenix isolated subaccount under the platform authority. Halt stops that account only. Flatten sends reduce-only orders and only when you click it.</p>
+      {accounts.length === 0 && <p className="empty-note" data-testid="funded-empty">No funded subaccounts yet. Approving a graduation reserves one.</p>}
+      {note && <p className="dn" data-testid="funded-note">{note}</p>}
+      {accounts.length > 0 && (
+        <div data-testid="funded-accounts">
+          {accounts.map((a) => (
+            <div key={a.challengeId} data-testid={`funded-${a.challengeId}`} className="panel" style={{ padding: 12, margin: "8px 0", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
+              <div><span className="mute">Account</span><div>{a.challengeId.slice(0, 8)}</div></div>
+              <div><span className="mute">Subaccount</span><div>{a.subaccountIndex}{a.onchain ? "" : " · not on chain"}</div></div>
+              <div><span className="mute">Status</span><div>{a.status}{a.halted ? " · halted" : ""}{a.error ? ` · ${a.error}` : ""}</div></div>
+              <div><span className="mute">Balance</span><div>{usd(a.collateralUsd)}</div></div>
+              <div><span className="mute">Positions</span><div>{a.positions.length === 0 ? "flat" : a.positions.map((p) => `${p.symbol} ${p.size > 0 ? "+" : ""}${p.size}`).join(", ")}</div></div>
+              <div><span className="mute">Reconcile</span><div>{when(a.lastReconcileAt)}</div></div>
+              <div><span className="mute">Drift</span><div>{a.drift ? a.driftDetail ?? "drift" : "—"}</div></div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "end" }}>
+                {a.status !== "funded" && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-fund-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/fund`)}>Fund</button>}
+                {a.halted
+                  ? <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-resume-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/resume`)}>Resume</button>
+                  : <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-halt-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/halt`)}>Halt</button>}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function when(ts?: number): string {
+  if (!ts) return "—";
+  return new Date(ts).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+}
+
+type RefundDue = { id: string; wallet: string; amountUsd: number; paidBaseUnits?: string; signature?: string; failure?: string; createdAt: number };
+
+/** Mainnet Squire orders that took money but delivered nothing (paid after sell-out). Refund by hand, then record it here. */
+function RefundDesk({ token, onError }: { token: string; onError: (m: string) => void }) {
+  const [rows, setRows] = useState<RefundDue[] | null>(null);
+  const [sig, setSig] = useState<Record<string, string>>({});
+  const load = async () => {
+    try {
+      const out = await api.admin(token, "/admin/orders/refund-due");
+      setRows((out.orders as RefundDue[]) ?? []);
+    } catch (e) {
+      // 404: no checkout on this server.
+      setRows([]);
+      const m = errorText(e);
+      if (!/not configured|404/i.test(m)) onError(m);
+    }
+  };
+  useEffect(() => {
+    void load();
+  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mark = async (id: string) => {
+    try {
+      await api.admin(token, `/admin/orders/${id}/refunded`, "POST", { signature: (sig[id] ?? "").trim() });
+      await load();
+    } catch (e) {
+      onError(errorText(e));
+    }
+  };
+  if (!rows) return <p className="mute">Loading...</p>;
+  if (rows.length === 0) return <p className="mute" data-testid="refund-due-empty">No refunds owed.</p>;
+  return (
+    <table className="admin-table" data-testid="refund-due">
+      <thead><tr><th>Order</th><th>Wallet</th><th>Paid</th><th>Payment tx</th><th>Why</th><th>Refund tx</th><th /></tr></thead>
+      <tbody>
+        {rows.map((o) => (
+          <tr key={o.id}>
+            <td className="mono">{o.id}</td>
+            <td className="mono">{o.wallet}</td>
+            <td>{o.paidBaseUnits ? (Number(o.paidBaseUnits) / 1e6).toFixed(2) : o.amountUsd} USDC</td>
+            <td className="mono">{o.signature ? <a href={`https://solscan.io/tx/${o.signature}`} target="_blank" rel="noreferrer">{o.signature.slice(0, 10)}…</a> : "—"}</td>
+            <td>{o.failure ?? ""}</td>
+            <td><input value={sig[o.id] ?? ""} onChange={(e) => setSig({ ...sig, [o.id]: e.target.value })} placeholder="refund signature" /></td>
+            <td><button className="btn btn-ghost btn-sm" type="button" disabled={(sig[o.id] ?? "").trim().length < 32} onClick={() => void mark(o.id)}>Mark refunded</button></td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export function Admin() {
+  const [token, setToken] = useState(() => sessionStorage.getItem(TOKEN_KEY) ?? "");
+  const [overview, setOverview] = useState<Overview | null>(null);
+  const [codes, setCodes] = useState<CodeRow[]>([]);
+  const [err, setErr] = useState<string | null>(null);
+  const [label, setLabel] = useState("");
+  const [count, setCount] = useState(1);
+  const [maxUses, setMaxUses] = useState(1);
+  const [claims, setClaims] = useState<GradClaim[]>([]);
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [airWallet, setAirWallet] = useState("");
+  const [airAmt, setAirAmt] = useState(100);
+  const [airMsg, setAirMsg] = useState<string | null>(null);
+
+  const load = async (bearer = token) => {
+    setErr(null);
+    try {
+      const [ov, list, queue] = await Promise.all([
+        api.admin(bearer, "/admin/overview"),
+        api.admin(bearer, "/admin/claim-codes"),
+        api.admin(bearer, "/admin/claims"),
+      ]);
+      sessionStorage.setItem(TOKEN_KEY, bearer);
+      setOverview(ov as Overview);
+      setCodes(((list.codes as CodeRow[]) ?? []));
+      setClaims(((queue.claims as GradClaim[]) ?? []));
+    } catch (e) {
+      setOverview(null);
+      setErr(errorText(e));
+    }
+  };
+
+  const generate = async () => {
+    setErr(null);
+    try {
+      await api.admin(token, "/admin/claim-codes", "POST", { count, maxUses, label: label || undefined });
+      await load();
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+
+  const revoke = async (code: string) => {
+    await api.admin(token, `/admin/claim-codes/${code}/revoke`, "POST", {});
+    await load();
+  };
+
+  const halt = async (path: string) => {
+    await api.admin(token, path, "POST", {});
+    await load();
+  };
+
+  const decide = async (id: string, decision: "approve" | "reject") => {
+    setErr(null);
+    try {
+      if (decision === "approve") await api.admin(token, `/admin/claims/${id}/approve`, "POST", {});
+      else {
+        const reason = (reasons[id] ?? "").trim();
+        if (!reason) {
+          setErr("A rejection needs a reason.");
+          return;
+        }
+        await api.admin(token, `/admin/claims/${id}/reject`, "POST", { reason });
+      }
+      await load();
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+
+  const airdrop = async () => {
+    setAirMsg(null);
+    setErr(null);
+    try {
+      const out = await api.admin(token, "/admin/devnet-usdc/airdrop", "POST", { wallet: airWallet.trim(), amountUsd: airAmt });
+      setAirMsg(`Sent ${out.amountUsd} test USDC on devnet to ${String(out.wallet).slice(0, 4)}…${String(out.wallet).slice(-4)}.`);
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+
+  const pending = claims.filter((c) => c.claim.status === "under_review");
+  const history = claims.filter((c) => c.claim.status === "approved" || c.claim.status === "rejected").slice(-12).reverse();
+
+  return (
+    <main className="pg-admin" data-testid="admin">
+      <div className="eyebrow">Admin</div>
+      <h1 className="pt">Desk</h1>
+      <p className="mute">Not linked from the public nav. The token stays in this tab. Claimer wallets are already shortened by the API.</p>
+      {!overview && (
+        <div className="admin-gate panel" style={{ padding: 18 }}>
+          <label>Admin token<input value={token} onChange={(e) => setToken(e.target.value)} type="password" autoComplete="off" data-testid="admin-token" style={{ display: "block", width: "100%", marginTop: 8, padding: 10 }} /></label>
+          <button className="btn btn-fire" type="button" style={{ marginTop: 12 }} onClick={() => void load()} data-testid="admin-enter">Enter</button>
+          {err && <p className="dn">{err}</p>}
+        </div>
+      )}
+      {overview && (
+        <>
+          <div className="admin-stats">
+            {Object.entries(overview.accountsByTier ?? {}).map(([tier, n]) => (
+              <div key={tier} className="panel" style={{ padding: 12 }}><b>{n}</b><span className="mute">{tier}</span></div>
+            ))}
+          </div>
+          <p>Codes issued {overview.codes?.issued ?? 0}, claimed {overview.codes?.claimed ?? 0}, unused {overview.codes?.unused ?? 0}.</p>
+          <p>Payouts paid {overview.payouts?.count ?? 0} · ${overview.payouts?.totalUsd ?? 0}.</p>
+          <p data-testid="admin-routing">Funded live routing: {overview.fundedLive?.mode}{overview.fundedLive?.halted ? " (halted)" : ""}{overview.fundedLive?.reason ? ` — ${overview.fundedLive.reason}` : ""}.</p>
+          <AffiliateDesk token={token} onError={setErr} />
+          <div style={{ display: "flex", gap: 8, margin: "8px 0 16px", flexWrap: "wrap" }}>
+            <button className="btn btn-ghost btn-sm" type="button" onClick={() => void halt("/admin/funded-live/halt")}>Halt new exposure</button>
+            <button className="btn btn-ghost btn-sm" type="button" onClick={() => void halt("/admin/funded-live/resume")}>Resume</button>
+            <button className="btn btn-ghost btn-sm" type="button" data-testid="funded-flatten" onClick={() => void halt("/admin/funded-live/flatten")}>Flatten funded positions</button>
+          </div>
+          <h2>Funded accounts</h2>
+          <FundedDesk token={token} live={overview.fundedLive} onDone={() => void load()} onError={setErr} />
+          <h2>Squire refunds owed</h2>
+          <p className="mute">Real USDC paid after Squire sold out. Nothing is refunded automatically: send it back from the receiver wallet, then paste the refund signature here.</p>
+          <RefundDesk token={token} onError={setErr} />
+          <h2>Graduation</h2>
+          <p className="mute">Passed challenges waiting on a risk review. Approve opens a funded account at the same size and reserves a Phoenix subaccount. Execution stays simulated until funded live routing is live. Moving USDC onto that subaccount is a separate switch and stays off until it is turned on.</p>
+          {pending.length === 0 && <p className="empty-note" data-testid="grad-empty">No claims waiting.</p>}
+          {pending.length > 0 && (
+            <table className="verify-table" data-testid="grad-queue">
+              <thead>
+                <tr><th>Trader</th><th>Tier</th><th>Size</th><th>Closed</th><th>Days</th><th>Best day</th><th>DD used</th><th>Passed</th><th>Claimed</th><th></th></tr>
+              </thead>
+              <tbody>
+                {pending.map((c) => (
+                  <tr key={c.challengeId} data-testid={`grad-${c.challengeId}`}>
+                    <td>{c.wallet ?? "—"}<div className="mute">{c.knight}</div></td>
+                    <td>{c.tier}</td>
+                    <td>{usd(c.accountSize)}</td>
+                    <td>{pct(c.closedProfitPct, 1)}</td>
+                    <td>{c.tradingDays}</td>
+                    <td>{c.bestDayShare === null ? "—" : pct(c.bestDayShare, 0)}</td>
+                    <td>{pct(c.drawdownUsedPct, 0)}</td>
+                    <td>{when(c.passedAt)}</td>
+                    <td>{when(c.claimedAt)}</td>
+                    <td>
+                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                        <button className="btn btn-fire btn-sm" type="button" data-testid={`grad-approve-${c.challengeId}`} onClick={() => void decide(c.challengeId, "approve")}>Approve</button>
+                        <input aria-label={`Reject reason for ${c.knight}`} placeholder="Reason" value={reasons[c.challengeId] ?? ""} onChange={(e) => setReasons((m) => ({ ...m, [c.challengeId]: e.target.value }))} style={{ width: 140, padding: 6 }} />
+                        <button className="btn btn-ghost btn-sm" type="button" data-testid={`grad-reject-${c.challengeId}`} onClick={() => void decide(c.challengeId, "reject")}>Reject</button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <h3>Recent decisions</h3>
+          {history.length === 0 && <p className="empty-note">No approvals or rejections yet.</p>}
+          {history.length > 0 && (
+            <table className="verify-table" data-testid="grad-history">
+              <thead><tr><th>Trader</th><th>Tier</th><th>Size</th><th>Decision</th><th>When</th><th>Reason</th></tr></thead>
+              <tbody>
+                {history.map((c) => (
+                  <tr key={c.challengeId}>
+                    <td>{c.wallet ?? "—"}</td>
+                    <td>{c.tier}</td>
+                    <td>{usd(c.accountSize)}</td>
+                    <td>{c.claim.status}</td>
+                    <td>{when(c.claimedAt)}</td>
+                    <td>{c.claim.reason ?? ""}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+
+          <h2>Devnet test USDC</h2>
+          <p className="mute">Mints test USDC from this server's devnet mint authority. It fails if the mint is Circle's. Capped at $10,000 per call. Not real money.</p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0 16px" }}>
+            <input aria-label="Airdrop wallet" value={airWallet} placeholder="Wallet" onChange={(e) => setAirWallet(e.target.value)} style={{ padding: 8, minWidth: 280 }} data-testid="airdrop-wallet" />
+            <input aria-label="Airdrop amount" type="number" min={1} max={10000} value={airAmt} onChange={(e) => setAirAmt(Number(e.target.value))} style={{ width: 100, padding: 8 }} />
+            <button className="btn btn-ghost btn-sm" type="button" onClick={() => void airdrop()} data-testid="airdrop-send">Airdrop test USDC</button>
+          </div>
+          {airMsg && <p data-testid="airdrop-ok">{airMsg}</p>}
+
+          <h2>Squire codes</h2>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
+            <input aria-label="How many" type="number" min={1} max={50} value={count} onChange={(e) => setCount(Number(e.target.value))} style={{ width: 80, padding: 8 }} />
+            <input aria-label="Max uses" type="number" min={1} max={1000} value={maxUses} onChange={(e) => setMaxUses(Number(e.target.value))} style={{ width: 80, padding: 8 }} />
+            <input aria-label="Label" value={label} placeholder="Label" onChange={(e) => setLabel(e.target.value)} style={{ padding: 8 }} />
+            <button className="btn btn-fire btn-sm" type="button" onClick={() => void generate()} data-testid="admin-generate">Generate</button>
+            <button className="btn btn-ghost btn-sm" type="button" onClick={() => void downloadCsv(token)}>CSV</button>
+          </div>
+          {err && <p className="dn">{err}</p>}
+          <table className="verify-table">
+            <thead><tr><th>Code</th><th>Status</th><th>Uses</th><th>Label</th><th></th></tr></thead>
+            <tbody>
+              {codes.map((c) => (
+                <tr key={c.code}>
+                  <td><a href={`/claim?code=${c.code}`}>{c.code}</a></td>
+                  <td>{c.status}</td>
+                  <td>{c.uses}/{c.maxUses}</td>
+                  <td>{c.label ?? ""}</td>
+                  <td>{c.status !== "revoked" && <button type="button" className="btn btn-ghost btn-sm" onClick={() => void revoke(c.code)}>Revoke</button>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {codes.length === 0 && <p className="empty-note">No codes yet.</p>}
+        </>
+      )}
+    </main>
+  );
+}

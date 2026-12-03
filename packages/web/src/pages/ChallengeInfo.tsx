@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../lib/session";
 import { pct, usd } from "../lib/format";
+import { COMMON_RULES, SCALING_RULES, TIERS } from "@garuda/rules";
 import { fallbackScalingTable } from "../lib/knight";
 import type { Rules, TierSpec } from "../lib/types";
 
@@ -14,21 +15,16 @@ const CLASS_LABEL: Record<string, string> = {
   index_other: "Other index and ETF",
   commodity_major: "Gold, silver and WTI oil",
   commodity_other: "Other commodities",
+  fx: "EURUSD, GBPUSD and USDJPY",
 };
 
-const FALLBACK_TIERS: Record<string, Pick<TierSpec, "name" | "accountSize" | "fee" | "reviveFee" | "payouts">> = {
-  demo: { name: "Demo", accountSize: 5_000, fee: 0, reviveFee: 0, payouts: false },
-  squire: { name: "Squire", accountSize: 5_000, fee: 39, reviveFee: 31.2, payouts: true },
-  knight: { name: "Knight", accountSize: 10_000, fee: 79, reviveFee: 63.2, payouts: true },
-  paladin: { name: "Paladin", accountSize: 15_000, fee: 119, reviveFee: 95.2, payouts: true },
-  ascended: { name: "Ascended", accountSize: 25_000, fee: 200, reviveFee: 160, payouts: true },
-};
+const FALLBACK_TIERS = TIERS;
 
 function useGuide() {
   const { rules } = useSession();
-  const common = rules?.common ?? { profitTargetPct: 0.1, dailyLossPct: 0.03, maxDrawdownPct: 0.06, profitSplit: 0.8, minPayoutUsd: 20 };
+  const common = rules?.common ?? COMMON_RULES;
   const tiers = rules?.tiers ?? (FALLBACK_TIERS as unknown as Rules["tiers"]);
-  const scaling = rules?.scaling ?? { levelUpProfitPct: 0.05, levelUpPayouts: 1, ascendedStepUsd: 5_000, ascendedMaxUsd: 100_000, table: fallbackScalingTable() };
+  const scaling = rules?.scaling ?? { ...SCALING_RULES, table: fallbackScalingTable() };
   return { rules, common, tiers, scaling };
 }
 
@@ -45,7 +41,7 @@ function Shell({ title, kicker, lead, children }: { title: string; kicker: strin
   );
 }
 
-/** Funded scaling ladder: every level size per tier, Lv.3 graduating into the next tier, Ascended up to Lv.16. */
+/** Funded scaling ladder: every level size per tier, Lv.3 graduating into the next tier, Ascended a single $25K level. */
 function ScalingTable({ table }: { table: NonNullable<Rules["scaling"]>["table"] }) {
   const squad = table.filter((r) => r.graduatesTo);
   const asc = table.find((r) => r.tier === "ascended");
@@ -79,7 +75,9 @@ function ScalingTable({ table }: { table: NonNullable<Rules["scaling"]>["table"]
           <thead>
             <tr>
               <th>Ascended</th>
-              {asc.levels.filter((_, i) => i % 3 === 0 || i === asc.levels.length - 1).map((l) => <th key={l.level}>Lv.{l.level}</th>)}
+              {asc.levels.length === 1
+                ? <th key={asc.levels[0]!.level}>Lv.{asc.levels[0]!.level} · Max level</th>
+                : asc.levels.filter((_, i) => i % 3 === 0 || i === asc.levels.length - 1).map((l) => <th key={l.level}>Lv.{l.level}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -145,7 +143,7 @@ export function ChallengeRules() {
       </div>
       <h2>How a challenge works</h2>
       <ul>
-        <li>Pay the fee in USDC, or start the free demo. Every paid challenge mints a knight NFT of that tier: a Paladin challenge mints a Paladin knight.</li>
+        <li>Pay the fee in USDC, or start the free demo. Every paid challenge opens your challenge account with a knight of that tier: a Paladin challenge opens a Paladin account.</li>
         <li>There is no time limit. Trade until you meet every requirement below, or until a limit ends the account.</li>
       </ul>
       <h2 id="path-to-funded">Path to funded</h2>
@@ -156,8 +154,7 @@ export function ChallengeRules() {
         <li><b>At least {minDays} trading days.</b> A UTC day counts when you open or close at least one position. The days do not need to be in a row, so hitting {target} on day one is not enough.</li>
         <li><b>Best day rule.</b> Your best single UTC day can be at most {best} of the total profit from all your profitable days. Losing days are ignored. This never ends the account: if one day is too big, keep trading until the profit is spread out.</li>
         <li><b>Claim your funded account.</b> Once 1 to 4 are met, press Claim. Nothing opens on its own.</li>
-        <li><b>Verify your identity.</b> A government ID and a live selfie are checked before funded trading starts.</li>
-        <li><b>Risk review, about one business day.</b> Garuda checks for hedging across accounts or outside Garuda, collusion, feed or latency exploits, account sharing, and all in lottery style cycling. Approval opens the funded account.</li>
+        <li><b>Risk review, about one business day.</b> Garuda checks for hedging across accounts or outside Garuda, collusion, feed or latency exploits, account sharing, and all in lottery style cycling. Approval opens the funded account. No identity documents are required.</li>
         <li><b>First payout on demand.</b> Once funded and in profit, with every position closed, at least {usd(common.minPayoutUsd)} due to you, and the best day rule met for the payout cycle, request a payout. There is no waiting period.</li>
       </ol>
       <ul>
@@ -170,8 +167,8 @@ export function ChallengeRules() {
       <ul>
         <li>The level up is applied automatically, usually the moment that payout is paid. If you hold an open position at that time, it applies as soon as you are flat.</li>
         <li>Each level moves the account to the next size below. The {dd} max drawdown floor and the {daily} daily loss limit reset to the new size. The split stays {split}.</li>
-        <li>Squire, Knight and Paladin have three levels. Levelling up from Lv.3 graduates your account into Lv.1 of the next tier, and your knight NFT becomes that tier, with its art.</li>
-        <li>Ascended grows {usd(scaling.ascendedStepUsd)} per level, up to {usd(scaling.ascendedMaxUsd)} at Lv.16.</li>
+        <li>Squire, Knight and Paladin have three levels. Levelling up from Lv.3 graduates your account into Lv.1 of the next tier, and your knight becomes that tier, with its art.</li>
+        <li>Ascended is a single {usd(scaling.ascendedMaxUsd)} level. There is no scaling above it.</li>
         <li>A breach ends the funded account as usual. A revive restarts a challenge at your knight's current tier, and the next funded account starts at Lv.1.</li>
       </ul>
       <ScalingTable table={scaling.table} />
@@ -182,12 +179,16 @@ export function ChallengeRules() {
         <li>If equity touches either floor, even for a moment, positions close and the account ends. The knight becomes Wounded.</li>
         <li>You never owe trading losses. A breach only ends that account.</li>
       </ul>
+      <h2 id="api">Sandbox and API</h2>
+      <p data-testid="rules-api">
+        Your own strategy is allowed, including a bot or your own Claude project. Third-party copy trading and latency arbitrage are not. Orders from an API key are ordinary account orders and are logged with the key id. The API cannot move funds, request a payout, or trade a funded account. Try a strategy on the <Link to="/sandbox">sandbox</Link> before connecting a challenge.
+      </p>
       <h2>Payouts and revive</h2>
       <ul>
         <li>Funded accounts keep {split} of profit, paid in USDC. The minimum payout is {usd(common.minPayoutUsd)}.</li>
         <li>Requests up to $500 are approved automatically. Larger ones wait for review. All positions must be closed, the best day rule must hold since your last payout, and each payout sweeps the full profit.</li>
         <li>A Wounded knight can be revived at 20% off the same tier fee, up to 3 times, 24 hours after the breach. Revive starts a new challenge, not the old account.</li>
-        <li>Demo has the same risk rules, no NFT and no payouts.</li>
+        <li>Demo has the same risk rules, no knight and no payouts.</li>
       </ul>
       <p>
         <Link to="/challenges">See challenge tiers</Link>
@@ -256,12 +257,16 @@ export function ChallengeFaq() {
   const ascended = tiers.ascended;
   const items: [string, string][] = [
     [
+      "Can I use a bot or Claude?",
+      "Yes, for your own strategy. Third-party copy trading and latency arbitrage are not allowed. The sandbox at /sandbox backtests and paper-trades without touching a paid account. A connected API key trades a challenge you own. Funded accounts are not on the API. Every API order is logged with the key id.",
+    ],
+    [
       "How do challenges work?",
       `You pick a tier, pay the fee in USDC, and trade a simulated account against the live Phoenix book. There is no time limit. Stay inside the ${pct(common.dailyLossPct, 0)} daily loss and ${pct(common.maxDrawdownPct, 0)} static drawdown, and pass by meeting the Path to Funded rules.`,
     ],
     [
       "When do I get a funded account?",
-      `You pass when four things are true at once: your closed balance is up ${pct(common.profitTargetPct, 0)} (open profit does not count), you have no open positions, you traded on at least ${common.minTradingDays ?? 3} UTC days, and your best day is no more than ${pct(common.bestDayMaxShare ?? 0.5, 0)} of your profitable days. Then you claim the funded account, verify your identity, and Garuda runs a risk review that takes about one business day. Approval opens the funded account at Lv.1 of your tier, at the same starting balance.`,
+      `You pass when four things are true at once: your closed balance is up ${pct(common.profitTargetPct, 0)} (open profit does not count), you have no open positions, you traded on at least ${common.minTradingDays ?? 3} UTC days, and your best day is no more than ${pct(common.bestDayMaxShare ?? 0.5, 0)} of your profitable days. Then you claim the funded account and Garuda runs a risk review that takes about one business day. Approval opens the funded account at Lv.1 of your tier, at the same starting balance. No identity documents are required.`,
     ],
     [
       "Does passing pay me anything?",
@@ -269,7 +274,7 @@ export function ChallengeFaq() {
     ],
     [
       "What is the difference between demo and paid?",
-      `The demo is a free ${usd(tiers.demo.accountSize)} practice account with the same risk rules. It does not mint a knight NFT and has no payouts. Paid tiers start at ${usd(squire.fee)} for a ${usd(squire.accountSize)} Squire account and go up to ${usd(ascended.fee)} for a ${usd(ascended.accountSize)} Ascended account. Every tier is open to buy.`,
+      `The demo is a free ${usd(tiers.demo.accountSize)} practice account with the same risk rules. It does not open a knight and has no payouts. Paid tiers start at ${usd(squire.fee)} for a ${usd(squire.accountSize)} Squire account and go up to ${usd(ascended.fee)} for a ${usd(ascended.accountSize)} Ascended account. Every tier is open to buy.`,
     ],
     [
       "How do payouts work?",
@@ -277,19 +282,19 @@ export function ChallengeFaq() {
     ],
     [
       "How does my funded account grow?",
-      `Each funded account has a level, shown as tier and level, for example Squire Lv.2. It levels up when you have made ${pct(scaling.levelUpProfitPct, 0)} of its current size in closed profit since the last level up, and a payout you requested since then has been paid. Squire, Knight and Paladin have three levels each, and levelling up from Lv.3 moves you into Lv.1 of the next tier. Ascended grows ${usd(scaling.ascendedStepUsd)} a level up to ${usd(scaling.ascendedMaxUsd)}. The limits move to the new size and the split stays ${split}.`,
+      `Each funded account has a level, shown as tier and level, for example Squire Lv.2. It levels up when you have made ${pct(scaling.levelUpProfitPct, 0)} of its current size in closed profit since the last level up, and a payout you requested since then has been paid. Squire, Knight and Paladin have three levels each, and levelling up from Lv.3 moves you into Lv.1 of the next tier. Ascended is a single ${usd(scaling.ascendedMaxUsd)} level, with no scaling above it. The limits move to the new size and the split stays ${split}.`,
     ],
     [
       "Is this live mainnet trading?",
-      "Challenge accounts are simulated and fill against the live Phoenix order book. Fees and payouts use USDC on Solana devnet in the current deployment. Every screen shows a simulated account badge.",
+      "Challenge accounts are simulated and fill against the live Phoenix order book. Fees and payouts use USDC on Solana. Every screen shows a simulated account badge.",
     ],
     [
-      "What do knight NFTs do?",
-      "Every paid challenge mints a knight NFT of the tier you bought. Its tier, funded level and status live onchain. Passing does not change it; when your funded account levels up the knight's level follows, and when it graduates the knight becomes the next tier with new art. Rarity is cosmetic and never changes rules, size, or payouts.",
+      "What does my knight do?",
+      "Every paid challenge opens your challenge account with a knight of the tier you bought. It shows your tier, funded level and status. Passing does not change it; when your funded account levels up the knight's level follows, and when it graduates the knight becomes the next tier with new art. Rarity is cosmetic and never changes rules, size, or payouts.",
     ],
     [
       "How do I sign in?",
-      "Sign in with a Solana wallet, or with email through Privy. Email creates an embedded Solana wallet for you. Signing in needs no identity check; claiming a funded account does. Payouts go to the wallet you are signed in with.",
+      "Sign in with a Solana wallet, or with email through Privy. Email creates an embedded Solana wallet for you. Signing in does not ask for identity documents, and neither does claiming a funded account. Payouts go to the wallet you are signed in with.",
     ],
   ];
   return (

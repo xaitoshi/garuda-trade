@@ -9,6 +9,8 @@ import "./pilot-terminal.css";
 import "./battle.css";
 import "./calledit.css";
 import "./early.css";
+import "./sandbox.css";
+import "./ceremony.css";
 import "./landing-dots.css";
 import { App } from "./App";
 import { installSlidingIndicators } from "./lib/slide";

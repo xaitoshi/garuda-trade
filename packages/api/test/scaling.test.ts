@@ -116,12 +116,14 @@ describe("funded scaling", () => {
     expect(scaling(st)).toMatchObject({ level: 2, waitingForFlat: false });
   });
 
-  it("Ascended steps +$5,000 per level and stops at Lv.16 ($100,000)", async () => {
+  it("Ascended is a single $25,000 level; a level-up is a no-op", async () => {
     const rig = makePayoutRig({ deps: { payoutPolicy: { ...NO_BEST_DAY, autoMaxUsd: 100_000 } } });
     const f = await rig.svc.create({ tier: "ascended", stage: "funded", wallet: WALLET_A });
+    const before = await rig.svc.getState(f.id);
     const st = await levelUp(rig, f.id);
-    expect(scaling(st)).toMatchObject({ tier: "ascended", level: 2, size: 30_000, next: { level: 3, size: 35_000 } });
-    expect(st.risk.drawdownFloor).toBe(28_200);
+    expect(scaling(st)).toMatchObject({ tier: "ascended", level: 1, size: 25_000, atCap: true, next: undefined, eligible: false });
+    expect(st.account.startingBalance).toBe(25_000);
+    expect(st.risk.drawdownFloor).toBe(before.risk.drawdownFloor);
   });
 
   it("a level-up that would pass the $300,000 funded aggregate cap is held until there is room", async () => {

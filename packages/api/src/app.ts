@@ -17,16 +17,26 @@ import {
   leverageCap,
 } from "@garuda/risk-engine";
 import { PHOENIX_FEES } from "@garuda/sim-engine";
+import { ClaimError, type ClaimCodeService } from "./claim-codes.js";
+import type { FundedLivePort } from "./funded-live-port.js";
+import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier } from "./transparency.js";
 import { CANDLE_TIMEFRAMES, type CandleTimeframe, type MarketSnapshot } from "@garuda/market-data";
 import type { AuthService } from "./auth.js";
 import { DEFAULT_RATE_LIMITS, RateLimiter, type RateLimitConfig } from "./rate-limit.js";
-import { DEFAULT_ART_DIR, collectionMetadata, isKnightTierName, readArt, tierMetadata } from "@garuda/chain";
+import { DEFAULT_ART_DIR, collectionMetadata, isKnightTierName, readArt, tierMetadata, usdToBaseUnits } from "@garuda/chain";
 import { payoutView, type Payout, type PayoutService, type PayoutStatus } from "./payouts.js";
 import type { PurchaseService } from "./purchases.js";
+import type { SquireSale } from "./squire-sale.js";
+import type { TierWaitlist } from "./tier-waitlist.js";
 import { ChallengeService, ServiceError } from "./service.js";
 import { MediaProxy, TweetLookup } from "./tweets.js";
 import { InMemoryUploadStore, registerUploadRoutes, type UploadStore } from "./uploads.js";
-import { registerEarlyRoutes, type EarlyAccessService } from "./early.js";
+import { isSolanaAddress, registerEarlyRoutes, type EarlyAccessService } from "./early.js";
+import { registerTradingRoutes } from "./trading/routes.js";
+import type { TradingService } from "./trading/service.js";
+import type { TradingLimits } from "./trading/limits.js";
+import type { ChatService } from "./trading/chat.js";
+import type { ReferralService } from "./referrals.js";
 
 const tierEnum = z.enum(TIER_IDS as [string, ...string[]]);
 
@@ -47,6 +57,7 @@ const purchaseChallengeBody = z.object({
   /** Cosmetic name for the knight a paid challenge mints. */
   knightName: z.string().trim().min(1).max(24).optional(),
 });
+const waitlistBody = z.object({ tier: z.string().min(1).max(20), email: z.string().min(3).max(320) });
 const purchaseReviveBody = z.object({ challengeId: z.string().min(1).max(64), wallet: z.string().min(1).max(64).optional() });
 const confirmBody = z.object({ signature: z.string().min(64).max(100) });
 
@@ -68,8 +79,11 @@ const orderBody = z
 
 const payoutStatusEnum = z.enum(["pending_approval", "approved", "sending", "submitted", "paid", "rejected", "failed"]);
 const rejectPayoutBody = z.object({ reason: z.string().trim().min(1).max(500) });
-const claimStatusQuery = z.enum(["kyc_pending", "under_review", "approved", "rejected"]).optional();
-const kycBody = z.object({ decision: z.enum(["approve", "reject"]), reason: z.string().trim().min(1).max(500).optional() });
+const claimStatusQuery = z.enum(["under_review", "approved", "rejected"]).optional();
+const airdropBody = z.object({
+  wallet: z.string().min(32).max(44),
+  amountUsd: z.number().positive().max(10_000),
+});
 const routingTraderBody = z.object({
   enabled: z.boolean(),
   multiplier: z.number().positive().max(10).optional(),
@@ -96,8 +110,20 @@ export interface RoutingAdmin {
 export const MIN_ADMIN_TOKEN_LENGTH = 24;
 
 const nonceBody = z.object({ wallet: z.string().min(32).max(44) });
-const privyBody = z.object({ accessToken: z.string().min(20).max(8192), wallet: z.string().min(32).max(44).optional() });
-const verifyBody = z.object({ wallet: z.string().min(32).max(44), nonce: z.string().min(8).max(64), signature: z.string().min(64).max(128) });
+const refField = z.string().trim().min(1).max(32).optional();
+const privyBody = z.object({ accessToken: z.string().min(20).max(8192), wallet: z.string().min(32).max(44).optional(), ref: refField, capturedAt: z.number().int().optional() });
+const verifyBody = z.object({ wallet: z.string().min(32).max(44), nonce: z.string().min(8).max(64), signature: z.string().min(64).max(128), ref: refField, capturedAt: z.number().int().optional() });
+const referralCodeBody = z.object({ code: z.string().trim().max(32).optional() }).strict();
+const referralBindBody = z.object({ code: z.string().trim().min(1).max(32), capturedAt: z.number().int().optional() }).strict();
+const referralClickBody = z.object({ code: z.string().trim().min(1).max(32), visitorId: z.string().trim().min(8).max(64) }).strict();
+const rateBody = z.object({ rateBps: z.number().int() }).strict();
+const grantBody = z.object({ query: z.string().trim().min(1).max(64), rateBps: z.number().int() }).strict();
+const defaultRateBody = z.object({ defaultRateBps: z.number().int() }).strict();
+const paidBody = z.object({ signature: z.string().trim().min(32).max(128) }).strict();
+const personalKeyBody = z.object({
+  name: z.string().trim().min(1).max(40),
+  scopes: z.array(z.enum(["read", "trade"])).min(1).max(2),
+}).strict();
 
 export interface AppOptions {
   service: ChallengeService;
@@ -118,6 +144,16 @@ export interface AppOptions {
   health?: () => Record<string, unknown> | Promise<Record<string, unknown>>;
   /** USDC checkout (M4). Enables the /purchases routes. */
   purchases?: PurchaseService;
+  /**
+   * Squire launch: GET /launch (sale state, Squire left, waitlisted tiers) and POST /waitlist. Absent = no routes.
+   * `blockhash` serves the browser a mainnet blockhash from the server's RPC when mainnet checkout is on.
+   */
+  launch?: { sale: SquireSale; waitlist: TierWaitlist; blockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }> };
+  /**
+   * Devnet test-USDC airdrop. Present only when the server key is the mint authority of GARUDA_USDC_MINT.
+   * Admin routes only. Never wired for mainnet.
+   */
+  devnetFaucet?: { mint: string; airdrop(wallet: string, amountBaseUnits: bigint): Promise<{ tokenAccount: string }> };
   /** USDC payouts (M8). Enables the /payouts routes. */
   payouts?: PayoutService;
   /**
@@ -125,6 +161,14 @@ export interface AppOptions {
    * (404). At least 24 characters; generate with `openssl rand -hex 32`.
    */
   adminToken?: string;
+  /** Solana pubkeys that may call /admin with their Garuda session, in addition to the bearer token. */
+  adminWallets?: string[];
+  /** Squire claim codes. Absent: /claim and /admin/claim-codes answer 404. */
+  claimCodes?: ClaimCodeService;
+  /** Funded live routing. Absent means disabled. */
+  fundedLive?: FundedLivePort;
+  /** Public reserve address. Empty means the verify panel shows an empty state. */
+  reserve?: { address?: string; mint?: string; rpcUrl?: string };
   /** Where the knight metadata JSON and PNGs are served from (the /nft routes). baseUrl must match what was written onchain. */
   nft?: { baseUrl: string; artDir?: string };
   /** Served at GET /metrics (worker latency, feed health). */
@@ -146,6 +190,13 @@ export interface AppOptions {
   routing?: RoutingAdmin;
   /** Garuda Beta Access (/early). Absent = the /early routes do not exist. */
   early?: EarlyAccessService;
+  /** Sandbox and the trader API (/v1 and /api/v1). */
+  trading?: TradingService;
+  tradingLimits?: TradingLimits;
+  /** Sandbox strategy chat (POST /v1/sandbox/chat). Absent = the chat routes do not exist. */
+  chat?: ChatService;
+  /** Referral codes, affiliate rates, and the commission ledger. Absent = those routes do not exist. */
+  referrals?: ReferralService;
 }
 
 export function buildApp(opts: AppOptions): FastifyInstance {
@@ -165,6 +216,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     throw new Error(`GARUDA_ADMIN_TOKEN must be at least ${MIN_ADMIN_TOKEN_LENGTH} characters`);
   }
   const adminDigest = opts.adminToken ? createHash("sha256").update(opts.adminToken).digest() : undefined;
+  const adminWallets = new Set((opts.adminWallets ?? []).map((w) => w.trim()).filter(Boolean));
+  const claimLimiter = new RateLimiter({ limit: 8, windowMs: 60_000 }, now);
 
   const limit = (req: FastifyRequest, reply: { header(k: string, v: string | number): unknown }, l: RateLimiter | undefined, key: string, scope: string) => {
     if (!l) return;
@@ -188,7 +241,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       reply.header("Access-Control-Expose-Headers", "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining");
       if (req.method === "OPTIONS") {
         reply.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-        reply.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key");
+        reply.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Garuda-Account");
         reply.header("Access-Control-Max-Age", 600);
         return reply.status(204).send();
       }
@@ -207,18 +260,28 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("preHandler", async (req) => {
     const path = req.url.split("?")[0]!;
     if (!path.startsWith("/admin/")) return;
-    if (!adminDigest) throw new ServiceError(404, "not_found", "Not found");
+    if (!adminDigest && adminWallets.size === 0) throw new ServiceError(404, "not_found", "Not found");
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : "";
-    const given = createHash("sha256").update(token).digest();
-    if (!timingSafeEqual(given, adminDigest)) throw new ServiceError(401, "admin_unauthorized", "Admin token required");
+    if (adminDigest && token) {
+      const given = createHash("sha256").update(token).digest();
+      if (timingSafeEqual(given, adminDigest)) return;
+    }
+    if (auth && token && adminWallets.size > 0) {
+      const session = await auth.authenticate(token);
+      if (session && adminWallets.has(session.wallet)) {
+        walletOf.set(req, session.wallet);
+        return;
+      }
+    }
+    throw new ServiceError(401, "admin_unauthorized", "Admin token or an allowlisted wallet is required");
   });
 
   // Sign-in required on everything that touches an account; /health, /rules, /metrics and /auth/* stay public.
   app.addHook("preHandler", async (req, reply) => {
     if (!auth) return;
     const path = req.url.split("?")[0]!;
-    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout";
+    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/account" || path.startsWith("/account/");
     if (!isAccountRoute) return;
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
@@ -284,6 +347,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     builderCodeConfigured: opts.builderCodeConfigured ?? Boolean(process.env.PHOENIX_BUILDER_CODE),
     // Phase 2 A-book routing to Phoenix: "disabled" unless ROUTING_ENABLED=true ("dry_run", "live", or "<mode>:halted").
     routing: opts.routing?.healthLabel() ?? "disabled",
+    fundedLiveRouting: opts.fundedLive?.healthLabel() ?? "disabled",
   }));
 
   app.get("/rules", async () => ({
@@ -299,7 +363,6 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       minTradingDays: COMMON_RULES.minTradingDays,
       bestDayMaxShare: COMMON_RULES.bestDayMaxShare,
       claimRequired: true,
-      kyc: svc.kycMode,
       riskReview: svc.fundedReview,
       riskReviewTarget: "about 1 business day",
       payoutWaitingPeriodDays: 0,
@@ -441,12 +504,18 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   app.post("/auth/verify", async (req) => {
     if (!auth) throw new ServiceError(404, "auth_disabled");
-    return auth.verify(verifyBody.parse(req.body));
+    const body = verifyBody.parse(req.body);
+    const session = await auth.verify(body);
+    if (opts.referrals && body.ref) await opts.referrals.bind(session.wallet, body.ref, body.capturedAt);
+    return session;
   });
 
   app.post("/auth/privy", async (req) => {
     if (!auth) throw new ServiceError(404, "auth_disabled");
-    return auth.privySignIn(privyBody.parse(req.body));
+    const body = privyBody.parse(req.body);
+    const session = await auth.privySignIn(body);
+    if (opts.referrals && body.ref) await opts.referrals.bind(session.wallet, body.ref, body.capturedAt);
+    return session;
   });
 
   app.post("/auth/logout", async (req) => {
@@ -485,7 +554,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     await authorize(req, req.params.id);
     limit(req, reply, limiters?.orders, walletOf.get(req) ?? req.ip, "orders");
     const body = orderBody.parse(req.body);
-    const res = await svc.placeOrder(req.params.id, body);
+    const idem = req.headers["idempotency-key"];
+    const clientOrderId = (Array.isArray(idem) ? idem[0] : idem)?.trim();
+    const res = await svc.placeOrder(req.params.id, body, clientOrderId ? { clientOrderId } : {});
     return reply.status(res.accepted ? 201 : 422).send(res);
   });
 
@@ -514,7 +585,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return reply.status(res.replayed ? 200 : 201).send(res);
   });
 
-  /** Path to Funded step 5: claim the funded account on a passed challenge (then KYC, then the risk review). */
+  /** Path to Funded: claim the funded account on a passed challenge (then the risk review). */
   app.post<{ Params: { id: string } }>("/challenges/:id/claim", async (req, reply) => {
     await authorize(req, req.params.id);
     const state = await svc.claimFunded(req.params.id, { actorWallet: auth ? walletOf.get(req) : undefined });
@@ -583,16 +654,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post<{ Params: { id: string } }>("/admin/payouts/:id/retry", async (req) => adminResult(await payouts().retryNow(req.params.id, actorOf(req))));
 
   // ------------------------------------------------------------ Path to Funded admin (GARUDA_ADMIN_TOKEN)
-  // KYC is a manual ops step until a vendor (e.g. Sumsub) is integrated. TODO: replace /kyc with the vendor webhook.
+  // Graduation is a risk review. There is no identity check.
 
   app.get<{ Querystring: { status?: string } }>("/admin/claims", async (req) => {
     const st = claimStatusQuery.parse(req.query.status ?? undefined);
     return { claims: await svc.listClaims(st) };
-  });
-
-  app.post<{ Params: { id: string } }>("/admin/claims/:id/kyc", async (req) => {
-    const b = kycBody.parse(req.body ?? {});
-    return svc.setClaimKyc(req.params.id, { decision: b.decision, reason: b.reason, actor: actorOf(req) });
   });
 
   app.post<{ Params: { id: string } }>("/admin/claims/:id/approve", async (req) => svc.reviewClaim(req.params.id, { decision: "approve", actor: actorOf(req) }));
@@ -600,6 +666,21 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post<{ Params: { id: string } }>("/admin/claims/:id/reject", async (req) =>
     svc.reviewClaim(req.params.id, { decision: "reject", reason: rejectPayoutBody.parse(req.body ?? {}).reason, actor: actorOf(req) }),
   );
+
+  /** Mint test USDC from the server's devnet mint authority. Refused when checkout is off. Capped at $10,000 per call. */
+  app.post("/admin/devnet-usdc/airdrop", async (req) => {
+    const faucet = opts.devnetFaucet;
+    if (!faucet) throw new ServiceError(404, "payments_disabled", "Devnet USDC checkout is not configured on this server");
+    const body = airdropBody.parse(req.body ?? {});
+    if (!isSolanaAddress(body.wallet)) throw new ServiceError(400, "bad_wallet", "wallet must be a Solana address");
+    try {
+      const sent = await faucet.airdrop(body.wallet, usdToBaseUnits(body.amountUsd));
+      return { cluster: "devnet" as const, mint: faucet.mint, wallet: body.wallet, amountUsd: body.amountUsd, tokenAccount: sent.tokenAccount };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Airdrop failed";
+      throw new ServiceError(409, "airdrop_failed", `Could not mint test USDC. The server key must be the mint authority (pnpm chain:setup). Circle devnet USDC cannot be minted here. ${msg}`.slice(0, 400));
+    }
+  });
 
   // ------------------------------------------------------------ Phase 2: Phoenix routing admin (GARUDA_ADMIN_TOKEN)
 
@@ -632,6 +713,33 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
   app.post("/admin/routing/flatten", async (req) => ({ closed: await routing().flatten(actorOf(req)) }));
   app.post("/admin/routing/reconcile", async () => ({ reconcile: await routing().reconcile() }));
+
+  // ------------------------------------------------------------ Squire launch: sale state and tier waitlist
+
+  if (opts.launch) {
+    const launch = opts.launch;
+    app.get("/launch", async () => ({ squire: await launch.sale.status(), waitlist: launch.waitlist.tiers }));
+    app.post("/waitlist", async (req, reply) => {
+      const body = waitlistBody.parse(req.body);
+      // The signed-in wallet is attached when there is one. Signing in is not required to join.
+      const header = req.headers.authorization;
+      const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
+      const session = auth && token ? await auth.authenticate(token).catch(() => undefined) : undefined;
+      const out = await launch.waitlist.join({ tier: body.tier, email: body.email, wallet: session?.wallet, ip: req.ip });
+      return reply.status(out.status === "joined" ? 201 : 200).send(out);
+    });
+    app.get("/purchases/blockhash", async () => {
+      if (!launch.blockhash) throw new ServiceError(404, "payments_disabled", "Mainnet checkout is not configured on this server");
+      return launch.blockhash();
+    });
+    app.get("/admin/launch", async () => ({ squire: await launch.sale.status(), waitlist: await launch.waitlist.counts(), refundsDue: opts.purchases ? (await opts.purchases.refundsDue()).length : 0 }));
+  }
+
+  app.get("/admin/orders/refund-due", async () => ({ orders: await purchases().refundsDue() }));
+  app.post<{ Params: { id: string } }>("/admin/orders/:id/refunded", async (req) => {
+    const body = z.object({ signature: z.string().min(32).max(100) }).parse(req.body);
+    return { order: await purchases().markRefunded(req.params.id, body.signature) };
+  });
 
   // ------------------------------------------------------------ M4: USDC checkout
 
@@ -689,9 +797,221 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   if (opts.early) registerEarlyRoutes(app, opts.early, now);
 
+  registerVerifiableRoutes(app);
+
+  const me = (req: FastifyRequest) => {
+    const w = walletOf.get(req);
+    if (!w) throw new ServiceError(401, "unauthorized", "Sign in first");
+    return w;
+  };
+
+  if (opts.referrals) {
+    const ref = opts.referrals;
+    app.post("/referrals/click", async (req) => {
+      const body = referralClickBody.parse(req.body);
+      return ref.click(body.code, body.visitorId);
+    });
+    app.get("/account/referral", async (req) => ref.dashboard(me(req)));
+    app.post("/account/referral/code", async (req) => {
+      const body = referralCodeBody.parse(req.body ?? {});
+      const row = await ref.claimCode(me(req), body.code);
+      return { code: row.code, createdAt: row.createdAt };
+    });
+    app.post("/account/referral/bind", async (req) => {
+      const body = referralBindBody.parse(req.body);
+      return ref.bind(me(req), body.code, body.capturedAt);
+    });
+    app.get("/admin/referrals", async () => ref.adminView());
+    app.post("/admin/referrals/settings", async (req) => {
+      const body = defaultRateBody.parse(req.body);
+      return { defaultRateBps: await ref.setDefaultRate(body.defaultRateBps) };
+    });
+    app.post("/admin/affiliates", async (req) => {
+      const body = grantBody.parse(req.body);
+      return { affiliate: await ref.grantAffiliate(body.query, body.rateBps) };
+    });
+    app.post<{ Params: { wallet: string } }>("/admin/affiliates/:wallet/revoke", async (req) => ref.revokeAffiliate(decodeURIComponent(req.params.wallet)));
+    app.post<{ Params: { wallet: string } }>("/admin/affiliates/:wallet/rate", async (req) => {
+      const body = rateBody.parse(req.body);
+      return { rate: await ref.setAffiliateRate(decodeURIComponent(req.params.wallet), body.rateBps) };
+    });
+    app.post<{ Params: { id: string } }>("/admin/commissions/:id/paid", async (req) => {
+      const body = paidBody.parse(req.body);
+      return { commission: await ref.markPaid(req.params.id, body.signature) };
+    });
+  }
+
+  if (opts.trading) {
+    const trading = opts.trading;
+    app.get("/account/api-keys", async (req) => {
+      const keys = (await trading.listKeys(me(req))).filter((k) => k.mode === "personal");
+      return { keys };
+    });
+    app.post("/account/api-keys", async (req, reply) => {
+      const body = personalKeyBody.parse(req.body);
+      const made = await trading.createPersonalKey({ wallet: me(req), name: body.name, scopes: body.scopes });
+      return reply.status(201).send({ ...made, secretShownOnce: true });
+    });
+    app.delete<{ Params: { id: string } }>("/account/api-keys/:id", async (req) => trading.revokeKey(req.params.id, me(req)));
+  }
+
+  if (opts.trading) registerTradingRoutes(app, { trading: opts.trading, auth, limits: opts.tradingLimits, now, chat: opts.chat });
+
   return app;
+
+  function registerVerifiableRoutes(app: FastifyInstance) {
+    const liveLabel = () => opts.fundedLive?.healthLabel() ?? "disabled";
+    const payoutRows = async () => (opts.payouts ? opts.payouts.list({}) : []);
+    const reserve = async () => readReserveBalance({ address: opts.reserve?.address, mint: opts.reserve?.mint, rpcUrl: opts.reserve?.rpcUrl });
+
+    app.get("/verify", async () => verifyDocument({ payouts: await payoutRows(), reserve: await reserve(), fundedLiveRouting: liveLabel() }));
+    app.get("/verify/payouts.csv", async (_req, reply) => {
+      const csv = payoutCsv((await payoutRows()).map((p) => publicPayout(p)));
+      return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", "attachment; filename=garuda-payouts.csv").send(csv);
+    });
+    app.get("/stats", async () => {
+      const rows = await svc.store.summaries();
+      const fundedAccounts = rows.filter((r) => r.stage === "funded" && r.tier !== "demo" && r.status !== "wounded" && r.lifecycle !== "archived").length;
+      return statsDocument({ payouts: await payoutRows(), fundedAccounts, fundedLiveRouting: liveLabel() });
+    });
+    app.get("/leaderboard", async () => ({ rows: leaderboard(await svc.store.list()) }));
+    app.get<{ Params: { id: string } }>("/public/accounts/:id", async (req) => {
+      const ch = await svc.store.get(req.params.id);
+      if (!ch) throw new ServiceError(404, "not_found", "No public account");
+      const fills = (await opts.fundedLive?.publicFills(ch.id)) ?? [];
+      const view = publicAccount(ch, fills);
+      if (!view) throw new ServiceError(404, "not_listed", "This account is not public");
+      return view;
+    });
+
+    app.put<{ Params: { id: string } }>("/challenges/:id/listing", async (req) => {
+      await authorize(req, req.params.id);
+      const body = z.object({ listed: z.boolean(), showWallet: z.boolean().optional() }).parse(req.body ?? {});
+      return svc.setListing(req.params.id, { listed: body.listed, showWallet: body.showWallet ?? false });
+    });
+    app.post<{ Params: { id: string; ceremonyId: string } }>("/challenges/:id/ceremonies/:ceremonyId/seen", async (req) => {
+      await authorize(req, req.params.id);
+      return svc.markCeremonySeen(req.params.id, req.params.ceremonyId);
+    });
+
+    app.get<{ Querystring: { code?: string } }>("/claim/lookup", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      limit(req, reply, claimLimiter, `claim:${req.ip}`, "claim");
+      try {
+        return await opts.claimCodes.lookup(req.query.code ?? "");
+      } catch (e) {
+        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        throw e;
+      }
+    });
+    app.post("/claim/redeem", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
+      if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
+      limit(req, reply, claimLimiter, `claim:${wallet}`, "claim");
+      const body = z.object({ code: z.string().min(4).max(32), knight: z.string().max(32).optional() }).parse(req.body ?? {});
+      try {
+        const out = await opts.claimCodes.redeem(body.code, wallet, body.knight);
+        return reply.status(201).send(out);
+      } catch (e) {
+        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        throw e;
+      }
+    });
+
+    const codes = () => opts.claimCodes ?? (() => { throw new ServiceError(404, "not_found", "Not found"); })();
+    app.get("/admin/overview", async () => {
+      const summaries = await svc.store.summaries();
+      const payouts = await payoutRows();
+      const paid = payouts.filter((p) => p.status === "paid");
+      return {
+        accountsByTier: accountsByTier(summaries),
+        codes: opts.claimCodes ? await opts.claimCodes.counts(now()) : { issued: 0, unused: 0, claimed: 0, expired: 0, revoked: 0 },
+        payouts: { count: paid.length, totalUsd: Math.round(paid.reduce((s, p) => s + p.amountUsd, 0) * 100) / 100 },
+        fundedLive: opts.fundedLive ? await opts.fundedLive.status() : { mode: "disabled", halted: false, markets: [], dailyPnlUsd: 0, exposureUsd: 0 },
+      };
+    });
+    app.post("/admin/claim-codes", async (req, reply) => {
+      const body = z
+        .object({
+          count: z.number().int().min(1).max(50).optional(),
+          maxUses: z.number().int().min(1).max(1000).optional(),
+          expiresAt: z.number().optional(),
+          label: z.string().max(80).optional(),
+          note: z.string().max(280).optional(),
+        })
+        .parse(req.body ?? {});
+      try {
+        const created = await codes().generate({ ...body, actor: actorOf(req) });
+        return reply.status(201).send({ codes: created });
+      } catch (e) {
+        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        throw e;
+      }
+    });
+    app.get("/admin/claim-codes", async () => ({ codes: await codes().list() }));
+    app.get("/admin/claim-codes.csv", async (_req, reply) => {
+      const csv = await codes().csv();
+      return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", "attachment; filename=garuda-claim-codes.csv").send(csv);
+    });
+    app.post<{ Params: { code: string } }>("/admin/claim-codes/:code/revoke", async (req) => {
+      try {
+        return { code: await codes().revoke(req.params.code) };
+      } catch (e) {
+        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        throw e;
+      }
+    });
+    app.get("/admin/funded-live", async () => (opts.fundedLive ? opts.fundedLive.status() : { mode: "disabled", halted: false, markets: [], dailyPnlUsd: 0, exposureUsd: 0 }));
+    app.post("/admin/funded-live/halt", async (req) => {
+      if (!opts.fundedLive) throw new ServiceError(404, "not_found", "Not found");
+      await opts.fundedLive.halt(actorOf(req));
+      return opts.fundedLive.status();
+    });
+    app.post("/admin/funded-live/resume", async (req) => {
+      if (!opts.fundedLive) throw new ServiceError(404, "not_found", "Not found");
+      try {
+        await opts.fundedLive.resume(actorOf(req));
+      } catch (e) {
+        throw new ServiceError(409, "routing_disabled", e instanceof Error ? e.message : String(e));
+      }
+      return opts.fundedLive.status();
+    });
+    app.post("/admin/funded-live/flatten", async (req) => {
+      if (!opts.fundedLive?.flatten) throw new ServiceError(404, "not_found", "Not found");
+      return opts.fundedLive.flatten(actorOf(req));
+    });
+    app.post("/admin/funded-live/reconcile", async () => {
+      if (!opts.fundedLive?.reconcile) throw new ServiceError(404, "not_found", "Not found");
+      return { reconcile: await opts.fundedLive.reconcile() };
+    });
+    app.post<{ Params: { id: string } }>("/admin/funded-live/accounts/:id/halt", async (req) => {
+      if (!opts.fundedLive?.haltAccount) throw new ServiceError(404, "not_found", "Not found");
+      try {
+        await opts.fundedLive.haltAccount(req.params.id, actorOf(req));
+      } catch (e) {
+        throw new ServiceError(404, "subaccount_missing", e instanceof Error ? e.message : String(e));
+      }
+      return opts.fundedLive.status();
+    });
+    app.post<{ Params: { id: string } }>("/admin/funded-live/accounts/:id/resume", async (req) => {
+      if (!opts.fundedLive?.resumeAccount) throw new ServiceError(404, "not_found", "Not found");
+      try {
+        await opts.fundedLive.resumeAccount(req.params.id, actorOf(req));
+      } catch (e) {
+        throw new ServiceError(404, "subaccount_missing", e instanceof Error ? e.message : String(e));
+      }
+      return opts.fundedLive.status();
+    });
+    app.post<{ Params: { id: string } }>("/admin/funded-live/accounts/:id/fund", async (req) => {
+      if (!opts.fundedLive?.fundAccount) throw new ServiceError(404, "not_found", "Not found");
+      const result = await opts.fundedLive.fundAccount(req.params.id);
+      return { fund: result, ...(await opts.fundedLive.status()) };
+    });
+  }
 }
 
 function assetClass(symbol: string) {
   return assetClassOf(symbol);
 }
+

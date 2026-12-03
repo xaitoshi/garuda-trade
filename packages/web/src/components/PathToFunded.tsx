@@ -73,12 +73,11 @@ export function PathToFundedPanel({ c }: { c: ChallengeState }) {
 
 const STEPS = [
   { id: "claim", label: "Claim" },
-  { id: "verify_identity", label: "Verify identity" },
   { id: "under_review", label: "Risk review" },
   { id: "funded", label: "Funded" },
 ] as const;
 
-/** Claim flow on a passed challenge: claim, identity check, risk review (about one business day), funded. */
+/** Claim flow on a passed challenge: claim, risk review (about one business day), funded. */
 export function ClaimFunded({ c, onState }: { c: ChallengeState; onState?: (s: ChallengeState) => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -116,23 +115,16 @@ export function ClaimFunded({ c, onState }: { c: ChallengeState; onState?: (s: C
       </ol>
       {p.next === "claim" && (
         <>
-          <p className="mute note">You met every requirement. Claim the funded account, verify your identity, and Garuda reviews the challenge, usually within one business day.</p>
+          <p className="mute note">You met every requirement. Claim the funded account. Garuda reviews the challenge, usually within one business day, and approval opens it.</p>
           <button className="btn btn-fire" style={{ width: "100%", padding: 18 }} onClick={() => void claim()} disabled={busy} data-testid="claim-funded">
             {busy ? "Claiming..." : "Eligible: claim funded account"}
           </button>
         </>
       )}
-      {p.next === "verify_identity" && (
-        <div data-testid="kyc-pending">
-          <b>Verify identity</b>
-          <p className="mute note">Identity check pending. A government ID and a live selfie are needed before the funded account opens. This step updates here once it is approved.</p>
-          <button className="btn btn-ghost" style={{ width: "100%" }} disabled>Verification pending</button>
-        </div>
-      )}
       {p.next === "under_review" && (
         <div data-testid="under-review">
           <b>Under review</b>
-          <p className="mute note">Your identity is verified. The risk review usually takes about one business day. It checks for hedging across accounts, collusion, feed or latency exploits, account sharing, and all in gambling.</p>
+          <p className="mute note">The risk review usually takes about one business day. It checks for hedging across accounts, collusion, feed or latency exploits, account sharing, and all in gambling. No identity documents are required.</p>
         </div>
       )}
       {p.next === "funded" && p.claim?.fundedId && (
@@ -140,7 +132,7 @@ export function ClaimFunded({ c, onState }: { c: ChallengeState; onState?: (s: C
           Open funded account
         </Link>
       )}
-      {rejected && <p className="dn note">This claim was not approved{p.claim?.reason ? `: ${p.claim.reason}` : ""}. Contact support if you think this is a mistake.</p>}
+      {rejected && <p className="dn note" data-testid="claim-rejected">This claim was not approved{p.claim?.reason ? `: ${p.claim.reason}` : ""}. Contact support if you think this is a mistake.</p>}
       {err && <div className="dn note">{err}</div>}
     </div>
   );

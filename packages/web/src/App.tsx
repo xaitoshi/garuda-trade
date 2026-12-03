@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { ReferralCapture } from "./lib/ref";
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react";
 import type { Adapter } from "@solana/wallet-adapter-base";
@@ -14,9 +15,18 @@ import { Terminal } from "./pages/Terminal";
 import { Barracks } from "./pages/Barracks";
 import { Revive } from "./pages/Revive";
 import { Leaderboard } from "./pages/Leaderboard";
+import { Verify } from "./pages/Verify";
+import { Stats } from "./pages/Stats";
+import { Rev } from "./pages/Rev";
+import { PublicAccount } from "./pages/PublicAccount";
+import { Claim } from "./pages/Claim";
+import { Admin } from "./pages/Admin";
+import { LevelPreview } from "./pages/LevelPreview";
 import { Payouts } from "./pages/Payouts";
 import { CalledIt } from "./pages/CalledIt";
 import { Early } from "./pages/Early";
+import { Sandbox } from "./pages/Sandbox";
+import { SandboxDocs } from "./pages/SandboxDocs";
 import { Footer } from "./components/Footer";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
@@ -47,6 +57,7 @@ function Shell() {
   useRevealAll();
   return (
     <>
+      {!bare && <ReferralCapture />}
       {!bare && <TopBar landing={landing} />}
       <Routes>
         <Route path="/" element={<Landing />} />
@@ -62,9 +73,19 @@ function Shell() {
         <Route path="/barracks/:id" element={<Barracks />} />
         <Route path="/revive/:id" element={<Revive />} />
         <Route path="/leaderboard" element={<Leaderboard />} />
+        <Route path="/verify" element={<Verify />} />
+        <Route path="/stats" element={<Stats />} />
+        {/* Internal calculator. Intentionally absent from TopBar, MobileNav and Footer. */}
+        <Route path="/rev" element={<Rev />} />
+        <Route path="/a/:id" element={<PublicAccount />} />
+        <Route path="/claim" element={<Claim />} />
+        <Route path="/admin" element={<Admin />} />
+        <Route path="/preview/level-up" element={<LevelPreview />} />
         <Route path="/payouts" element={<Payouts />} />
         <Route path="/calledit" element={<CalledIt />} />
         <Route path="/early" element={<Early />} />
+        <Route path="/sandbox" element={<Sandbox />} />
+        <Route path="/sandbox/docs" element={<SandboxDocs />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       {!bare && <Footer />}
