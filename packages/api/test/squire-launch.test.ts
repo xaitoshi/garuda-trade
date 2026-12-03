@@ -156,18 +156,22 @@ describe("mainnet USDC verification", () => {
 // ------------------------------------------------------------------------------------------------ sale config
 
 describe("Squire sale config", () => {
-  it("defaults: 100 Squire, opens Fri 4 Dec 2026 22:00 SGT, the other paid tiers waitlisted", () => {
+  it("defaults: enforced cap 101, display cap 100, opens Fri 4 Dec 2026 22:00 SGT, the other paid tiers waitlisted", () => {
     const c = saleConfigFromEnv({});
-    expect(c.cap).toBe(100);
+    expect(c.cap).toBe(101);
+    expect(c.displayCap).toBe(100);
     expect(c.opensAt).toBe(Date.parse("2026-12-04T14:00:00Z"));
     expect(c.override).toBe("auto");
     expect(c.waitlistTiers).toEqual(["knight", "paladin", "ascended"]);
   });
   it("reads the overrides and refuses junk", () => {
     const c = saleConfigFromEnv({ SQUIRE_SALE_CAP: "5", SQUIRE_SALE_OPEN: "true", SQUIRE_SALE_TEST_WALLETS: "A, B" });
-    expect(c).toMatchObject({ cap: 5, override: "open" });
+    expect(c).toMatchObject({ cap: 5, displayCap: 5, override: "open" });
     expect([...c.testWallets]).toEqual(["A", "B"]);
+    expect(saleConfigFromEnv({ SQUIRE_SALE_CAP: "101", SQUIRE_DISPLAY_CAP: "100" })).toMatchObject({ cap: 101, displayCap: 100 });
     expect(() => saleConfigFromEnv({ SQUIRE_SALE_CAP: "lots" })).toThrow();
+    expect(() => saleConfigFromEnv({ SQUIRE_DISPLAY_CAP: "lots" })).toThrow();
+    expect(() => saleConfigFromEnv({ SQUIRE_SALE_CAP: "10", SQUIRE_DISPLAY_CAP: "11" })).toThrow();
     expect(() => saleConfigFromEnv({ SQUIRE_SALE_OPENS_AT: "friday" })).toThrow();
   });
 });
@@ -176,13 +180,15 @@ describe("Squire sale config", () => {
 
 const W = (i: number) => `Wallet${String(i).padStart(4, "0")}`.padEnd(44, "1");
 
-function launchShop(o: { cap?: number; opensAt?: number; override?: SaleConfig["override"]; testWallets?: string[]; store?: OrderStore; slots?: SlotStore; checkoutOn?: boolean } = {}) {
+function launchShop(o: { cap?: number; displayCap?: number; opensAt?: number; override?: SaleConfig["override"]; testWallets?: string[]; store?: OrderStore; slots?: SlotStore; checkoutOn?: boolean } = {}) {
   const usdc = new FakeUsdc();
   const rig = makeRig({ requirePayment: true, payments: new PaymentRequiredProvider() });
+  const cap = o.cap ?? 100;
   const config: SaleConfig = {
     sale: "squire-launch",
     tier: "squire",
-    cap: o.cap ?? 100,
+    cap,
+    displayCap: o.displayCap ?? cap,
     opensAt: o.opensAt ?? rig.clock.t - 1,
     override: o.override ?? "auto",
     testWallets: new Set(o.testWallets ?? []),
@@ -272,6 +278,25 @@ describe("Squire mainnet checkout", () => {
     expect(await s.sale.status()).toMatchObject({ state: "open", left: 1, sold: 2 });
     expect(await err(s.purchases.quoteChallenge({ wallet: W(4), tier: "squire" }))).toBe("ok");
     expect(await err(s.purchases.quoteChallenge({ wallet: W(5), tier: "squire" }))).toBe("409:sold_out");
+  });
+
+  it("shows display cap 100 as sold out while one extra slot stays available to a test wallet", async () => {
+    const tester = W(200);
+    const otherTester = W(201);
+    const s = launchShop({ cap: 101, displayCap: 100, testWallets: [tester, otherTester] });
+    for (let i = 1; i <= 100; i++) {
+      const q = await s.purchases.quoteChallenge({ wallet: W(i), tier: "squire" });
+      expect((await s.purchases.confirm(q.orderId, { signature: s.pay(q, W(i)), wallet: W(i) })).status).toBe("fulfilled");
+    }
+    expect(await s.sale.status()).toMatchObject({ state: "sold_out", cap: 100, left: 0, sold: 100 });
+    expect(await err(s.purchases.quoteChallenge({ wallet: W(101), tier: "squire" }))).toBe("409:sold_out");
+    const extra = await s.purchases.quoteChallenge({ wallet: tester, tier: "squire" });
+    // Public status stays sold out and never reports a negative remaining or a cap of 101.
+    expect(await s.sale.status()).toMatchObject({ state: "sold_out", cap: 100, left: 0, sold: 100 });
+    expect((await s.purchases.confirm(extra.orderId, { signature: s.pay(extra, tester), wallet: tester })).status).toBe("fulfilled");
+    expect(await s.sale.status()).toMatchObject({ state: "sold_out", cap: 100, left: 0, sold: 100 });
+    expect(await err(s.purchases.quoteChallenge({ wallet: W(102), tier: "squire" }))).toBe("409:sold_out");
+    expect(await err(s.purchases.quoteChallenge({ wallet: otherTester, tier: "squire" }))).toBe("409:sold_out");
   });
 
   it("a payment that lands after sell-out is flagged refund_due for the admin, and nothing is sent automatically", async () => {

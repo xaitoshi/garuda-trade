@@ -206,7 +206,7 @@ try {
   early = new EarlyAccessService({ ...earlyBase, enabled: false });
 }
 
-// Squire launch: mainnet USDC checkout for Squire only, capped by SQUIRE_SALE_CAP, opening at SQUIRE_SALE_OPENS_AT.
+// Squire launch: mainnet USDC checkout for Squire only, capped by SQUIRE_SALE_CAP (UI uses SQUIRE_DISPLAY_CAP), opening at SQUIRE_SALE_OPENS_AT.
 // OFF unless CHECKOUT_MAINNET=true (exact) AND GARUDA_PAYMENT_RECEIVER is a valid address AND the RPC reports mainnet.
 // Receive-only: the server holds no key for the receiver and never sends funds. A bad setting keeps checkout off.
 const saleConfig: SaleConfig = saleConfigSafe(env, saleConfigFromEnv);
@@ -334,7 +334,7 @@ const purchases = usdc
     : undefined;
 const sale0 = await squireSale.status().catch(() => undefined);
 console.log(
-  `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
+  `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} display ${saleConfig.displayCap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
 );
 const devnetFaucet = usdc ? { mint: usdc.mint, airdrop: (wallet: string, amountBaseUnits: bigint) => usdc!.airdropTest(wallet, amountBaseUnits) } : undefined;
 
