@@ -279,3 +279,29 @@ button.wallet{cursor:pointer}
   .acct-pop{left:8px;right:8px;bottom:12px;width:auto;max-height:none;border-radius:16px;padding:16px 14px calc(16px + env(safe-area-inset-bottom))}
   .acct-stats{grid-template-columns:repeat(2,1fr)}
 }
+
+/* Checkout halftone. The canvas sits on the real card; the form swaps to the receipt during the hold. */
+.checkout-fx{position:relative;overflow:hidden}
+.checkout-fx-body{display:flex;flex-direction:column;flex:1;min-width:0;position:relative;z-index:1}
+.checkout-halftone{position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;z-index:4;border-radius:inherit;visibility:hidden}
+.checkout-fx[data-fx="arrive"] .checkout-halftone,
+.checkout-fx[data-fx="hold"] .checkout-halftone,
+.checkout-fx[data-fx="dissolve"] .checkout-halftone{visibility:visible}
+.checkout-fx[data-fx-lock="1"] .checkout-fx-body{pointer-events:none}
+.pay-ok{display:flex;align-items:center;gap:14px;margin:6px 0 18px}
+.pay-ok h3{margin:0}
+.pay-ok p{margin:4px 0 0;font-size:13px}
+.pay-tick{width:36px;height:36px;border-radius:50%;background:var(--bone);color:var(--ink);display:grid;place-items:center;flex:none}
+.pay-tick svg{width:18px;height:18px}
+.pay-amt{background:var(--panel);border:1px solid var(--panel2);border-radius:16px;padding:16px 18px;margin-bottom:8px}
+.pay-amt b{display:block;margin-top:6px;font-family:var(--display,"Geist Pixel Circle",ui-monospace,monospace);font-weight:400;font-size:clamp(32px,8vw,42px);letter-spacing:-1px;line-height:1;font-variant-numeric:tabular-nums}
+.pay-amt b span{font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-size:16px;font-weight:600;color:var(--mute);letter-spacing:0;margin-left:8px}
+.pay-status-dot{width:7px;height:7px;border-radius:50%;background:var(--fire);display:inline-block;margin-right:8px;vertical-align:middle;box-shadow:0 0 8px var(--fire)}
+.confirm-dots{position:relative;width:22px;height:22px;display:inline-block;flex:none;animation:confirm-spin .9s linear infinite}
+.confirm-dots i{position:absolute;left:50%;top:50%;width:3.6px;height:3.6px;margin:-1.8px 0 0 -1.8px;border-radius:50%;background:currentColor;transform:rotate(calc(var(--i) * 45deg)) translateY(-8px);opacity:calc(0.18 + 0.82 * (1 - var(--i) / 8))}
+@keyframes confirm-spin{to{transform:rotate(360deg)}}
+:root .btn.btn-fire.is-confirming:disabled{opacity:1;color:var(--bone);background:var(--line);border:1px solid var(--line2);box-shadow:none}
+@media (prefers-reduced-motion:reduce){
+  .confirm-dots{animation:none}
+  .confirm-dots i{opacity:.75}
+}

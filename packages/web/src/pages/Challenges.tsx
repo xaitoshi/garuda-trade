@@ -9,8 +9,10 @@ import { eligibilityFor } from "../lib/eligibility";
 import { LEVELS, randomKnightName, type KnightLevel } from "../lib/knight";
 import { pct, shortAddr, usd } from "../lib/format";
 import { squireLaunch } from "../lib/squire";
-import type { Health, Rules, TierId, TierSpec } from "../lib/types";
+import { CONFIRMING_LABEL, checkoutExplorerUrl, checkoutNetworkLabel, knightMintLabel, showConfirmingSpinner, type KnightMintStatus } from "../lib/checkoutTransition";
+import type { Health, PaymentInstructions, Rules, TierId, TierSpec } from "../lib/types";
 import { Check, KnightImg, Lock, Logo, Spark } from "../components/Art";
+import { CheckoutTransition, ConfirmDots } from "../components/CheckoutTransition";
 import { WalletButton } from "../components/TopBar";
 import { PageSkeleton } from "../components/Skeleton";
 
@@ -47,6 +49,7 @@ export function Challenges() {
   const [name, setName] = useState(() => randomKnightName());
   const [agree, setAgree] = useState(false);
   const [minted, setMinted] = useState<{ challengeId: string; tier: TierId; name: string } | null>(null);
+  const [paid, setPaid] = useState<PaidCheckout | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoErr, setDemoErr] = useState<string | null>(null);
   const buy = usePurchase();
@@ -78,11 +81,24 @@ export function Challenges() {
     }
   }
 
+  function choose(t: TierId) {
+    setMinted(null);
+    setPaid(null);
+    buy.reset();
+    setSel(t);
+  }
+
   async function pay() {
     if (!chosen || !elig) return;
     const knightName = name.trim().slice(0, 24) || undefined;
     try {
-      const order = await buy.run(() => api.quoteChallenge(chosen.id, knightName));
+      const quoteBox: { current: PaymentInstructions | null } = { current: null };
+      const order = await buy.run(async () => {
+        const q = await api.quoteChallenge(chosen.id, knightName);
+        quoteBox.current = q;
+        return q;
+      });
+      setPaid({ amountUsd: order.amountUsd, signature: order.signature, cluster: quoteBox.current?.cluster, knightMint: order.knightMint });
       setMinted({ challengeId: order.challengeId ?? "", tier: chosen.id, name: knightName ?? "Sir Unnamed" });
     } catch {
       /* buy.error shows it */
@@ -158,7 +174,7 @@ export function Challenges() {
                 const l = sqView;
                 return (
                   <TierCard key={t} id={t} spec={spec} rules={rules} pill={{ kind: sq.state === "open" ? "ok" : "", text: l.pill }} note={note} btn={l.btn} selected={sel === t} disabled={!l.open}
-                    onPick={l.open ? () => { setMinted(null); buy.reset(); setSel(t); } : undefined} />
+                    onPick={l.open ? () => choose(t) : undefined} />
                 );
               }
               return (
@@ -172,7 +188,7 @@ export function Challenges() {
                   selected={sel === t}
                   note={note}
                   btn={e.locked ? "Locked" : "Pay & start"}
-                  onPick={e.locked ? undefined : () => { setMinted(null); buy.reset(); setSel(t); }}
+                  onPick={e.locked ? undefined : () => choose(t)}
                 />
               );
             })}
@@ -204,6 +220,9 @@ export function Challenges() {
               signedIn={connectedOk}
               chain={health?.chain}
               mainnet={Boolean(sq?.checkout)}
+              paid={paid}
+              tierName={chosen?.name ?? (minted ? tiers[minted.tier].name : undefined)}
+              knightName={minted?.name ?? name}
             />
             <Reveal tier={minted?.tier ?? chosen?.id} minted={minted} rules={rules} name={name} spec={chosen} />
           </div>
@@ -309,55 +328,117 @@ const Row = ({ k, v }: { k: string; v: string }) => (
   </div>
 );
 
-function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, walletName, address, signedIn, chain, mainnet }: {
-  chosen: TierSpec | undefined; name: string; setName: (s: string) => void; agree: boolean; setAgree: (b: boolean) => void; onPay: () => void;
-  buy: ReturnType<typeof usePurchase>; done: boolean; walletName?: string; address?: string; signedIn: boolean; chain: unknown; mainnet?: boolean;
-}) {
-  const fee = buy.quote?.amountUsd ?? chosen?.fee ?? 0;
-  const net = typeof chain === "object" && chain ? (chain as { cluster: string }).cluster : chain === "stub" ? "stub" : null;
-  const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done;
+type PaidCheckout = {
+  amountUsd: number;
+  signature?: string;
+  cluster?: string;
+  knightMint?: KnightMintStatus;
+};
+
+function chainCluster(chain: unknown): string | null {
+  return typeof chain === "object" && chain ? (chain as { cluster: string }).cluster : chain === "stub" ? "stub" : null;
+}
+
+function PayNotes({ chain, mainnet }: { chain: unknown; mainnet?: boolean }) {
+  const net = chainCluster(chain);
   return (
-    <div className="panel co" data-testid="pay-panel">
-      <div className="lbl">Step 2</div>
-      <h3>Pay with USDC</h3>
-      <div className="wl">
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <i className="chain" />
-          <span className="mono" style={{ fontSize: 13 }}>{address ? shortAddr(address) : "Not connected"}</span>
-        </div>
-        {address ? <span className="mute" style={{ fontSize: 13 }}>{walletName}</span> : <WalletButton />}
-      </div>
-      {chosen ? (
-        <>
-          <label className="nm-field">
-            <span className="lbl">Name your knight</span>
-            <span className="nm-row">
-              <input value={name} maxLength={24} onChange={(e) => setName(e.target.value)} disabled={done || buy.busy} data-testid="knight-name" />
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setName(randomKnightName())} disabled={done || buy.busy} aria-label="Random name">Roll</button>
-            </span>
-          </label>
-          <div className="line"><span>{chosen.name} Trial · {usd(chosen.accountSize / 1000)}k</span><b>{usd(chosen.fee, 2)}</b></div>
-          <div className="line"><span>Network fee</span><b>~$0.01 in SOL</b></div>
-          <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b>{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>USDC</span></b></div>
-          <div className="line"><span>You receive</span><b>{usd(chosen.accountSize / 1000)}k challenge account</b></div>
-        </>
-      ) : (
-        <p className="mute" style={{ margin: "6px 0 18px" }}>Pick a trial above. Fees are paid in USDC; your challenge account opens once the payment confirms.</p>
-      )}
-      <label className="cb">
-        <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} data-testid="agree" />
-        <u />
-        <span>I accept the Terms and understand this is a simulated account.</span>
-      </label>
-      <button className="btn btn-fire" style={{ width: "100%" }} disabled={!can} onClick={onPay} data-testid="pay-btn">
-        {buy.busy ? STEP_TEXT[buy.step] : done ? "Paid" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
-      </button>
+    <>
       {net === "stub" && <div className="dim note mono" style={{ marginTop: 10 }}>Stub server: the payment is simulated, no wallet transfer happens.</div>}
       {mainnet && <p className="devnet-note" data-testid="mainnet-pay-note" style={{ marginTop: 12 }}>Solana mainnet. Real USDC. Set your wallet to Mainnet before you pay.</p>}
       {net && net !== "stub" && <p className="devnet-note" data-testid="devnet-pay-note" style={{ marginTop: 12 }}>Solana {net}. Test USDC only. Set your wallet to Devnet before you pay.</p>}
-      {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in (email or wallet) to pay.</div>}
-      {buy.error && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{buy.error}</div>}
+    </>
+  );
+}
+
+function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: PaidCheckout; tierName: string; knightName: string; chain: unknown; mainnet?: boolean }) {
+  const explorer = checkoutExplorerUrl(paid.signature, paid.cluster);
+  const mint = knightMintLabel(paid.knightMint);
+  return (
+    <div data-testid="pay-receipt">
+      <div className="lbl">Step 2</div>
+      <div className="pay-ok">
+        <span className="pay-tick" aria-hidden><Check /></span>
+        <div>
+          <h3>Payment confirmed</h3>
+          <p className="mute">{knightName ? `${knightName} · ` : ""}{tierName} Trial</p>
+        </div>
+      </div>
+      <div className="pay-amt">
+        <span className="lbl">Amount paid</span>
+        <b>{usd(paid.amountUsd, 2)} <span>USDC</span></b>
+      </div>
+      <div className="line"><span>Status</span><b><i className="pay-status-dot" aria-hidden />Confirmed</b></div>
+      <div className="line"><span>Network</span><b>{checkoutNetworkLabel(paid.cluster)}</b></div>
+      <div className="line"><span>Tx</span><b className="mono">{paid.signature ? shortAddr(paid.signature) : "—"}</b></div>
+      {mint && <div className="line" data-testid="knight-mint"><span>Knight</span><b>{mint}</b></div>}
+      {explorer && (
+        <a className="btn btn-fire" style={{ width: "100%", marginTop: 18 }} href={explorer} target="_blank" rel="noreferrer" data-testid="view-explorer">
+          View on explorer <span aria-hidden>↗</span>
+        </a>
+      )}
+      <PayNotes chain={chain} mainnet={mainnet} />
     </div>
+  );
+}
+
+function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName }: {
+  chosen: TierSpec | undefined; name: string; setName: (s: string) => void; agree: boolean; setAgree: (b: boolean) => void; onPay: () => void;
+  buy: ReturnType<typeof usePurchase>; done: boolean; walletName?: string; address?: string; signedIn: boolean; chain: unknown; mainnet?: boolean;
+  paid: PaidCheckout | null; tierName?: string; knightName: string;
+}) {
+  const [revealed, setRevealed] = useState(false);
+  useEffect(() => {
+    if (!done) setRevealed(false);
+  }, [done]);
+  const fee = buy.quote?.amountUsd ?? chosen?.fee ?? 0;
+  const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done;
+  const confirming = showConfirmingSpinner(buy.step, done, revealed);
+  return (
+    <CheckoutTransition className="panel co" data-testid="pay-panel" confirmed={done} onReveal={() => setRevealed(true)}>
+      {revealed && paid ? (
+        <PayReceipt paid={paid} tierName={tierName ?? "Challenge"} knightName={knightName} chain={chain} mainnet={mainnet} />
+      ) : (
+        <>
+          <div className="lbl">Step 2</div>
+          <h3>Pay with USDC</h3>
+          <div className="wl">
+            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+              <i className="chain" />
+              <span className="mono" style={{ fontSize: 13 }}>{address ? shortAddr(address) : "Not connected"}</span>
+            </div>
+            {address ? <span className="mute" style={{ fontSize: 13 }}>{walletName}</span> : <WalletButton />}
+          </div>
+          {chosen ? (
+            <>
+              <label className="nm-field">
+                <span className="lbl">Name your knight</span>
+                <span className="nm-row">
+                  <input value={name} maxLength={24} onChange={(e) => setName(e.target.value)} disabled={done || buy.busy} data-testid="knight-name" />
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setName(randomKnightName())} disabled={done || buy.busy} aria-label="Random name">Roll</button>
+                </span>
+              </label>
+              <div className="line"><span>{chosen.name} Trial · {usd(chosen.accountSize / 1000)}k</span><b>{usd(chosen.fee, 2)}</b></div>
+              <div className="line"><span>Network fee</span><b>~$0.01 in SOL</b></div>
+              <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b>{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>USDC</span></b></div>
+              <div className="line"><span>You receive</span><b>{usd(chosen.accountSize / 1000)}k challenge account</b></div>
+            </>
+          ) : (
+            <p className="mute" style={{ margin: "6px 0 18px" }}>Pick a trial above. Fees are paid in USDC; your challenge account opens once the payment confirms.</p>
+          )}
+          <label className="cb">
+            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} data-testid="agree" />
+            <u />
+            <span>I accept the Terms and understand this is a simulated account.</span>
+          </label>
+          <button className={`btn btn-fire${confirming ? " is-confirming" : ""}`} style={{ width: "100%" }} disabled={!can} onClick={onPay} data-testid="pay-btn" aria-busy={confirming || undefined}>
+            {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : buy.busy ? STEP_TEXT[buy.step] : done ? "Paid" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
+          </button>
+          <PayNotes chain={chain} mainnet={mainnet} />
+          {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in (email or wallet) to pay.</div>}
+          {buy.error && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{buy.error}</div>}
+        </>
+      )}
+    </CheckoutTransition>
   );
 }
 

@@ -322,6 +322,8 @@ export interface PaymentOrder {
   signature?: string;
   challengeId?: string;
   knightId?: string;
+  /** Mainnet knight mint, when the server is minting. Absent on the devnet path. */
+  knightMint?: "pending" | "minted" | "failed";
   failure?: string;
 }
 
