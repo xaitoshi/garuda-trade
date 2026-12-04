@@ -13,7 +13,8 @@ import type { TierId } from "@garuda/risk-engine";
  * SQUIRE_SALE_CAP is the enforced sold limit (default 101). SQUIRE_DISPLAY_CAP is what GET /launch reports as `cap`
  * (default 100). The public page shows "X of {display} left" and switches to sold out once sold+held reaches the
  * display cap; one extra slot past that is reserved for wallets on SQUIRE_SALE_TEST_WALLETS so a launch test buy
- * can still complete.
+ * can still complete. GET /launch stays the public view. A signed-in test wallet also receives `testSlot` when
+ * quoteChallenge would still accept them (see PurchaseService.testSlotFor). The allowlist is never in the response.
  */
 export const SQUIRE_SALE = "squire-launch";
 /** Fri 4 Dec 2026 22:00 SGT (UTC+8). */
@@ -243,17 +244,36 @@ export class SquireSale {
     return this.config.testWallets.has(wallet) ? this.config.cap : this.config.displayCap;
   }
 
-  async status(): Promise<SaleStatus> {
-    const t = this.now();
-    const { sold, held } = await this.slots.counts(this.config.sale, t);
+  /** Public sale state from one slot count. `cap` and `left` are the display figures; `sold` never exceeds them. */
+  private view(t: number, sold: number, held: number): SaleStatus {
     const left = Math.max(0, this.config.displayCap - sold - held);
     let state: SaleState;
     if (!this.windowOpen(t)) state = this.config.override === "closed" && t >= this.config.opensAt ? "closed" : "prelaunch";
     else if (!this.checkoutOn) state = "closed";
     else if (left <= 0) state = "sold_out";
     else state = "open";
-    // `cap` and `left` are the public figures. `sold` is clamped so the page never reads 101/100.
     return { tier: this.config.tier, state, opensAt: this.config.opensAt, cap: this.config.displayCap, left, sold: Math.min(sold, this.config.displayCap), checkout: this.checkoutOn };
+  }
+
+  async status(): Promise<SaleStatus> {
+    const t = this.now();
+    const { sold, held } = await this.slots.counts(this.config.sale, t);
+    return this.view(t, sold, held);
+  }
+
+  /**
+   * May the challenges page offer this wallet the Pay button while the public state is not `open`?
+   * True only for an allowlisted test wallet, and only when checkout is on, gate() allows them, and either a slot
+   * remains under their limit or they already hold a live quote (`hasLiveQuote`). Everyone else gets false, so the
+   * public page can stay sold out without the server sending the allowlist.
+   */
+  async testSlotEligible(wallet: string, hasLiveQuote = false): Promise<boolean> {
+    if (!this.checkoutOn || !this.config.testWallets.has(wallet)) return false;
+    if (!this.gate(wallet).ok) return false;
+    const t = this.now();
+    const { sold, held } = await this.slots.counts(this.config.sale, t);
+    if (this.view(t, sold, held).state === "open") return false;
+    return sold + held < this.slotLimit(wallet) || hasLiveQuote;
   }
 
   /** May this wallet start a checkout right now? Returns the reason it may not. */

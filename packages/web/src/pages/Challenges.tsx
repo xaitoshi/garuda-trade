@@ -8,26 +8,16 @@ import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
 import { eligibilityFor } from "../lib/eligibility";
 import { LEVELS, randomKnightName, type KnightLevel } from "../lib/knight";
 import { pct, shortAddr, usd } from "../lib/format";
-import type { Health, LaunchStatus, Rules, TierId, TierSpec } from "../lib/types";
+import { squireLaunch } from "../lib/squire";
+import type { Health, Rules, TierId, TierSpec } from "../lib/types";
 import { Check, KnightImg, Lock, Logo, Spark } from "../components/Art";
 import { WalletButton } from "../components/TopBar";
 import { PageSkeleton } from "../components/Skeleton";
 
+export { opensLabel, squireLaunch } from "../lib/squire";
+
 const TINT: Record<string, string> = { demo: "188,182,184", squire: "217,211,212", knight: "143,133,255", paladin: "90,190,255", ascended: "255,150,30" };
 const PAID: TierId[] = ["squire", "knight", "paladin", "ascended"];
-/** "Opens Fri 10 PM SGT" from the sale's open time, in Singapore time. */
-export function opensLabel(ms: number): string {
-  const s = new Intl.DateTimeFormat("en-US", { weekday: "short", hour: "numeric", minute: "2-digit", hour12: true, timeZone: "Asia/Singapore" }).format(new Date(ms));
-  return `Opens ${s.replace(":00", "")} SGT`;
-}
-
-/** Squire card pill and button for the launch sale state. */
-export function squireLaunch(sq: LaunchStatus["squire"]): { pill: string; btn: string; open: boolean } {
-  if (sq.state === "open") return { pill: `${sq.left} of ${sq.cap} left`, btn: "Pay & start", open: true };
-  if (sq.state === "sold_out") return { pill: "Sold out", btn: "Sold out", open: false };
-  if (sq.state === "prelaunch") return { pill: opensLabel(sq.opensAt), btn: opensLabel(sq.opensAt), open: false };
-  return { pill: "Opening soon", btn: "Opening soon", open: false };
-}
 
 const lvl = (t: TierId): KnightLevel => (LEVELS.findIndex((l) => l.tier === t) + 1) as KnightLevel;
 
@@ -39,10 +29,12 @@ export function Challenges() {
   const [tab, setTab] = useState<"challenges" | "revive">(params.get("tab") === "revive" ? "revive" : "challenges");
   const [sel, setSel] = useState<TierId | null>((params.get("tier") as TierId | null) ?? null);
   const [wlOpen, setWlOpen] = useState<TierId | null>(null);
-  const launchQ = usePoll(() => api.launch(), 15_000, "launch", true);
+  // Refetch when the session wallet appears, so an allowlisted wallet picks up testSlot without waiting on the interval.
+  const launchQ = usePoll(() => api.launch(), 15_000, signedIn && address ? address : "anon", true);
   const launch = launchQ.data ?? null;
   const wl = new Set<TierId>(launch?.waitlist ?? []);
   const sq = launch?.squire;
+  const sqView = sq ? squireLaunch(sq) : undefined;
   const cardsRef = useRef<HTMLDivElement>(null);
   // A ?tier= link to a waitlisted tier opens its waitlist form instead of checkout.
   useEffect(() => {
@@ -70,7 +62,7 @@ export function Challenges() {
   if (!rules) return <PageSkeleton kind="cards" />;
   const tiers = rules.tiers;
   const common = rules.common;
-  const saleBlocked = sel === "squire" && sq !== undefined && sq.state !== "open";
+  const saleBlocked = sel === "squire" && sq !== undefined && !sqView?.open;
   const chosen = sel && sel !== "demo" && !wl.has(sel) && !saleBlocked ? tiers[sel] : undefined;
   const elig = chosen ? eligibilityFor(chosen.id) : undefined;
 
@@ -162,10 +154,10 @@ export function Challenges() {
                   </TierCard>
                 );
               }
-              if (t === "squire" && sq) {
-                const l = squireLaunch(sq);
+              if (t === "squire" && sq && sqView) {
+                const l = sqView;
                 return (
-                  <TierCard key={t} id={t} spec={spec} rules={rules} pill={{ kind: l.open ? "ok" : "", text: l.pill }} note={note} btn={l.btn} selected={sel === t} disabled={!l.open}
+                  <TierCard key={t} id={t} spec={spec} rules={rules} pill={{ kind: sq.state === "open" ? "ok" : "", text: l.pill }} note={note} btn={l.btn} selected={sel === t} disabled={!l.open}
                     onPick={l.open ? () => { setMinted(null); buy.reset(); setSel(t); } : undefined} />
                 );
               }

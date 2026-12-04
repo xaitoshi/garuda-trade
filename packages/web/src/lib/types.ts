@@ -422,6 +422,19 @@ export type EarlyOutcome =
 
 /** GET /launch: the Squire launch sale and the tiers that only take waitlist sign-ups. Absent on older servers. */
 export interface LaunchStatus {
-  squire: { tier: TierId; state: "prelaunch" | "open" | "sold_out" | "closed"; opensAt: number; cap: number; left: number; sold: number; checkout: boolean };
+  squire: {
+    tier: TierId;
+    state: "prelaunch" | "open" | "sold_out" | "closed";
+    opensAt: number;
+    cap: number;
+    left: number;
+    sold: number;
+    checkout: boolean;
+    /**
+     * Set only on the signed-in allowlisted wallet's own response, and only when that wallet can still check out.
+     * Public responses omit it. The challenges page then enables Pay without changing the public pill.
+     */
+    testSlot?: boolean;
+  };
   waitlist: TierId[];
 }

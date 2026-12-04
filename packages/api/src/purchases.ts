@@ -263,6 +263,29 @@ export class PurchaseService {
     return o;
   }
 
+  /** Unexpired Squire quote this wallet can still pay. Asking again returns that order instead of taking another slot. */
+  private async liveSquireQuote(wallet: string): Promise<boolean> {
+    const tier = this.sale?.config.tier;
+    if (!tier) return false;
+    const rows = await this.list(wallet);
+    return rows.some((o) => o.kind === "challenge" && o.tier === tier && o.status === "pending" && o.expiresAt > this.now());
+  }
+
+  /**
+   * GET /launch sets `squire.testSlot` from this. It is true only for an allowlisted wallet when the public state is
+   * not open and quoteChallenge would still accept them (a free slot under their limit, or a quote they already hold).
+   * A public wallet, including one that is signed in, always gets false. The allowlist itself is not returned.
+   */
+  async testSlotFor(wallet: string): Promise<boolean> {
+    const sale = this.sale;
+    if (!sale?.checkoutOn || !sale.config.testWallets.has(wallet)) return false;
+    if (await sale.testSlotEligible(wallet)) return true;
+    // The last slot can be this wallet's own unexpired quote. Check that only after the cheap answer was no.
+    if ((await sale.status()).state === "open") return false;
+    if (!(await this.liveSquireQuote(wallet))) return false;
+    return sale.testSlotEligible(wallet, true);
+  }
+
   /** Quote a challenge purchase. Fails now (before anyone pays) when the account could not be opened: caps, tier gating, knight ownership. */
   async quoteChallenge(a: { wallet: string; tier: TierId; knightAsset?: string; knightName?: string }): Promise<PaymentInstructions> {
     if (a.tier === "demo" || !(a.tier in CHALLENGE_FEES_USD)) throw new ServiceError(400, "unknown_tier", "Only paid tiers are bought");

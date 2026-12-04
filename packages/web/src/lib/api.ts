@@ -58,7 +58,10 @@ async function call<T>(path: string, init: { method?: string; body?: unknown; he
 const post = <T>(path: string, body?: unknown, headers?: Record<string, string>, okStatuses?: number[]) => call<T>(path, { method: "POST", body: body ?? {}, headers, okStatuses });
 
 export const api = {
-  /** Squire launch state. null when the server has no launch routes (older server, stub). */
+  /**
+   * Squire launch state. null when the server has no launch routes (older server, stub).
+   * Sends the session token when there is one, so the server can set `squire.testSlot` for this wallet only.
+   */
   launch: () => call<import("./types").LaunchStatus>("/launch").catch((e) => {
     if (e instanceof ApiError && e.status === 404) return null;
     throw e;

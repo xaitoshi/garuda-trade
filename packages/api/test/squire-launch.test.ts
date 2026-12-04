@@ -290,13 +290,48 @@ describe("Squire mainnet checkout", () => {
     }
     expect(await s.sale.status()).toMatchObject({ state: "sold_out", cap: 100, left: 0, sold: 100 });
     expect(await err(s.purchases.quoteChallenge({ wallet: W(101), tier: "squire" }))).toBe("409:sold_out");
+    expect(await s.purchases.testSlotFor(tester)).toBe(true);
+    expect(await s.purchases.testSlotFor(otherTester)).toBe(true);
+    expect(await s.purchases.testSlotFor(W(101))).toBe(false);
     const extra = await s.purchases.quoteChallenge({ wallet: tester, tier: "squire" });
     // Public status stays sold out and never reports a negative remaining or a cap of 101.
     expect(await s.sale.status()).toMatchObject({ state: "sold_out", cap: 100, left: 0, sold: 100 });
+    // The wallet holding the last slot can still pay it. The other test wallet cannot.
+    expect(await s.purchases.testSlotFor(tester)).toBe(true);
+    expect(await s.purchases.testSlotFor(otherTester)).toBe(false);
     expect((await s.purchases.confirm(extra.orderId, { signature: s.pay(extra, tester), wallet: tester })).status).toBe("fulfilled");
     expect(await s.sale.status()).toMatchObject({ state: "sold_out", cap: 100, left: 0, sold: 100 });
+    expect(await s.purchases.testSlotFor(tester)).toBe(false);
+    expect(await s.purchases.testSlotFor(otherTester)).toBe(false);
     expect(await err(s.purchases.quoteChallenge({ wallet: W(102), tier: "squire" }))).toBe("409:sold_out");
     expect(await err(s.purchases.quoteChallenge({ wallet: otherTester, tier: "squire" }))).toBe("409:sold_out");
+  });
+
+  it("testSlot follows the quote gate: allowlisted wallets only, and never while the public sale is open or checkout is off", async () => {
+    const tester = W(9);
+    const early = launchShop({ opensAt: Date.now() + 365 * 24 * HOUR, testWallets: [tester], checkoutOn: true });
+    early.clock.t = Date.now();
+    expect((await early.sale.status()).state).toBe("prelaunch");
+    expect(await early.purchases.testSlotFor(tester)).toBe(true);
+    expect(await early.purchases.testSlotFor(W(1))).toBe(false);
+    expect(await err(early.purchases.quoteChallenge({ wallet: tester, tier: "squire" }))).toBe("ok");
+    expect(await err(early.purchases.quoteChallenge({ wallet: W(1), tier: "squire" }))).toBe("403:sale_not_open");
+
+    const off = launchShop({ opensAt: Date.now() + 365 * 24 * HOUR, testWallets: [tester], checkoutOn: false });
+    off.clock.t = Date.now();
+    expect(await off.purchases.testSlotFor(tester)).toBe(false);
+
+    const open = launchShop({ testWallets: [tester] });
+    expect((await open.sale.status()).state).toBe("open");
+    expect(await open.purchases.testSlotFor(tester)).toBe(false);
+    expect(await open.purchases.testSlotFor(W(1))).toBe(false);
+
+    const closed = launchShop({ override: "closed", testWallets: [tester] });
+    expect((await closed.sale.status()).state).toBe("closed");
+    expect(await closed.purchases.testSlotFor(tester)).toBe(true);
+    expect(await closed.purchases.testSlotFor(W(1))).toBe(false);
+    expect(await err(closed.purchases.quoteChallenge({ wallet: tester, tier: "squire" }))).toBe("ok");
+    expect(await err(closed.purchases.quoteChallenge({ wallet: W(1), tier: "squire" }))).toBe("403:sale_closed");
   });
 
   it("a payment that lands after sell-out is flagged refund_due for the admin, and nothing is sent automatically", async () => {
@@ -499,5 +534,62 @@ describe("launch HTTP routes", () => {
     expect(k.statusCode).toBe(409);
     expect((await app.inject({ method: "GET", url: "/purchases/blockhash", headers: bearer(tok) })).json()).toEqual({ blockhash: "bh", lastValidBlockHeight: 1 });
     expect((await app.inject({ method: "GET", url: "/launch" })).json().squire).toMatchObject({ state: "open", left: 99 });
+  });
+
+  it("GET /launch sets testSlot only for the signed-in allowlisted wallet, and never lists wallets", async () => {
+    const { AuthService, InMemoryAuthStore } = await import("../src/index.js");
+    const tester = newWallet();
+    const stranger = newWallet();
+    const s = launchShop({ cap: 2, displayCap: 1, testWallets: [tester.address], checkoutOn: true });
+    const sold = await s.purchases.quoteChallenge({ wallet: W(1), tier: "squire" });
+    expect((await s.purchases.confirm(sold.orderId, { signature: s.pay(sold, W(1)), wallet: W(1) })).status).toBe("fulfilled");
+    expect(await s.sale.status()).toMatchObject({ state: "sold_out", cap: 1, left: 0, sold: 1 });
+    const auth = new AuthService({ store: new InMemoryAuthStore(), domain: "garuda" });
+    const waitlist = new TierWaitlist(new InMemoryWaitlistStore(), s.sale.config.waitlistTiers);
+    const app = buildApp({
+      service: s.svc,
+      purchases: s.purchases,
+      auth,
+      rateLimits: false,
+      launch: { sale: s.sale, waitlist, blockhash: async () => ({ blockhash: "bh", lastValidBlockHeight: 1 }) },
+    });
+
+    const pub = await app.inject({ method: "GET", url: "/launch" });
+    expect(pub.statusCode).toBe(200);
+    expect(pub.json().squire).toMatchObject({ state: "sold_out", cap: 1, left: 0, sold: 1, checkout: true });
+    expect(pub.json().squire.testSlot).toBeUndefined();
+    expect(pub.body).not.toContain(tester.address);
+    expect(String(pub.headers.vary)).toMatch(/Authorization/i);
+
+    const probed = await app.inject({ method: "GET", url: `/launch?wallet=${encodeURIComponent(tester.address)}` });
+    expect(probed.json().squire.testSlot).toBeUndefined();
+    expect(probed.body).not.toContain(tester.address);
+
+    const forged = await app.inject({ method: "GET", url: "/launch", headers: bearer(tester.address) });
+    expect(forged.statusCode).toBe(200);
+    expect(forged.json().squire.testSlot).toBeUndefined();
+
+    const strangerTok = await signIn(app, stranger);
+    const strangerRes = await app.inject({ method: "GET", url: "/launch", headers: bearer(strangerTok) });
+    expect(strangerRes.json().squire.testSlot).toBeUndefined();
+    expect(strangerRes.body).not.toContain(tester.address);
+
+    const tok = await signIn(app, tester);
+    const mine = await app.inject({ method: "GET", url: "/launch", headers: bearer(tok) });
+    expect(mine.json().squire).toMatchObject({ state: "sold_out", cap: 1, left: 0, sold: 1, testSlot: true });
+    expect(mine.body).not.toContain(tester.address);
+    expect(mine.body).not.toContain(stranger.address);
+    expect(String(mine.headers["cache-control"])).toMatch(/private/);
+
+    const extra = await app.inject({ method: "POST", url: "/purchases/challenge", headers: bearer(tok), payload: { tier: "squire" } });
+    expect(extra.statusCode).toBe(201);
+    expect((await app.inject({ method: "GET", url: "/launch", headers: bearer(tok) })).json().squire.testSlot).toBe(true);
+    expect((await app.inject({ method: "GET", url: "/launch" })).json().squire.testSlot).toBeUndefined();
+    const quoted = extra.json() as { orderId: string; reference: string; amountBaseUnits: string };
+    expect((await s.purchases.confirm(quoted.orderId, { signature: s.pay(quoted, tester.address), wallet: tester.address })).status).toBe("fulfilled");
+    const after = await app.inject({ method: "GET", url: "/launch", headers: bearer(tok) });
+    expect(after.json().squire).toMatchObject({ state: "sold_out", cap: 1, left: 0, sold: 1 });
+    expect(after.json().squire.testSlot).toBeUndefined();
+    expect(after.body).not.toContain(tester.address);
   });
 });

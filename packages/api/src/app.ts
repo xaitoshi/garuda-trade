@@ -147,6 +147,7 @@ export interface AppOptions {
   /**
    * Squire launch: GET /launch (sale state, Squire left, waitlisted tiers) and POST /waitlist. Absent = no routes.
    * `blockhash` serves the browser a mainnet blockhash from the server's RPC when mainnet checkout is on.
+   * A signed-in allowlisted wallet may also see `squire.testSlot` when that wallet can still check out.
    */
   launch?: { sale: SquireSale; waitlist: TierWaitlist; blockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }> };
   /**
@@ -718,7 +719,20 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   if (opts.launch) {
     const launch = opts.launch;
-    app.get("/launch", async () => ({ squire: await launch.sale.status(), waitlist: launch.waitlist.tiers }));
+    app.get("/launch", async (req, reply) => {
+      // The body is the public sale for everyone. `testSlot` is added only for the signed-in allowlisted wallet.
+      // Vary on Authorization so a shared cache cannot hand that wallet's response to anyone else. A wallet query
+      // string is ignored: the flag follows the session, and the allowlist is never sent.
+      reply.header("Vary", "Authorization");
+      const squire = await launch.sale.status();
+      const header = req.headers.authorization;
+      const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
+      const session = auth && token ? await auth.authenticate(token).catch(() => undefined) : undefined;
+      const testSlot = session && opts.purchases ? await opts.purchases.testSlotFor(session.wallet) : false;
+      if (!testSlot) return { squire, waitlist: launch.waitlist.tiers };
+      reply.header("Cache-Control", "private, no-store");
+      return { squire: { ...squire, testSlot: true }, waitlist: launch.waitlist.tiers };
+    });
     app.post("/waitlist", async (req, reply) => {
       const body = waitlistBody.parse(req.body);
       // The signed-in wallet is attached when there is one. Signing in is not required to join.
