@@ -10,6 +10,15 @@ interface Props {
   onOpen: (item: BacktestListItem) => void;
 }
 
+function SideChevron({ direction }: { direction: "left" | "right" }) {
+  const d = direction === "left" ? "M10.25 4.25 6 8l4.25 3.75" : "M5.75 4.25 10 8l-4.25 3.75";
+  return (
+    <svg className="sand-hist-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+      <path d={d} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function SandboxHistory({ signedIn, onSignIn, revision, activeId, onOpen }: Props) {
   const [items, setItems] = useState<BacktestListItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -67,11 +76,12 @@ export function SandboxHistory({ signedIn, onSignIn, revision, activeId, onOpen 
           <button
             className="sand-hist-collapse"
             type="button"
+            aria-expanded={open}
             aria-label={open ? (narrow ? "Close backtests" : "Collapse backtests") : "Show backtests"}
             data-testid="sandbox-history-collapse"
             onClick={() => setOpen((v) => !v)}
           >
-            {open ? "‹" : "›"}
+            <SideChevron direction={open ? "left" : "right"} />
           </button>
         </header>
         {open && (

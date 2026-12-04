@@ -78,12 +78,14 @@ body.sand-page .foot{position:relative;z-index:1;text-shadow:0 1px 10px #000;bac
 .pg-sandbox .composer-foot{display:flex;justify-content:center;gap:14px;min-height:0}
 .pg-sandbox .composer-link{margin-top:8px;background:transparent;border:0;color:var(--mute);font:13px Inter,sans-serif;cursor:pointer;text-decoration:underline}
 .pg-sandbox .sand-history{display:flex;flex-direction:column;min-height:0;border-right:1px solid rgba(255,255,255,.08);background:rgba(8,9,10,.86);backdrop-filter:blur(8px)}
-.pg-sandbox .sand-history.shut:not(.drawer){align-items:center}
-.pg-sandbox .sand-hist-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:14px 12px 8px}
-.pg-sandbox .sand-history.shut:not(.drawer) .sand-hist-head{justify-content:center;padding:14px 0}
-.pg-sandbox .sand-hist-head b{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--mute)}
-.pg-sandbox .sand-hist-collapse,.sand-hist-open{background:rgba(24,25,27,.9);border:1px solid var(--line);color:var(--bone);border-radius:10px;width:32px;height:32px;cursor:pointer}
-.sand-hist-open{position:absolute;z-index:5;top:12px;left:16px;width:auto;padding:0 12px;font:13px Inter,sans-serif}
+.pg-sandbox .sand-history.shut:not(.drawer){align-items:stretch}
+.pg-sandbox .sand-hist-head{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;box-sizing:border-box;min-height:44px;padding:8px 8px 4px 14px}
+.pg-sandbox .sand-history.shut:not(.drawer) .sand-hist-head{justify-content:flex-start;padding:8px 0 4px 8px}
+.pg-sandbox .sand-hist-head b{font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);line-height:1}
+.pg-sandbox .sand-hist-collapse{display:inline-flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;margin:0;padding:0;border:0;border-radius:8px;background:transparent;color:var(--mute);cursor:pointer}
+.pg-sandbox .sand-hist-collapse:hover{background:rgba(255,255,255,.08);color:var(--bone)}
+.pg-sandbox .sand-hist-collapse svg{display:block}
+.sand-hist-open{position:absolute;z-index:5;top:12px;left:16px;width:auto;height:32px;padding:0 12px;border:1px solid var(--line);border-radius:10px;background:rgba(24,25,27,.9);color:var(--bone);font:13px Inter,sans-serif;cursor:pointer}
 .pg-sandbox .sand-hist-list{display:flex;flex-direction:column;gap:4px;padding:4px 8px 24px;overflow:auto}
 .pg-sandbox .sand-hist-empty{padding:12px 8px;color:var(--mute);font-size:13px;display:grid;gap:8px}
 .pg-sandbox .sand-hist-item{display:grid;gap:4px;text-align:left;background:transparent;border:0;border-radius:12px;padding:10px;color:var(--bone);cursor:pointer}
