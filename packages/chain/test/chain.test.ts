@@ -1,3 +1,6 @@
+import { chmodSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createUmi } from "@metaplex-foundation/umi-bundle-defaults";
 import {
@@ -12,11 +15,18 @@ import {
   SolanaUsdc,
   assertDevnetCluster,
   assertDevnetUrl,
-  resolveChainMode,
+  collectionMetadata,
+  createMintKeypairFile,
   deriveKnightState,
   fromAttributeList,
   imageUrl,
+  knightAssetAddress,
   knightAssetKeypair,
+  knightBackfillWillMint,
+  knightCollectionAddress,
+  knightCollectionWillSend,
+  knightMintConfig,
+  resolveChainMode,
   tierMetadata,
   tierMetadataUri,
   refundReferenceKeypair,
@@ -60,6 +70,74 @@ describe("devnet-only guard", () => {
     expect(resolveChainMode({ GARUDA_CHAIN: "devnet", GARUDA_SOLANA_RPC_URL: "http://127.0.0.1:8899", GARUDA_CHAIN_ALLOW_LOCAL: "1" })).toEqual({ on: true, rpcUrl: "http://127.0.0.1:8899", skipGenesis: true });
     expect(resolveChainMode({ GARUDA_CHAIN: "devnet", GARUDA_SOLANA_RPC_URL: "http://127.0.0.1:8899" })).toMatchObject({ on: true, skipGenesis: false });
     expect(() => resolveChainMode({ GARUDA_CHAIN: "devnet", GARUDA_SOLANA_RPC_URL: "http://127.0.0.1:8899/mainnet", GARUDA_CHAIN_ALLOW_LOCAL: "1" })).toThrow(MainnetRefusedError);
+  });
+
+  it("still refuses GARUDA_CHAIN=mainnet when knight mint env is set", () => {
+    const env: { GARUDA_CHAIN: string; KNIGHT_MINT_ENABLED: string } = { GARUDA_CHAIN: "mainnet", KNIGHT_MINT_ENABLED: "true" };
+    expect(() => resolveChainMode(env)).toThrow(MainnetRefusedError);
+  });
+
+  it("allows a mainnet URL only when the knight-mint flag is passed", async () => {
+    const url = "https://api.mainnet-beta.solana.com";
+    const authority = kp();
+    expect(() => new MetaplexCoreKnights({ rpcUrl: url, authority, baseUrl: "http://x", allowMainnet: true })).not.toThrow();
+    const calls: unknown[] = [];
+    const rpc = new HttpRpc(url, async (_u, init) => {
+      calls.push(JSON.parse(init.body));
+      return { ok: true, status: 200, json: async () => ({ result: "ok" }) };
+    }, { allowMainnet: true });
+    expect(await rpc.call("getGenesisHash")).toBe("ok");
+    expect(calls[0]).toMatchObject({ method: "getGenesisHash" });
+  });
+});
+
+describe("mainnet knight mint config", () => {
+  const collection = "CCezKqU697kanduvFk8GPwD484DGtKH46tfV9o7T2xKq";
+  const on = { KNIGHT_MINT_ENABLED: "true", KNIGHT_MINT_KEYPAIR_PATH: ".keys/knight-mint.json", KNIGHT_COLLECTION: collection, KNIGHT_MINT_RPC_URL: "https://rpc.example/knight" };
+
+  it("is off unless every field is set, and falls back to CHECKOUT_RPC_URL", () => {
+    expect(knightMintConfig({}).on).toBe(false);
+    expect(knightMintConfig({ KNIGHT_MINT_ENABLED: "1" }).on).toBe(false);
+    expect(knightMintConfig({ KNIGHT_MINT_ENABLED: "true" })).toMatchObject({ on: false, reason: expect.stringMatching(/KEYPAIR/) });
+    expect(knightMintConfig({ ...on, KNIGHT_COLLECTION: "nope" }).on).toBe(false);
+    expect(knightMintConfig({ ...on, KNIGHT_MINT_RPC_URL: "", CHECKOUT_RPC_URL: "" }).on).toBe(false);
+    expect(knightMintConfig(on)).toEqual({ on: true, rpcUrl: "https://rpc.example/knight", keypairPath: ".keys/knight-mint.json", collection });
+    const { KNIGHT_MINT_RPC_URL: _drop, ...fallback } = on;
+    expect(knightMintConfig({ ...fallback, CHECKOUT_RPC_URL: "https://rpc.example/checkout" })).toMatchObject({ on: true, rpcUrl: "https://rpc.example/checkout" });
+  });
+
+  it("collection and asset addresses are stable, and the CLIs do not send unless --yes", () => {
+    const authority = kp();
+    expect(knightCollectionAddress(authority)).toBe(knightCollectionAddress(authority));
+    expect(knightCollectionAddress(authority)).not.toBe(knightCollectionAddress(kp()));
+    expect(knightAssetAddress(authority, "ord_1")).toBe(knightAssetAddress(authority, "ord_1"));
+    expect(knightAssetAddress(authority, "ord_1")).not.toBe(knightAssetAddress(authority, "ord_2"));
+    expect(knightCollectionWillSend([])).toBe(false);
+    expect(knightCollectionWillSend(["--dry-run"])).toBe(false);
+    expect(knightCollectionWillSend(["--yes", "--dry-run"])).toBe(false);
+    expect(knightCollectionWillSend(["--yes"])).toBe(true);
+    expect(knightBackfillWillMint([])).toBe(false);
+    expect(knightBackfillWillMint(["--dry-run"])).toBe(false);
+    expect(knightBackfillWillMint(["--yes"])).toBe(true);
+  });
+
+  it("writes a mint keypair file mode 0600 and returns only the public key", () => {
+    const dir = mkdtempSync(join(tmpdir(), "garuda-knight-"));
+    const path = join(dir, "mint.json");
+    try {
+      const pubkey = createMintKeypairFile(path);
+      expect(pubkey).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+      expect(pubkey.startsWith("[")).toBe(false);
+      expect(statSync(path).mode & 0o777).toBe(0o600);
+      const secret = readFileSync(path, "utf8");
+      expect(secret.startsWith("[")).toBe(true);
+      expect(secret.includes(pubkey)).toBe(false);
+      expect(() => createMintKeypairFile(path)).toThrow(/already exists/);
+      chmodSync(path, 0o644);
+      expect(statSync(path).mode & 0o777).toBe(0o644);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -130,6 +208,7 @@ describe("knight attributes and metadata", () => {
     expect(tierMetadata("http://h:1/", "knight").attributes[0]).toEqual({ trait_type: "Tier", value: "Knight" });
     expect(tierMetadataUri("http://h:1/", "knight")).toBe("http://h:1/nft/metadata/knight.json");
     expect(imageUrl("http://h:1", "squire")).toBe("http://h:1/nft/images/knight-1.png");
+    expect(collectionMetadata("http://h:1").description).toBe("Garuda knight NFTs: one per paid challenge (Squire, Knight, Paladin or Ascended).");
   });
 });
 

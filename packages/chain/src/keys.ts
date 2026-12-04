@@ -22,6 +22,19 @@ export function loadOrCreateKeypairFile(path: string): { keypair: Keypair; creat
   return { keypair, created: true };
 }
 
+/**
+ * Write a new keypair file (mode 0600). Refuses to overwrite. Returns only the public key.
+ * The secret stays in the file and is never returned.
+ */
+export function createMintKeypairFile(path: string): string {
+  if (existsSync(path)) throw new Error(`${path} already exists`);
+  mkdirSync(dirname(path), { recursive: true });
+  const keypair = eddsa.generateKeypair();
+  writeFileSync(path, JSON.stringify(Array.from(keypair.secretKey)), { mode: 0o600 });
+  chmodSync(path, 0o600);
+  return String(keypair.publicKey);
+}
+
 /** Keypair from a 64-byte secret (Solana CLI keypair file contents, e.g. a secret env var). */
 export function keypairFromSecret(secret: Uint8Array): Keypair {
   if (secret.length !== 64) throw new Error("secret key must be 64 bytes");

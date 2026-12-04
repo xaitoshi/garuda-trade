@@ -236,6 +236,7 @@ describe("Squire mainnet checkout", () => {
     expect(b.order.challengeId).toBe(a.order.challengeId);
     expect((await s.svc.list({ wallet: W(1) })).filter((c) => c.tier === "squire")).toHaveLength(1);
     expect(a.order.knightId).toMatch(/^kn_/); // off-chain knight id, nothing minted
+    expect(a.order.knightMint).toBeUndefined();
     expect((await s.sale.status()).sold).toBe(1);
   });
 

@@ -11,3 +11,4 @@ export * from "./knight-state.js";
 export * from "./test-helpers.js";
 export * from "./early-access.js";
 export * from "./mainnet-checkout.js";
+export * from "./knight-mint.js";

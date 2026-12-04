@@ -82,7 +82,7 @@ export function collectionMetadata(baseUrl: string) {
   return {
     name: COLLECTION_NAME,
     symbol: COLLECTION_SYMBOL,
-    description: "Garuda knight NFTs: one per paid challenge (Squire, Knight, Paladin or Ascended). Devnet.",
+    description: "Garuda knight NFTs: one per paid challenge (Squire, Knight, Paladin or Ascended).",
     image,
     external_url: trimSlash(baseUrl),
     properties: { category: "image", files: [{ uri: image, type: "image/png" }] },

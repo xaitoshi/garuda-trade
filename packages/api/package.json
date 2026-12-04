@@ -8,6 +8,9 @@
   "exports": {
     ".": "./src/index.ts"
   },
+  "scripts": {
+    "knights:backfill": "tsx ../../scripts/knights-backfill.ts"
+  },
   "dependencies": {
     "@garuda/chain": "workspace:*",
     "@garuda/db": "workspace:*",

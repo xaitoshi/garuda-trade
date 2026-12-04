@@ -50,6 +50,7 @@ describe("challenge purchase", () => {
     expect(out.status).toBe("fulfilled");
     const o = out.order;
     expect(o.knightId).toBeDefined();
+    expect(o.knightMint).toBeUndefined();
     expect(await s.knights.get(o.knightId!)).toMatchObject({ owner: A, tier: "squire", level: 1, frozen: true });
     const ch = await s.svc.getState(o.challengeId!, { refresh: false });
     expect(ch).toMatchObject({ tier: "squire", wallet: A, knightId: o.knightId });

@@ -74,8 +74,9 @@ export interface UpdateKnightInput {
 }
 
 /**
- * The knight NFT seam. `MetaplexCoreKnights` is the devnet implementation (Metaplex Core); `FakeKnights` is the
- * in-memory one for tests. The service only ever asks these questions.
+ * The knight NFT seam. `MetaplexCoreKnights` is the Metaplex Core implementation (devnet, or mainnet when
+ * `allowMainnet` is set by the knight-mint config). `FakeKnights` is the in-memory one for tests. The service only
+ * ever asks these questions.
  */
 export interface KnightNft {
   readonly collection: string;
@@ -86,6 +87,8 @@ export interface KnightNft {
   update(input: UpdateKnightInput): Promise<string | undefined>;
   /** Knights of the collection a wallet holds. */
   listByOwner(owner: string): Promise<KnightInfo[]>;
+  /** Asset address a mint of this order will use. The same order id always yields the same address. */
+  assetAddress(orderId: string): string;
 }
 
 /** Fee schedule in USDC (rulebook section 3). */

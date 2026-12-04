@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { FundedLivePort } from "./funded-live-port.js";
-import { deriveKnightState, isLive, type KnightHistoryRow, type KnightInfo, type KnightNft, type KnightTier } from "@garuda/chain";
+import { deriveKnightState, isKnightTier, isLive, type KnightHistoryRow, type KnightInfo, type KnightNft, type KnightTier, type MintKnightResult } from "@garuda/chain";
 import type { MarketDataProvider, MarketSnapshot } from "@garuda/market-data";
 import {
   CIRCUIT_BREAKER,
@@ -125,6 +125,12 @@ export interface ServiceDeps {
    * while it has a live account, and tier/funded level/status/wins/revives are written back onchain.
    */
   knights?: KnightNft;
+  /**
+   * Mainnet checkout: save the paid challenge first and let PurchaseService mint afterwards.
+   * Devnet leaves this unset, so the mint stays inside `create` and a failure fails the order.
+   * Pair it with `PurchaseService` `bestEffortKnightMint`.
+   */
+  deferKnightMint?: boolean;
   /**
    * Real money mode (M4): paid tiers and revives can only be opened with a verified USDC payment (the PurchaseService
    * passes `paid`). Without it, `create` of a paid tier is refused with 402 `payment_required`.
@@ -373,6 +379,7 @@ export class ChallengeService {
   readonly payoutPolicy: PayoutPolicy;
   /** Knight NFT chain (undefined = no NFTs: legacy trusted `nftLevels` mode). */
   readonly knights?: KnightNft;
+  private readonly deferKnightMint: boolean;
   private knightChains = new Map<string, Promise<unknown>>();
   /** Knights whose onchain state failed to sync (RPC down). `reconcileKnights` retries them. */
   private dirtyKnights = new Set<string>();
@@ -397,6 +404,7 @@ export class ChallengeService {
     this.enforceGating = deps.enforceGating ?? true;
     this.requireWalletForDemo = deps.requireWalletForDemo ?? false;
     this.knights = deps.knights;
+    this.deferKnightMint = deps.deferKnightMint ?? false;
     this.requirePayment = deps.requirePayment ?? false;
     this.payoutPolicy = deps.payoutPolicy ?? DEFAULT_PAYOUT_POLICY;
     this.fundedReview = deps.fundedReview ?? "auto";
@@ -439,7 +447,9 @@ export class ChallengeService {
         knightId: isDemo || this.knights ? undefined : `kn_${randomUUID().slice(0, 8)}`,
         id: opts.id,
       });
-      if (!isDemo && this.knights) await this.attachKnight(ch, input, stage, opts);
+      // Mainnet checkout defers the evaluation mint until after the account is saved. Funded accounts still lock here.
+      const deferMint = this.deferKnightMint && stage !== "funded";
+      if (!isDemo && this.knights && !deferMint) await this.attachKnight(ch, input, stage, opts);
       if (opts.paid) ch.paymentRef = opts.paid.ref;
       if (opts.claimCode) ch.paymentRef = `claim:${opts.claimCode}`;
       const tOpen = this.now();
@@ -503,6 +513,59 @@ export class ChallengeService {
     if (!passed) throw new ServiceError(403, "evaluation_not_passed", "A funded account needs a passed evaluation of the same tier on this knight");
     if (rows.some((r) => r.stage === "funded" && isLive(r))) throw new ServiceError(409, "funded_exists", "This knight already has a live funded account");
     return info;
+  }
+
+  /** Predicted asset address for an order. Undefined when no minter is configured. */
+  knightAssetForOrder(orderId: string): string | undefined {
+    return this.knights?.assetAddress(orderId);
+  }
+
+  /**
+   * Mint the knight for a challenge that is already saved. Idempotent (the asset address is derived from the order id).
+   * Throws when the chain mint fails. Mainnet checkout calls this after the order is fulfilled, and keeps the order
+   * fulfilled when it throws.
+   */
+  async mintKnightForChallenge(challengeId: string, orderId: string): Promise<MintKnightResult> {
+    const knights = this.knights;
+    if (!knights) throw new ServiceError(404, "nft_disabled", "Knight NFTs are not configured");
+    const ch = await this.get(challengeId);
+    return this.locked(ch, async () => {
+      if (!ch.wallet) throw new ServiceError(400, "wallet_required", "A knight is minted to a wallet");
+      if (!isKnightTier(ch.tier)) throw new ServiceError(400, "demo_has_no_knight", "Demo accounts have no knight");
+      const tier = ch.tier;
+      const res = await knights.mint({
+        owner: ch.wallet,
+        name: `Knight ${ch.knight}`.slice(0, 32),
+        orderId,
+        frozen: true,
+        attrs: { tier, level: 1, status: "active", challengeId: ch.id, wins: 0, revives: 0 },
+      });
+      if (ch.knightId !== res.asset) {
+        ch.knightId = res.asset;
+        await this.store.save(ch);
+        this.reindex(ch);
+      }
+      await this.syncKnightSafe(res.asset);
+      return res;
+    });
+  }
+
+  /**
+   * Point a saved challenge at a knight that already exists (a backfill wrote the row while this process had a stale
+   * copy). No-op when the id already matches. Does not mint.
+   */
+  async ensureKnightLinked(challengeId: string, asset: string): Promise<boolean> {
+    if (!this.knights) return false;
+    const ch = await this.store.get(challengeId);
+    if (!ch || ch.knightId === asset) return false;
+    return this.locked(ch, async () => {
+      if (ch.knightId === asset) return false;
+      ch.knightId = asset;
+      await this.store.save(ch);
+      this.reindex(ch);
+      await this.syncKnightSafe(asset);
+      return true;
+    });
   }
 
   /** Bind a knight to a new account: a paid challenge mints a knight of the purchased tier; a funded account verifies and transfer-locks the knight that passed. */

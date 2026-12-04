@@ -60,7 +60,7 @@ import {
   PgReferralStore,
   type ReferralStore,
 } from "@garuda/api";
-import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, loadKeypairFile, resolveChainMode } from "@garuda/chain";
+import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, knightMintConfig, loadKeypairFile, resolveChainMode } from "@garuda/chain";
 import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, keypairFromSecret, verifyUsdcPayment, type EarlyCluster } from "@garuda/chain";
 import { MainnetUsdcReceiver, assertMainnetCluster, mainnetCheckoutConfig, saleConfigSafe } from "./launch-env.js";
 import { openDb } from "@garuda/db";
@@ -231,6 +231,38 @@ if (mainnetCfg.on) {
 } else if ((env.CHECKOUT_MAINNET ?? "").trim() === "true") {
   console.error(`[garuda-checkout] mainnet checkout stays OFF: ${mainnetCfg.reason}`);
 }
+
+// Mainnet knight mint. Separate from GARUDA_CHAIN (that switch stays devnet-only and is not loosened here).
+// Off unless KNIGHT_MINT_ENABLED=true AND mainnet checkout started. A bad setting keeps minting off and checkout up.
+// The mint runs after the account is opened; a mint error never refunds the buyer.
+let mainnetKnights: MetaplexCoreKnights | undefined;
+const knightMintRequested = (env.KNIGHT_MINT_ENABLED ?? "").trim() === "true";
+if (knightMintRequested && chainOn) {
+  console.error("[garuda-knights] KNIGHT_MINT_ENABLED is set but GARUDA_CHAIN is on; mainnet knight mint stays off");
+} else if (knightMintRequested && !mainnetUsdc) {
+  console.error("[garuda-knights] mainnet mint stays OFF: mainnet checkout is off");
+} else if (knightMintRequested && mainnetUsdc) {
+  const mintCfg = knightMintConfig(env);
+  if (!mintCfg.on) {
+    console.error(`[garuda-knights] mainnet mint stays OFF: ${mintCfg.reason}`);
+  } else {
+    try {
+      await assertMainnetCluster(new HttpRpc(mintCfg.rpcUrl, undefined, { allowMainnet: true }));
+      const authority = loadKeypairFile(mintCfg.keypairPath);
+      mainnetKnights = new MetaplexCoreKnights({
+        rpcUrl: mintCfg.rpcUrl,
+        authority,
+        baseUrl: publicUrl,
+        collection: mintCfg.collection,
+        allowMainnet: true,
+      });
+      console.log(`[garuda-knights] mainnet mint on, collection ${mainnetKnights.collection}`);
+    } catch (e) {
+      console.error(`[garuda-knights] mainnet mint config rejected, minting stays OFF: ${e instanceof Error ? e.message : e}`);
+      mainnetKnights = undefined;
+    }
+  }
+}
 const squireSale = new SquireSale(saleConfig, slotStore, Boolean(mainnetUsdc));
 const tierWaitlist = new TierWaitlist(waitlistStore, saleConfig.waitlistTiers);
 
@@ -265,6 +297,8 @@ const service = new ChallengeService({
   ...(!knights && env.GARUDA_REQUIRE_PAYMENT === "1" ? { requirePayment: true, payments: new PaymentRequiredProvider() } : {}),
   // Mainnet checkout on: paid tiers only ever open through a verified payment, whatever GARUDA_REQUIRE_PAYMENT says.
   ...(!knights && mainnetUsdc ? { requirePayment: true, payments: new PaymentRequiredProvider() } : {}),
+  // Mainnet knights: the account is saved first (deferKnightMint). PurchaseService mints after, best effort.
+  ...(mainnetKnights ? { knights: mainnetKnights, deferKnightMint: true, requirePayment: true, payments: new PaymentRequiredProvider() } : {}),
 });
 try {
   router = await createRouterFromEnv(env, {
@@ -344,7 +378,7 @@ const onFulfilled = async (o: { id: string; wallet: string; kind: string; amount
 const purchases = usdc
   ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled })
   : mainnetUsdc
-    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled })
+    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
     : undefined;
 const sale0 = await squireSale.status().catch(() => undefined);
 console.log(
@@ -373,15 +407,26 @@ if (chainOn) {
   reconciler = setInterval(() => void run(), reconcileEveryMs);
 } else if (mainnetUsdc && purchases) {
   // Mainnet: finish paid orders, pick up payments the browser did not report, expire stale quotes (frees their slot).
+  // When knight mint is on, also retry mints that failed and sync knight state (the devnet loop does the same sync).
   const run = async () => {
     try {
       const p = await purchases.reconcile();
-      if (p.fulfilled || p.stillOwed || p.expired || p.late) console.log(`[garuda-checkout] reconcile ${JSON.stringify(p)}`);
+      if (mainnetKnights) {
+        const m = await purchases.retryKnightMints();
+        const k = await service.reconcileKnights();
+        if (p.fulfilled || p.stillOwed || p.expired || p.late || m.minted || m.failed || m.pending || m.linked || k.synced || k.failed) {
+          console.log(`[garuda-checkout] reconcile ${JSON.stringify({ ...p, knightMints: m, knightSync: k })}`);
+        }
+      } else if (p.fulfilled || p.stillOwed || p.expired || p.late) console.log(`[garuda-checkout] reconcile ${JSON.stringify(p)}`);
     } catch (e) {
       console.error("[garuda-checkout] reconcile failed:", e instanceof Error ? e.message : e);
     }
   };
   reconciler = setInterval(() => void run(), Number(env.CHECKOUT_RECONCILE_MS ?? 20_000));
+  if (mainnetKnights) {
+    void purchases.retryKnightMints().catch((e) => console.error("[garuda-knights] startup mint retry failed:", e instanceof Error ? e.message : e));
+    void service.reconcileKnights({ all: true }).catch((e) => console.error("[garuda-knights] startup sync failed:", e instanceof Error ? e.message : e));
+  }
 }
 
 const feed = new PollingFeed({ provider: market, intervalMs: Number(env.GARUDA_POLL_MS ?? 1000) });
@@ -439,7 +484,7 @@ const app = buildApp({
     mint: env.GARUDA_RESERVE_MINT?.trim() || undefined,
     rpcUrl: env.GARUDA_RESERVE_RPC_URL?.trim() || undefined,
   },
-  nft: knights ? { baseUrl: publicUrl, artDir: env.GARUDA_ART_DIR ?? DEFAULT_ART_DIR } : undefined,
+  nft: knights || mainnetKnights ? { baseUrl: publicUrl, artDir: env.GARUDA_ART_DIR ?? DEFAULT_ART_DIR } : undefined,
   logger: true,
   routing: router,
   early,

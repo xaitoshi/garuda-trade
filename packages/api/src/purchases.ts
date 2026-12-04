@@ -17,6 +17,9 @@ export type OrderKind = "challenge" | "revive";
  */
 export type OrderStatus = "pending" | "paid" | "fulfilled" | "refund_pending" | "refund_failed" | "refunded" | "expired" | "refund_due";
 
+/** Mainnet knight mint. Absent on the devnet path. `failed` is retried; it does not refund the order. */
+export type KnightMintStatus = "pending" | "minted" | "failed";
+
 export interface PaymentOrder {
   id: string;
   kind: OrderKind;
@@ -46,6 +49,10 @@ export interface PaymentOrder {
   /** Result. */
   challengeId?: string;
   knightId?: string;
+  /** Mainnet knight mint. Pending until the asset lands, then minted or failed (retry). Absent when minting is off. */
+  knightMint?: KnightMintStatus;
+  /** Last mint error. Never a secret key. Cleared once the mint lands. */
+  knightMintError?: string;
   /** Why it was refunded / what went wrong last. */
   failure?: string;
   refundSignature?: string;
@@ -170,6 +177,11 @@ export interface PurchaseOptions {
    * revives are closed, and nothing is ever sent back automatically (refunds become `refund_due` for an admin).
    */
   mainnet?: { sale: SquireSale };
+  /**
+   * Mainnet knight mint. The account is opened first; the mint runs after and a failure stays fulfilled for retry.
+   * Off by default: devnet still mints inside create and refunds when that mint fails.
+   */
+  bestEffortKnightMint?: boolean;
 }
 
 /** Mainnet receivers can look up a payment by the order's reference key (Solana Pay), without the buyer's signature. */
@@ -180,6 +192,12 @@ const canFind = (u: unknown): u is FindsSignatures => typeof (u as FindsSignatur
 const LATE_PAYMENT_LOOKBACK_MS = 24 * 60 * 60_000;
 
 const QUOTE_TTL_MS = 30 * 60_000;
+
+/** Mint errors can echo a transaction. Drop anything that looks like a secret byte array. */
+function knightMintErrorText(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  return msg.replace(/\[[\d,\s]{8,}\]/g, "[redacted]").slice(0, 240);
+}
 
 export const orderChallengeId = (orderId: string) => reviveChallengeId(orderId);
 
@@ -192,6 +210,7 @@ export class PurchaseService {
   private chains = new Map<string, Promise<unknown>>();
   readonly sale?: SquireSale;
   private readonly onFulfilled?: (order: PaymentOrder) => Promise<void>;
+  private readonly bestEffortKnightMint: boolean;
 
   constructor(o: PurchaseOptions) {
     this.svc = o.service;
@@ -201,6 +220,7 @@ export class PurchaseService {
     this.sale = o.mainnet?.sale;
     this.ttl = o.quoteTtlMs ?? (this.sale ? 15 * 60_000 : QUOTE_TTL_MS);
     this.onFulfilled = o.onFulfilled;
+    this.bestEffortKnightMint = o.bestEffortKnightMint ?? false;
   }
 
   get cluster(): "devnet" | "mainnet-beta" {
@@ -341,7 +361,12 @@ export class PurchaseService {
     return this.serial(orderId, async () => {
       let o = await this.get(orderId, a.wallet);
       if (o.signature && o.signature !== a.signature) throw new ServiceError(409, "order_already_paid", "This order is already settled by a different transfer");
-      if (o.status === "fulfilled" || o.status === "refunded") return { status: o.status, order: o };
+      if (o.status === "fulfilled" || o.status === "refunded") {
+        if (o.status === "fulfilled" && this.bestEffortKnightMint && o.kind === "challenge" && o.knightMint !== "minted") {
+          return { status: "fulfilled", order: await this.mintKnightBestEffort(o) };
+        }
+        return { status: o.status, order: o };
+      }
       if (o.status === "refund_due") return { status: "refund_pending", order: o };
       // Mainnet: a payment that lands after the quote expired is still verified (it gets a slot if one is free,
       // otherwise it is flagged for a manual refund). Devnet keeps the old rule: an expired quote is refused.
@@ -396,8 +421,57 @@ export class PurchaseService {
     return next;
   }
 
-  /** Mint / open the account. Any failure after the money is taken goes to refund; success is fulfilled. Idempotent by order id. */
+  /**
+   * Mint after the account is open. A chain error records `failed` and leaves the order fulfilled.
+   * The asset address is deterministic, so a later retry cannot mint a second knight.
+   */
+  private async mintKnightBestEffort(o: PaymentOrder): Promise<PaymentOrder> {
+    if (o.knightMint === "minted" || !o.challengeId) return o;
+    const asset = this.svc.knightAssetForOrder(o.id);
+    try {
+      const res = await this.svc.mintKnightForChallenge(o.challengeId, o.id);
+      return this.update(o, { knightMint: "minted", knightId: res.asset, knightMintError: undefined });
+    } catch (e) {
+      return this.update(o, { knightMint: "failed", ...(asset ? { knightId: asset } : {}), knightMintError: knightMintErrorText(e) });
+    }
+  }
+
+  /**
+   * Retry fulfilled orders whose knight has not landed, and relink a challenge whose id was written by the backfill
+   * CLI while this process still had the old row. No-op when mainnet knight mint is off.
+   */
+  async retryKnightMints(): Promise<{ minted: number; failed: number; pending: number; linked: number }> {
+    const out = { minted: 0, failed: 0, pending: 0, linked: 0 };
+    if (!this.bestEffortKnightMint) return out;
+    const rows = await this.store.list({ status: ["fulfilled"] });
+    for (const o of rows) {
+      if (o.kind !== "challenge") continue;
+      await this.serial(o.id, async () => {
+        const cur = await this.store.get(o.id);
+        if (!cur) return;
+        if (cur.knightMint === "minted" && cur.knightId && cur.challengeId) {
+          if (await this.svc.ensureKnightLinked(cur.challengeId, cur.knightId)) out.linked++;
+          return;
+        }
+        if (cur.knightMint !== "pending" && cur.knightMint !== "failed") return;
+        const next = await this.mintKnightBestEffort(cur);
+        if (next.knightMint === "minted") out.minted++;
+        else if (next.knightMint === "failed") out.failed++;
+        else out.pending++;
+      });
+    }
+    return out;
+  }
+
+  /** Open the account, then (mainnet knight mint only) mint without ever turning a mint error into a refund. */
   private async fulfil(o: PaymentOrder): Promise<ConfirmOutcome> {
+    const outcome = await this.openPaidAccount(o);
+    if (outcome.status !== "fulfilled" || !this.bestEffortKnightMint || outcome.order.kind !== "challenge" || outcome.order.knightMint === "minted") return outcome;
+    return { status: "fulfilled", order: await this.mintKnightBestEffort(outcome.order) };
+  }
+
+  /** Mint / open the account. Any failure after the money is taken goes to refund; success is fulfilled. Idempotent by order id. */
+  private async openPaidAccount(o: PaymentOrder): Promise<ConfirmOutcome> {
     if (this.sale && o.kind === "challenge" && !o.challengeId) {
       // The money is in. Turn the held slot into a sale, or take a free one if the hold lapsed. None left: the
       // buyer paid after the sale sold out, so the order is flagged for a manual refund (never sent automatically).
@@ -412,7 +486,13 @@ export class PurchaseService {
           { tier: o.tier, wallet: o.wallet, knightAsset: o.knightAsset, knight: o.knightName, stage: "evaluation" },
           { id: orderChallengeId(o.id), paid: { orderId: o.id, ref: o.signature!, amountUsd: o.amountUsd } },
         );
-        o = await this.update(o, { status: "fulfilled", challengeId: st.id, knightId: st.knightId, failure: undefined });
+        const patch: Partial<PaymentOrder> = { status: "fulfilled", challengeId: st.id, knightId: st.knightId, failure: undefined };
+        if (this.bestEffortKnightMint) {
+          patch.knightMint = "pending";
+          const predicted = this.svc.knightAssetForOrder(o.id);
+          if (predicted) patch.knightId = predicted;
+        }
+        o = await this.update(o, patch);
       } else {
         const res = await this.svc.revive(o.sourceChallengeId!, {
           actorWallet: o.wallet,

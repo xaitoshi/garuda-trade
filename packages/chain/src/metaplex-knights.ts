@@ -32,7 +32,10 @@ import { COLLECTION_NAME, collectionMetadataUri, fromAttributeList, tierMetadata
 import type { KnightInfo, KnightNft, MintKnightInput, MintKnightResult, UpdateKnightInput } from "./types.js";
 
 export interface MetaplexKnightsOptions {
-  /** Devnet RPC URL. Refused when it looks like mainnet. */
+  /**
+   * RPC URL. A mainnet-looking URL is refused unless `allowMainnet` is set.
+   * GARUDA_CHAIN never sets that flag. Only the KNIGHT_MINT_ENABLED path does.
+   */
   rpcUrl: string;
   /** Update authority of the collection and of every knight, fee payer, and (on devnet) the treasury. */
   authority: Keypair;
@@ -44,6 +47,8 @@ export interface MetaplexKnightsOptions {
   royaltyBps?: number;
   /** Test hook: replace the Umi HTTP layer (mock RPC). */
   configureUmi?: (umi: Umi) => void;
+  /** Mainnet knight mint only. Default false: a mainnet URL throws MainnetRefusedError. */
+  allowMainnet?: boolean;
 }
 
 /** Deterministic keypair for an order's knight: the same order always means the same asset address, so a retried mint cannot duplicate. */
@@ -52,9 +57,25 @@ export function knightAssetKeypair(umi: Pick<Umi, "eddsa">, authoritySecret: Uin
   return umi.eddsa.createKeypairFromSeed(new Uint8Array(seed));
 }
 
+/** Deterministic collection account for the mint key. Dry-run and the real create print the same address. */
+export function knightCollectionKeypair(umi: Pick<Umi, "eddsa">, authoritySecret: Uint8Array): Keypair {
+  const seed = createHmac("sha256", Buffer.from(authoritySecret)).update("garuda-knight-collection:v1").digest();
+  return umi.eddsa.createKeypairFromSeed(new Uint8Array(seed));
+}
+
+/** Collection address the mainnet CLI will create. No network. */
+export function knightCollectionAddress(authority: Keypair): string {
+  return String(knightCollectionKeypair(createUmi("http://127.0.0.1:1"), authority.secretKey).publicKey);
+}
+
+/** Asset address a mint of this order will use. No network. */
+export function knightAssetAddress(authority: Keypair, orderId: string): string {
+  return String(knightAssetKeypair(createUmi("http://127.0.0.1:1"), authority.secretKey, orderId).publicKey);
+}
+
 const FREEZE = "permanentFreezeDelegate" as const;
 
-/** Metaplex Core implementation of the knight NFT seam (devnet). */
+/** Metaplex Core implementation of the knight NFT seam. Devnet, unless `allowMainnet` (the knight-mint config) is set. */
 export class MetaplexCoreKnights implements KnightNft {
   readonly umi: Umi;
   readonly authority: KeypairSigner;
@@ -63,7 +84,7 @@ export class MetaplexCoreKnights implements KnightNft {
   private readonly baseUrl: string;
 
   constructor(private readonly opts: MetaplexKnightsOptions) {
-    assertDevnetUrl(opts.rpcUrl);
+    if (!opts.allowMainnet) assertDevnetUrl(opts.rpcUrl);
     this.umi = createUmi(opts.rpcUrl, { commitment: "confirmed" }).use(mplCore()).use(mplToolbox());
     this.authority = createSignerFromKeypair(this.umi, opts.authority);
     this.umi.use(keypairIdentity(opts.authority));
@@ -76,6 +97,40 @@ export class MetaplexCoreKnights implements KnightNft {
   get collection(): string {
     if (!this.collectionKey) throw new Error("Knight collection not set: call ensureCollection() or pass `collection`");
     return this.collectionKey;
+  }
+
+  /** Asset address this order will mint. Same order, same address, including after a failed attempt. */
+  assetAddress(orderId: string): string {
+    return String(knightAssetKeypair(this.umi, this.opts.authority.secretKey, orderId).publicKey);
+  }
+
+  /**
+   * Create the Garuda Knights collection at the address derived from the mint key (that key is the update authority).
+   * Idempotent: an account that already exists is left alone. The mainnet CLI calls this only with --yes.
+   */
+  async ensureFixedCollection(): Promise<{ collection: string; created: boolean }> {
+    const collection = createSignerFromKeypair(this.umi, knightCollectionKeypair(this.umi, this.opts.authority.secretKey));
+    const existing = await this.umi.rpc.getAccount(collection.publicKey);
+    if (existing.exists) {
+      this.collectionKey = collection.publicKey;
+      return { collection: String(collection.publicKey), created: false };
+    }
+    await createCollection(this.umi, {
+      collection,
+      name: COLLECTION_NAME,
+      uri: collectionMetadataUri(this.baseUrl),
+      updateAuthority: publicKey(this.authority.publicKey),
+      plugins: [
+        {
+          type: "Royalties",
+          basisPoints: this.royaltyBps,
+          creators: [{ address: this.authority.publicKey, percentage: 100 }],
+          ruleSet: ruleSet("None"),
+        },
+      ],
+    }).sendAndConfirm(this.umi);
+    this.collectionKey = collection.publicKey;
+    return { collection: String(collection.publicKey), created: true };
   }
 
   /** Create the Garuda collection (with the Royalties plugin) unless one is configured. Returns its address. */

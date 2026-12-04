@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { tierMetadataUri, sameAttrs } from "./metadata.js";
 import { PayoutChainError, type PayoutExecutor, type PayoutLookup, type PayoutRequest, type PayoutSubmitResult } from "./payouts.js";
 import type { RefundInput, UsdcChain, VerifyPaymentInput, VerifyPaymentResult } from "./usdc.js";
@@ -16,20 +15,24 @@ export class FakeKnights implements KnightNft {
   failUpdates = 0;
   log: string[] = [];
 
+  /** Stable address for an order. A failed mint and the retry that follows share it. */
+  assetAddress(orderId: string): string {
+    return `pred_${orderId}`;
+  }
+
   async get(asset: string) {
     const a = this.assets.get(asset);
     return a ? { ...a } : undefined;
   }
 
   async mint(i: MintKnightInput): Promise<MintKnightResult> {
-    const prior = this.mintedByOrder.get(i.orderId);
-    if (prior) return { asset: prior, alreadyMinted: true };
+    const asset = this.assetAddress(i.orderId);
+    if (this.assets.has(asset)) return { asset, alreadyMinted: true };
     this.mintCalls++;
     if (this.failMints > 0) {
       this.failMints--;
       throw new Error("rpc unavailable");
     }
-    const asset = `FakeKnight${randomUUID().replace(/-/g, "").slice(0, 24)}`;
     this.assets.set(asset, { ...i.attrs, asset, owner: i.owner, frozen: i.frozen, name: i.name, uri: tierMetadataUri("http://fake", i.attrs.tier), genuine: true });
     this.mintedByOrder.set(i.orderId, asset);
     this.log.push(`mint ${asset} -> ${i.owner}`);

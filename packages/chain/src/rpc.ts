@@ -17,14 +17,21 @@ export class RpcError extends Error {
 
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>;
 
-/** Minimal Solana JSON-RPC client over fetch (devnet only). Mocked in tests by passing `fetch`. */
+/**
+ * Minimal Solana JSON-RPC client over fetch. Devnet only, unless `allowMainnet` is set.
+ * That flag is the mainnet knight-mint path (KNIGHT_MINT_ENABLED). GARUDA_CHAIN never sets it.
+ * Mocked in tests by passing `fetch`.
+ */
 export class HttpRpc implements JsonRpc {
   private id = 0;
+  private readonly fetchFn: FetchLike;
   constructor(
     readonly url: string,
-    private readonly fetchFn: FetchLike = fetch as unknown as FetchLike,
+    fetchFn?: FetchLike,
+    opts?: { allowMainnet?: boolean },
   ) {
-    assertDevnetUrl(url);
+    if (!opts?.allowMainnet) assertDevnetUrl(url);
+    this.fetchFn = fetchFn ?? (fetch as unknown as FetchLike);
   }
 
   async call(method: string, params: unknown[] = []): Promise<unknown> {

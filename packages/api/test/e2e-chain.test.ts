@@ -48,6 +48,7 @@ class FlakyKnights implements KnightNft {
   get = (a: string) => this.inner.get(a);
   update: KnightNft["update"] = (i) => this.inner.update(i);
   listByOwner = (o: string) => this.inner.listByOwner(o);
+  assetAddress = (orderId: string) => this.inner.assetAddress(orderId);
   async mint(i: MintKnightInput) {
     if (this.failMints > 0) {
       this.failMints--;
