@@ -1,5 +1,8 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { api, errorText } from "../lib/api";
+import { castClose } from "../lib/desk";
+import { useTerminalHost } from "../lib/terminalHost";
 import type { ChallengeState, Order } from "../lib/types";
 import { TokenIcon } from "./MarketPicker";
 import { ClosePosition } from "./ClosePosition";
@@ -15,6 +18,7 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
   const [busy, setBusy] = useState<string | null>(null);
   const live = c.status === "active" && c.lifecycle === "active";
   const { rules } = useSession();
+  const desk = useTerminalHost().desk;
   const [closing, setClosing] = useState<{ symbol: string; type: "market" | "limit" } | null>(null);
   const closingPos = closing ? c.positions.find((x) => x.symbol === closing.symbol) : undefined;
   const [protecting, setProtecting] = useState<string | null>(null);
@@ -195,12 +199,13 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                 <th>Price</th>
                 <th>Fee</th>
                 <th>Realised</th>
+                {desk && <th></th>}
               </tr>
             </thead>
             <tbody>
               {c.recentFills.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="mute">No fills yet.</td>
+                  <td colSpan={desk ? 8 : 7} className="mute">No fills yet.</td>
                 </tr>
               )}
               {[...c.recentFills].reverse().map((f) => (
@@ -212,6 +217,16 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                   <td>{px(f.price)}</td>
                   <td>{usd(f.fee, 2)}</td>
                   <td className={f.realizedPnl >= 0 ? "up" : "dn"}>{f.realizedPnl === 0 ? "-" : usdSigned(f.realizedPnl, 2)}</td>
+                  {desk && (
+                    <td>
+                      {c.listing?.listed && (f.closedSize ?? 0) > 0 && (
+                        <span className="pos-cast">
+                          <Link to={`/m/trade/${f.id}`}>Card</Link>
+                          <button type="button" data-testid="cast-close" onClick={() => void castClose(f.id)}>Cast</button>
+                        </span>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

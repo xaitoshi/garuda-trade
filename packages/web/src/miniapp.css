@@ -56,3 +56,16 @@
 }
 .mini-app .mini-tiers button.on { border-color: var(--fire); }
 .mini-app .mini-wallet-note { color: var(--mute); font-size: 13px; margin: 0 0 12px; }
+
+/* The desk is the terminal, stacked the way the terminal already stacks on a phone, even when the
+   browser window is wider than the 424px column. */
+.mini-app main.pg-terminal.is-desk { display: flex; flex-direction: column; gap: 10px; padding: 0; max-width: 100%; }
+.mini-app main.pg-terminal.is-desk :is(.t-top, .t-grid, .btm) { display: contents; }
+.mini-app main.pg-terminal.is-desk > * { min-width: 0; }
+.mini-app main.pg-terminal.is-desk .cc { order: 1; display: flex; flex-direction: column; gap: 10px; background: transparent; border: 0; padding: 0; }
+.mini-app main.pg-terminal.is-desk [data-testid="positions-panel"] { order: 2; }
+.mini-app main.pg-terminal.is-desk .cc .chart { min-height: 240px; height: 280px; }
+.mini-app main.pg-terminal.is-desk .cc .chart-host { min-height: 240px; height: 280px !important; }
+.mini-app .t-tradebar { bottom: 12px; }
+.mini-app .pos-cast { display: flex; gap: 8px; align-items: center; }
+.mini-app .pos-cast button { background: none; border: 0; color: var(--fire); cursor: pointer; font: inherit; }

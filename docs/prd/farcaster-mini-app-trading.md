@@ -2,7 +2,14 @@
 
 Version 1.0 · 2026-12-07 · Owner: Anthony (@xaitoshi, FID 1490687)
 
-This document is the spec. **No code in this change.** Implementation waits for approval.
+This document is the spec. Anthony approved it on 2026-12-07 (`d7a516a`) with the decisions below. Implementation follows this file.
+
+## Decisions
+
+1. **Auth is option A.** The Farcaster Solana wallet signs the existing nonce (`POST /auth/nonce`, `POST /auth/verify`). The bearer and the wallet-owned accounts stay as they are. If the Farcaster client exposes no Solana wallet, the desk does not invent one. It shows **Open on garuda.markets** and does not post orders. Option B (Quick Auth FID linked to an existing Privy or browser wallet) is a future fallback, not this build.
+2. **Demo and evaluation accounts are tradable.** Funded accounts get no ticket. The link is `https://garuda.markets/terminal/:id`. The server rejects `source: "miniapp"` on a funded account.
+3. **The desk is the current `/terminal` page.** It reuses that page’s components: the candlestick chart (`PriceChart` on lightweight-charts), the 5m / 15m / 1h / 4h / 1d timeframe toggle, entry and resting TP/SL lines, the order ticket, the book, positions, orders, history, and the rule meters. A ~424px frame uses the terminal’s phone layout (chart, then positions, ticket in the trade sheet). Do not add a feature `/terminal` does not already have, except the items in this list: the funded block, `source: "miniapp"`, the missing-wallet fallback, the two flags, and a cast button on a listed account’s closing fill.
+4. **Cast after a close only when the account is listed.** Unlisted accounts do not get the cast button. The cast sits on the terminal’s History tab. There is no separate history route.
 
 The mini app already exists (`docs/prd/farcaster-mini-app.md`): verified cards, `/m/share`, the hosted manifest, and USDC checkout behind `VITE_FARCASTER_WALLET` (default off). This PRD adds a trading desk for **simulated challenge accounts** on that same surface. It does not add a second matching engine.
 
@@ -20,7 +27,7 @@ The mini app already exists (`docs/prd/farcaster-mini-app.md`): verified cards, 
 - New matching, a new leverage parameter, or a new order type. There is no amend endpoint today. Changing a resting order is cancel, then place.
 - Changing `FUNDED_LIVE_ROUTING`, `ROUTING_ENABLED`, `CHECKOUT_MAINNET`, `EARLY_MINT_ENABLED`, `payouts.enabled`, or any other live-money flag.
 - Sending Farcaster notifications.
-- A full charting terminal (the book, the battle scene, the lightweight-charts pane). Price and 24h change are in this version. A chart is a later task if Anthony wants it.
+- A second chart, a second ticket, or a second positions panel. The desk renders the terminal’s own components.
 - Accounts that exist only as a Farcaster FID, with no Solana wallet. Challenge rows are owned by a wallet.
 
 ## 3. What already exists
@@ -76,13 +83,11 @@ A client can still call the API directly. That is the existing terminal, not a n
 
 ## 4. Auth approach for the mini app
 
-**Recommendation: option A for the first build.** Anthony should confirm it before implementation, because the Farcaster wallet path is still unproven.
+**Built: option A.** On `/m/desk` only, and only when the trading flag is on, mount `FarcasterSolanaProvider`. That wallet signs the current nonce. `POST /auth/verify` returns the same bearer. `GET /challenges` is that wallet’s accounts. No new account model.
 
-**Option A — Farcaster Solana wallet, existing nonce.** On the trading routes only, and only when the trading flag is on, mount `FarcasterSolanaProvider` the same way `/m/start` does when `VITE_FARCASTER_WALLET=1`. The wallet signs the current nonce. `POST /auth/verify` returns the same bearer. `GET /challenges` is that wallet’s accounts. No new account model. Quick Auth is not required to trade.
+If `sdk.isInMiniApp()` is true and `sdk.wallet.getSolanaProvider()` is missing or throws, the desk shows **Open on garuda.markets** and does not post. Outside a Farcaster client (the normal browser, including local screenshots) the existing session and wallet stay available so the main site’s sign-in still works.
 
-**Option B — Quick Auth (SIWF) plus a link to a wallet the trader already uses on the site.** `sdk.experimental.quickAuth` or the current SIWF action proves a FID. It does not prove a Solana wallet, so it cannot replace `authorize`. A new table `farcaster_wallet_links` (`fid` unique, `wallet` unique, `linked_at`) is written only after both a verified FID and a successful `POST /auth/verify` or `POST /auth/privy` for that wallet. The bearer used for orders is still the Garuda session. The FID is stored so we know which Farcaster user is at the desk. It is never returned on public pages.
-
-Option B is the one to build if Anthony wants people who already signed in with Privy on garuda.markets to trade in the frame without the Farcaster wallet being their trading key. It is more code. It is the right fallback if option A cannot `signMessage`.
+**Future, not built: option B.** Quick Auth (SIWF) proves a FID. It does not prove a Solana wallet, so it cannot replace `authorize`. A later table could link that FID to a wallet that already completed `POST /auth/verify` or `POST /auth/privy`. The trading bearer would still be the Garuda session.
 
 **Not in this version:** opening a challenge that has no wallet, or treating a FID as the owner of an account.
 
@@ -94,31 +99,22 @@ All under the existing `/m` shell (ink `#08090a`, Geist Pixel Circle for heading
 
 | Route | Screen |
 | --- | --- |
-| `/m/desk` | Account picker. |
-| `/m/desk/:id` | One account: price header, rule meters, ticket, positions, orders. |
-| Sheet on the desk | Market list. |
-| Sheet on the desk | Close or partial close. |
-| `/m/desk/:id/history` | Closed fills. Each row links to `/m/trade/:fillId` when the account is listed. |
+| `/m/desk` | Account list. Same accounts as `/terminal` with no id, shown as a list so a funded account is not opened into the ticket. |
+| `/m/desk/:id` | The terminal for that account, when it is demo or evaluation. |
 
-**Account picker.** Rows from `GET /challenges`: knight, tier, stage, equity, status. Demo and evaluation are selectable. Funded rows are visible, marked Funded, and open the funded empty state instead of the ticket. Empty list: link to `/m/start` (checkout stays behind its own flag). Wounded or archived accounts show status and do not open the ticket.
+`/m/trade/:id` stays the verified card. The desk does not use that path.
 
-**Market list.** Symbols from `GET /rules` → `markets` (the whitelist, with class and max leverage). Search and the same groups the terminal uses (crypto, stocks, commodities). Each visible row calls `GET /markets/:symbol?depth=1` for mark, and `GET /markets/:symbol/candles?tf=1h&limit=30` once for 24h change via `changePct`. Token art already lives in `/tokens`. Untradable markets stay in the list and cannot be ordered (`tradable` from the snapshot).
+**Account list.** Rows from `GET /challenges`: knight, tier, stage, equity, status. Demo and evaluation open `/m/desk/:id`, which renders `Terminal` with `desk`. Funded rows open the funded state on that same route: no ticket, **Open on garuda.markets** → `https://garuda.markets/terminal/:id`. Empty list: start the free demo (the terminal’s button) or open `/m/start`. Wounded accounts show their status and a link to the site. They do not open the ticket.
 
-**Desk header.** Symbol, mark, 24h change, bid/ask in one line. No chart in v1.
+**The account screen is the terminal.** Chart, market picker, book, trade sheet, `OrderTicket`, `PositionsPanel` (positions, orders, history, balances), `ClosePosition`, `PathToFundedPanel`, and the battle header are the components `/terminal/:id` already renders. Polling stays `POLL` (market 1.5s, candles 30s, account 2s). The phone layout already in `pilot-terminal.css` (max-width 820px) is what a 424px frame gets. `desk` also forces that stacked layout inside the mini-app column.
 
-**Rule meters.** Read-only, from `GET /challenges/:id`:
+Orders the desk posts send `source: "miniapp"` and a fresh `Idempotency-Key`. The terminal’s own calls omit both, so `/terminal` is unchanged. Leverage stays a sizing aid inside `OrderTicket` (`sizeForPct` / `roundSize`). The POST body stays base size. The ticket still offers market, limit, and stop, because the terminal does.
 
-- Evaluation: `risk.dailyUsedPct` / `dailyRemaining`, `risk.drawdownUsedPct` / `drawdownRemaining`, and `pathToFunded` (closed profit vs target, flat, trading days, best day). Same four gates as `PathToFundedPanel`.
-- Demo: daily loss and drawdown only. `pathToFunded` is null. Do not invent a target.
-- Funded: do not show a ticket. One line of status (tier, size, equity) and **Open on garuda.markets** → `https://garuda.markets/terminal/:id`.
+**History and cast.** The terminal’s History tab. When `listing.listed` is true, a closing fill (`closedSize > 0`) gets a link to `/m/trade/:fillId` and a Cast button (`sdk.actions.composeCast`). Unlisted accounts do not get that button. The desk does not turn listing on.
 
-**Order ticket.** Long/short. Size in USD (converted to base with mark, `roundSize`, before POST) and the resulting base size shown under it. Leverage slider from 1 to `maxLeverage` for that symbol, used only as the sizing aid the terminal uses. Type: market or limit. Optional TP and SL prices, sent as `takeProfit` and `stopLoss` on the entry, which is what the service already stores. Submit calls `POST /challenges/:id/orders` with base `size`, `Idempotency-Key` set to a new id per tap. 422 shows `reason` from the server. No stop-entry type on this ticket in v1 (the API allows `type: "stop"`; the mobile ticket does not need it yet).
+**Funded.** Do not render `OrderTicket` or the trade bar. One status line and the link above.
 
-**Positions.** From `state.positions`: side, size, entry, mark, unrealised P&L. Close opens the close sheet: 25/50/100 percent or a base size, market or limit, `reduceOnly: true`. Partial close is a size below the position.
-
-**Open orders.** From `state.openOrders`. Cancel calls `DELETE`. To change a price, cancel and place again.
-
-**History.** `state.recentFills` that closed size. Link to `/m/trade/:fillId` only when `listing.listed` is true. Otherwise the row has no public URL. **Share** after a close that returned a closing fill: `sdk.actions.composeCast` with the absolute `/m/trade/:fillId` URL, and only if the account is listed. If it is not listed, the button says the card is private until the trader lists the account (existing `PUT /challenges/:id/listing`). The desk does not turn listing on by itself.
+Nginx in `docs/prd/farcaster-mini-app.md` proxies `/m/` to the API for the verified cards. `/m/desk` is the web app (the SPA), not an API HTML page. A proxy for `/m/` must exclude `/m/desk` so the SPA serves it.
 
 ## 6. Security
 
@@ -142,14 +138,11 @@ This flag is not `VITE_FARCASTER_WALLET`. Checkout stays independently off. Opti
 
 ## 8. Realtime and the engine
 
-Prices: poll `GET /markets/:symbol` every 1.5s and candles for 24h every 30s, matching the terminal. Account: poll `GET /challenges/:id` every 2s. The worker’s Phoenix poll is what moves marks onto the account. The desk does not open a Phoenix socket and does not add matching code. `ChallengeService.placeOrder` remains the only write.
+Prices, candles, and account state use the terminal’s polls (`POLL`: market 1.5s, candles 30s, account 2s). Candle timeframes are the terminal’s `5m`, `15m`, `1h`, `4h`, `1d`. The worker’s Phoenix poll is what moves marks onto the account. The desk does not open a Phoenix socket and does not add matching code. `ChallengeService.placeOrder` remains the only write.
 
-## 9. Open questions for Anthony
+## 9. Decisions recorded
 
-1. **Auth.** Option A (Farcaster Solana wallet signs the existing nonce) or option B (Quick Auth FID linked to a Privy or browser wallet that already owns the account)? A is less code and is unproven in a real client. B is what Privy users need if the Farcaster wallet cannot `signMessage`.
-2. **Demo in the picker.** This spec includes demo (it is simulated and never routed live) and evaluation. Confirm demo should be tradable here, or evaluation only.
-3. **Chart.** This version is price and 24h only. Say if the first build must include the candle chart.
-4. **Share when unlisted.** This spec refuses `composeCast` until the account is listed, and does not list it automatically. Confirm that, or allow a cast that points at a card which will read “No public trade”.
+The four questions in the draft are closed. See **Decisions** at the top. Option B stays written in section 4 as a future fallback and is not implemented.
 
 ## 10. Rollout and tests
 
@@ -176,17 +169,14 @@ Sizes are relative (S, M, L), not calendar time.
 1. **S — Flag.** `MINIAPP_TRADING_ENABLED` and `VITE_MINIAPP_TRADING`, both default off. Desk route shell that refuses to post when either is off. No change to live-money flags.
 2. **S — Funded guard.** `source: "miniapp"` on desk orders. Server 403 for funded. Tests for evaluation still filling and funded rejecting. Main terminal omits `source` and is unchanged.
 3. **M — Auth, option A.** Mount the Farcaster Solana provider on `/m/desk` only when the trading flag is on. Reuse nonce verify and the session bearer. Document the sign-in failure if `signMessage` is missing. Option B is a separate task if Anthony chooses it (M: link table, migration, both proofs required).
-4. **M — Picker and funded state.** `GET /challenges` list, demo and evaluation open the desk, funded shows the garuda.markets link. Empty and wounded states.
-5. **M — Market sheet.** Rules whitelist, mark poll, 24h from candles via `changePct`, untradable disabled.
-6. **L — Ticket.** USD and base size, leverage as a sizing aid only, market/limit, TP/SL, idempotency key, 422 text. Posts the existing order body.
-7. **M — Positions, close, orders.** Unrealised P&L from state. Reduce-only close and partial. Cancel. No amend.
-8. **S — Meters.** Render `risk` and `pathToFunded` from the payload. Demo omits the path block.
-9. **S — History and cast.** Rows from closing fills. Link to `/m/trade/:fillId` when listed. `composeCast` only when listed.
-10. **S — Tests and 424px pass.** Cases in section 10. Screenshots of picker, ticket, position, funded link, and one share image of a close.
+4. **M — Account list and funded state.** `GET /challenges`. Demo and evaluation open the terminal at `/m/desk/:id`. Funded shows the garuda.markets link and no ticket.
+5. **L — Mount the terminal.** `/m/desk/:id` renders the current terminal (chart, ticket, book, positions, meters) with `desk` set. Phone layout at 424px. Desk orders add `source` and `Idempotency-Key`. `/terminal` omits both.
+6. **S — History cast.** On the terminal History tab, a listed closing fill can cast `/m/trade/:fillId`. Unlisted fills do not get the button.
+7. **S — Tests and 424px pass.** Cases in section 10. Screenshots of the account list, the terminal ticket (chart and trade sheet), positions, the funded link, and the missing-wallet fallback.
 
 ## 12. Acceptance
 
-- [ ] This file is the spec, and no trading code landed with it.
+- [ ] This file is the spec. The desk reuses `/terminal` and does not invent a second ticket or chart.
 - [ ] The desk uses the endpoints in section 3.1 and does not add a matcher.
 - [ ] Funded accounts cannot be traded from the desk. The link is `https://garuda.markets/terminal/:id`.
 - [ ] Both flags default off. Unset flags leave the main terminal and live-money behaviour as they are.

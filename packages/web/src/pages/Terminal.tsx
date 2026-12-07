@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, errorText, isTransient } from "../lib/api";
+import { fundedTerminalUrl } from "../lib/desk";
+import { useTerminalHost } from "../lib/terminalHost";
 import { POLL } from "../lib/config";
 import { useMedia, usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { applyTick, breachPrice, changePct } from "../lib/trade";
-import { num, px, pctSigned } from "../lib/format";
+import { num, px, pctSigned, usd } from "../lib/format";
 import { knightView } from "../lib/knight";
 import { CANDLE_TF, TF_MS, TF_BARS } from "../lib/timeframes";
 import type { ChallengeState } from "../lib/types";
@@ -26,16 +28,19 @@ import { Ascension } from "./Ascension";
 import { PageSkeleton } from "../components/Skeleton";
 
 
-export function Terminal() {
+export function Terminal({ desk = false }: { desk?: boolean } = {}) {
   const { id } = useParams();
-  return <Gate note="Your wallet opens your challenge accounts. Sign in to trade.">{id ? <TerminalView id={id} /> : <Pick />}</Gate>;
+  const inner = id ? <TerminalView id={id} desk={desk} /> : <Pick desk={desk} />;
+  if (desk) return inner;
+  return <Gate note="Your wallet opens your challenge accounts. Sign in to trade.">{inner}</Gate>;
 }
 
 /** /terminal with no id: jump to the latest live challenge, or offer to start one. */
-function Pick() {
+function Pick({ desk = false }: { desk?: boolean }) {
   const list = usePoll(() => api.challenges(), 15_000, "pick");
   const { wallet } = useSession();
   const nav = useNavigate();
+  const home = desk ? "/m/desk" : "/terminal";
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -43,19 +48,49 @@ function Pick() {
   const all = list.data ?? [];
   const live = all.filter((c) => c.status === "active" && c.lifecycle === "active").sort((a, b) => b.lastActivityAt - a.lastActivityAt);
   const target = live[0] ?? [...all].sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
-  if (target) return <Navigate replace to={`/terminal/${target.id}`} />;
+  if (!desk && target) return <Navigate replace to={`/terminal/${target.id}`} />;
 
   const demo = async () => {
     setBusy(true);
     setErr(null);
     try {
       const c = await api.createDemo(undefined, wallet ?? undefined);
-      nav(`/terminal/${c.id}`);
+      nav(`${home}/${c.id}`);
     } catch (e) {
       setErr(errorText(e));
       setBusy(false);
     }
   };
+  if (desk) {
+    return (
+      <main className="pg-terminal is-desk" data-testid="desk-picker">
+        <p className="kicker">Desk</p>
+        <h1>Accounts</h1>
+        <p className="lede">Demo and evaluation accounts trade here. Funded accounts open on garuda.markets.</p>
+        <div className="mini-tiers">
+          {all.map((c) => {
+            const kind = c.demo ? "Demo" : c.stage === "funded" ? "Funded" : c.tier.slice(0, 1).toUpperCase() + c.tier.slice(1);
+            return (
+            <Link key={c.id} to={`/m/desk/${c.id}`} data-testid="desk-account" data-stage={c.stage}>
+              <span>
+                <b>{c.knight}</b>
+                <small className="mute"> {kind} · {c.status}</small>
+              </span>
+              <b>{usd(c.account.equity, 0)}</b>
+            </Link>
+            );
+          })}
+        </div>
+        <div className="actions">
+          <button className="btn btn-fire" onClick={() => void demo()} disabled={busy} data-testid="start-demo">
+            {busy ? "Starting..." : "Start free demo"}
+          </button>
+          <Link className="btn btn-ghost" to="/m/start">Start a challenge</Link>
+        </div>
+        {err && <p className="dn" style={{ fontSize: 13 }}>{err}</p>}
+      </main>
+    );
+  }
   return (
     <Notice title="No challenge yet" note="Start the free $5,000 demo to learn the rules, or pick a paid trial and mint a knight.">
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
@@ -74,7 +109,7 @@ function Pick() {
 /** No challenge state after this long: say the data is slow (polling keeps retrying) instead of a bare loader. */
 const SLOW_MS = 10_000;
 
-function TerminalView({ id }: { id: string }) {
+function TerminalView({ id, desk = false }: { id: string; desk?: boolean }) {
   const st = usePoll(() => api.challenge(id), POLL.stateMs, id);
   const c = st.data;
   const [slow, setSlow] = useState(false);
@@ -93,17 +128,41 @@ function TerminalView({ id }: { id: string }) {
     const waiting = slow || (st.error !== undefined && isTransient(st.error));
     return <PageSkeleton kind="terminal" note={waiting ? "Market data is slow, retrying..." : undefined} />;
   }
-  if (c.status === "wounded") return <Navigate replace to={`/revive/${c.id}`} />;
+  if (desk && c.stage === "funded") {
+    return (
+      <main className="pg-terminal is-desk" data-testid="desk-funded">
+        <div className="panel gate dots">
+          <p className="kicker">Funded</p>
+          <h2 className="pt">{c.knight}</h2>
+          <p className="mute">Funded accounts trade on garuda.markets. This desk does not send those orders.</p>
+          <a className="btn btn-fire" href={fundedTerminalUrl(c.id)} data-testid="funded-link">Open on garuda.markets</a>
+        </div>
+      </main>
+    );
+  }
+  if (c.status === "wounded") {
+    if (!desk) return <Navigate replace to={`/revive/${c.id}`} />;
+    return (
+      <main className="pg-terminal is-desk" data-testid="desk-wounded">
+        <div className="panel gate dots">
+          <h2 className="pt">This account is wounded</h2>
+          <p className="mute">Revive it on garuda.markets. The desk does not open a ticket for it.</p>
+          <a className="btn btn-fire" href={`https://garuda.markets/revive/${c.id}`}>Open on garuda.markets</a>
+        </div>
+      </main>
+    );
+  }
   if (c.status === "passed") return <Ascension c={c} onState={st.set} />;
-  return <Battle c={c} onState={st.set} reload={st.reload} />;
+  return <Battle c={c} onState={st.set} reload={st.reload} desk={desk} />;
 }
 
-function Battle({ c, onState, reload }: { c: ChallengeState; onState: (s: ChallengeState) => void; reload: () => Promise<void> }) {
+function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onState: (s: ChallengeState) => void; reload: () => Promise<void>; desk?: boolean }) {
+  const { placeOrder } = useTerminalHost();
   const { rules } = useSession();
   const [symbol, setSymbol] = useState("SOL");
   // phones: the order ticket is a bottom sheet opened from the Trade bar
   const [sheet, setSheet] = useState(false);
-  const mobile = useMedia("(max-width:820px)");
+  const mobile = useMedia("(max-width:820px)") || desk;
   const [view, setView] = useState<"chart" | BookView>("chart");
   const [bookView, setBookView] = useState<BookView>("book");
   const [picking, setPicking] = useState(false);
@@ -176,7 +235,7 @@ function Battle({ c, onState, reload }: { c: ChallengeState; onState: (s: Challe
     setOrderErr(null);
     try {
       const stop = o.type === "stop";
-      const res = await api.placeOrder(c.id, {
+      const res = await placeOrder(c.id, {
         symbol: o.symbol,
         side: o.side,
         size: o.remaining,
@@ -225,7 +284,7 @@ function Battle({ c, onState, reload }: { c: ChallengeState; onState: (s: Challe
   }, [k.name]);
 
   return (
-    <main className="pg-terminal" data-testid="terminal">
+    <main className={desk ? "pg-terminal is-desk" : "pg-terminal"} data-testid={desk ? "desk" : "terminal"}>
       {c.lifecycle !== "active" && (
         <div className="banner" data-testid="dormant-banner">
           <span>

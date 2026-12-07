@@ -5,7 +5,7 @@ import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react
 import type { Adapter } from "@solana/wallet-adapter-base";
 import { SOLANA_RPC, DEV_WALLET } from "./lib/config";
 import { DevWalletAdapter } from "./lib/devWallet";
-import { FARCASTER_WALLET_ENABLED } from "./lib/farcasterFlag";
+import { FARCASTER_WALLET_ENABLED, MINIAPP_TRADING } from "./lib/farcasterFlag";
 import { FarcasterWalletBoundary } from "./lib/farcasterWallet";
 import { SessionProvider } from "./lib/session";
 import { PrivyApp } from "./lib/PrivyApp";
@@ -30,6 +30,7 @@ import { Early } from "./pages/Early";
 import { Sandbox } from "./pages/Sandbox";
 import { SandboxDocs } from "./pages/SandboxDocs";
 import { MiniHome, MiniLayout, MiniLeaderboard, MiniPayout, MiniProgress, MiniShare, MiniStart, MiniTrade, MiniTrader } from "./pages/MiniApp";
+import { MiniDesk } from "./pages/Desk";
 import { Footer } from "./components/Footer";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
@@ -37,7 +38,7 @@ import { useRevealAll } from "./lib/revealAll";
 function WalletRoot({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const wallets = useMemo<Adapter[]>(() => (DEV_WALLET ? [new DevWalletAdapter()] : []), []);
-  if (FARCASTER_WALLET_ENABLED && pathname.startsWith("/m/start")) {
+  if ((FARCASTER_WALLET_ENABLED && pathname.startsWith("/m/start")) || (MINIAPP_TRADING && pathname.startsWith("/m/desk"))) {
     return <FarcasterWalletBoundary wallets={wallets}>{children}</FarcasterWalletBoundary>;
   }
   return (
@@ -112,6 +113,8 @@ function Shell() {
           <Route path="challenge/:id" element={<ProgressRoute />} />
           <Route path="start" element={<MiniStart />} />
           <Route path="share" element={<MiniShare />} />
+          <Route path="desk" element={<MiniDesk />} />
+          <Route path="desk/:id" element={<MiniDesk />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

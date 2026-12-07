@@ -91,6 +91,9 @@ export const api = {
   claimFunded: (id: string) => post<ChallengeState>(`/challenges/${id}/claim`),
   placeOrder: (id: string, o: { symbol: string; side: "buy" | "sell"; size: number; type: "market" | "limit" | "stop"; limitPrice?: number; triggerPrice?: number; reduceOnly?: boolean; takeProfit?: number; stopLoss?: number }) =>
     post<PlaceOrderResult>(`/challenges/${id}/orders`, o, undefined, [422]),
+  /** Same order as the terminal, plus source miniapp and a new Idempotency-Key. The terminal does not call this. */
+  deskOrder: (id: string, o: { symbol: string; side: "buy" | "sell"; size: number; type: "market" | "limit" | "stop"; limitPrice?: number; triggerPrice?: number; reduceOnly?: boolean; takeProfit?: number; stopLoss?: number }) =>
+    post<PlaceOrderResult>(`/challenges/${id}/orders`, { ...o, source: "miniapp" }, { "idempotency-key": globalThis.crypto.randomUUID() }, [422]),
   reactivate: (id: string) => post<ChallengeState>(`/challenges/${id}/reactivate`),
   cancelOrder: (id: string, orderId: string) => call<unknown>(`/challenges/${id}/orders/${orderId}`, { method: "DELETE" }),
   revive: (id: string) => post<{ state: ChallengeState }>(`/challenges/${id}/revive`, {}, { "idempotency-key": `web-revive-${id}` }),

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { api, errorText } from "../lib/api";
+import { errorText } from "../lib/api";
+import { useTerminalHost } from "../lib/terminalHost";
 import { px, usd } from "../lib/format";
 import { roundSize } from "../lib/trade";
 import type { ChallengeState, Position } from "../lib/types";
@@ -21,6 +22,7 @@ export function ClosePosition({ c, p, initial, fees, onClose, onDone }: {
   onClose: () => void;
   onDone: (s?: ChallengeState) => void;
 }) {
+  const { placeOrder } = useTerminalHost();
   const ref = useRef<HTMLDialogElement>(null);
   const [type, setType] = useState(initial);
   const step = tick(p.markPrice);
@@ -46,7 +48,7 @@ export function ClosePosition({ c, p, initial, fees, onClose, onDone }: {
     setBusy(true);
     setErr(null);
     try {
-      const res = await api.placeOrder(c.id, { symbol: p.symbol, side: buy ? "buy" : "sell", size: qty, type, limitPrice: type === "limit" ? limit : undefined, reduceOnly: true });
+      const res = await placeOrder(c.id, { symbol: p.symbol, side: buy ? "buy" : "sell", size: qty, type, limitPrice: type === "limit" ? limit : undefined, reduceOnly: true });
       if (!res.accepted) {
         setErr((res.reason ?? "rejected").replace(/[_:]/g, " "));
         onDone(res.state);

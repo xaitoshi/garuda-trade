@@ -108,6 +108,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => setUnauthorizedHandler(undefined);
   }, [apply]);
 
+  useEffect(() => {
+    const onSession = () => {
+      const s = readStored();
+      if (s) apply(s);
+    };
+    window.addEventListener("garuda-session", onSession);
+    return () => window.removeEventListener("garuda-session", onSession);
+  }, [apply]);
+
   const adapterAddress = publicKey?.toBase58() ?? null;
   // Embedded wallet first: it is the one an email login created.
   const privyAddresses = privy.enabled && privy.authenticated ? [...privy.wallets].sort((a, b) => Number(b.embedded) - Number(a.embedded)).map((w) => w.address) : [];

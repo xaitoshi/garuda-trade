@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, errorText } from "../lib/api";
+import { errorText } from "../lib/api";
+import { useTerminalHost } from "../lib/terminalHost";
 import { estSlippagePct, roundSize, sizeForPct, walkBook } from "../lib/trade";
 import { num, px, usd } from "../lib/format";
 import type { ChallengeState, MarketView, Rules } from "../lib/types";
@@ -36,6 +37,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset }: { c: Chall
     return () => document.removeEventListener("mousedown", close);
   }, [levOpen]);
 
+  const { placeOrder } = useTerminalHost();
   const cap = m?.maxLeverage ?? 10;
   const leverage = Math.min(lev, cap);
   const mark = m?.mark ?? 0;
@@ -93,7 +95,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset }: { c: Chall
     try {
       const withTp = tp > 0 && !tpBad && !reduceOnly;
       const withSl = sl > 0 && !slBad && !reduceOnly;
-      const res = await api.placeOrder(c.id, {
+      const res = await placeOrder(c.id, {
         symbol,
         side,
         size: roundSize(size, mark),

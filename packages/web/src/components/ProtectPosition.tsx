@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../lib/api";
+import { useTerminalHost } from "../lib/terminalHost";
 import { px, usd } from "../lib/format";
 import type { ChallengeState, Order, Position } from "../lib/types";
 import { TokenIcon } from "./MarketPicker";
@@ -21,6 +22,7 @@ export function protectionOf(c: ChallengeState, p: Position): { tp?: Order; sl?:
  */
 export function ProtectPosition({ c, p, onClose, onDone }: { c: ChallengeState; p: Position; onClose: () => void; onDone: () => Promise<void> | void }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const { placeOrder } = useTerminalHost();
   const cur = protectionOf(c, p);
   const [tpStr, setTpStr] = useState(cur.tp?.limitPrice ? String(cur.tp.limitPrice) : "");
   const [slStr, setSlStr] = useState(cur.sl?.triggerPrice ? String(cur.sl.triggerPrice) : "");
@@ -50,14 +52,14 @@ export function ProtectPosition({ c, p, onClose, onDone }: { c: ChallengeState; 
     try {
       if (tp !== (cur.tp?.limitPrice ?? 0)) {
         if (tp > 0) {
-          const r = await api.placeOrder(c.id, { symbol: p.symbol, side: exit, size: p.size, type: "limit", limitPrice: tp, reduceOnly: true });
+          const r = await placeOrder(c.id, { symbol: p.symbol, side: exit, size: p.size, type: "limit", limitPrice: tp, reduceOnly: true });
           if (!r.accepted) throw new Error(`Take-profit: ${(r.reason ?? "rejected").replace(/[_:]/g, " ")}`);
         }
         if (cur.tp) await api.cancelOrder(c.id, cur.tp.id);
       }
       if (sl !== (cur.sl?.triggerPrice ?? 0)) {
         if (sl > 0) {
-          const r = await api.placeOrder(c.id, { symbol: p.symbol, side: exit, size: p.size, type: "stop", triggerPrice: sl, reduceOnly: true });
+          const r = await placeOrder(c.id, { symbol: p.symbol, side: exit, size: p.size, type: "stop", triggerPrice: sl, reduceOnly: true });
           if (!r.accepted) throw new Error(`Stop-loss: ${(r.reason ?? "rejected").replace(/[_:]/g, " ")}`);
         }
         if (cur.sl) await api.cancelOrder(c.id, cur.sl.id);

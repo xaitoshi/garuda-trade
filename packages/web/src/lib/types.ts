@@ -15,6 +15,8 @@ export interface Fill {
   realizedPnl: number;
   forced: boolean;
   ts: number;
+  /** Present when this fill reduced a position. The desk uses it for the cast link. */
+  closedSize?: number;
 }
 
 export interface Order {
@@ -247,6 +249,8 @@ export interface Health {
   simulated: boolean;
   marketData: string;
   marketDataReachable: boolean;
+  /** True only when the API was started with MINIAPP_TRADING_ENABLED. Absent on older servers. */
+  miniappTrading?: boolean;
   /** "off", a devnet descriptor, or "stub" (the local stub server: payments are simulated). */
   chain?: "off" | "stub" | { cluster: string; collection: string; usdcMint: string; treasury: string; solFaucet?: string; usdcFaucet?: string | null };
 }

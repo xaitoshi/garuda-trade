@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, Outlet } from "react-router-dom";
 import { Logo } from "../components/Art";
 import { api } from "../lib/api";
-import { FARCASTER_WALLET_ENABLED } from "../lib/farcasterFlag";
+import { FARCASTER_WALLET_ENABLED, MINIAPP_TRADING } from "../lib/farcasterFlag";
 import { Challenges } from "./Challenges";
 
 const OWNER_FID = 1490687;
@@ -29,6 +29,7 @@ export function MiniLayout() {
       <nav className="mini-nav">
         <Link className="brand" to="/m"><Logo h={28} /><span>Garuda</span></Link>
         <Link to="/m/leaderboard">Board</Link>
+        {MINIAPP_TRADING && <Link to="/m/desk">Desk</Link>}
       </nav>
       <Outlet />
     </div>

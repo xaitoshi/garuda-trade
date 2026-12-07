@@ -74,6 +74,8 @@ const orderBody = z
     reduceOnly: z.boolean().optional(),
     postOnly: z.boolean().optional(),
     takeProfit: z.number().positive().finite().optional(),
+    /** Set by the mini-app desk. The main terminal omits it, and that path is unchanged. */
+    source: z.literal("miniapp").optional(),
   })
   .refine((b) => b.type !== "limit" || b.limitPrice !== undefined, { message: "limitPrice is required for limit orders", path: ["limitPrice"] })
   .refine((b) => b.type !== "stop" || b.triggerPrice !== undefined, { message: "triggerPrice is required for stop orders", path: ["triggerPrice"] });
@@ -201,14 +203,27 @@ export interface AppOptions {
   referrals?: ReferralService;
   /** Farcaster mini app. Handles default to memory. Origin defaults to https://garuda.markets. */
   traders?: FarcasterRouteOpts["traders"];
-  miniapp?: { origin?: string; venueFills?: FarcasterRouteOpts["venueFills"] };
+  /**
+   * `trading` is MINIAPP_TRADING_ENABLED. When omitted, the env var is read (`1` or `true`). Default off.
+   * This is not a live-money flag.
+   */
+  miniapp?: { origin?: string; venueFills?: FarcasterRouteOpts["venueFills"]; trading?: boolean };
   /** Farcaster notification tokens. Defaults to memory inside the mini app routes. */
   notifications?: FarcasterRouteOpts["notifications"];
+}
+
+/** True only when MINIAPP_TRADING_ENABLED is `1` or `true`. Anything else, including unset, is off. */
+export function miniappTradingEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  const v = env.MINIAPP_TRADING_ENABLED?.trim().toLowerCase();
+  return v === "1" || v === "true";
 }
 
 export function buildApp(opts: AppOptions): FastifyInstance {
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: opts.trustProxy ?? false });
   const svc = opts.service;
+  const miniappTrading = opts.miniapp?.trading ?? miniappTradingEnabled();
+  /** Replay of an accepted desk order so the same Idempotency-Key cannot fill twice. The terminal does not send the header. */
+  const orderReplay = new Map<string, { status: number; body: unknown }>();
   const auth = opts.auth;
   const now = opts.now ?? Date.now;
   const rl = opts.rateLimits === false ? undefined : (opts.rateLimits ?? DEFAULT_RATE_LIMITS);
@@ -355,6 +370,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     // Phase 2 A-book routing to Phoenix: "disabled" unless ROUTING_ENABLED=true ("dry_run", "live", or "<mode>:halted").
     routing: opts.routing?.healthLabel() ?? "disabled",
     fundedLiveRouting: opts.fundedLive?.healthLabel() ?? "disabled",
+    miniappTrading,
   }));
 
   app.get("/rules", async () => ({
@@ -563,8 +579,38 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const body = orderBody.parse(req.body);
     const idem = req.headers["idempotency-key"];
     const clientOrderId = (Array.isArray(idem) ? idem[0] : idem)?.trim();
-    const res = await svc.placeOrder(req.params.id, body, clientOrderId ? { clientOrderId } : {});
-    return reply.status(res.accepted ? 201 : 422).send(res);
+    if (body.source === "miniapp") {
+      const ch = await svc.store.get(req.params.id);
+      if (!ch) throw new ServiceError(404, "not_found", "No challenge");
+      if (ch.stage === "funded") {
+        throw new ServiceError(403, "miniapp_funded_use_terminal", "Funded accounts trade on garuda.markets.");
+      }
+      if (!miniappTrading) throw new ServiceError(403, "miniapp_trading_off", "Trading in the mini app is off.");
+    }
+    const replayKey = clientOrderId ? `${req.params.id}\n${clientOrderId}` : "";
+    if (replayKey) {
+      const hit = orderReplay.get(replayKey);
+      if (hit) return reply.status(hit.status).send(hit.body);
+    }
+    const order = {
+      symbol: body.symbol,
+      side: body.side,
+      size: body.size,
+      type: body.type,
+      limitPrice: body.limitPrice,
+      triggerPrice: body.triggerPrice,
+      stopLoss: body.stopLoss,
+      reduceOnly: body.reduceOnly,
+      postOnly: body.postOnly,
+      takeProfit: body.takeProfit,
+    };
+    const res = await svc.placeOrder(req.params.id, order, clientOrderId ? { clientOrderId } : {});
+    const sent = { status: res.accepted ? 201 : 422, body: res };
+    if (replayKey && res.accepted) {
+      if (orderReplay.size > 500) orderReplay.clear();
+      orderReplay.set(replayKey, sent);
+    }
+    return reply.status(sent.status).send(sent.body);
   });
 
   app.delete<{ Params: { id: string; orderId: string } }>("/challenges/:id/orders/:orderId", async (req) => {
