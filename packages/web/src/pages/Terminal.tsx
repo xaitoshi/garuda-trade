@@ -179,6 +179,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   // each answer remembers what it was asked for, so a stale answer is never mistaken for "no more history"
   const candles = usePoll(async () => ({ key: histKey, bars, r: await api.candles(symbol, tf, bars) }), POLL.chartMs, `${histKey}:${bars}`);
   const got = candles.data?.key === histKey ? candles.data : undefined;
+  const candleFailed = Boolean(candles.error) && !got;
   const shown = got?.r;
   useEffect(() => {
     if (got && got.bars === bars && depth.key === histKey && got.r.candles.length < bars - 5) setDepth((d) => ({ ...d, done: true }));
@@ -359,8 +360,10 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                 </div>
                 {orderErr && <div className="chart-err" role="alert">{orderErr}</div>}
                 <div className="chart">
-                  <ChartLoader loading={!got} />
-                  <PriceChart candles={live} marks={marks} resetKey={histKey} onNeedMore={needMore} orders={chartOrders} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={px} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
+                  {candleFailed && <div className="chart-empty" role="alert" data-testid="chart-error">Candles did not load.</div>}
+                  {got && live.length === 0 && !candleFailed && <div className="chart-empty" data-testid="chart-empty">No candles for this market.</div>}
+                  {!got && !candleFailed && <ChartLoader loading />}
+                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={px} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
                 </div>
               </>
             )}

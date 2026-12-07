@@ -183,8 +183,20 @@
 .mini-app main.pg-terminal.is-desk > * { min-width: 0; }
 .mini-app main.pg-terminal.is-desk .cc { order: 1; display: flex; flex-direction: column; gap: 10px; background: transparent; border: 0; padding: 0; }
 .mini-app main.pg-terminal.is-desk [data-testid="positions-panel"] { order: 2; }
-.mini-app main.pg-terminal.is-desk .cc .chart { min-height: 240px; height: 280px; }
-.mini-app main.pg-terminal.is-desk .cc .chart-host { min-height: 240px; height: 280px !important; }
-.mini-app .t-tradebar { bottom: 12px; }
+.mini-app main.pg-terminal.is-desk .cc .chart { position: relative; min-height: 240px; height: 280px; }
+.mini-app main.pg-terminal.is-desk .cc .chart-wrap,
+.mini-app main.pg-terminal.is-desk .cc .chart-host { width: 100%; min-height: 240px; height: 280px !important; }
+.mini-app .chart-empty { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 16px; color: #9a9a9a; font-size: 13px; text-align: center; }
+.mini-app .t-tradebar { bottom: calc(12px + env(safe-area-inset-bottom)); }
+/* The bar stays pinned. The scrollport ends above it, by the button height plus the safe area, so the positions table is not trapped underneath. */
+body:has(.mini-app .t-tradebar) { height: 100dvh; overflow: hidden; }
+.mini-app:has(.t-tradebar) {
+  min-height: 0;
+  height: calc(100dvh - 46px - 12px - env(safe-area-inset-bottom));
+  overflow-y: auto;
+  box-sizing: border-box;
+  padding-bottom: calc(46px + 12px + env(safe-area-inset-bottom));
+}
+.mini-app:has(.tk-wrap.open) .t-tradebar { visibility: hidden; }
 .mini-app .pos-cast { display: flex; gap: 8px; align-items: center; }
 .mini-app .pos-cast button { background: none; border: 0; color: var(--fire); cursor: pointer; font: inherit; }

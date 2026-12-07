@@ -109,38 +109,63 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     if (d.moved && o && d.price !== o.price) onMoveOrder?.(d.id, d.price);
   };
 
+  const [chartEpoch, setChartEpoch] = useState(0);
   useEffect(() => {
-    if (!host.current) return;
-    const c = createChart(host.current, {
-      height,
-      autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#8b8e98", fontFamily, fontSize, attributionLogo: true },
-      grid: { vertLines: { visible: false }, horzLines: { color: "#ffffff0a" } },
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.06, bottom: 0.22 } },
-      timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
-      crosshair: { mode: CrosshairMode.Normal, vertLine: { color: "#ffffff30", labelBackgroundColor: "#2a2c32" }, horzLine: { color: "#ffffff30", labelBackgroundColor: "#2a2c32" } },
-      handleScale: { mouseWheel: true },
-      localization: { locale: "en-US" },
+    const el = host.current;
+    if (!el) return;
+    let removed = false;
+    const build = (w: number, h: number) => {
+      const c = createChart(el, {
+        width: w,
+        height: h,
+        autoSize: false,
+        layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#8b8e98", fontFamily, fontSize, attributionLogo: true },
+        grid: { vertLines: { visible: false }, horzLines: { color: "#ffffff0a" } },
+        rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.06, bottom: 0.22 } },
+        timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
+        crosshair: { mode: CrosshairMode.Normal, vertLine: { color: "#ffffff30", labelBackgroundColor: "#2a2c32" }, horzLine: { color: "#ffffff30", labelBackgroundColor: "#2a2c32" } },
+        handleScale: { mouseWheel: true },
+        localization: { locale: "en-US" },
+      });
+      cs.current = c.addSeries(CandlestickSeries, {
+        upColor: GREEN, downColor: RED, borderUpColor: GREEN, borderDownColor: RED, wickUpColor: GREEN, wickDownColor: RED, priceLineColor: GREEN,
+        // keep resting orders (TP, SL, stops, limits) in view: the price scale stretches to include them
+        autoscaleInfoProvider: (base: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
+          const r = base();
+          const ps = ordersRef.current.map((o) => o.price).filter((x) => x > 0);
+          if (!r || !ps.length) return r;
+          return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...ps), maxValue: Math.max(r.priceRange.maxValue, ...ps) } };
+        },
+      });
+      vol.current = c.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
+      c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+      ma.current = c.addSeries(LineSeries, { color: "#ffffff55", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+      chart.current = c;
+      c.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+        if (r && r.from < 10) more.current?.();
+      });
+      setChartEpoch((n) => n + 1);
+    };
+    // A chart tab can paint at 0×0. Hold the library until the box has a real size, then follow it.
+    const applySize = (w: number, h: number) => {
+      if (removed || w < 2 || h < 2) return;
+      const width = Math.floor(w);
+      const next = Math.floor(h);
+      if (!chart.current) build(width, next);
+      else chart.current.resize(width, next);
+    };
+    const ro = new ResizeObserver((entries) => {
+      const box = entries[entries.length - 1]?.contentRect;
+      if (!box) return;
+      applySize(box.width, box.height);
     });
-    cs.current = c.addSeries(CandlestickSeries, {
-      upColor: GREEN, downColor: RED, borderUpColor: GREEN, borderDownColor: RED, wickUpColor: GREEN, wickDownColor: RED, priceLineColor: GREEN,
-      // keep resting orders (TP, SL, stops, limits) in view: the price scale stretches to include them
-      autoscaleInfoProvider: (base: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
-        const r = base();
-        const ps = ordersRef.current.map((o) => o.price).filter((x) => x > 0);
-        if (!r || !ps.length) return r;
-        return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...ps), maxValue: Math.max(r.priceRange.maxValue, ...ps) } };
-      },
-    });
-    vol.current = c.addSeries(HistogramSeries, { priceFormat: { type: "volume" }, priceScaleId: "vol", lastValueVisible: false, priceLineVisible: false });
-    c.priceScale("vol").applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
-    ma.current = c.addSeries(LineSeries, { color: "#ffffff55", lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
-    chart.current = c;
-    c.timeScale().subscribeVisibleLogicalRangeChange((r) => {
-      if (r && r.from < 10) more.current?.();
-    });
+    ro.observe(el);
+    if (el.clientHeight < 2) el.style.setProperty("min-height", `${height}px`);
+    applySize(el.clientWidth, el.clientHeight || height);
     return () => {
-      c.remove();
+      removed = true;
+      ro.disconnect();
+      chart.current?.remove();
       chart.current = cs.current = vol.current = ma.current = null;
       lines.current = [];
       fitted.current = "";
@@ -159,6 +184,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     cs.current.setData(candles.map((k) => ({ time: t(k.time), open: k.open, high: k.high, low: k.low, close: k.close })));
     vol.current.setData(candles.map((k) => ({ time: t(k.time), value: k.volume, color: k.close >= k.open ? "rgba(60,227,98,.28)" : "rgba(255,73,83,.28)" })));
     ma.current.setData(sma(candles, 10).map((p) => ({ time: t(p.time), value: p.value })));
+    if (host.current) host.current.dataset.candles = String(candles.length);
     if (fitted.current !== resetKey) {
       // open on the latest ~120 bars, with the rest to scroll back into
       const n = candles.length;
@@ -174,7 +200,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       if (r && r.from < 10) more.current?.();
     }, 50);
     return () => clearTimeout(t0);
-  }, [candles, resetKey]);
+  }, [candles, resetKey, chartEpoch]);
 
   useEffect(() => {
     const s = cs.current;
@@ -183,7 +209,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     lines.current = marks
       .filter((m) => Number.isFinite(m.price) && m.price > 0)
       .map((m) => s.createPriceLine({ price: m.price, color: m.color, lineWidth: 1, lineStyle: m.dashed === false ? LineStyle.Solid : LineStyle.Dashed, axisLabelVisible: true, title: m.title }));
-  }, [marks, candles.length]);
+  }, [marks, candles.length, chartEpoch]);
 
   return (
     <div className="chart-wrap" style={{ position: "relative", height }}>
