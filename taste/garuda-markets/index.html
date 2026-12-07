@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Taste · Garuda Markets</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+  :root {
+    --canvas: #141414;
+    --canvas-ink: #8a8a8a;
+    --canvas-ink-strong: #ededed;
+    --canvas-panel: rgba(28,28,28,.92);
+    --canvas-line: rgba(255,255,255,.1);
+  }
+  :root {
+    --taste-ground: #000;
+    --taste-panel: #111112;
+    --taste-ink: #f4f4f5;
+    --taste-ink-soft: #9a9ca6;
+    --taste-ink-dim: #6b6e76;
+    --taste-line: #ffffff17;
+    --taste-fill: #f2f2f3;
+    --taste-fill-ink: #161618;
+    --taste-ember: #f69f45;
+    --taste-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+    --taste-display: "Geist Pixel Circle", ui-monospace, monospace;
+    --taste-ease: cubic-bezier(.22,.7,.24,1);
+  }
+  @font-face {
+    font-family: "Geist Pixel Circle";
+    src: url("https://cdn.jsdelivr.net/npm/geist@1.9.2/dist/fonts/geist-pixel/GeistPixel-Circle.woff2") format("woff2");
+    font-weight: 400;
+    font-style: normal;
+    font-display: swap;
+  }
+</style>
+<script src="canvas.js"></script>
+</head>
+<body>
+<!--
+TASTE · Garuda Markets
+Source:   https://garuda.markets · desktop 1440 · 7 Dec 2026
+Feels:    pure black, pixel headlines, bone capsules; colour only as status or one ember
+Rules:    - Ink #f4f4f5 / #9a9ca6 / #6b6e76 on #000; panels #111112; never #fff text
+          - Display 400 at 64/1.12 tracking -1px and 64/1.05 tracking -2px; Inter body 14/20 at 400
+          - Leads are Inter 20/1.35 at -0.01em; capsules 999px, 13/600, #f2f2f3 on #161618, hover #fff in 280ms
+          - Hairlines 1px #ffffff17; cards radius 22 and controls 10; an active item carries three 2px dots
+          - Hero copy sits on the left half; sections are 104px apart, 2.6× the 40px under the head
+          - Status only: #3ce362 and #ff4953 at 12.5% fill; ember #f69f45 is one word or a 33% border
+Swaps:    none. Inter and Geist Pixel Circle are SIL OFL, loaded from public hosts, not the site files
+Avoid:    orange button fills, drop shadows, grey filled landing cards, weights above 600, centred display
+source.png is the reference: not committed, remove it before sharing.
+-->
+
+<template id="source" data-name="Source · first desktop screen" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink-soft); font: 400 12px/1.4 var(--taste-sans); }
+    figure { margin: 0; }
+    img { display: block; width: 100%; height: auto; }
+    figcaption { padding: 14px 20px 16px; letter-spacing: 0; }
+  </style>
+  <figure>
+    <img src="source.png" alt="First desktop screen, 1440 by 900">
+    <figcaption>1440×900 desktop · garuda.markets · 7 Dec 2026</figcaption>
+  </figure>
+</template>
+
+<template id="palette" data-name="Palette · black ground, bone ink, one ember" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font: 400 13px/1.35 var(--taste-sans); }
+    .wrap { padding: 28px; }
+    .strip { display: flex; height: 112px; border-radius: 10px; overflow: hidden; outline: 1px solid var(--taste-line); }
+    .keys { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px 18px; margin-top: 22px; }
+    .keys i { display: block; width: 18px; height: 18px; border-radius: 4px; margin-bottom: 8px; outline: 1px solid var(--taste-line); }
+    .role { color: var(--taste-ink-soft); font-size: 12px; line-height: 1.35; margin-top: 2px; }
+    .hex { font-variant-numeric: tabular-nums; }
+  </style>
+  <div class="wrap">
+    <div class="strip">
+      <div style="flex:86;background:#000"></div>
+      <div style="flex:14;background:#0c0c0d"></div>
+      <div style="flex:6;background:#111112"></div>
+      <div style="flex:5;background:#f4f4f5"></div>
+      <div style="flex:4;background:#9a9ca6"></div>
+      <div style="flex:3;background:#6b6e76"></div>
+      <div style="flex:3;background:#f2f2f3"></div>
+      <div style="flex:2;background:#161618"></div>
+      <div style="flex:2;background:#f69f45"></div>
+      <div style="flex:2;background:#3ce362"></div>
+      <div style="flex:2;background:#ff4953"></div>
+      <div style="flex:4;background:#ffffff17"></div>
+    </div>
+    <div class="keys">
+      <div><i style="background:#000"></i><div class="hex">#000000</div><div class="role">ground · 86% of the page</div></div>
+      <div><i style="background:#0c0c0d"></i><div class="hex">#0c0c0d</div><div class="role">art window · 14% of fills</div></div>
+      <div><i style="background:#111112"></i><div class="hex">#111112</div><div class="role">panel · tickets and lists</div></div>
+      <div><i style="background:#f4f4f5"></i><div class="hex">#f4f4f5</div><div class="role">ink · headlines, figures</div></div>
+      <div><i style="background:#9a9ca6"></i><div class="hex">#9a9ca6</div><div class="role">ink soft · leads, rows</div></div>
+      <div><i style="background:#6b6e76"></i><div class="hex">#6b6e76</div><div class="role">dim · captions, labels</div></div>
+      <div><i style="background:#f2f2f3"></i><div class="hex">#f2f2f3</div><div class="role">fill · capsules, hover #fff</div></div>
+      <div><i style="background:#161618"></i><div class="hex">#161618</div><div class="role">ink on a capsule</div></div>
+      <div><i style="background:#f69f45"></i><div class="hex">#f69f45</div><div class="role">ember · one word or a 33% edge</div></div>
+      <div><i style="background:#3ce362"></i><div class="hex">#3ce362</div><div class="role">up · buy side, funded</div></div>
+      <div><i style="background:#ff4953"></i><div class="hex">#ff4953</div><div class="role">down · sell side, loss</div></div>
+      <div><i style="background:#ffffff17"></i><div class="hex">#ffffff17</div><div class="role">hairline · 1px at 9%</div></div>
+    </div>
+  </div>
+</template>
+
+<template id="fonts" data-name="Fonts · pixel display and Inter" data-w="640">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .card { padding: 28px 28px 8px; }
+    .card + .card { border-top: 1px solid var(--taste-line); }
+    .top { display: grid; grid-template-columns: auto 1fr; gap: 8px 28px; align-items: end; }
+    .aa { font-size: 108px; line-height: .8; letter-spacing: -2px; }
+    .pixel { font-family: var(--taste-display); font-weight: 400; }
+    .set { font-size: 14px; line-height: 1.45; color: var(--taste-ink-soft); }
+    .weights { margin-top: 18px; }
+    .weights div { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 10px 0; border-top: 1px solid var(--taste-line); font-size: 22px; }
+    .weights span { font: 400 12px/1.3 var(--taste-sans); color: var(--taste-ink-soft); letter-spacing: 0; }
+    .name { padding: 12px 0 18px; font-size: 13px; color: var(--taste-ink-soft); }
+  </style>
+  <div class="card">
+    <div class="top">
+      <div class="aa pixel">Aa</div>
+      <div class="set pixel">ABCDEFGHIJKLMNOPQRSTUVWXYZ<br>abcdefghijklmnopqrstuvwxyz 0123456789</div>
+    </div>
+    <div class="weights pixel">
+      <div style="font-weight:400">Hold fast <span>400 · headlines, fees, big figures</span></div>
+    </div>
+    <div class="name">Geist Pixel Circle · one weight · SIL OFL, not the site file</div>
+  </div>
+  <div class="card">
+    <div class="top">
+      <div class="aa" style="font-weight:500;letter-spacing:-0.04em">Aa</div>
+      <div class="set">ABCDEFGHIJKLMNOPQRSTUVWXYZ<br>abcdefghijklmnopqrstuvwxyz 0123456789</div>
+    </div>
+    <div class="weights">
+      <div style="font-weight:400">Read the book <span>400 · body, rows, captions</span></div>
+      <div style="font-weight:500">Read the book <span>500 · nav, segments, field values</span></div>
+      <div style="font-weight:600">Read the book <span>600 · capsules only</span></div>
+    </div>
+    <div class="name">Inter · 400 / 500 / 600 · SIL OFL, loaded from a public host</div>
+  </div>
+</template>
+
+<template id="type-scale" data-name="Type scale · figure to caption" data-w="720">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .row { display: grid; grid-template-columns: 1fr 228px; align-items: baseline; gap: 20px; padding: 16px 28px; border-top: 1px solid var(--taste-line); }
+    .row:first-child { border-top: 0; padding-top: 28px; }
+    .row:last-child { padding-bottom: 28px; }
+    .label { font: 400 12px/1.35 var(--taste-sans); color: var(--taste-ink-soft); font-variant-numeric: tabular-nums; }
+    .soft { color: var(--taste-ink-soft); }
+    .dim { color: var(--taste-ink-dim); }
+  </style>
+  <div class="row"><span style="font:400 76px/1 var(--taste-display);letter-spacing:-2px">$25k</span><span class="label">figure · 400 · 76/1 · −2px</span></div>
+  <div class="row"><span style="font:400 64px/1.12 var(--taste-display);letter-spacing:-1px">Hold fast</span><span class="label">display · 400 · 64/1.12 · −1px</span></div>
+  <div class="row"><span style="font:400 64px/1.05 var(--taste-display);letter-spacing:-2px">Cut once.</span><span class="label">section · 400 · 64/1.05 · −2px</span></div>
+  <div class="row"><span style="font:400 44px/1 var(--taste-display);letter-spacing:-1px">72%</span><span class="label">stat · 400 · 44/1 · −1px</span></div>
+  <div class="row"><span style="font:400 32px/1 var(--taste-display);letter-spacing:-0.04em">$48</span><span class="label">fee · 400 · 32/1 · −0.04em</span></div>
+  <div class="row"><span style="font:400 28px/1.4 var(--taste-display);letter-spacing:-0.5px">Name the seat</span><span class="label">title · 400 · 28/1.4 · −0.5px</span></div>
+  <div class="row"><span class="soft" style="font:400 20px/1.35 var(--taste-sans);letter-spacing:-0.01em">One fee, then the book is open.</span><span class="label">lead · 400 · 20/1.35 · −0.01em</span></div>
+  <div class="row"><span class="soft" style="font:400 18px/1.4 var(--taste-sans)">Limits stay beside the ticket.</span><span class="label">body · 400 · 18/1.4 · 0</span></div>
+  <div class="row"><span style="font:400 14px/1.4 var(--taste-sans)">A seat you can leave.</span><span class="label">ui · 400 · 14/1.4 · 0</span></div>
+  <div class="row"><span style="font:600 13px/1 var(--taste-sans)">Enter</span><span class="label">action · 600 · 13/1 · 0</span></div>
+  <div class="row"><span class="soft" style="font:400 12px/1.4 var(--taste-sans);letter-spacing:.14em;text-transform:uppercase">How it sits</span><span class="label">eyebrow · 400 · 12/1.4 · 0.14em</span></div>
+  <div class="row"><span class="dim" style="font:400 12px/1.4 var(--taste-sans)">Opens when the fee clears.</span><span class="label">caption · 400 · 12/1.4 · 0</span></div>
+</template>
+
+<template id="signature" data-name="Signature · pixel line beside a dotted helm" data-w="960">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .grid { display: grid; grid-template-columns: 1.05fr 0.95fr; align-items: center; min-height: 520px; }
+    .copy { padding: 56px 24px 56px 48px; }
+    h2 { margin: 0; max-width: 10ch; font: 400 64px/1.12 var(--taste-display); letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+    button { margin-top: 34px; height: 48px; padding: 0 24px; border: 0; border-radius: 999px; background: var(--taste-fill); color: var(--taste-fill-ink); font: 600 13px/1 var(--taste-sans); letter-spacing: 0; cursor: pointer; transition: background-color 280ms var(--taste-ease), color 280ms var(--taste-ease); }
+    button:hover, button.is-hover { background: #fff; }
+    button:active, button.is-press { background: #e6e6e8; }
+    button:focus-visible, button.is-focus { outline: 2px solid #c7cbd5; outline-offset: 3px; }
+    .mark { height: 520px; }
+    canvas { display: block; width: 100%; height: 100%; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="grid">
+    <div class="copy">
+      <h2>Book open. Split stays.</h2>
+      <button type="button">Step in</button>
+    </div>
+    <div class="mark">
+      <canvas aria-label="Dotted helm with two ember eyes"></canvas>
+    </div>
+  </div>
+</template>
+<script>
+  taste.setup('signature', (root) => {
+    const canvas = root.querySelector('canvas')
+    const ctx = canvas.getContext('2d')
+    const paint = () => {
+      const w = canvas.clientWidth, h = canvas.clientHeight
+      if (w < 2 || h < 2) return
+      const dpr = Math.min(2, window.devicePixelRatio || 1)
+      canvas.width = Math.round(w * dpr)
+      canvas.height = Math.round(h * dpr)
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0, 0, w, h)
+      const gap = 3
+      const cx = w * 0.50
+      const cy = h * 0.47
+      const s = Math.min(w, h)
+      for (let y = 1; y < h; y += gap) {
+        for (let x = 1; x < w; x += gap) {
+          const nx = (x - cx) / s
+          const ny = (y - cy) / s
+          const r = Math.hypot(nx * 0.90, ny)
+          if (r > 0.48) continue
+          const fade = Math.min(1, (0.48 - r) / 0.16)
+          const helm = (nx / 0.15) ** 2 + ((ny + 0.12) / 0.24) ** 2
+          const jaw = (nx / 0.115) ** 2 + ((ny - 0.02) / 0.11) ** 2
+          const neck = (nx / 0.07) ** 2 + ((ny - 0.10) / 0.07) ** 2
+          const plate = (nx / 0.18) ** 2 + ((ny - 0.20) / 0.12) ** 2
+          const shoulder = (nx / 0.34) ** 2 + ((ny - 0.26) / 0.10) ** 2
+          let cov = 0
+          if (helm < 1) cov = Math.max(cov, 1 - helm)
+          if (jaw < 1 && ny > -0.04) cov = Math.max(cov, 0.82 * (1 - jaw))
+          if (neck < 1) cov = Math.max(cov, 0.6 * (1 - neck))
+          if (plate < 1 && ny > 0.08) cov = Math.max(cov, 0.7 * (1 - plate))
+          if (shoulder < 1 && ny > 0.16) cov = Math.max(cov, 0.5 * (1 - shoulder))
+          if (ny > -0.045 && ny < 0.012 && Math.abs(nx) < 0.105 && helm < 1.2) cov *= 0.42
+          const slit = ((Math.abs(nx) - 0.046) / 0.028) ** 2 + ((ny + 0.012) / 0.007) ** 2
+          const hash = Math.abs(Math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % 1
+          if (slit < 1 && Math.abs(nx) > 0.018 && helm < 1.3) {
+            ctx.globalAlpha = fade
+            ctx.fillStyle = '#f69f45'
+            ctx.fillRect(x - 0.3, y - 0.3, 2.1, 2.1)
+          } else if (cov > 0.08) {
+            const spark = hash > 0.72 ? 0.18 : 0
+            ctx.globalAlpha = fade * Math.min(0.88, 0.16 + cov * 0.8 + spark)
+            ctx.fillStyle = '#f4f4f5'
+            ctx.fillRect(x, y, 1.25, 1.25)
+          } else if (hash > 0.9 && r < 0.42) {
+            ctx.globalAlpha = fade * 0.1
+            ctx.fillStyle = '#f4f4f5'
+            ctx.fillRect(x, y, 1, 1)
+          }
+        }
+      }
+      ctx.globalAlpha = 1
+    }
+    const ro = new ResizeObserver(paint)
+    ro.observe(canvas)
+    paint()
+    return () => ro.disconnect()
+  })
+</script>
+
+<template id="buttons" data-name="Button · capsule, ghost and round, every state" data-w="680">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink-soft); font-family: var(--taste-sans); }
+    .grid { display: grid; grid-template-columns: 72px repeat(4, auto); justify-content: start; gap: 14px 16px; align-items: center; padding: 28px; }
+    .label { font: 400 12px/1 var(--taste-sans); color: var(--taste-ink-dim); }
+    button { height: 44px; padding: 0 22px; border-radius: 999px; border: 0; font: 600 13px/1 var(--taste-sans); letter-spacing: 0; cursor: pointer; transition: background-color 280ms var(--taste-ease), color 280ms var(--taste-ease), border-color 280ms var(--taste-ease); }
+    .primary { background: var(--taste-fill); color: var(--taste-fill-ink); }
+    .primary:hover, .primary.is-hover { background: #fff; }
+    .primary:active, .primary.is-press { background: #e6e6e8; }
+    .ghost { background: transparent; color: #f1f1f4; border: 1px solid #ffffff2b; }
+    .ghost:hover, .ghost.is-hover { background: var(--taste-fill); border-color: var(--taste-fill); color: #111; }
+    .ghost:active, .ghost.is-press { background: #e6e6e8; border-color: #e6e6e8; color: #111; }
+    .round { width: 48px; height: 48px; padding: 0; border-radius: 50%; background: transparent; color: var(--taste-ink); border: 1px solid #ffffff2b; display: grid; place-items: center; }
+    .round svg { display: block; }
+    .round:hover, .round.is-hover { background: #ffffff0d; border-color: var(--taste-ink-soft); }
+    .round:active, .round.is-press { background: #ffffff18; }
+    button:focus-visible, button.is-focus { outline: 2px solid #c7cbd5; outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="grid">
+    <span></span><span class="label">rest</span><span class="label">hover</span><span class="label">press</span><span class="label">focus</span>
+    <span class="label">fill</span>
+    <button class="primary" type="button">Enter</button>
+    <button class="primary is-hover" type="button">Enter</button>
+    <button class="primary is-press" type="button">Enter</button>
+    <button class="primary is-focus" type="button">Enter</button>
+    <span class="label">line</span>
+    <button class="ghost" type="button">Wait</button>
+    <button class="ghost is-hover" type="button">Wait</button>
+    <button class="ghost is-press" type="button">Wait</button>
+    <button class="ghost is-focus" type="button">Wait</button>
+    <span class="label">round</span>
+    <button class="round" type="button" aria-label="More"><svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" stroke="currentColor" stroke-width="1.6" fill="none"/></svg></button>
+    <button class="round is-hover" type="button" aria-label="More"><svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" stroke="currentColor" stroke-width="1.6" fill="none"/></svg></button>
+    <button class="round is-press" type="button" aria-label="More"><svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" stroke="currentColor" stroke-width="1.6" fill="none"/></svg></button>
+    <button class="round is-focus" type="button" aria-label="More"><svg viewBox="0 0 18 18" width="18" height="18" aria-hidden="true"><path d="M9 3.5v11M3.5 9h11" stroke="currentColor" stroke-width="1.6" fill="none"/></svg></button>
+  </div>
+</template>
+
+<template id="nav" data-name="Nav · white pill and three dots" data-w="640">
+  <style>
+    :host { display: grid; place-items: center; min-height: 148px; background: var(--taste-ground); font-family: var(--taste-sans); }
+    .pill { display: flex; align-items: center; height: 40px; padding: 4px 8px; border-radius: 999px; background: #fff; box-shadow: inset 0 1px 0 #fff, 0 4px 18px #0003; }
+    button { position: relative; height: 32px; padding: 0 14px 6px; border: 0; border-radius: 999px; background: transparent; color: #939393; font: 500 13px/1 var(--taste-sans); letter-spacing: -0.01em; cursor: pointer; transition: color 280ms var(--taste-ease), background-color 280ms var(--taste-ease); }
+    button:hover, button.is-hover { color: #333; }
+    button.on { color: #111; }
+    button.on::after { content: ""; position: absolute; left: 50%; bottom: 4px; width: 2px; height: 2px; border-radius: 50%; background: #2e2e2e; box-shadow: -4px 0 #2e2e2e, 4px 0 #2e2e2e; transform: translateX(-50%); }
+    button:focus-visible { outline: 2px solid #c7cbd5; outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <nav class="pill" aria-label="Sections">
+    <button class="on" type="button">Desk</button>
+    <button class="is-hover" type="button">Trials</button>
+    <button type="button">Ranks</button>
+    <button type="button">Book</button>
+  </nav>
+</template>
+
+<template id="price" data-name="Card · trial fee and dotted rows" data-w="400">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .card { margin: 28px; border: 1px solid #f69f4555; border-radius: 22px; background: #000; padding: 26px 26px 22px; }
+    .eye { display: flex; align-items: center; gap: 10px; color: var(--taste-ink-soft); font: 400 12px/1 var(--taste-sans); letter-spacing: .14em; text-transform: uppercase; }
+    .eye::before { content: ""; width: 14px; height: 4px; background: radial-gradient(circle, #f1f1f4 1.4px, transparent 1.7px) 0 0 / 5px 4px; }
+    .name { margin-top: 18px; color: var(--taste-ink-soft); font: 400 15px/1.4 var(--taste-sans); }
+    .size { margin: 6px 0 18px; font: 400 76px/1 var(--taste-display); letter-spacing: -2px; display: flex; align-items: baseline; gap: 10px; }
+    .size span { font: 400 14px/1 var(--taste-sans); letter-spacing: 0; color: var(--taste-ink-dim); }
+    .rows div { display: flex; justify-content: space-between; padding: 12px 0; font-size: 15px; background: radial-gradient(circle, #ffffff2b .9px, transparent 1.2px) 0 100% / 5px 3px repeat-x; }
+    .rows div:last-child { background: none; }
+    .rows span { color: var(--taste-ink-soft); }
+    .rows b { font-weight: 500; }
+    .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }
+    .fee span { display: block; font: 400 12px/1 var(--taste-sans); color: var(--taste-ink-dim); }
+    .fee b { font: 400 32px/1 var(--taste-display); letter-spacing: -0.04em; }
+    button { height: 44px; padding: 0 22px; border-radius: 999px; border: 1px solid #ffffff2b; background: transparent; color: #f1f1f4; font: 600 13px/1 var(--taste-sans); cursor: pointer; transition: background-color 280ms var(--taste-ease), color 280ms var(--taste-ease), border-color 280ms var(--taste-ease); }
+    button:hover { background: var(--taste-fill); border-color: var(--taste-fill); color: #111; }
+    button:focus-visible { outline: 2px solid #c7cbd5; outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <article class="card">
+    <div class="eye">Seat</div>
+    <div class="name">High seat</div>
+    <div class="size">$8k <span>book</span></div>
+    <div class="rows">
+      <div><span>Goal</span><b>12%</b></div>
+      <div><span>Day cap</span><b>4%</b></div>
+      <div><span>Trail</span><b>7%</b></div>
+      <div><span>Share</span><b>80%</b></div>
+    </div>
+    <div class="foot">
+      <div class="fee"><span>Fee</span><b>$48</b></div>
+      <button type="button">Open</button>
+    </div>
+  </article>
+</template>
+
+<template id="pay" data-name="Pay · checkout lines, check and capsule" data-w="440">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .card { margin: 28px; padding: 26px; border: 1px solid var(--taste-line); border-radius: 16px; background: var(--taste-panel); }
+    .lbl { font: 400 12px/1 var(--taste-sans); color: #979899; }
+    h3 { margin: 6px 0 20px; font: 500 26px/1.15 var(--taste-sans); letter-spacing: -0.035em; }
+    label.field { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+    label.field span { font: 400 12px/1 var(--taste-sans); color: #979899; }
+    input[type="text"] { min-height: 44px; padding: 0 12px; border: 1px solid var(--taste-line); border-radius: 10px; background: #1a1b1e; color: var(--taste-ink); font: 400 14px/1 var(--taste-sans); }
+    input[type="text"]:focus-visible { outline: 2px solid #c7cbd5; outline-offset: 3px; }
+    .line { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 12px 0; border-top: 1px solid #ffffff09; color: var(--taste-ink-soft); font-size: 15px; }
+    .line b { color: var(--taste-ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+    .tot b { font: 400 26px/1 var(--taste-display); letter-spacing: -1px; }
+    .tot b span { font: 600 14px/1 var(--taste-sans); letter-spacing: 0; color: #979899; margin-left: 6px; }
+    .check { display: flex; align-items: center; gap: 10px; margin: 16px 0 18px; color: #c9cbd2; font-size: 13px; cursor: pointer; }
+    .check input { appearance: none; width: 18px; height: 18px; margin: 0; border: 1px solid #ffffff38; border-radius: 5px; background: transparent; display: grid; place-items: center; cursor: pointer; transition: background-color 150ms var(--taste-ease), border-color 150ms var(--taste-ease); }
+    .check input:checked { background: #eeeef3; border-color: #eeeef3; }
+    .check input:checked::after { content: ""; width: 4px; height: 8px; margin-top: -2px; border: solid var(--taste-fill-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+    .check input:focus-visible { outline: 2px solid #c7cbd5; outline-offset: 3px; }
+    button { width: 100%; height: 44px; border: 0; border-radius: 999px; background: var(--taste-fill); color: var(--taste-fill-ink); font: 600 13px/1 var(--taste-sans); cursor: pointer; transition: background-color 280ms var(--taste-ease); }
+    button:hover { background: #fff; }
+    button:focus-visible { outline: 2px solid #c7cbd5; outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) {
+      .check input, button { transition: none; }
+    }
+  </style>
+  <form class="card" action="#" onsubmit="return false">
+    <div class="lbl">Step 2</div>
+    <h3>Settle the fee</h3>
+    <label class="field"><span>Name the seat</span><input type="text" value="Rowan Vale"></label>
+    <div class="line"><span>Field seat · 8k</span><b>48.00</b></div>
+    <div class="line"><span>Network</span><b>~0.01</b></div>
+    <div class="line tot"><span>Total</span><b>48.00 <span>USDC</span></b></div>
+    <label class="check"><input type="checkbox" checked><span>I accept the house rules.</span></label>
+    <button type="button">Pay 48</button>
+  </form>
+</template>
+
+<template id="segment" data-name="Segment · buy and sell" data-w="560">
+  <style>
+    :host { display: block; background: var(--taste-ground); font-family: var(--taste-sans); }
+    .row { display: flex; gap: 20px; padding: 28px; }
+    .seg { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 5px; padding: 4px; border: 1px solid #ffffff12; border-radius: 10px; background: #1a1b1e; }
+    button { border: 0; border-radius: 7px; background: transparent; color: #8b8e98; font: 500 13px/1 var(--taste-sans); padding: 11px 14px; cursor: pointer; transition: background-color 420ms var(--taste-ease), color 280ms var(--taste-ease), box-shadow 420ms var(--taste-ease); }
+    button:hover { color: #f1f1f4; }
+    button.up.on { color: #3ce362; background: color-mix(in srgb, #3ce362 12.55%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, #3ce362 20%, transparent); }
+    button.dn.on { color: #ff4953; background: color-mix(in srgb, #ff4953 12.55%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, #ff4953 20%, transparent); }
+    button:focus-visible { outline: 2px solid #c7cbd5; outline-offset: 3px; }
+    @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+  </style>
+  <div class="row">
+    <div class="seg" role="group" aria-label="Side">
+      <button class="up on" type="button">Buy</button>
+      <button class="dn" type="button">Sell</button>
+    </div>
+    <div class="seg" role="group" aria-label="Side, sold">
+      <button class="up" type="button">Buy</button>
+      <button class="dn on" type="button">Sell</button>
+    </div>
+  </div>
+</template>
+
+<template id="motion" data-name="Motion · rise on the way in" data-w="520">
+  <style>
+    :host { display: block; position: relative; background: var(--taste-ground); color: var(--taste-ink-soft); font-family: var(--taste-sans); }
+    .row { display: grid; gap: 12px; padding: 40px 28px 12px; }
+    p { margin: 0; font: 400 18px/1.4 var(--taste-sans); opacity: 0; transform: translateY(28px); transition: opacity 800ms var(--taste-ease), transform 900ms var(--taste-ease); }
+    .on p { opacity: 1; transform: none; }
+    p:nth-child(2) { transition-delay: 90ms; }
+    p:nth-child(3) { transition-delay: 180ms; }
+    .pause { margin: 8px 12px 12px auto; display: block; background: none; border: 0; color: var(--taste-ink-dim); font: 400 12px/1 var(--taste-sans); cursor: pointer; }
+    .pause:focus-visible { outline: 2px solid #c7cbd5; outline-offset: 3px; border-radius: 2px; }
+    @media (prefers-reduced-motion: reduce) {
+      p { transition: none; opacity: 1; transform: none; }
+    }
+  </style>
+  <div class="row">
+    <p>One fee, then the book is open.</p>
+    <p>Limits stay beside the ticket.</p>
+    <p>The split does not move.</p>
+  </div>
+  <button class="pause" type="button">Pause</button>
+</template>
+<script>
+  taste.setup('motion', (root) => {
+    const row = root.querySelector('.row'), btn = root.querySelector('.pause')
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) { row.classList.add('on'); btn.hidden = true; return }
+    let on = false, paused = false
+    const tick = () => { if (paused) return; on = !on; row.classList.toggle('on', on) }
+    tick()
+    const id = setInterval(tick, 1800)
+    btn.addEventListener('click', () => { paused = !paused; btn.textContent = paused ? 'Play' : 'Pause' })
+    return () => clearInterval(id)
+  })
+</script>
+
+<template id="application" data-name="Application · alert settings" data-w="440">
+  <style>
+    :host { display: block; background: var(--taste-ground); color: var(--taste-ink); font-family: var(--taste-sans); }
+    .card { margin: 28px; padding: 26px; border: 1px solid var(--taste-line); border-radius: 16px; background: var(--taste-panel); }
+    h2 { margin: 0; font: 400 26px/1 var(--taste-display); letter-spacing: -0.8px; }
+    .lead { margin: 10px 0 18px; max-width: 36ch; color: #b9bbc5; font: 400 14px/1.6 var(--taste-sans); }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 14px 0; border-top: 1px solid #ffffff09; color: #c9cbd2; font-size: 13px; }
+    .check { display: grid; place-items: center; }
+    input { appearance: none; width: 18px; height: 18px; margin: 0; border: 1px solid #ffffff38; border-radius: 5px; background: transparent; display: grid; place-items: center; cursor: pointer; transition: background-color 150ms var(--taste-ease), border-color 150ms var(--taste-ease); }
+    input:checked { background: #eeeef3; border-color: #eeeef3; }
+    input:checked::after { content: ""; width: 4px; height: 8px; margin-top: -2px; border: solid var(--taste-fill-ink); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+    input:focus-visible, button:focus-visible { outline: 2px solid #c7cbd5; outline-offset: 3px; }
+    button { margin-top: 18px; height: 44px; padding: 0 22px; border: 0; border-radius: 999px; background: var(--taste-fill); color: var(--taste-fill-ink); font: 600 13px/1 var(--taste-sans); cursor: pointer; transition: background-color 280ms var(--taste-ease); }
+    button:hover { background: #fff; }
+    @media (prefers-reduced-motion: reduce) { input, button { transition: none; } }
+  </style>
+  <form class="card" action="#" onsubmit="return false">
+    <h2>Alerts</h2>
+    <p class="lead">Three signals. Nothing else gets through.</p>
+    <label class="row"><span>Fills</span><span class="check"><input type="checkbox" checked></span></label>
+    <label class="row"><span>Breaches</span><span class="check"><input type="checkbox" checked></span></label>
+    <label class="row"><span>Payouts</span><span class="check"><input type="checkbox"></span></label>
+    <button type="button">Save</button>
+  </form>
+</template>
+</body>
+</html>
