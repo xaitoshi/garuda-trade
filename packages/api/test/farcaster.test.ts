@@ -290,9 +290,15 @@ describe("farcaster mini app", () => {
       miniapp: { origin: "https://garuda.markets/api" },
     });
     const home = parseMiniappEmbed((await app.inject({ method: "GET", url: "/m" })).body);
-    expect(home.imageUrl).toBe("https://garuda.markets/m/og/home.png");
+    expect(home.imageUrl).toBe("https://garuda.markets/miniapp-home.png");
+    expect(home.button.title).toBe("Open Garuda");
     expect(home.button.action.url).toBe("https://garuda.markets/m");
-    expect(home.button.action.splashImageUrl).toBe("https://garuda.markets/m/splash.png");
+    expect(home.button.action.splashImageUrl).toBe("https://garuda.markets/splash.png");
+    const homeHtml = (await app.inject({ method: "GET", url: "/m" })).body;
+    expect(homeHtml).toContain("https://garuda.markets/miniapp-home.png");
+    expect(homeHtml).toContain('name="twitter:image"');
+    expect(homeHtml).not.toContain("/m/og/home.png");
+    expect(homeHtml).not.toContain("https://garuda.markets/api/");
     const share = parseMiniappEmbed((await app.inject({ method: "GET", url: "/m/share" })).body);
     expect(share.imageUrl).toBe("https://garuda.markets/m/og/share.png");
     expect(share.button.action.url).toBe("https://garuda.markets/m/share");

@@ -100,7 +100,7 @@ HTML is the default for the page routes. `Accept: application/json` returns the 
 | GET | `/m/splash.png` | 200×200 RGB. |
 | PUT | `/account/handle` | Claim or change the signed-in wallet's handle. |
 
-Image routes: `/m/og/home.png`, `/m/og/trade/:id.png`, `/m/og/trader/:handle.png`, `/m/og/payout/:id.png`, `/m/og/challenge/:id.png`, `/m/og/leaderboard.png`, `/m/og/start.png`.
+The `/m` home embed image is the static file `packages/web/public/miniapp-home.png`, served at `https://garuda.markets/miniapp-home.png` (Ascended knight, not the generated stats card). Other image routes: `/m/og/trade/:id.png`, `/m/og/trader/:handle.png`, `/m/og/payout/:id.png`, `/m/og/challenge/:id.png`, `/m/og/leaderboard.png`, `/m/og/start.png`, `/m/og/share.png`.
 
 Embeds, launch URLs, and OG image URLs use `MINIAPP_ORIGIN` when set, otherwise `GARUDA_PUBLIC_URL` with a trailing `/api` removed (`https://garuda.markets/api` → `https://garuda.markets`). `GARUDA_PUBLIC_URL` itself is unchanged and still feeds knight NFT metadata. No new variable is required on deploy.
 

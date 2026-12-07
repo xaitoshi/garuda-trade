@@ -38,4 +38,10 @@ describe("farcaster manifest assets", () => {
     expect(pngInfo("miniapp-embed.png")).toMatchObject({ width: 1200, height: 800, bitDepth: 8 });
     expect(pngInfo("og.png")).toMatchObject({ width: 1200, height: 630, bitDepth: 8 });
   });
+
+  it("miniapp-home.png is the 1200x800 home embed and stays under 1MB", () => {
+    const png = pngInfo("miniapp-home.png");
+    expect(png).toMatchObject({ width: 1200, height: 800, bitDepth: 8, colorType: 2 });
+    expect(png.buf.length).toBeLessThan(1_000_000);
+  });
 });

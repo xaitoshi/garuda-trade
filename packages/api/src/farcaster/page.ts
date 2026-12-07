@@ -32,19 +32,21 @@ function decodeHtml(s: string): string {
   return s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
-export function miniappEmbed(args: { origin: string; imagePath: string; title: string; url: string; legacy?: boolean }): MiniappEmbed {
+export function miniappEmbed(args: { origin: string; imagePath: string; title: string; url: string; legacy?: boolean; splashPath?: string }): MiniappEmbed {
   const title = args.title.slice(0, 32);
   const origin = args.origin.replace(/\/$/, "");
+  const imageUrl = args.imagePath.startsWith("http") ? args.imagePath : `${origin}${args.imagePath}`;
+  const splashPath = args.splashPath ?? "/m/splash.png";
   return {
     version: "1",
-    imageUrl: `${origin}${args.imagePath}`,
+    imageUrl,
     button: {
       title,
       action: {
         type: args.legacy ? "launch_frame" : "launch_miniapp",
         name: MINIAPP_NAME,
         url: args.url.startsWith("http") ? args.url : `${origin}${args.url}`,
-        splashImageUrl: `${origin}/m/splash.png`,
+        splashImageUrl: splashPath.startsWith("http") ? splashPath : `${origin}${splashPath}`,
         splashBackgroundColor: "#08090a",
       },
     },
@@ -82,9 +84,9 @@ const usd = (n: number) => {
 const rText = (r: number | null) => (r === null ? "—" : `${r > 0 ? "+" : ""}${r.toFixed(2)}R`);
 const pct = (n: number | null) => (n === null ? "—" : `${(n * 100).toFixed(1)}%`);
 
-function layout(args: { origin: string; path: string; title: string; button: string; imagePath: string; body: string }): string {
-  const embed = miniappEmbed({ origin: args.origin, imagePath: args.imagePath, title: args.button, url: args.path });
-  const frame = miniappEmbed({ origin: args.origin, imagePath: args.imagePath, title: args.button, url: args.path, legacy: true });
+function layout(args: { origin: string; path: string; title: string; button: string; imagePath: string; body: string; splashPath?: string }): string {
+  const embed = miniappEmbed({ origin: args.origin, imagePath: args.imagePath, title: args.button, url: args.path, splashPath: args.splashPath });
+  const frame = miniappEmbed({ origin: args.origin, imagePath: args.imagePath, title: args.button, url: args.path, splashPath: args.splashPath, legacy: true });
   const meta = (name: string, json: MiniappEmbed) => `<meta name="${name}" content="${esc(JSON.stringify(json))}" />`;
   const logo = mark() ? `<img class="mark" src="${mark()}" alt="" />` : "";
   return `<!doctype html>
@@ -97,6 +99,8 @@ ${meta("fc:miniapp", embed)}
 ${meta("fc:frame", frame)}
 <meta property="og:title" content="${esc(args.title)}" />
 <meta property="og:image" content="${esc(embed.imageUrl)}" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="${esc(embed.imageUrl)}" />
 <style>
 :root{--ink:#08090a;--ink2:#121314;--panel:#18181b;--line:#2c2d30;--mute:#9a9a9a;--bone:#f2f0ec;--fire:#ff5f01}
 ${displayFontFace()}
@@ -153,7 +157,8 @@ export function homeHtml(origin: string): string {
     path: "/m",
     title: "Garuda",
     button: "Open Garuda",
-    imagePath: "/m/og/home.png",
+    imagePath: "/miniapp-home.png",
+    splashPath: "/splash.png",
     body: `<div data-testid="mini-home"><p class="kicker">Mini app</p><h1>${esc(home.title)}</h1><p class="lede">${esc(home.lede)}</p><div class="actions">${links}<button class="btn ghost" type="button" data-fid="${FARCASTER_OWNER.fid}">@${esc(FARCASTER_OWNER.username)}</button></div></div>`,
   });
 }
