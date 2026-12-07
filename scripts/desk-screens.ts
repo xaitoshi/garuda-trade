@@ -25,6 +25,18 @@ const funded = await rig.svc.create({ tier: "knight", stage: "funded", wallet, k
 if (!demo.id || !evalAcct.id || !funded.id) throw new Error("seed accounts missing");
 const buy = await rig.svc.placeOrder(evalAcct.id, { symbol: "SOL", side: "buy", size: 5, type: "market" });
 if (!buy.accepted) throw new Error(buy.reason ?? "eval buy rejected");
+const hot = await rig.svc.create({ tier: "squire", stage: "evaluation", wallet, knight: "Pip" });
+const calm = await rig.svc.getState(hot.id, { refresh: false });
+const mark = (await rig.market.snapshot("SOL")).markPrice;
+const hotMove = -0.03;
+const hotSize = Math.max(1, Math.round((calm.risk.dailyLossLimit * 0.92) / (mark * Math.abs(hotMove))));
+const hotBuy = await rig.svc.placeOrder(hot.id, { symbol: "SOL", side: "buy", size: hotSize, type: "market" });
+if (!hotBuy.accepted) throw new Error(hotBuy.reason ?? "hot buy rejected");
+rig.market.setMove("SOL", hotMove);
+const stressed = await rig.svc.getState(hot.id);
+if (stressed.status !== "active") throw new Error(`hot account is ${stressed.status}`);
+console.log(`hot daily ${(stressed.risk.dailyUsedPct * 100).toFixed(1)}%`);
+rig.market.setMove("SOL", 0);
 
 const app = buildApp({
   service: rig.svc,
@@ -73,9 +85,17 @@ await shot("desk-picker");
 
 await page.goto(`${web}/m/desk/${evalAcct.id}`, { waitUntil: "networkidle" });
 await page.getByTestId("desk").waitFor({ timeout: 20_000 });
+await page.getByTestId("desk-status").waitFor({ timeout: 20_000 });
 await page.getByTestId("price-chart").waitFor({ timeout: 20_000 });
 await page.waitForTimeout(600);
+if (await page.getByTestId("path-to-funded").count()) throw new Error("large path card is still on the desk");
+await shot("desk-full");
 await shot("desk-chart");
+await page.getByTestId("desk-stats-open").click();
+await page.getByTestId("desk-stats-sheet").waitFor({ timeout: 10_000 });
+await page.screenshot({ path: `${out}/desk-sheet.png` });
+console.log("saved desk-sheet");
+await page.getByRole("dialog", { name: "Stats" }).getByRole("button", { name: "Close" }).click();
 await page.getByTestId("mobile-trade").click();
 await page.locator(".tk-wrap.open").waitFor({ timeout: 10_000 });
 await shot("desk-ticket");
@@ -83,6 +103,15 @@ await shot("desk-ticket");
 await page.goto(`${web}/m/desk/${evalAcct.id}`, { waitUntil: "networkidle" });
 await page.getByTestId("positions-panel").waitFor({ timeout: 20_000 });
 await shot("desk-positions");
+
+rig.market.setMove("SOL", hotMove);
+await page.goto(`${web}/m/desk/${hot.id}`, { waitUntil: "networkidle" });
+await page.getByTestId("desk-status").waitFor({ timeout: 20_000 });
+const tone = await page.getByTestId("desk-meter-daily").getAttribute("data-tone");
+if (tone !== "red" && tone !== "amber") throw new Error(`expected a near-limit daily meter, got ${tone}`);
+await page.screenshot({ path: `${out}/desk-strip-hot.png` });
+console.log(`saved desk-strip-hot (${tone})`);
+rig.market.setMove("SOL", 0);
 
 await page.goto(`${web}/m/desk/${funded.id}`, { waitUntil: "networkidle" });
 await page.getByTestId("desk-funded").waitFor({ timeout: 20_000 });

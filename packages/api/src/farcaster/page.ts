@@ -102,8 +102,8 @@ ${meta("fc:frame", frame)}
 ${displayFontFace()}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--ink);color:var(--bone)}
-body{font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-size:15px;line-height:1.4}
-h1,.stat,.row b,ul.board b{font-family:"Geist Pixel Circle",ui-monospace,monospace;font-weight:400;letter-spacing:-1px}
+body,button,input{font-family:"Geist Pixel Circle",ui-monospace,monospace;font-size:15px;line-height:1.4;font-weight:400}
+h1,.stat,.row b,ul.board b{letter-spacing:-1px}
 a{color:inherit;text-decoration:none}
 .wrap{max-width:424px;margin:0 auto;padding:16px 16px 40px}
 .nav{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--line);margin-bottom:18px}

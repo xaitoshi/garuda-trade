@@ -13,6 +13,7 @@ import { CANDLE_TF, TF_MS, TF_BARS } from "../lib/timeframes";
 import type { ChallengeState } from "../lib/types";
 import { Gate, Notice } from "../components/Gate";
 import { HudTiles } from "../components/Hud";
+import { DeskStatusBar } from "../components/DeskStatusBar";
 import { BattleSlot } from "../components/Battle";
 import { LevelUpCelebration } from "../components/LevelUp";
 import { PriceChart, type ChartOrder, type PriceMark } from "../components/Chart";
@@ -299,9 +300,10 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         </div>
       )}
       <LevelUpCelebration c={c} />
+      {desk && <DeskStatusBar c={c} />}
       <div className="t-top">
         <BattleSlot c={c} symbol={symbol} />
-        <HudTiles c={c} />
+        {!desk && <HudTiles c={c} />}
       </div>
       <div className="t-grid">
         <div className="panel cc" data-view={view}>
@@ -358,7 +360,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                 {orderErr && <div className="chart-err" role="alert">{orderErr}</div>}
                 <div className="chart">
                   <ChartLoader loading={!got} />
-                  <PriceChart candles={live} marks={marks} resetKey={histKey} onNeedMore={needMore} orders={chartOrders} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={px} />
+                  <PriceChart candles={live} marks={marks} resetKey={histKey} onNeedMore={needMore} orders={chartOrders} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={px} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
                 </div>
               </>
             )}
@@ -384,8 +386,8 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         <PositionsPanel c={c} onState={onState} reload={reload} />
         <CombatLog entries={c.combatLog} />
       </div>
-      {/* the pass checklist sits below the trading area: it is reference, not something to watch while trading */}
-      <PathToFundedPanel c={c} />
+      {/* Desktop keeps the meter cards. The desk opens the same numbers from the strip. */}
+      {!desk && <PathToFundedPanel c={c} />}
     </main>
   );
 }

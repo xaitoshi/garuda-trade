@@ -31,7 +31,6 @@ import { Sandbox } from "./pages/Sandbox";
 import { SandboxDocs } from "./pages/SandboxDocs";
 import { MiniHome, MiniLayout, MiniLeaderboard, MiniPayout, MiniProgress, MiniShare, MiniStart, MiniTrade, MiniTrader } from "./pages/MiniApp";
 import { MiniDesk } from "./pages/Desk";
-import { DeskBarPreview } from "./pages/DeskBarPreview";
 import { Footer } from "./components/Footer";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
@@ -114,7 +113,6 @@ function Shell() {
           <Route path="challenge/:id" element={<ProgressRoute />} />
           <Route path="start" element={<MiniStart />} />
           <Route path="share" element={<MiniShare />} />
-          <Route path="desk-preview" element={<DeskBarPreview />} />
           <Route path="desk" element={<MiniDesk />} />
           <Route path="desk/:id" element={<MiniDesk />} />
         </Route>

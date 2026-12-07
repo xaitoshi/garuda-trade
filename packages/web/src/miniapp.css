@@ -57,75 +57,93 @@
 .mini-app .mini-tiers button.on { border-color: var(--fire); }
 .mini-app .mini-wallet-note { color: var(--mute); font-size: 13px; margin: 0 0 12px; }
 
-/* Status-bar mockups at /m/desk-preview. Not used by the live desk. */
-.desk-proto { background: #08090a; color: #f2f0ec; margin: 0 -16px; }
-.proto-tag { margin: 0; padding: 4px 12px 6px; color: #9a9a9a; font-size: 11px; }
-.proto-acct, .proto-a-seg, .proto-b-chip, .proto-stats {
-  font: inherit; color: inherit; background: transparent; border: 0; text-align: left;
+/* Geist Pixel Circle on every mini-app surface. The main site is outside .mini-app. */
+.mini-app.mini-app,
+.mini-app.mini-app * {
+  font-family: "Geist Pixel Circle", ui-monospace, monospace;
+  font-weight: 400;
 }
-.proto-acct { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; cursor: pointer; }
-.proto-badge { font-size: 9px; letter-spacing: 0.04em; color: #ff5f01; border: 1px solid #ff5f01; border-radius: 999px; padding: 1px 5px; }
-.proto-acct b, .proto-a-seg b, .proto-b-chip b, .proto-row b, .proto-sheet-hd b, .proto-mkt b {
-  font-family: "Geist Pixel Circle", ui-monospace, monospace; font-weight: 400; letter-spacing: -0.5px;
+/* The pixel face turns to noise under 11px. Lift the dense bits instead of switching face. */
+.mini-app :is(.tag, .slot-tag, .vs-name, .vs-foot, .ohlc, .mkt-stats dt, .bk-hd, .bk-mid span, .bk-src, .tok-fb, .mkt-name small, .mkt-row small, .close-sum small, .tk-info, .sc small, .evo small, .desk-seg span, .desk-id, .desk-badge) {
+  font-size: 11px;
 }
-.proto-id { color: #9a9a9a; font-size: 10px; }
-.proto-bar { display: block; height: 3px; border-radius: 2px; background: #2c2d30; overflow: hidden; }
-.proto-bar i { display: block; height: 100%; }
-.proto-tone-ok i { background: #3ce362; }
-.proto-tone-amber i { background: #f5a524; }
-.proto-tone-red i { background: #ff4953; }
-.proto-tone-amber b { color: #f5a524; }
-.proto-tone-red b { color: #ff4953; }
 
-.proto-a {
-  display: flex; align-items: stretch; background: #08090a;
-  border-top: 1px solid #2c2d30; border-bottom: 1px solid #2c2d30; min-height: 62px;
+.mini-app:has(.desk-strip) .mini-nav {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: #08090a;
+  margin: -16px -16px 0;
+  padding: 16px 16px 14px;
 }
-.proto-a .proto-acct { width: 58px; flex: none; padding: 8px 6px 8px 10px; border-right: 1px solid #2c2d30; }
-.proto-a-seg { flex: 1; min-width: 0; padding: 7px 6px 6px; border-right: 1px solid #2c2d30; display: flex; flex-direction: column; justify-content: center; gap: 3px; }
-.proto-a-seg span, .proto-b-chip span { color: #9a9a9a; font-size: 9px; line-height: 1; }
-.proto-a-seg b { font-size: 11px; line-height: 1.15; white-space: nowrap; }
-.proto-a .proto-stats {
-  flex: none; width: 42px; cursor: pointer; color: #f2f0ec; font-size: 10px;
-  border-left: 0; writing-mode: horizontal-tb;
+.desk-strip {
+  position: sticky;
+  top: 58px;
+  z-index: 30;
+  display: flex;
+  align-items: stretch;
+  background: #08090a;
+  margin: 0 -16px 8px;
+  border-top: 1px solid #2c2d30;
+  border-bottom: 1px solid #2c2d30;
+  min-height: 62px;
 }
-.proto-stats { display: grid; place-items: center; cursor: pointer; color: #ff5f01; font-size: 11px; background: #121314; }
-
-.proto-b {
-  display: flex; gap: 8px; overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none;
-  background: #08090a; padding: 8px 12px 10px; border-bottom: 1px solid #2c2d30;
+.desk-acct, .desk-stats {
+  font: inherit;
+  color: inherit;
+  background: #121314;
+  border: 0;
+  cursor: pointer;
 }
-.proto-b::-webkit-scrollbar { display: none; }
-.proto-b-chip, .proto-b .proto-acct {
-  scroll-snap-align: start; flex: none; min-width: 108px;
-  background: #121314; border: 1px solid #2c2d30; border-radius: 10px; padding: 7px 10px;
-  display: flex; flex-direction: column; gap: 4px;
+.desk-acct {
+  width: 58px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 6px 8px 10px;
+  border-right: 1px solid #2c2d30;
 }
-.proto-b .proto-acct { min-width: 72px; }
-.proto-b-chip b { font-size: 13px; }
-.proto-b .proto-stats { min-width: 64px; align-items: center; }
-
-.proto-desk { padding: 12px; }
-.proto-mkt { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }
-.proto-mkt em { color: #3ce362; font-style: normal; font-size: 12px; }
-.proto-chart { margin-top: 10px; height: 220px; border-radius: 12px; border: 1px solid #2c2d30; background: linear-gradient(#121314, #08090a); }
-.proto-pos { margin-top: 10px; padding: 12px; border-radius: 12px; border: 1px solid #2c2d30; background: #121314; color: #9a9a9a; font-size: 13px; }
-.proto-sheet-wrap { position: fixed; inset: 0; z-index: 20; }
-.proto-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000a; }
-.proto-sheet {
+.desk-badge { letter-spacing: 0.04em; color: #ff5f01; border: 1px solid #ff5f01; border-radius: 999px; padding: 1px 5px; }
+.desk-badge-demo { color: #9a9a9a; border-color: #9a9a9a; }
+.desk-id { color: #9a9a9a; }
+.desk-seg {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 6px 6px;
+  border-right: 1px solid #2c2d30;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+.desk-seg span { color: #9a9a9a; line-height: 1; }
+.desk-seg b, .desk-acct b, .desk-row b, .desk-sheet-hd b { font-size: 11px; line-height: 1.15; letter-spacing: -0.4px; white-space: nowrap; }
+.desk-stats { flex: none; width: 46px; color: #ff5f01; font-size: 11px; }
+.desk-bar { display: block; height: 3px; border-radius: 2px; background: #2c2d30; overflow: hidden; }
+.desk-bar i { display: block; height: 100%; }
+.desk-tone-ok i { background: #3ce362; }
+.desk-tone-amber i { background: #f5a524; }
+.desk-tone-red i { background: #ff4953; }
+.desk-tone-amber b { color: #f5a524; }
+.desk-tone-red b { color: #ff4953; }
+.desk-sheet-wrap { position: fixed; inset: 0; z-index: 900; }
+.desk-sheet-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000a; }
+.desk-sheet {
   position: absolute; left: 0; right: 0; top: 108px; bottom: 0;
   background: #08090a; border: 1px solid #2c2d30; border-bottom: 0; border-radius: 18px 18px 0 0;
   display: flex; flex-direction: column; overflow: hidden;
 }
-.proto-sheet-hd { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 6px; }
-.proto-sheet-hd b { font-size: 22px; }
-.proto-sheet-hd button { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 50%; background: #ffffff14; color: #f2f0ec; cursor: pointer; }
-.proto-sheet-body { overflow: auto; padding: 4px 16px 28px; }
-.proto-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 10px 0; border-top: 1px solid #2c2d30; }
-.proto-row span { color: #9a9a9a; font-size: 13px; }
-.proto-row b { font-size: 16px; text-align: right; }
-.proto-row .proto-bar { grid-column: 1 / -1; }
-.proto-note { color: #9a9a9a; font-size: 12px; margin: 12px 0 0; }
+.desk-sheet-hd { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 6px; }
+.desk-sheet-hd b { font-size: 22px; }
+.desk-sheet-hd button { width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 50%; background: #ffffff14; color: #f2f0ec; cursor: pointer; }
+.desk-sheet-body { overflow: auto; padding: 4px 16px 28px; }
+.desk-row { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 10px 0; border-top: 1px solid #2c2d30; }
+.desk-row span { color: #9a9a9a; font-size: 13px; }
+.desk-row b { font-size: 16px; text-align: right; }
+.desk-row .desk-bar { grid-column: 1 / -1; }
+.desk-note { color: #9a9a9a; font-size: 12px; margin: 12px 0 0; }
 
 /* The desk is the terminal, stacked the way the terminal already stacks on a phone, even when the
    browser window is wider than the 424px column. */

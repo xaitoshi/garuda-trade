@@ -26,7 +26,7 @@ const t = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
  * `onNeedMore` is called when the user scrolls close to the oldest bar; when the parent then supplies a longer history
  * (older bars prepended) the view stays where it was instead of jumping.
  */
-export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], onCancelOrder, onMoveOrder, fmt = (p: number) => p.toFixed(2) }: {
+export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], onCancelOrder, onMoveOrder, fmt = (p: number) => p.toFixed(2), fontFamily = "Inter, system-ui, sans-serif", fontSize = 11 }: {
   candles: Candle[];
   marks: PriceMark[];
   resetKey: string;
@@ -36,6 +36,9 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   onCancelOrder?: (id: string) => void;
   onMoveOrder?: (id: string, price: number) => void;
   fmt?: (p: number) => string;
+  /** Desk passes the pixel face. The main terminal keeps Inter. */
+  fontFamily?: string;
+  fontSize?: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const chart = useRef<IChartApi | null>(null);
@@ -111,7 +114,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     const c = createChart(host.current, {
       height,
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#8b8e98", fontFamily: "Inter, system-ui, sans-serif", fontSize: 11, attributionLogo: true },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#8b8e98", fontFamily, fontSize, attributionLogo: true },
       grid: { vertLines: { visible: false }, horzLines: { color: "#ffffff0a" } },
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.06, bottom: 0.22 } },
       timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
@@ -143,7 +146,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       fitted.current = "";
       first.current = null;
     };
-  }, [height]);
+  }, [height, fontFamily, fontSize]);
 
   useEffect(() => {
     if (!cs.current || !vol.current || !ma.current || candles.length === 0) return;
