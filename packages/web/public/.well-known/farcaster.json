@@ -1,0 +1,19 @@
+{
+  "accountAssociation": {
+    "header": "UNSIGNED_PLACEHOLDER",
+    "payload": "UNSIGNED_PLACEHOLDER",
+    "signature": "UNSIGNED_PLACEHOLDER"
+  },
+  "miniapp": {
+    "version": "1",
+    "name": "Garuda",
+    "homeUrl": "https://garuda.markets/m",
+    "iconUrl": "https://garuda.markets/m/icon.png",
+    "splashImageUrl": "https://garuda.markets/m/splash.png",
+    "splashBackgroundColor": "#08090a",
+    "subtitle": "Onchain prop firm",
+    "description": "Verified trades, payouts, and challenge progress from Garuda. Start a challenge with USDC.",
+    "primaryCategory": "finance",
+    "tags": ["trading", "propfirm", "solana"]
+  }
+}

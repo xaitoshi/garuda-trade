@@ -23,7 +23,8 @@ const PAID: TierId[] = ["squire", "knight", "paladin", "ascended"];
 
 const lvl = (t: TierId): KnightLevel => (LEVELS.findIndex((l) => l.tier === t) + 1) as KnightLevel;
 
-export function Challenges() {
+export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } = {}) {
+  const mini = surface === "mini";
   const { rules, signedIn, health, connected, wallet: address, walletLabel } = useSession();
   const [params] = useSearchParams();
   const nav = useNavigate();
@@ -109,28 +110,46 @@ export function Challenges() {
   const connectedOk = connected && signedIn;
 
   return (
-    <main className="pg-challenges" data-testid="challenges">
-      <button className="promo" onClick={() => { setTab("challenges"); setSel("ascended"); }} data-testid="promo-ascended">
-        <KnightImg level={4} variant="card" fill alt="" />
-        <div className="promo-shade" />
-        <div className="promo-copy">
-          <h3>Ascended Trial: our biggest account</h3>
-          <p>{usd(tiers.ascended.accountSize)} account. {pct(common.profitSplit, 0)} profit split.</p>
+    <main className={mini ? "pg-challenges mini-start" : "pg-challenges"} data-testid={mini ? "mini-checkout" : "challenges"}>
+      {mini && (
+        <div className="mini-tiers" data-testid="mini-tiers">
+          {PAID.map((t) => {
+            const spec = tiers[t];
+            if (wl.has(t)) return <Link key={t} to="/challenges">Open on Garuda · {spec.name}</Link>;
+            return (
+              <button key={t} type="button" className={sel === t ? "on" : ""} onClick={() => choose(t)}>
+                <b>{spec.name}</b>
+                <span>{usd(spec.accountSize)} · {usd(spec.fee, 0)}</span>
+              </button>
+            );
+          })}
         </div>
-        <span className="wbtn">{wl.has("ascended") ? "Join waitlist" : "View challenge"}</span>
-      </button>
-      <DevnetNote chain={health?.chain} />
-      <div className="tabrow">
-        <div className="seg2" role="tablist">
-          {(["challenges", "revive"] as const).map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
-              {t[0]!.toUpperCase() + t.slice(1)}
-            </button>
-          ))}
+      )}
+      {!mini && (
+        <button className="promo" onClick={() => { setTab("challenges"); setSel("ascended"); }} data-testid="promo-ascended">
+          <KnightImg level={4} variant="card" fill alt="" />
+          <div className="promo-shade" />
+          <div className="promo-copy">
+            <h3>Ascended Trial: our biggest account</h3>
+            <p>{usd(tiers.ascended.accountSize)} account. {pct(common.profitSplit, 0)} profit split.</p>
+          </div>
+          <span className="wbtn">{wl.has("ascended") ? "Join waitlist" : "View challenge"}</span>
+        </button>
+      )}
+      {!mini && <DevnetNote chain={health?.chain} />}
+      {!mini && (
+        <div className="tabrow">
+          <div className="seg2" role="tablist">
+            {(["challenges", "revive"] as const).map((t) => (
+              <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
+                {t[0]!.toUpperCase() + t.slice(1)}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      )}
 
-      {tab === "revive" ? (
+      {!mini && (tab === "revive" ? (
         <div className="panel" style={{ padding: 24 }}>
           <div className="lbl">Wounded knights</div>
           {wounded.length === 0 ? <p className="mute" style={{ marginTop: 10 }}>{connectedOk ? "None of your knights are wounded." : "Sign in to see knights that can be revived."}</p> : (
@@ -193,7 +212,7 @@ export function Challenges() {
               );
             })}
         </div>
-      )}
+      ))}
       {demoErr && <div className="dn note" style={{ textAlign: "center", marginTop: 12 }}>{demoErr}</div>}
 
       {tab !== "revive" && (

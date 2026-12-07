@@ -12,15 +12,27 @@ import "./early.css";
 import "./sandbox.css";
 import "./ceremony.css";
 import "./landing-dots.css";
+import "./miniapp.css";
 import { App } from "./App";
 import { installSlidingIndicators } from "./lib/slide";
 import { Analytics } from "@vercel/analytics/react";
+import { useLocation } from "react-router-dom";
+
+function Root() {
+  const { pathname } = useLocation();
+  const mini = pathname === "/m" || pathname.startsWith("/m/");
+  return (
+    <>
+      <App />
+      {!mini && <Analytics />}
+    </>
+  );
+}
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>
-      <App />
-      <Analytics />
+      <Root />
     </BrowserRouter>
   </StrictMode>,
 );

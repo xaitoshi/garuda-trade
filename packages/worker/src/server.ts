@@ -59,6 +59,9 @@ import {
   MemoryReferralStore,
   PgReferralStore,
   type ReferralStore,
+  InMemoryTraderStore,
+  PgTraderStore,
+  type TraderStore,
 } from "@garuda/api";
 import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, knightMintConfig, loadKeypairFile, resolveChainMode } from "@garuda/chain";
 import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, keypairFromSecret, verifyUsdcPayment, type EarlyCluster } from "@garuda/chain";
@@ -106,6 +109,7 @@ let chatStore: ChatStore = new MemoryChatStore();
 let slotStore: SlotStore = new InMemorySlotStore();
 let waitlistStore: WaitlistStore = new InMemoryWaitlistStore();
 let referralStore: ReferralStore = new MemoryReferralStore();
+let traderStore: TraderStore = new InMemoryTraderStore();
 let storage = "memory (state is lost on restart: set DATABASE_URL)";
 let closeDb: () => Promise<void> = async () => {};
 if (env.DATABASE_URL) {
@@ -124,6 +128,7 @@ if (env.DATABASE_URL) {
   slotStore = new PgSlotStore(db);
   waitlistStore = new PgWaitlistStore(db);
   referralStore = new PgReferralStore(db);
+  traderStore = new PgTraderStore(db);
   closeDb = () => db.close();
   storage = "postgres";
 }
@@ -470,6 +475,8 @@ const app = buildApp({
   trading,
   chat,
   referrals,
+  traders: traderStore,
+  miniapp: { origin: publicUrl },
   service,
   purchases,
   launch: { sale: squireSale, waitlist: tierWaitlist, blockhash: mainnetUsdc ? () => mainnetUsdc!.latestBlockhash() : undefined },

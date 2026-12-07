@@ -116,6 +116,7 @@ export const api = {
   transparency: () => call<Record<string, unknown>>("/verify", { auth: false }),
   stats: () => call<{ payouts: { count: number; totalUsd: number; medianTimeToPayMs: number | null }; fundedAccounts: number; fundedLiveRouting: string; note: string }>("/stats", { auth: false }),
   leaderboard: () => call<{ rows: { id: string; knight: string; tier: string; level: number | null; size: number; returnPct: number; payoutsUsd: number; wallet?: string }[] }>("/leaderboard", { auth: false }),
+  mini: <T>(path: string) => call<T>(path, { auth: false, headers: { accept: "application/json" } }),
   publicAccount: (id: string) => call<Record<string, unknown>>(`/public/accounts/${id}`, { auth: false }),
   markCeremony: (id: string, ceremonyId: string) => post<ChallengeState>(`/challenges/${id}/ceremonies/${ceremonyId}/seen`),
   setListing: (id: string, listed: boolean, showWallet: boolean) => call<ChallengeState>(`/challenges/${id}/listing`, { method: "PUT", body: { listed, showWallet } }),

@@ -37,6 +37,7 @@ import type { TradingService } from "./trading/service.js";
 import type { TradingLimits } from "./trading/limits.js";
 import type { ChatService } from "./trading/chat.js";
 import type { ReferralService } from "./referrals.js";
+import { registerFarcasterRoutes, type FarcasterRouteOpts } from "./farcaster/routes.js";
 
 const tierEnum = z.enum(TIER_IDS as [string, ...string[]]);
 
@@ -198,6 +199,9 @@ export interface AppOptions {
   chat?: ChatService;
   /** Referral codes, affiliate rates, and the commission ledger. Absent = those routes do not exist. */
   referrals?: ReferralService;
+  /** Farcaster mini app. Handles default to memory. Origin defaults to https://garuda.markets. */
+  traders?: FarcasterRouteOpts["traders"];
+  miniapp?: { origin?: string; venueFills?: FarcasterRouteOpts["venueFills"] };
 }
 
 export function buildApp(opts: AppOptions): FastifyInstance {
@@ -870,6 +874,18 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   }
 
   if (opts.trading) registerTradingRoutes(app, { trading: opts.trading, auth, limits: opts.tradingLimits, now, chat: opts.chat });
+
+  registerFarcasterRoutes(app, {
+    service: svc,
+    payouts: opts.payouts,
+    fundedLive: opts.fundedLive,
+    traders: opts.traders,
+    origin: opts.miniapp?.origin,
+    now,
+    auth: Boolean(auth),
+    buyer,
+    venueFills: opts.miniapp?.venueFills,
+  });
 
   return app;
 

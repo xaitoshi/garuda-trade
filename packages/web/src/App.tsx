@@ -1,10 +1,12 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { ReferralCapture } from "./lib/ref";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react";
 import type { Adapter } from "@solana/wallet-adapter-base";
 import { SOLANA_RPC, DEV_WALLET } from "./lib/config";
 import { DevWalletAdapter } from "./lib/devWallet";
+import { FARCASTER_WALLET_ENABLED } from "./lib/farcasterFlag";
+import { FarcasterWalletBoundary } from "./lib/farcasterWallet";
 import { SessionProvider } from "./lib/session";
 import { PrivyApp } from "./lib/PrivyApp";
 import { TopBar } from "./components/TopBar";
@@ -27,38 +29,53 @@ import { CalledIt } from "./pages/CalledIt";
 import { Early } from "./pages/Early";
 import { Sandbox } from "./pages/Sandbox";
 import { SandboxDocs } from "./pages/SandboxDocs";
+import { MiniHome, MiniLayout, MiniLeaderboard, MiniPayout, MiniProgress, MiniStart, MiniTrade, MiniTrader } from "./pages/MiniApp";
 import { Footer } from "./components/Footer";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
 
-export function App() {
-  // Phantom, Solflare, Backpack... register themselves through the Wallet Standard, so no explicit list is needed.
+function WalletRoot({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
   const wallets = useMemo<Adapter[]>(() => (DEV_WALLET ? [new DevWalletAdapter()] : []), []);
-  // PrivyApp is a pass-through unless VITE_PRIVY_APP_ID is set. The browser-wallet provider stays mounted either way:
-  // it is the sign-message fallback and what the dev wallet and the screenshots use.
+  if (FARCASTER_WALLET_ENABLED && pathname.startsWith("/m/start")) {
+    return <FarcasterWalletBoundary wallets={wallets}>{children}</FarcasterWalletBoundary>;
+  }
+  return (
+    <ConnectionProvider endpoint={SOLANA_RPC}>
+      <WalletProvider wallets={wallets} autoConnect>{children}</WalletProvider>
+    </ConnectionProvider>
+  );
+}
+
+export function App() {
+  // PrivyApp is a pass-through unless VITE_PRIVY_APP_ID is set. The browser-wallet provider stays mounted either way.
   return (
     <PrivyApp>
-      <ConnectionProvider endpoint={SOLANA_RPC}>
-        <WalletProvider wallets={wallets} autoConnect>
-          <SessionProvider>
-            <Shell />
-          </SessionProvider>
-        </WalletProvider>
-      </ConnectionProvider>
+      <WalletRoot>
+        <SessionProvider>
+          <Shell />
+        </SessionProvider>
+      </WalletRoot>
     </PrivyApp>
   );
 }
+
+const TradeRoute = () => { const { id = "" } = useParams(); return <MiniTrade id={id} />; };
+const TraderRoute = () => { const { handle = "" } = useParams(); return <MiniTrader handle={handle} />; };
+const PayoutRoute = () => { const { id = "" } = useParams(); return <MiniPayout id={id} />; };
+const ProgressRoute = () => { const { id = "" } = useParams(); return <MiniProgress id={id} />; };
 
 function Shell() {
   const { pathname } = useLocation();
   const landing = pathname === "/";
   // /early is a standalone waitlist page: no app nav, no footer. The centered logo links home.
   const bare = pathname.replace(/\/+$/, "") === "/early";
+  const mini = pathname === "/m" || pathname.startsWith("/m/");
   useRevealAll();
   return (
     <>
-      {!bare && <ReferralCapture />}
-      {!bare && <TopBar landing={landing} />}
+      {!bare && !mini && <ReferralCapture />}
+      {!bare && !mini && <TopBar landing={landing} />}
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/challenges/rules" element={<ChallengeRules />} />
@@ -86,10 +103,19 @@ function Shell() {
         <Route path="/early" element={<Early />} />
         <Route path="/sandbox" element={<Sandbox />} />
         <Route path="/sandbox/docs" element={<SandboxDocs />} />
+        <Route path="/m" element={<MiniLayout />}>
+          <Route index element={<MiniHome />} />
+          <Route path="leaderboard" element={<MiniLeaderboard />} />
+          <Route path="trade/:id" element={<TradeRoute />} />
+          <Route path="trader/:handle" element={<TraderRoute />} />
+          <Route path="payout/:id" element={<PayoutRoute />} />
+          <Route path="challenge/:id" element={<ProgressRoute />} />
+          <Route path="start" element={<MiniStart />} />
+        </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      {!bare && <Footer />}
-      {!bare && <MobileNav />}
+      {!bare && !mini && <Footer />}
+      {!bare && !mini && <MobileNav />}
     </>
   );
 }
