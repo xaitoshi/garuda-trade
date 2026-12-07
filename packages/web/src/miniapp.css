@@ -24,7 +24,13 @@
 }
 .mini-app .mini-nav a { color: var(--mute); font-size: 14px; }
 .mini-app .brand { color: var(--bone); font-weight: 600; display: flex; align-items: center; gap: 8px; }
-.mini-app h1 { font-size: 32px; letter-spacing: -0.04em; line-height: 1.05; margin: 0 0 8px; }
+.mini-app h1, .mini-app .stat, .mini-app .rowline b, .mini-app .board b {
+  font-family: "Geist Pixel Circle", ui-monospace, monospace;
+  font-weight: 400;
+  letter-spacing: -1px;
+}
+.mini-app h1 { font-size: 36px; line-height: 1.05; margin: 0 0 8px; }
+.mini-app .stat { font-size: 48px; line-height: 1; }
 .mini-app .kicker { color: var(--fire); font-size: 12px; margin-bottom: 8px; }
 .mini-app .lede, .mini-app .note { color: var(--mute); margin: 0 0 16px; }
 .mini-app .panel { padding: 16px; }

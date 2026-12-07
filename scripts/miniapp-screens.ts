@@ -74,6 +74,7 @@ await shot("trader", "/m/trader/pip");
 await shot("payout", "/m/payout/not-in-the-ledger");
 await shot("progress", `/m/challenge/${evalAcct.id}`);
 await shot("leaderboard", "/m/leaderboard");
+await shot("share", "/m/share?castHash=0xabc&castFid=3");
 const img = await fetch(`${origin}/m/og/trade/${tradeId}.png`);
 const bytes = Buffer.from(await img.arrayBuffer());
 const { writeFileSync } = await import("node:fs");

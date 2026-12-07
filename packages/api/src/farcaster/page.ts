@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { TIERS, type TierId } from "@garuda/risk-engine";
 import type { HomeView, PayoutCard, ProgressCard, PublicTrade, TraderSnapshot, WeekRow } from "./cards.js";
+import { displayFontFace } from "./display-font.js";
 import { FARCASTER_OWNER } from "./manifest.js";
 import { brandImage, shareImage, type ShareCard } from "./png.js";
 
@@ -98,9 +99,11 @@ ${meta("fc:frame", frame)}
 <meta property="og:image" content="${esc(embed.imageUrl)}" />
 <style>
 :root{--ink:#08090a;--ink2:#121314;--panel:#18181b;--line:#2c2d30;--mute:#9a9a9a;--bone:#f2f0ec;--fire:#ff5f01}
+${displayFontFace()}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--ink);color:var(--bone)}
 body{font-family:Inter,ui-sans-serif,system-ui,sans-serif;font-size:15px;line-height:1.4}
+h1,.stat,.row b,ul.board b{font-family:"Geist Pixel Circle",ui-monospace,monospace;font-weight:400;letter-spacing:-1px}
 a{color:inherit;text-decoration:none}
 .wrap{max-width:424px;margin:0 auto;padding:16px 16px 40px}
 .nav{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--line);margin-bottom:18px}
@@ -108,10 +111,10 @@ a{color:inherit;text-decoration:none}
 .mark{height:28px;width:auto;display:block}
 .nav a.quiet{color:var(--mute);font-size:14px}
 .kicker{color:var(--fire);font-size:12px;margin:0 0 8px}
-h1{font-size:32px;line-height:1.05;letter-spacing:-.04em;font-weight:600;margin:0 0 8px}
+h1{font-size:36px;line-height:1.05;margin:0 0 8px}
 .lede,.note{color:var(--mute);margin:0 0 16px}
 .panel{background:var(--ink2);border:1px solid var(--line);border-radius:16px;padding:16px;margin:0 0 12px}
-.stat{font-size:40px;letter-spacing:-.04em;font-weight:600;margin:8px 0}
+.stat{font-size:48px;line-height:1;margin:8px 0}
 .row{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
 .row span{color:var(--mute)}
 .actions{display:flex;flex-direction:column;gap:8px;margin-top:8px}
@@ -350,6 +353,37 @@ export function leaderboardShare(rows: WeekRow[]): Buffer {
     rows: rows.slice(0, 3).map((r) => ({ k: r.knight, v: rText(r.sumR).replace("—", "--") })),
     foot: "SUM OF R",
   });
+}
+
+export function shareHtml(origin: string, cast: { hash?: string; fid?: string }): string {
+  const bits = [cast.fid ? `FID ${cast.fid}` : "", cast.hash ?? ""].filter(Boolean);
+  const line = bits.length ? `<p class="lede" data-testid="shared-cast">${esc(bits.join(" · "))}</p>` : `<p class="lede" data-testid="shared-cast"></p>`;
+  return layout({
+    origin,
+    path: "/m/share",
+    title: "Shared to Garuda",
+    button: "Open Garuda",
+    imagePath: "/m/og/share.png",
+    body: `<div data-testid="mini-share"><p class="kicker">Share</p><h1>Shared to Garuda</h1>${line}<div class="actions"><a class="btn" href="/m">Home</a></div></div>
+<script type="module">
+  const line = document.querySelector("[data-testid=shared-cast]");
+  import(${JSON.stringify("https://esm.sh/@farcaster/miniapp-sdk@0.4.0")}).then(async function (mod) {
+    try {
+      const ctx = await mod.sdk.context;
+      const loc = ctx && ctx.location;
+      if (loc && loc.type === "cast_share" && loc.cast && line) {
+        const author = loc.cast.author || {};
+        const who = author.username ? "@" + author.username : (author.fid ? "FID " + author.fid : "");
+        line.textContent = [who, loc.cast.hash || ""].filter(Boolean).join(" · ");
+      }
+    } catch (e) {}
+  }).catch(function () {});
+</script>`,
+  });
+}
+
+export function shareCastImage(): Buffer {
+  return shareImage({ kicker: "SHARE", title: "Garuda", stat: "Tame the Phoenix", rows: [], foot: "SHARED CAST" });
 }
 
 export function startShare(): Buffer {

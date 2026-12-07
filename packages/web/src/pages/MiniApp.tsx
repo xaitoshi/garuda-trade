@@ -210,6 +210,34 @@ export function MiniProgress({ id }: { id: string }) {
   );
 }
 
+export function MiniShare() {
+  const [line, setLine] = useState("");
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    const bits = [q.get("castFid") ? `FID ${q.get("castFid")}` : "", q.get("castHash") ?? ""].filter(Boolean);
+    if (bits.length) setLine(bits.join(" · "));
+    void import("@farcaster/miniapp-sdk").then(async ({ sdk }) => {
+      try {
+        const ctx = await sdk.context;
+        const loc = ctx.location;
+        if (loc?.type === "cast_share") {
+          const author = loc.cast.author;
+          const who = author.username ? `@${author.username}` : `FID ${author.fid}`;
+          setLine([who, loc.cast.hash].filter(Boolean).join(" · "));
+        }
+      } catch { /* not inside a Farcaster client */ }
+    }).catch(() => undefined);
+  }, []);
+  return (
+    <main data-testid="mini-share">
+      <p className="kicker">Share</p>
+      <h1>Shared to Garuda</h1>
+      {line ? <p className="lede" data-testid="shared-cast">{line}</p> : null}
+      <div className="actions"><Link className="btn btn-fire" to="/m">Home</Link></div>
+    </main>
+  );
+}
+
 export function MiniStart() {
   return (
     <main data-testid="mini-start">

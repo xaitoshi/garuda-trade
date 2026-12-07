@@ -1,4 +1,5 @@
 import { deflateSync } from "node:zlib";
+import { drawDisplay } from "./display-font.js";
 
 /** Garuda mini app palette. Fire is the accent. */
 export const PALETTE = {
@@ -59,64 +60,6 @@ export function pngSize(png: Buffer): { width: number; height: number } {
   return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
 }
 
-/** 5×7 glyphs, one row of 5 bits per line. Uppercase text is drawn with these. */
-const GLYPHS = `
-A 01110 10001 10001 11111 10001 10001 10001
-B 11110 10001 10001 11110 10001 10001 11110
-C 01111 10000 10000 10000 10000 10000 01111
-D 11110 10001 10001 10001 10001 10001 11110
-E 11111 10000 10000 11110 10000 10000 11111
-F 11111 10000 10000 11110 10000 10000 10000
-G 01111 10000 10000 10111 10001 10001 01111
-H 10001 10001 10001 11111 10001 10001 10001
-I 11111 00100 00100 00100 00100 00100 11111
-J 00111 00010 00010 00010 10010 10010 01100
-K 10001 10010 10100 11000 10100 10010 10001
-L 10000 10000 10000 10000 10000 10000 11111
-M 10001 11011 10101 10101 10001 10001 10001
-N 10001 11001 10101 10011 10001 10001 10001
-O 01110 10001 10001 10001 10001 10001 01110
-P 11110 10001 10001 11110 10000 10000 10000
-Q 01110 10001 10001 10001 10101 10010 01101
-R 11110 10001 10001 11110 10100 10010 10001
-S 01111 10000 10000 01110 00001 00001 11110
-T 11111 00100 00100 00100 00100 00100 00100
-U 10001 10001 10001 10001 10001 10001 01110
-V 10001 10001 10001 10001 10001 01010 00100
-W 10001 10001 10001 10101 10101 10101 01010
-X 10001 10001 01010 00100 01010 10001 10001
-Y 10001 10001 01010 00100 00100 00100 00100
-Z 11111 00001 00010 00100 01000 10000 11111
-0 01110 10001 10011 10101 11001 10001 01110
-1 00100 01100 00100 00100 00100 00100 01110
-2 01110 10001 00001 00010 00100 01000 11111
-3 11110 00001 00001 01110 00001 00001 11110
-4 00010 00110 01010 10010 11111 00010 00010
-5 11111 10000 10000 11110 00001 00001 11110
-6 01110 10000 10000 11110 10001 10001 01110
-7 11111 00001 00010 00100 01000 01000 01000
-8 01110 10001 10001 01110 10001 10001 01110
-9 01110 10001 10001 01111 00001 00001 01110
-. 00000 00000 00000 00000 00000 01100 01100
-, 00000 00000 00000 00000 00110 00100 01000
-- 00000 00000 00000 11111 00000 00000 00000
-+ 00100 00100 00100 11111 00100 00100 00100
-$ 00100 01111 10100 01110 00101 11110 00100
-% 11001 11010 00010 00100 01000 01011 10011
-/ 00001 00010 00010 00100 01000 01000 10000
-: 00000 01100 01100 00000 01100 01100 00000
-( 00010 00100 01000 01000 01000 00100 00010
-) 01000 00100 00010 00010 00010 00100 01000
-_ 00000 00000 00000 00000 00000 00000 11111
-`.trim();
-
-const FONT = new Map<string, number[]>();
-for (const line of GLYPHS.split("\n")) {
-  const [ch, ...rows] = line.trim().split(/\s+/);
-  if (!ch || rows.length !== 7) continue;
-  FONT.set(ch, rows.map((row) => parseInt(row, 2)));
-}
-
 export class Canvas {
   readonly buf: Buffer;
   constructor(readonly width: number, readonly height: number, fill: Rgb = PALETTE.ink) {
@@ -145,26 +88,9 @@ export class Canvas {
     const y1 = Math.min(this.height, y + h);
     for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) this.set(xx, yy, c);
   }
-  text(text: string, x: number, y: number, scale: number, c: Rgb): number {
-    let cx = x;
-    const gap = Math.max(1, Math.round(scale * 0.8));
-    for (const raw of text.toUpperCase()) {
-      if (raw === " ") {
-        cx += 4 * scale;
-        continue;
-      }
-      const rows = FONT.get(raw);
-      if (!rows) continue;
-      for (let row = 0; row < 7; row++) {
-        const bits = rows[row]!;
-        for (let col = 0; col < 5; col++) {
-          if ((bits & (1 << (4 - col))) === 0) continue;
-          this.rect(cx + col * scale, y + row * scale, scale, scale, c);
-        }
-      }
-      cx += 5 * scale + gap;
-    }
-    return cx - x;
+  /** Geist Pixel Circle. `size` is the em height in pixels. */
+  text(text: string, x: number, y: number, size: number, c: Rgb): number {
+    return drawDisplay(text, x, y, size, (px, py) => this.set(px, py, c));
   }
   png(): Buffer {
     return encodePng(this.width, this.height, this.buf);
@@ -185,17 +111,17 @@ export function shareImage(card: ShareCard): Buffer {
   c.rect(0, 0, 1200, 10, PALETTE.fire);
   c.rect(48, 72, 1104, 680, PALETTE.panel);
   c.rect(48, 72, 1104, 2, PALETTE.line);
-  c.text("GARUDA", 80, 100, 4, PALETTE.fire);
-  c.text(card.kicker, 80, 160, 3, PALETTE.mute);
-  c.text(card.title.slice(0, 18), 80, 220, 10, PALETTE.bone);
-  c.text(card.stat.slice(0, 16), 80, 360, 8, PALETTE.bone);
-  let y = 500;
+  c.text("Garuda", 80, 96, 28, PALETTE.fire);
+  c.text(card.kicker, 80, 146, 20, PALETTE.mute);
+  c.text(card.title.slice(0, 22), 80, 190, 72, PALETTE.bone);
+  c.text(card.stat.slice(0, 18), 80, 290, 56, PALETTE.bone);
+  let y = 400;
   for (const row of card.rows.slice(0, 4)) {
-    c.text(row.k.slice(0, 16), 80, y, 3, PALETTE.mute);
-    c.text(row.v.slice(0, 22), 420, y, 3, PALETTE.bone);
-    y += 40;
+    c.text(row.k.slice(0, 16), 80, y, 22, PALETTE.mute);
+    c.text(row.v.slice(0, 24), 420, y, 28, PALETTE.bone);
+    y += 48;
   }
-  c.text(card.foot.slice(0, 42), 80, 700, 3, PALETTE.mute);
+  c.text(card.foot.slice(0, 42), 80, 680, 20, PALETTE.mute);
   return c.png();
 }
 
@@ -203,9 +129,9 @@ export function brandImage(size: number): Buffer {
   const c = new Canvas(size, size, PALETTE.ink);
   const bar = Math.max(4, Math.round(size * 0.04));
   c.rect(0, 0, size, bar, PALETTE.fire);
-  const scale = Math.max(2, Math.round(size / 48));
-  const label = "GARUDA";
-  const width = label.length * (5 * scale + Math.max(1, Math.round(scale * 0.8))) - scale;
-  c.text(label, Math.round((size - width) / 2), Math.round(size * 0.42), scale, PALETTE.bone);
+  const label = "Garuda";
+  const fontSize = Math.max(12, Math.round(size / 10));
+  const width = drawDisplay(label, 0, 0, fontSize, () => undefined);
+  c.text(label, Math.round((size - width) / 2), Math.round(size * 0.42), fontSize, PALETTE.bone);
   return c.png();
 }

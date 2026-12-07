@@ -1,13 +1,21 @@
 /**
- * The Farcaster account that owns this mini app and will host the Garuda channel.
- * The fid belongs in the signed accountAssociation header (`{"fid":1490687,...}`).
- * Until Anthony signs for the domain `garuda.markets`, the header stays a placeholder.
+ * The Farcaster account that owns this mini app and hosts the Garuda channel.
+ * The signed manifest is hosted by Farcaster. This repo does not publish one.
  */
 export const FARCASTER_OWNER = {
   username: "xaitoshi",
   fid: 1490687,
   domain: "garuda.markets",
 } as const;
+
+/** Anthony's hosted manifest. Production nginx 307s /.well-known/farcaster.json here. */
+export const HOSTED_MANIFEST_URL = "https://api.farcaster.xyz/miniapps/hosted-manifest/01a24f26-4fb9-57c2-333c-2d1b9f6bb094";
+
+/** Public URL is https://garuda.markets/api/webhook. Nginx strips /api, so the process serves this path. */
+export const WEBHOOK_PATH = "/webhook";
+
+/** Hosted manifest castShareUrl. */
+export const CAST_SHARE_PATH = "/m/share";
 
 /** Not a signature. Replaced only by the Manifest tool output for garuda.markets. */
 export const ACCOUNT_ASSOCIATION_PLACEHOLDER = {
@@ -32,7 +40,7 @@ export interface FarcasterManifest {
   };
 }
 
-/** Manifest for one origin. `castShareUrl` is omitted: there is no share extension. */
+/** Local shape only. Not served. The hosted manifest is the one Farcaster reads, and it sets castShareUrl. */
 export function manifestDocument(origin: string): FarcasterManifest {
   const o = origin.replace(/\/$/, "");
   return {

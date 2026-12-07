@@ -13,7 +13,8 @@ import {
   type VenueFill,
 } from "./cards.js";
 import { InMemoryTraderStore, normalizeHandle, toPublicHandle, type TraderStore } from "./handles.js";
-import { FARCASTER_OWNER, manifestDocument } from "./manifest.js";
+import { CAST_SHARE_PATH, FARCASTER_OWNER, HOSTED_MANIFEST_URL, WEBHOOK_PATH } from "./manifest.js";
+import { InMemoryNotificationStore, acceptWebhook, type NotificationStore } from "./notifications.js";
 import {
   homeHtml,
   homeShare,
@@ -24,6 +25,8 @@ import {
   payoutShare,
   progressHtml,
   progressShare,
+  shareCastImage,
+  shareHtml,
   splashPng,
   startHtml,
   startShare,
@@ -45,6 +48,7 @@ export interface FarcasterRouteOpts {
   auth: boolean;
   buyer: (req: FastifyRequest, bodyWallet?: string) => string;
   venueFills?: (challengeId: string) => Promise<VenueFill[]>;
+  notifications?: NotificationStore;
 }
 
 const wantsJson = (req: FastifyRequest) => {
@@ -57,6 +61,7 @@ const png = (reply: FastifyReply, body: Buffer) => reply.header("content-type", 
 
 export function registerFarcasterRoutes(app: FastifyInstance, opts: FarcasterRouteOpts) {
   const traders = opts.traders ?? new InMemoryTraderStore();
+  const notifications = opts.notifications ?? new InMemoryNotificationStore();
   const origin = (opts.origin ?? "https://garuda.markets").replace(/\/$/, "");
   const venues = async (id: string): Promise<VenueFill[]> => {
     if (opts.venueFills) return opts.venueFills(id);
@@ -76,10 +81,11 @@ export function registerFarcasterRoutes(app: FastifyInstance, opts: FarcasterRou
     }
   }
 
-  app.get("/.well-known/farcaster.json", async (_req, reply) => {
-    const doc = manifestDocument(origin);
-    if ("castShareUrl" in doc.miniapp) throw new Error("castShareUrl must stay unset");
-    return reply.header("cache-control", "public, max-age=60").send(doc);
+  app.get("/.well-known/farcaster.json", async (_req, reply) => reply.code(307).header("location", HOSTED_MANIFEST_URL).send());
+
+  app.post(WEBHOOK_PATH, async (req, reply) => {
+    await acceptWebhook(req.body, notifications, opts.now());
+    return reply.status(200).send({ ok: true });
   });
 
   app.get("/m/icon.png", async (_req, reply) => png(reply, iconPng()));
@@ -87,6 +93,7 @@ export function registerFarcasterRoutes(app: FastifyInstance, opts: FarcasterRou
   app.get("/m/og/home.png", async (_req, reply) => png(reply, homeShare()));
   app.get("/m/og/leaderboard.png", async (_req, reply) => png(reply, leaderboardShare(weekBoard(await challenges(), opts.now()).rows)));
   app.get("/m/og/start.png", async (_req, reply) => png(reply, startShare()));
+  app.get("/m/og/share.png", async (_req, reply) => png(reply, shareCastImage()));
 
   app.get<{ Params: { file: string } }>("/m/og/trade/:file", async (req, reply) => {
     const id = decodeURIComponent(req.params.file).replace(/\.png$/, "");
@@ -148,6 +155,14 @@ export function registerFarcasterRoutes(app: FastifyInstance, opts: FarcasterRou
       };
     }
     return reply.type("text/html; charset=utf-8").send(startHtml(origin));
+  });
+
+  app.get(CAST_SHARE_PATH, async (req, reply) => {
+    const q = req.query as { castHash?: string; castFid?: string };
+    const hash = typeof q.castHash === "string" ? q.castHash.slice(0, 80) : undefined;
+    const fid = typeof q.castFid === "string" && /^\d{1,12}$/.test(q.castFid) ? q.castFid : undefined;
+    if (wantsJson(req)) return { screen: "share", title: "Shared to Garuda", home: "/m", castHash: hash ?? null, castFid: fid ?? null };
+    return reply.type("text/html; charset=utf-8").send(shareHtml(origin, { hash, fid }));
   });
 
   app.get<{ Params: { id: string } }>("/m/trade/:id", async (req, reply) => {

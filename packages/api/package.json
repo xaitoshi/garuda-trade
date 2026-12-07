@@ -12,15 +12,17 @@
     "knights:backfill": "tsx ../../scripts/knights-backfill.ts"
   },
   "dependencies": {
+    "@ellipsis-labs/rise": "^0.7.4",
+    "@farcaster/miniapp-node": "0.2.1",
     "@garuda/chain": "workspace:*",
     "@garuda/db": "workspace:*",
     "@garuda/market-data": "workspace:*",
     "@garuda/risk-engine": "workspace:*",
-    "@ellipsis-labs/rise": "^0.7.4",
     "@garuda/sim-engine": "workspace:*",
     "fastify": "^5.0.0",
-    "ws": "8.18.0",
+    "fontkit": "2.0.4",
     "jose": "^6.2.15",
+    "ws": "8.18.0",
     "zod": "^3.23.8"
   }
 }

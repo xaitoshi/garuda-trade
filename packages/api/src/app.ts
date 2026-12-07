@@ -202,6 +202,8 @@ export interface AppOptions {
   /** Farcaster mini app. Handles default to memory. Origin defaults to https://garuda.markets. */
   traders?: FarcasterRouteOpts["traders"];
   miniapp?: { origin?: string; venueFills?: FarcasterRouteOpts["venueFills"] };
+  /** Farcaster notification tokens. Defaults to memory inside the mini app routes. */
+  notifications?: FarcasterRouteOpts["notifications"];
 }
 
 export function buildApp(opts: AppOptions): FastifyInstance {
@@ -885,6 +887,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     auth: Boolean(auth),
     buyer,
     venueFills: opts.miniapp?.venueFills,
+    notifications: opts.notifications,
   });
 
   return app;

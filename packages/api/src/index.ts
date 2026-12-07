@@ -39,3 +39,4 @@ export * from "./farcaster/handles.js";
 export * from "./farcaster/manifest.js";
 export * from "./farcaster/cards.js";
 export * from "./farcaster/page.js";
+export * from "./farcaster/notifications.js";

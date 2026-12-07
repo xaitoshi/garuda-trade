@@ -1,12 +1,14 @@
-import { readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { createJsonFarcasterSignature } from "@farcaster/miniapp-node";
 import { FakePayoutExecutor } from "@garuda/chain";
 import { createTestDb } from "@garuda/db";
 import type { Fill, Order } from "@garuda/sim-engine";
-import { AuthService, InMemoryPayoutStore, InMemoryTraderStore, PgTraderStore, PayoutService, buildApp, type Payout } from "../src/index.js";
+import { AuthService, InMemoryNotificationStore, InMemoryPayoutStore, InMemoryTraderStore, PgNotificationStore, PgTraderStore, PayoutService, buildApp, type Payout } from "../src/index.js";
 import { WEEK_MS, rMultiple } from "../src/farcaster/cards.js";
-import { FARCASTER_OWNER, manifestDocument } from "../src/farcaster/manifest.js";
+import { FARCASTER_OWNER, HOSTED_MANIFEST_URL } from "../src/farcaster/manifest.js";
 import { parseMiniappEmbed } from "../src/farcaster/page.js";
 import { pngSize } from "../src/farcaster/png.js";
 import { makeRig } from "./helpers.js";
@@ -50,19 +52,10 @@ const stopOrder = (over: Partial<Order> = {}): Order => ({
 });
 
 describe("farcaster mini app", () => {
-  it("keeps the owner fid in config and the association unsigned, with no castShareUrl", () => {
+  it("records the owner and does not ship a local manifest", () => {
     expect(FARCASTER_OWNER).toEqual({ username: "xaitoshi", fid: 1490687, domain: "garuda.markets" });
-    const manifest = manifestDocument("https://garuda.markets");
-    expect(manifest.accountAssociation).toEqual({
-      header: "UNSIGNED_PLACEHOLDER",
-      payload: "UNSIGNED_PLACEHOLDER",
-      signature: "UNSIGNED_PLACEHOLDER",
-    });
-    expect(JSON.stringify(manifest)).not.toContain("castShareUrl");
-    expect(JSON.stringify(manifest)).not.toContain("1490687");
-    const file = JSON.parse(readFileSync(resolve("packages/web/public/.well-known/farcaster.json"), "utf8"));
-    expect(file).toEqual(manifest);
-    expect(Object.keys(file.miniapp)).not.toContain("castShareUrl");
+    expect(HOSTED_MANIFEST_URL).toBe("https://api.farcaster.xyz/miniapps/hosted-manifest/01a24f26-4fb9-57c2-333c-2d1b9f6bb094");
+    expect(existsSync(resolve("packages/web/public/.well-known/farcaster.json"))).toBe(false);
   });
 
   it("computes R from a stored stop and leaves it null without one", () => {
@@ -129,16 +122,15 @@ describe("farcaster mini app", () => {
     });
 
     const manifest = await app.inject({ method: "GET", url: "/.well-known/farcaster.json" });
-    expect(manifest.statusCode).toBe(200);
-    expect(manifest.json().accountAssociation.header).toBe("UNSIGNED_PLACEHOLDER");
-    expect(JSON.stringify(manifest.json())).not.toContain("castShareUrl");
-    expect(manifest.json().miniapp.homeUrl).toBe("https://garuda.markets/m");
+    expect(manifest.statusCode).toBe(307);
+    expect(manifest.headers.location).toBe(HOSTED_MANIFEST_URL);
 
     const home = await app.inject({ method: "GET", url: "/m" });
     expect(home.statusCode).toBe(200);
     expect(parseMiniappEmbed(home.body).button.action.type).toBe("launch_miniapp");
     expect(home.body).toContain("sdk.actions.ready()");
     expect(home.body).toContain('data-fid="1490687"');
+    expect(home.body).toContain("Geist Pixel Circle");
     expect(home.body).not.toMatch(/copy trade/i);
 
     const trade = await app.inject({ method: "GET", url: `/m/trade/${closed!.id}`, headers: { accept: "application/json" } });
@@ -214,7 +206,13 @@ describe("farcaster mini app", () => {
     expect(parseMiniappEmbed(start.body).button.title).toBe("Start a challenge");
     expect(start.body).toContain("VITE_FARCASTER_WALLET");
     expect(start.body).not.toMatch(/copy trade/i);
-    for (const path of ["/m", "/m/leaderboard", "/m/start", `/m/trade/${closed!.id}`, "/m/trader/pip_trader", "/m/payout/pay_public_1", `/m/challenge/${listed.id}`]) {
+    const shared = await app.inject({ method: "GET", url: "/m/share?castHash=0xabc&castFid=3" });
+    expect(shared.body).toContain("Shared to Garuda");
+    expect(shared.body).toContain("0xabc");
+    expect(shared.body).toContain("FID 3");
+    expect(shared.body).toContain('href="/m"');
+    expect(parseMiniappEmbed(shared.body).button.action.type).toBe("launch_miniapp");
+    for (const path of ["/m", "/m/leaderboard", "/m/start", "/m/share", `/m/trade/${closed!.id}`, "/m/trader/pip_trader", "/m/payout/pay_public_1", `/m/challenge/${listed.id}`]) {
       const res = await app.inject({ method: "GET", url: path });
       expect(res.body, path).toContain("sdk.actions.ready()");
       expect(res.body, path).not.toMatch(/copy trade/i);
@@ -253,4 +251,44 @@ describe("farcaster mini app", () => {
       await t.close();
     }
   });
+
+  it("stores a signed notification token and does not send or echo it", async () => {
+    const rig = makeRig();
+    const notes = new InMemoryNotificationStore();
+    const app = buildApp({ service: rig.svc, notifications: notes, rateLimits: false, now: () => 50 });
+    const token = "notif_token_do_not_echo";
+    const url = "https://api.farcaster.xyz/v1/frame-notifications";
+    const body = signedEvent(1490687, { event: "miniapp_added", notificationDetails: { url, token } });
+    const ok = await app.inject({ method: "POST", url: "/webhook", payload: body });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.body).toBe('{"ok":true}');
+    expect(ok.body).not.toContain(token);
+    expect(await notes.get(1490687, token)).toMatchObject({ url, enabled: true, appFid: null });
+    const bad = await app.inject({ method: "POST", url: "/webhook", payload: { ...body, signature: "a".repeat(86) } });
+    expect(bad.statusCode).toBe(401);
+    const gone = signedEvent(1490687, { event: "miniapp_removed" });
+    expect((await app.inject({ method: "POST", url: "/webhook", payload: gone })).statusCode).toBe(200);
+    expect((await notes.get(1490687, token))?.enabled).toBe(false);
+  });
+
+  it("persists a notification token in the database", async () => {
+    const t = await createTestDb();
+    try {
+      const store = new PgNotificationStore(t.db);
+      await store.upsert({ fid: 7, token: "tok", url: "https://example.com/n", appFid: null, enabled: true, updatedAt: 1 });
+      await store.disableFid(7, 2);
+      expect(await store.get(7, "tok")).toMatchObject({ enabled: false, updatedAt: 2 });
+    } finally {
+      await t.close();
+    }
+  });
 });
+
+function signedEvent(fid: number, event: unknown) {
+  return createJsonFarcasterSignature({
+    fid,
+    type: "app_key",
+    privateKey: randomBytes(32),
+    payload: Buffer.from(JSON.stringify(event)),
+  });
+}

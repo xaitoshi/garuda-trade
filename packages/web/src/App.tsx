@@ -29,7 +29,7 @@ import { CalledIt } from "./pages/CalledIt";
 import { Early } from "./pages/Early";
 import { Sandbox } from "./pages/Sandbox";
 import { SandboxDocs } from "./pages/SandboxDocs";
-import { MiniHome, MiniLayout, MiniLeaderboard, MiniPayout, MiniProgress, MiniStart, MiniTrade, MiniTrader } from "./pages/MiniApp";
+import { MiniHome, MiniLayout, MiniLeaderboard, MiniPayout, MiniProgress, MiniShare, MiniStart, MiniTrade, MiniTrader } from "./pages/MiniApp";
 import { Footer } from "./components/Footer";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
@@ -111,6 +111,7 @@ function Shell() {
           <Route path="payout/:id" element={<PayoutRoute />} />
           <Route path="challenge/:id" element={<ProgressRoute />} />
           <Route path="start" element={<MiniStart />} />
+          <Route path="share" element={<MiniShare />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

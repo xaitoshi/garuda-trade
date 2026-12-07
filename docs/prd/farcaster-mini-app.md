@@ -2,7 +2,7 @@
 
 Version 1.0 · 2026-12-07 · Owner: Anthony, Farcaster [@xaitoshi](https://farcaster.xyz/xaitoshi) (FID 1490687). He owns the mini app and will host the Garuda channel.
 
-This document is the spec. Implementation follows it. A mini app is a web page that Farcaster clients open inside their own frame. The page carries an `fc:miniapp` meta tag. The domain also publishes one manifest at `/.well-known/farcaster.json`.
+This document is the spec. Implementation follows it. A mini app is a web page that Farcaster clients open inside their own frame. The page carries an `fc:miniapp` meta tag. The signed manifest is hosted by Farcaster. The production web server 307-redirects `/.well-known/farcaster.json` to that hosted file. This repo does not ship a copy.
 
 Spec used here:
 
@@ -24,8 +24,9 @@ Spec used here:
 
 Also out of scope:
 
-- Notifications, webhooks, "add mini app" prompts, and the cast share extension. `castShareUrl` is left unset.
-- A signed manifest. `accountAssociation` stays a placeholder until Anthony signs it for the domain `garuda.markets` (section 8). The owner FID is not written into that placeholder. It belongs in the signed header.
+- Sending notifications. The webhook stores tokens and does not call the notification URL.
+- "Add mini app" prompts.
+- A manifest file in this repo. Anthony's hosted manifest is already signed for `garuda.markets` (section 8).
 - Changing checkout server logic, payout execution, or any live-money flag (`FUNDED_LIVE_ROUTING`, `ROUTING_ENABLED`, `CHECKOUT_MAINNET`, `EARLY_MINT_ENABLED`, `payouts.enabled`, and the rest).
 - Vercel Analytics on mini app screens.
 - Invented or seeded public stats. Dev-only preview data, if any, stays out of these routes.
@@ -43,6 +44,7 @@ The viewport is the Farcaster web frame: **424px wide**, mobile first. Palette, 
 | `/m/challenge/:id` | Path to Funded on a listed evaluation, or funded scaling progress on a listed funded account. |
 | `/m/leaderboard` | Listed accounts ranked by **sum of R over the rolling 7 days**. |
 | `/m/start` | Start a challenge. The web app mounts the existing USDC checkout here. |
+| `/m/share` | Cast share target (`castShareUrl`). Shows "Shared to Garuda" and a link home. Reads the shared cast from the query string and, in a client, from `sdk.context`. Nothing is stored. |
 
 A well-formed id or handle with nothing public to show is an empty state, not a made-up card. The page still returns the embed so a cast of that URL does not break. Malformed ids are a 404.
 
@@ -90,7 +92,8 @@ HTML is the default for the page routes. `Accept: application/json` returns the 
 
 | Method | Path | Body |
 | --- | --- | --- |
-| GET | `/.well-known/farcaster.json` | Manifest. |
+| GET | `/.well-known/farcaster.json` | 307 to the hosted manifest. Not a local file. |
+| POST | `/webhook` | Farcaster mini app events. Public URL `https://garuda.markets/api/webhook` (nginx strips `/api`). |
 | GET | `/m`, `/m/trade/:id`, `/m/trader/:handle`, `/m/payout/:id`, `/m/challenge/:id`, `/m/leaderboard`, `/m/start` | HTML, or JSON when asked. |
 | GET | `/m/og/<screen>.png` | PNG, 1200×800, RGB, no alpha. |
 | GET | `/m/icon.png` | 1024×1024 RGB, no alpha. |
@@ -124,23 +127,49 @@ The document also loads the SDK and calls `sdk.actions.ready()`:
 
 The React shell calls the same method from the installed package.
 
-Manifest (`miniapp`, version `"1"`): name `Garuda`, `homeUrl` `{origin}/m`, icon, splash, splash background, subtitle, description, `primaryCategory` `finance`, tags `trading`, `propfirm`, `solana`. No webhook. **`castShareUrl` is not set.** There is no share-extension URL.
+The manifest is **hosted**, not stored in this repo. There is no `packages/web/public/.well-known/farcaster.json`, so a static file cannot shadow the redirect.
 
-Owner, in config (`FARCASTER_OWNER`): username `xaitoshi`, FID `1490687`, domain `garuda.markets`. The home screen offers his profile (`sdk.actions.viewProfile`). The FID is not copied into the unsigned manifest. When he signs, the `accountAssociation` header decodes to that FID (`{"fid":1490687,"type":"custody"|"auth","key":"..."}`) and the payload decodes to `{"domain":"garuda.markets"}`. No `www`.
-
-A minimal placeholder is also a static file at `packages/web/public/.well-known/farcaster.json`. The web host serves it on its own, which is what the Farcaster manifest tool needs before it can debug the domain. It uses `https://garuda.markets` and the same placeholder association. It does not depend on the API process.
-
-`accountAssociation` in both copies is a placeholder, not a signature:
-
-```json
-{
-  "header": "UNSIGNED_PLACEHOLDER",
-  "payload": "UNSIGNED_PLACEHOLDER",
-  "signature": "UNSIGNED_PLACEHOLDER"
-}
+```
+https://api.farcaster.xyz/miniapps/hosted-manifest/01a24f26-4fb9-57c2-333c-2d1b9f6bb094
 ```
 
-Farcaster will not treat the domain as verified until this is replaced. See section 8.
+Owner (`FARCASTER_OWNER`): @xaitoshi, FID `1490687`, domain `garuda.markets`. The hosted file is already signed for that account and that domain. The home screen offers his profile. His manifest sets `castShareUrl` to `https://garuda.markets/m/share` and `webhookUrl` to `https://garuda.markets/api/webhook`.
+
+`POST /webhook` accepts `miniapp_added`, `miniapp_removed`, `notifications_enabled`, and `notifications_disabled`. `@farcaster/miniapp-node` checks the JSON Farcaster Signature (ed25519 over the header and payload). When `NEYNAR_API_KEY` is set, the app key is also checked against the hub. A bad signature is 401. A token from an add or enable event is stored in `farcaster_notification_tokens` (migration `022`). A remove or disable event marks that fid's tokens disabled. The response is `{ "ok": true }` and does not echo the token. Nothing is sent.
+
+### Production nginx
+
+Not applied by this change. The API is `127.0.0.1:4500`. `/api/` is already proxied with the prefix stripped, so `POST /api/webhook` reaches `POST /webhook` with no extra rule. `/m` HTML and `/m/og` images need the ledger, so they go to the API. The manifest redirect stays on the web server.
+
+```nginx
+location = /.well-known/farcaster.json {
+    return 307 https://api.farcaster.xyz/miniapps/hosted-manifest/01a24f26-4fb9-57c2-333c-2d1b9f6bb094;
+}
+
+location = /m {
+    proxy_pass http://127.0.0.1:4500/m;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+
+location /m/og/ {
+    proxy_pass http://127.0.0.1:4500;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+
+location /m/ {
+    proxy_pass http://127.0.0.1:4500;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
 
 ## 6. Design
 
@@ -192,8 +221,8 @@ Signing in is still required before `payQuote` will take a wallet. The Farcaster
 
 ## 8. Open questions
 
-1. **Manifest signing.** Anthony (@xaitoshi, FID 1490687) has to sign `accountAssociation` for `garuda.markets`, the domain with no scheme, no path, and no `www`. Header type is `custody` or `auth`. The placeholder in the repo is not a signature and must not be replaced with a made-up one. The static file at `packages/web/public/.well-known/farcaster.json` is what the manifest tool fetches once that file is on the domain. `castShareUrl` stays absent.
-2. **Domain.** The static manifest can ship with the web app alone. Embed HTML and PNG routes need the ledger, so they are served by the API. Farcaster fetches page HTML from the public origin (`GARUDA_PUBLIC_URL`, intended to be `https://garuda.markets`). A crawler that only receives the Vite `index.html` will not see a per-page embed. Production still needs the public host to serve the API HTML for `/m/*` (except where the web app itself renders `/m/start`) and the PNGs at `/m/og/*`, `/m/icon.png`, and `/m/splash.png`. This change does not deploy that routing.
+1. **Manifest.** Signed and hosted. The remaining step is applying the nginx redirect and the `/m` proxy in section 5. This change does not deploy them.
+2. **Domain.** Embed HTML and PNG routes are on the API. Until the snippet in section 5 is applied, a crawler that only receives the Vite `index.html` will not see a per-page embed.
 3. **Wallet flow.** With the flag on, the provider switch is in place and the server checkout is untouched. It is unproven against a real Farcaster client: the wallet must both register over Wallet Standard and sign the Garuda nonce. Until that is tried in Warpcast (or another client), the flag stays off. Privy, when the user already has a Privy session, remains the payer, which is the existing rule.
 
 ## 9. Task breakdown
@@ -217,7 +246,7 @@ Signing in is still required before `payQuote` will take a wallet. The Farcaster
 - [ ] `/m/trader/:handle` is empty until a handle is claimed. The claim response and the public page omit the wallet. Payouts are null when the payout service is off.
 - [ ] `/m/payout/:id` and `/m/challenge/:id` follow the same embed pattern and the same privacy rule.
 - [ ] Every HTML page's `fc:miniapp` tag parses as version `"1"`, with `imageUrl` and `button.action.type` `"launch_miniapp"`. The share image is a 1200×800 PNG.
-- [ ] The manifest is served at `/.well-known/farcaster.json` with the placeholder association, owner FID 1490687 recorded in config (not inside the unsigned header), no `castShareUrl`, and a static copy under `packages/web/public` that the web host can serve alone.
+- [ ] There is no static `farcaster.json`. `GET /.well-known/farcaster.json` is a 307 to the hosted manifest. `POST /webhook` verifies the signature, stores or disables tokens, and sends nothing. `/m/share` shows a shared cast and links home.
 - [ ] `/m/start` reuses the existing checkout. `VITE_FARCASTER_WALLET` defaults off. No server checkout file and no live-money flag is modified.
 - [ ] No mini app screen contains a copy-trade control.
 - [ ] Existing tests stay green.
