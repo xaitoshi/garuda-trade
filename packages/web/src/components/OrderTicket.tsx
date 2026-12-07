@@ -7,8 +7,11 @@ import type { ChallengeState, MarketView, Rules } from "../lib/types";
 
 type Tab = "market" | "limit" | "stop";
 
-export function OrderTicket({ c, m, symbol, rules, onState, preset }: { c: ChallengeState; m: MarketView | undefined; symbol: string; rules: Rules | undefined; onState: (s: ChallengeState) => void; preset?: { price: number; n: number } }) {
-  const [side, setSide] = useState<"buy" | "sell">("buy");
+export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, sideToken = 0 }: { c: ChallengeState; m: MarketView | undefined; symbol: string; rules: Rules | undefined; onState: (s: ChallengeState) => void; preset?: { price: number; n: number }; sidePreset?: "buy" | "sell"; sideToken?: number }) {
+  const [side, setSide] = useState<"buy" | "sell">(sidePreset ?? "buy");
+  useEffect(() => {
+    if (sidePreset) setSide(sidePreset);
+  }, [sidePreset, sideToken]);
   const [tab, setTab] = useState<Tab>("market");
   const [sizeStr, setSizeStr] = useState("");
   const [pct, setPct] = useState<number | null>(null);

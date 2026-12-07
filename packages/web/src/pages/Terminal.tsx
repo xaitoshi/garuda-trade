@@ -163,6 +163,13 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   const [symbol, setSymbol] = useState("SOL");
   // phones: the order ticket is a bottom sheet opened from the Trade bar
   const [sheet, setSheet] = useState(false);
+  const [sheetSide, setSheetSide] = useState<"buy" | "sell">("buy");
+  const [sheetToken, setSheetToken] = useState(0);
+  const openSheet = (side: "buy" | "sell") => {
+    setSheetSide(side);
+    setSheetToken((n) => n + 1);
+    setSheet(true);
+  };
   const mobile = useMedia("(max-width:820px)") || desk;
   const [view, setView] = useState<"chart" | BookView>("chart");
   const [bookView, setBookView] = useState<BookView>("book");
@@ -378,12 +385,19 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
               <b>Trade {symbol}</b>
               <button type="button" aria-label="Close" onClick={() => setSheet(false)}><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg></button>
             </div>
-            <OrderTicket c={c} m={m} symbol={symbol} rules={rules} preset={preset} onState={(s) => { onState(s); setSheet(false); }} />
+            <OrderTicket c={c} m={m} symbol={symbol} rules={rules} preset={preset} sidePreset={desk ? sheetSide : undefined} sideToken={desk ? sheetToken : undefined} onState={(s) => { onState(s); setSheet(false); }} />
           </div>
         </div>
       </div>
       <div className="t-tradebar">
-        <button type="button" className="btn btn-fire" onClick={() => setSheet(true)} data-testid="mobile-trade">Trade {symbol}</button>
+        {desk ? (
+          <>
+            <button type="button" className="btn desk-long" onClick={() => openSheet("buy")} data-testid="desk-long">Long {symbol}</button>
+            <button type="button" className="btn desk-short" onClick={() => openSheet("sell")} data-testid="desk-short">Short {symbol}</button>
+          </>
+        ) : (
+          <button type="button" className="btn btn-fire" onClick={() => setSheet(true)} data-testid="mobile-trade">Trade {symbol}</button>
+        )}
       </div>
       <div className="btm">
         <PositionsPanel c={c} onState={onState} reload={reload} />

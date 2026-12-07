@@ -187,7 +187,93 @@
 .mini-app main.pg-terminal.is-desk .cc .chart-wrap,
 .mini-app main.pg-terminal.is-desk .cc .chart-host { width: 100%; min-height: 240px; height: 280px !important; }
 .mini-app .chart-empty { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 16px; color: #9a9a9a; font-size: 13px; text-align: center; }
-.mini-app .t-tradebar { bottom: calc(12px + env(safe-area-inset-bottom)); }
+.mini-app .t-tradebar {
+  left: max(6px, env(safe-area-inset-left));
+  right: max(6px, env(safe-area-inset-right));
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  display: flex;
+  gap: 8px;
+}
+.mini-app .t-tradebar .btn {
+  flex: 1 1 0;
+  width: auto;
+  min-height: 46px;
+  border-radius: 8px;
+  box-shadow: none;
+}
+.mini-app .t-tradebar .desk-long {
+  color: #3ce362;
+  background: color-mix(in srgb, #3ce362 18%, #111112);
+  border: 1px solid color-mix(in srgb, #3ce362 50%, transparent);
+}
+.mini-app .t-tradebar .desk-short {
+  color: #ff4953;
+  background: color-mix(in srgb, #ff4953 18%, #111112);
+  border: 1px solid color-mix(in srgb, #ff4953 50%, transparent);
+}
+/* Chart card shares the pinned bar's side inset (mini-app padding is 16px, the bar sits 6px in). */
+.mini-app main.pg-terminal.is-desk .cc > .cc-body {
+  margin-left: calc(max(6px, env(safe-area-inset-left)) - 16px);
+  margin-right: calc(max(6px, env(safe-area-inset-right)) - 16px);
+}
+.mini-app main.pg-terminal.is-desk .tk-wrap.open {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+}
+.mini-app main.pg-terminal.is-desk .tk-wrap.open .tk-backdrop {
+  display: block;
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+}
+.mini-app main.pg-terminal.is-desk .tk-wrap.open .tk-sheet,
+.mini-app main.pg-terminal.is-desk .tk-wrap.open .tk-sheet .tk,
+.mini-app main.pg-terminal.is-desk .tk-wrap.open .tk-sheet .tk-b {
+  background: #111112;
+}
+.mini-app main.pg-terminal.is-desk .tk-wrap.open .tk-sheet {
+  display: flex;
+  flex-direction: column;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: calc(100dvh - 48px);
+  border: 1px solid #2c2d30;
+  border-bottom: 0;
+  border-radius: 12px 12px 0 0;
+  overflow: hidden;
+  opacity: 1;
+}
+.mini-app main.pg-terminal.is-desk .tk-sheet-hd { display: flex; }
+.mini-app .tk .seg::before { display: none; }
+.mini-app .tk .seg button.long.on {
+  color: #3ce362;
+  background: color-mix(in srgb, #3ce362 18%, #111112);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #3ce362 45%, transparent);
+}
+.mini-app .tk .seg button.short.on {
+  color: #ff4953;
+  background: color-mix(in srgb, #ff4953 18%, #111112);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, #ff4953 45%, transparent);
+}
+.mini-app .tk .tabs2 button { line-height: 1; padding: 8px 0 18px; }
+.mini-app .tk .tabs2::after { content: none; }
+.mini-app .tk .tabs2 button.on::after {
+  content: "";
+  display: block;
+  position: absolute;
+  left: 50%;
+  bottom: 4px;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: -5px 0 currentColor, 5px 0 currentColor;
+  transform: translateX(-50%);
+}
 /* The bar stays pinned. The scrollport ends above it, by the button height plus the safe area, so the positions table is not trapped underneath. */
 body:has(.mini-app .t-tradebar) { height: 100dvh; overflow: hidden; }
 .mini-app:has(.t-tradebar) {
