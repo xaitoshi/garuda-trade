@@ -46,13 +46,15 @@ try {
 }
 const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
 await page.goto(`${web}/m/start`, { waitUntil: "networkidle" });
-await page.getByTestId("knight-carousel").waitFor({ timeout: 20_000 });
+await page.getByTestId("knight-stack").waitFor({ timeout: 20_000 });
 await page.getByTestId("knight-card-squire").waitFor();
-await page.screenshot({ path: `${out}/challenge-carousel.png` });
-console.log("saved challenge-carousel");
-await page.getByTestId("knight-card-ascended").scrollIntoViewIfNeeded();
-await page.screenshot({ path: `${out}/challenge-ascended.png` });
-console.log("saved challenge-ascended");
+await page.screenshot({ path: `${out}/challenge-collapsed.png` });
+console.log("saved challenge-collapsed");
+await page.getByTestId("knight-card-squire").getByRole("button").first().click();
+await page.getByTestId("mini-buy-squire").waitFor({ timeout: 10_000 });
+await page.waitForTimeout(400);
+await page.screenshot({ path: `${out}/challenge-expanded.png` });
+console.log("saved challenge-expanded");
 await browser.close();
 child.kill("SIGTERM");
 await app.close();

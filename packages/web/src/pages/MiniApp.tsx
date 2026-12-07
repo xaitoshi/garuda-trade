@@ -244,7 +244,7 @@ export function MiniStart() {
     <main data-testid="mini-start">
       <p className="kicker">Challenge</p>
       <h1>Start a challenge</h1>
-      <p className="mini-wallet-note">{FARCASTER_WALLET_ENABLED ? "Paying with the Farcaster Solana wallet." : "Farcaster wallet checkout is off. This uses the same USDC checkout as the site. Set VITE_FARCASTER_WALLET=1 to pay with the Farcaster wallet."}</p>
+      <p className="mini-wallet-note">{FARCASTER_WALLET_ENABLED ? "Paying with the Farcaster Solana wallet." : "Pay with USDC on Solana."}</p>
       <Challenges surface="mini" />
     </main>
   );

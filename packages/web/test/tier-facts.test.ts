@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { COMMON_RULES, TIERS } from "@garuda/rules";
 import { pct, usd } from "../src/lib/format";
-import { maxPublishedLeverage, tierFacts } from "../src/lib/tierFacts";
+import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../src/lib/tierFacts";
 
 describe("mini app tier cards", () => {
   it("reads account size, price, and the shared risk percents for each knight", () => {
@@ -19,7 +19,15 @@ describe("mini app tier cards", () => {
         maxLeverage: 50,
       }).map((r) => [r.label, r.value]));
       expect(rows["Account size"]).toBe(`${spec.accountSize.toLocaleString("en-US")} USDC`);
-      expect(rows.Price).toBe(usd(spec.fee, 0));
+      expect(rows.Price).toBeUndefined();
+      expect(tierHeadlines({
+        accountSize: spec.accountSize,
+        fee: spec.fee,
+        profitTargetPct: COMMON_RULES.profitTargetPct,
+        maxDrawdownPct: COMMON_RULES.maxDrawdownPct,
+        dailyLossPct: COMMON_RULES.dailyLossPct,
+        profitSplit: COMMON_RULES.profitSplit,
+      }).map((r) => r.label)).toEqual(["Account size", "Profit target", "Max drawdown"]);
       expect(rows["Profit target"]).toBe(`${usd(spec.accountSize * COMMON_RULES.profitTargetPct, 0)} · ${pct(COMMON_RULES.profitTargetPct, 0)}`);
       expect(rows["Max drawdown"]).toBe(`${usd(spec.accountSize * COMMON_RULES.maxDrawdownPct, 0)} · ${pct(COMMON_RULES.maxDrawdownPct, 0)}`);
       expect(rows["Daily loss limit"]).toBe(`${usd(spec.accountSize * COMMON_RULES.dailyLossPct, 0)} · ${pct(COMMON_RULES.dailyLossPct, 0)}`);

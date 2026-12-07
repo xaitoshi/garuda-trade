@@ -23,7 +23,6 @@ export function tierFacts(t: TierFactInput): TierFact[] {
   const dollars = (rate: number) => usd(t.accountSize * rate, 0);
   const rows: TierFact[] = [
     { label: "Account size", value: `${t.accountSize.toLocaleString("en-US")} USDC` },
-    { label: "Price", value: usd(t.fee, t.fee % 1 ? 2 : 0) },
     { label: "Profit target", value: `${dollars(t.profitTargetPct)} · ${pct(t.profitTargetPct, 0)}` },
     { label: "Max drawdown", value: `${dollars(t.maxDrawdownPct)} · ${pct(t.maxDrawdownPct, 0)}` },
     { label: "Drawdown type", value: "static" },
@@ -35,6 +34,12 @@ export function tierFacts(t: TierFactInput): TierFact[] {
   if (t.bestDayMaxShare !== undefined) rows.push({ label: "Best day", value: pct(t.bestDayMaxShare, 0) });
   if (t.maxLeverage !== undefined && t.maxLeverage > 0) rows.push({ label: "Max leverage", value: `${t.maxLeverage}×` });
   return rows;
+}
+
+/** Collapsed row: account size plus the two headline limits. The price stays in the title, not a row. */
+export function tierHeadlines(t: TierFactInput): TierFact[] {
+  const want = new Set(["Account size", "Profit target", "Max drawdown"]);
+  return tierFacts(t).filter((r) => want.has(r.label));
 }
 
 export function maxPublishedLeverage(markets: { maxLeverage: number }[] | undefined): number | undefined {

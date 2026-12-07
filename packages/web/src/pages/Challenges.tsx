@@ -7,7 +7,7 @@ import { useSession } from "../lib/session";
 import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
 import { eligibilityFor } from "../lib/eligibility";
 import { LEVELS, randomKnightName, type KnightLevel } from "../lib/knight";
-import { maxPublishedLeverage, tierFacts } from "../lib/tierFacts";
+import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../lib/tierFacts";
 import { pct, shortAddr, usd } from "../lib/format";
 import { squireLaunch } from "../lib/squire";
 import { CONFIRMING_LABEL, checkoutExplorerUrl, checkoutNetworkLabel, knightMintLabel, showConfirmingSpinner, type KnightMintStatus } from "../lib/checkoutTransition";
@@ -32,6 +32,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   // The free Demo card sits with the paid tiers on the Challenges tab (there is no separate Demo tab any more).
   const [tab, setTab] = useState<"challenges" | "revive">(params.get("tab") === "revive" ? "revive" : "challenges");
   const [sel, setSel] = useState<TierId | null>((params.get("tier") as TierId | null) ?? null);
+  const [openTier, setOpenTier] = useState<TierId | null>(null);
   const [wlOpen, setWlOpen] = useState<TierId | null>(null);
   // Refetch when the session wallet appears, so an allowlisted wallet picks up testSlot without waiting on the interval.
   const launchQ = usePoll(() => api.launch(), 15_000, signedIn && address ? address : "anon", true);
@@ -113,10 +114,10 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   return (
     <main className={mini ? "pg-challenges mini-start" : "pg-challenges"} data-testid={mini ? "mini-checkout" : "challenges"}>
       {mini && (
-        <div className="knight-carousel" data-testid="knight-carousel">
+        <div className="knight-stack" data-testid="knight-stack">
           {PAID.map((t) => {
             const spec = tiers[t];
-            const facts = tierFacts({
+            const input = {
               accountSize: spec.accountSize,
               fee: spec.fee,
               profitTargetPct: common.profitTargetPct,
@@ -126,28 +127,38 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
               minTradingDays: common.minTradingDays,
               bestDayMaxShare: common.bestDayMaxShare,
               maxLeverage: maxPublishedLeverage(rules.markets),
-            });
+            };
+            const headlines = tierHeadlines(input);
+            const facts = tierFacts(input);
+            const open = openTier === t;
             const waiting = wl.has(t);
             const squireClosed = t === "squire" && sq !== undefined && sqView && !sqView.open;
             return (
-              <article key={t} className="knight-card" data-testid={`knight-card-${t}`}>
-                <KnightImg level={lvl(t)} variant="card" fill alt="" />
-                <div className="knight-card-shade" />
-                <div className="knight-card-body">
-                  <h2>{spec.name}</h2>
-                  <p className="knight-price">{usd(spec.fee, spec.fee % 1 ? 2 : 0)}</p>
-                  <dl>
-                    {facts.map((f) => (
-                      <div key={f.label}><dt>{f.label}</dt><dd>{f.value}</dd></div>
+              <article key={t} className={`knight-row${open ? " open" : ""}`} data-testid={`knight-card-${t}`} data-open={open ? "true" : "false"}>
+                <button type="button" className="knight-sum" aria-expanded={open} onClick={() => setOpenTier(open ? null : t)}>
+                  <KnightImg level={lvl(t)} variant="card" size={72} alt="" />
+                  <span className="knight-sum-copy">
+                    <span className="knight-sum-top"><b>{spec.name}</b><b className="knight-price">{usd(spec.fee, spec.fee % 1 ? 2 : 0)}</b></span>
+                    {headlines.map((f) => (
+                      <span key={f.label} className="knight-sum-line"><span>{f.label}</span><span>{f.value}</span></span>
                     ))}
-                  </dl>
-                  {waiting ? (
-                    <Link className="btn btn-fire" to="/challenges">Open on garuda.markets</Link>
-                  ) : (
-                    <button type="button" className="btn btn-fire" disabled={Boolean(squireClosed)} onClick={() => choose(t)} data-testid={`mini-buy-${t}`}>
-                      {squireClosed ? sqView?.btn : sel === t ? "Checkout below" : "Buy"}
-                    </button>
-                  )}
+                  </span>
+                </button>
+                <div className="knight-more">
+                  <div className="knight-more-inner">
+                    <dl>
+                      {facts.map((f) => (
+                        <div key={f.label}><dt>{f.label}</dt><dd>{f.value}</dd></div>
+                      ))}
+                    </dl>
+                    {waiting ? (
+                      <Link className="btn btn-fire" to="/challenges">Open on garuda.markets</Link>
+                    ) : (
+                      <button type="button" className="btn btn-fire" disabled={Boolean(squireClosed)} onClick={() => choose(t)} data-testid={`mini-buy-${t}`}>
+                        {squireClosed ? sqView?.btn : sel === t ? "Checkout below" : "Buy"}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </article>
             );

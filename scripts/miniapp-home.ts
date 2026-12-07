@@ -41,9 +41,10 @@ function page(): string {
 @font-face{font-family:"Geist Pixel Circle";src:url("data:font/woff2;base64,${font}") format("woff2");font-weight:400;font-display:block}
 html,body{margin:0;width:${width}px;height:${height}px;background:#08090a;overflow:hidden}
 .stage{position:relative;width:${width}px;height:${height}px;background:#08090a;overflow:hidden}
-.knight{position:absolute;right:-120px;top:-80px;height:960px;width:auto;object-fit:cover;object-position:50% 18%}
-.veil{position:absolute;inset:0;background:linear-gradient(90deg,#08090a 0%,#08090a 28%,rgba(8,9,10,.82) 46%,rgba(8,9,10,.28) 68%,rgba(8,9,10,.08) 100%)}
-.copy{position:absolute;left:72px;top:0;bottom:0;width:640px;display:flex;flex-direction:column;justify-content:center}
+.bust{position:absolute;top:0;right:0;width:62%;height:100%;overflow:hidden}
+.knight{position:absolute;top:18px;left:50%;height:162%;width:auto;max-width:none;transform:translateX(-50%);filter:brightness(2.15) contrast(1.55)}
+.veil{position:absolute;inset:0;background:linear-gradient(90deg,#08090a 0%,#08090a 18%,rgba(8,9,10,.88) 32%,rgba(8,9,10,.28) 48%,rgba(8,9,10,0) 62%)}
+.copy{position:absolute;left:64px;top:0;bottom:0;width:460px;display:flex;flex-direction:column;justify-content:center}
 .brand{display:flex;align-items:center;gap:18px;margin:0 0 28px}
 .brand span,h1,p{margin:0;font-family:"Geist Pixel Circle",monospace;font-weight:400;letter-spacing:-1px;line-height:1.05}
 .brand span{font-size:36px;color:#f2f0ec}
@@ -54,7 +55,7 @@ svg.mark{height:72px;width:auto;display:block}
 </head>
 <body>
 <div class="stage">
-  <img class="knight" src="data:image/png;base64,${knight}" alt="" />
+  <div class="bust"><img class="knight" src="data:image/png;base64,${knight}" alt="" /></div>
   <div class="veil"></div>
   <div class="copy">
     <div class="brand">${mark}<span>Garuda</span></div>
@@ -156,7 +157,9 @@ const loaded = await browserPage.evaluate(async () => {
 if (!loaded) throw new Error("Geist Pixel Circle did not load");
 const shot = await browserPage.screenshot({ type: "png", clip: { x: 0, y: 0, width, height }, omitBackground: false });
 await browser.close();
-const png = encodePng(width, height, flattenToRgb(shot));
+const rgb = flattenToRgb(shot);
+for (let i = 0; i < rgb.length; i++) rgb[i] = Math.min(255, Math.round(rgb[i]! / 8) * 8);
+const png = encodePng(width, height, rgb);
 if (png[25] !== 2) throw new Error(`color type ${png[25]}`);
 if (png.length >= 1_000_000) throw new Error(`png is ${png.length} bytes`);
 const dest = resolve(pub, "miniapp-home.png");
