@@ -4,7 +4,7 @@ import { useSession } from "../lib/session";
 import { pct, usd } from "../lib/format";
 import { COMMON_RULES, SCALING_RULES, TIERS } from "@garuda/rules";
 import { fallbackScalingTable } from "../lib/knight";
-import type { Rules, TierSpec } from "../lib/types";
+import type { Rules } from "../lib/types";
 
 const ORDER = ["demo", "squire", "knight", "paladin", "ascended"] as const;
 const CLASS_LABEL: Record<string, string> = {
@@ -18,12 +18,10 @@ const CLASS_LABEL: Record<string, string> = {
   fx: "EURUSD, GBPUSD and USDJPY",
 };
 
-const FALLBACK_TIERS = TIERS;
-
 function useGuide() {
   const { rules } = useSession();
   const common = rules?.common ?? COMMON_RULES;
-  const tiers = rules?.tiers ?? (FALLBACK_TIERS as unknown as Rules["tiers"]);
+  const tiers = rules?.tiers ?? TIERS;
   const scaling = rules?.scaling ?? { ...SCALING_RULES, table: fallbackScalingTable() };
   return { rules, common, tiers, scaling };
 }

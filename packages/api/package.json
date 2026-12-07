@@ -16,6 +16,7 @@
     "@farcaster/miniapp-node": "0.2.1",
     "@garuda/chain": "workspace:*",
     "@garuda/db": "workspace:*",
+    "@garuda/log": "workspace:*",
     "@garuda/market-data": "workspace:*",
     "@garuda/risk-engine": "workspace:*",
     "@garuda/sim-engine": "workspace:*",

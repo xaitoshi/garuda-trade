@@ -1,4 +1,5 @@
 import { Component, Suspense, lazy, type ReactNode } from "react";
+import { log } from "@garuda/log";
 import { PRIVY_APP_ID, PRIVY_PREVIEW } from "./config";
 import { INACTIVE_PRIVY, PrivyCtx, type PrivyState } from "./privyState";
 
@@ -14,7 +15,7 @@ class Fallback extends Component<{ children: ReactNode }, { failed: boolean }> {
     return { failed: true };
   }
   override componentDidCatch(e: unknown) {
-    console.error("[garuda] Privy failed to start, running on wallet sign-in only:", e instanceof Error ? e.message : e);
+    log.error("[garuda] Privy failed to start, running on wallet sign-in only:", e instanceof Error ? e.message : e);
   }
   override render() {
     return this.state.failed ? <PrivyCtx.Provider value={INACTIVE_PRIVY}>{this.props.children}</PrivyCtx.Provider> : this.props.children;

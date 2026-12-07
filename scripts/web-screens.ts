@@ -32,7 +32,7 @@ const run = (cmd: string, args: string[], env: Record<string, string>, cwd = roo
   return p;
 };
 // detached = own process group, so the npx wrapper AND the server it started are both killed
-const stop = () => procs.forEach((p) => { try { process.kill(-p.pid!, "SIGTERM"); } catch {} });
+const stop = () => procs.forEach((p) => { try { process.kill(-p.pid!, "SIGTERM"); } catch { /* already gone */ } });
 process.on("exit", stop);
 
 async function waitFor(url: string, ms = 60_000) {
@@ -40,7 +40,7 @@ async function waitFor(url: string, ms = 60_000) {
   while (Date.now() - t0 < ms) {
     try {
       if ((await fetch(url)).ok) return;
-    } catch {}
+    } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 400));
   }
   throw new Error(`timed out waiting for ${url}`);
@@ -219,7 +219,7 @@ try {
   }
   console.log(`\nDone: ${out}`);
 } catch (e) {
-  await page.screenshot({ path: `${out}/_failure.png`, fullPage: true }).catch(() => {});
+  await page.screenshot({ path: `${out}/_failure.png`, fullPage: true }).catch(() => undefined);
   console.error(e);
   process.exitCode = 1;
 } finally {

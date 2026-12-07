@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { inflateSync } from "node:zlib";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
-import { encodePng } from "../packages/api/src/farcaster/png.ts";
+import { encodePng } from "../packages/api/src/farcaster/png.js";
 
 const root = resolve(import.meta.dirname, "..");
 const pub = resolve(root, "packages/web/public");

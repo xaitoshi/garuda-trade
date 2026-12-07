@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { shortAddr, usd } from "../lib/format";
 
@@ -33,7 +33,7 @@ export function AffiliateDesk({ token, onError }: { token: string; onError: (m: 
   const [sig, setSig] = useState<Record<string, string>>({});
   const [edit, setEdit] = useState<Record<string, string>>({});
 
-  const load = async () => {
+  const load = useCallback(async () => {
     const out = await api.admin(token, "/admin/referrals");
     const bps = Number(out.standardRateBps);
     setStandard(bps);
@@ -41,11 +41,11 @@ export function AffiliateDesk({ token, onError }: { token: string; onError: (m: 
     setGrantRate((d) => d || String(bps / 100 + 5));
     setRates((out.rates as Rate[]) ?? []);
     setRows((out.commissions as Commission[]) ?? []);
-  };
+  }, [token]);
 
   useEffect(() => {
     void load().catch((e) => onError(errorText(e)));
-  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [load, onError]);
 
   const saveDefault = async () => {
     try {

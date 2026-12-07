@@ -39,6 +39,9 @@ const cleanMedia = (list: (TweetMedia | undefined)[]): TweetMedia[] | undefined 
 
 export type FetchLike = (url: string, init?: { signal?: AbortSignal; headers?: Record<string, string> }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; arrayBuffer(): Promise<ArrayBuffer>; headers: { get(k: string): string | null } }>;
 
+/** global fetch narrowed to FetchLike. A wrapper, so the default is not `fetch as unknown as FetchLike`. */
+const defaultFetch: FetchLike = (url, init) => fetch(url, init);
+
 const TWITTER_EPOCH = 1288834974657n;
 export const snowflakeMs = (id: string): number => Number((BigInt(id) >> 22n) + TWITTER_EPOCH);
 
@@ -51,7 +54,7 @@ const MAX_CACHE = 500;
 export class TweetLookup {
   private cache = new Map<string, { at: number; p: Promise<TweetCard> }>();
   constructor(
-    private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike,
+    private readonly fetchImpl: FetchLike = defaultFetch,
     private readonly now: () => number = Date.now,
   ) {}
 
@@ -188,7 +191,7 @@ const MEDIA_MAX_BYTES = 6_000_000;
 export class MediaProxy {
   private cache = new Map<string, { at: number; type: string; body: Buffer }>();
   constructor(
-    private readonly fetchImpl: FetchLike = fetch as unknown as FetchLike,
+    private readonly fetchImpl: FetchLike = defaultFetch,
     private readonly now: () => number = Date.now,
     private readonly maxEntries = 64,
   ) {}

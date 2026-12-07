@@ -56,6 +56,15 @@ interface Result {
 
 const ts = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
 
+function shareUrl(): string {
+  const u = new URL("/calledit", window.location.origin);
+  for (const k of ["tweet", "ticker", "side", "tf", "img"]) {
+    const v = new URLSearchParams(window.location.search).get(k);
+    if (v) u.searchParams.set(k, v);
+  }
+  return u.toString();
+}
+
 export function CalledIt() {
   const [params, setParams] = useSearchParams();
   const [tweetIn, setTweetIn] = useState(params.get("tweet") ?? "");
@@ -72,6 +81,7 @@ export function CalledIt() {
   const [mediaBroken, setMediaBroken] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
   const run = useRef(0);
+  const initialParams = useRef(params);
 
   const load = useCallback(async (tweetRaw: string, tickerRaw: string, sideIn: Side, tfId?: string) => {
     const parsed = parseTweetUrl(tweetRaw);
@@ -122,12 +132,12 @@ export function CalledIt() {
     }
   }, [setParams]);
 
-  // Shared links reproduce the chart on open.
+  // Shared links reproduce the chart on open. Later param edits come from load itself, so this reads the first search string once.
   useEffect(() => {
-    const t = params.get("tweet");
-    if (t) void load(t, params.get("ticker") ?? "", params.get("side") === "short" ? "short" : "long", params.get("tf") ?? undefined);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    const initial = initialParams.current;
+    const t = initial.get("tweet");
+    if (t) void load(t, initial.get("ticker") ?? "", initial.get("side") === "short" ? "short" : "long", initial.get("tf") ?? undefined);
+  }, [load]);
 
   const tweetPhoto = res?.tweet.media?.[0];
   const shownImage = upload?.src ?? (tweetPhoto && !mediaBroken ? mediaSrc(tweetPhoto.url) : undefined);
@@ -141,7 +151,7 @@ export function CalledIt() {
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // upload?.id is written into the share URL after the image is stored, so the card is drawn again then.
   }, [res, shownImage, upload?.id]);
 
   const setImgParam = (id: string | null) =>
@@ -182,15 +192,6 @@ export function CalledIt() {
     setUploadErr(null);
     setImgParam(null);
     if (fileRef.current) fileRef.current.value = "";
-  };
-
-  const shareUrl = () => {
-    const u = new URL("/calledit", window.location.origin);
-    for (const k of ["tweet", "ticker", "side", "tf", "img"]) {
-      const v = new URLSearchParams(window.location.search).get(k);
-      if (v) u.searchParams.set(k, v);
-    }
-    return u.toString();
   };
 
   const intent = useMemo(() => {

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { log as writeLog } from "@garuda/log";
 import { FUNDED_LIVE_MARKETS } from "@garuda/rules";
 
 export type FundedLiveMode = "disabled" | "dry_run" | "live";
@@ -394,7 +395,7 @@ export class FundedLiveRouter {
     this.store = deps.store;
     this.venue = deps.venue;
     this.now = deps.now ?? Date.now;
-    this.log = deps.log ?? ((m) => console.log(`[funded-live] ${m}`));
+    this.log = deps.log ?? ((m) => writeLog.info(`[funded-live] ${m}`));
     if (!deps.config.enabled || deps.forceDisabled) {
       this.mode = "disabled";
       this.modeReason = deps.forceDisabled ?? "FUNDED_LIVE_ROUTING is not true";
@@ -945,7 +946,7 @@ export async function createFundedLiveFromEnv(
   if (raw && env === process.env) delete process.env.FUNDED_FIRM_SIGNER_KEYPAIR;
   let venue: FundedVenue | undefined;
   let forceDisabled: string | undefined;
-  const log = deps.log ?? ((m: string) => console.log(m));
+  const log = deps.log ?? ((m: string) => writeLog.info(m));
   if (cfg.enabled && cfg.dryRun && cfg.apiUrl && deps.openPreview) {
     try {
       venue = await deps.openPreview(cfg);

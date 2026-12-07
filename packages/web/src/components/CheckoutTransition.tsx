@@ -1,4 +1,5 @@
 import { useEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
+import { log } from "@garuda/log";
 import {
   T_FDUR,
   T_PEAK,
@@ -60,7 +61,7 @@ export function CheckoutTransition({
     try {
       linked = linkHalftone(gl as unknown as HalftoneContext);
     } catch (err) {
-      if (import.meta.env.DEV) console.warn("[checkout] halftone unavailable", err);
+      if (import.meta.env.DEV) log.warn("[checkout] halftone unavailable", err);
       onRevealRef.current();
       return;
     }

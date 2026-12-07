@@ -39,7 +39,7 @@ describe.skipIf(!devnet)("payout e2e (devnet)", () => {
       await assertDevnetCluster(rpc);
       const authority = loadKeypairFile(resolve(KEYS, "platform.json"));
       const treasury = umiFor(rpcUrl, authority);
-      if ((await solBalance(treasury, authority.publicKey)) < 0.5) await tryAirdrop(treasury, authority.publicKey, 1).catch(() => {});
+      if ((await solBalance(treasury, authority.publicKey)) < 0.5) await tryAirdrop(treasury, authority.publicKey, 1).catch(() => undefined);
       const bal = await solBalance(treasury, authority.publicKey);
       if (bal < 0.05) throw new Error(`platform key ${authority.publicKey} has ${bal} SOL on devnet: fund it and rerun`);
 

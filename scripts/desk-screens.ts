@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { buildApp } from "@garuda/api";
-import { makeRig } from "../packages/api/test/helpers.ts";
+import { makeRig } from "../packages/api/test/helpers.js";
 
 const root = resolve(import.meta.dirname, "..");
 const out = resolve(process.env.SCREENS_OUT ?? "/opt/cursor/artifacts/farcaster-miniapp");

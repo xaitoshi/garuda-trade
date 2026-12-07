@@ -381,7 +381,7 @@ export class TradingService {
 
   async place(actor: TradingActor, order: Omit<SimOrder, "ts"> & { symbol: string; ts?: number }, idemKey?: string) {
     actor = await this.scope(actor);
-    this.rejectClientPrice(order as unknown as Record<string, unknown>);
+    this.rejectClientPrice(order);
     if (actor.key?.mode === "connected") return this.placeConnected(actor.key, order, idemKey);
     return this.placePaper(actor, order);
   }
@@ -472,7 +472,7 @@ export class TradingService {
     return { id: row.id, createdAt: row.createdAt, request, result: JSON.parse(row.result) as BacktestResult };
   }
 
-  private rejectClientPrice(body: Record<string, unknown>) {
+  private rejectClientPrice(body: object) {
     for (const k of ["fillPrice", "price", "avgPrice", "executionPrice"]) {
       if (k in body) throw new ServiceError(400, "client_price_rejected", "The server prices every fill. Do not send a fill price.");
     }

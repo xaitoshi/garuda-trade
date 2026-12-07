@@ -1,3 +1,4 @@
+import { log } from "@garuda/log";
 import type { CandleTimeframe, MarketDataProvider, MarketInfo, MarketSnapshot } from "./types.js";
 
 export interface CachedProviderOptions {
@@ -100,8 +101,10 @@ export class CachedProvider implements MarketDataProvider {
           throw err;
         },
       );
-      // a background refresh that fails must not surface as an unhandled rejection
-      entry.inflight.catch(() => {});
+      // A background refresh that nobody awaits must not surface as an unhandled rejection.
+      entry.inflight.catch((err: unknown) => {
+        log.warn(`[market-data] refresh failed: ${err instanceof Error ? err.message : String(err)}`);
+      });
     }
     if (e.value !== undefined && age < stale) return Promise.resolve(e.value);
     return e.inflight!;

@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@ellipsis-labs/rise": "^0.7.4",
+    "@garuda/log": "workspace:*",
     "@garuda/sim-engine": "workspace:*",
     "ws": "8.18.0"
   }

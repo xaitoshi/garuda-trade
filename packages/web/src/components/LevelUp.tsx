@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { ChallengeState, LevelUpRecord } from "../lib/types";
 import { levelOfTier, tierLevelLabel } from "../lib/knight";
@@ -26,6 +26,8 @@ export function LevelUpCelebration({ c }: { c: ChallengeState }) {
   const [rec, setRec] = useState<LevelUpRecord | undefined>();
   const [dismissed, setDismissed] = useState<string | undefined>();
   const count = c.scaling?.history.length ?? 0;
+  const challengeRef = useRef(c);
+  challengeRef.current = c;
   useEffect(() => {
     let seen = 0;
     try {
@@ -33,8 +35,7 @@ export function LevelUpCelebration({ c }: { c: ChallengeState }) {
     } catch {
       /* storage blocked: still celebrate once per load */
     }
-    setRec(pendingCelebration(c, seen));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setRec(pendingCelebration(challengeRef.current, seen));
   }, [c.id, count]);
   if (fresh && fresh.id !== dismissed) {
     return (

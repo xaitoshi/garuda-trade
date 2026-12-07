@@ -41,12 +41,11 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const cardsRef = useRef<HTMLDivElement>(null);
   // A ?tier= link to a waitlisted tier opens its waitlist form instead of checkout.
   useEffect(() => {
-    if (sel && wl.has(sel)) {
-      setWlOpen(sel);
-      setSel(null);
-      cardsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  }, [sel, launch]); // eslint-disable-line react-hooks/exhaustive-deps
+    if (!sel || !launch?.waitlist?.includes(sel)) return;
+    setWlOpen(sel);
+    setSel(null);
+    cardsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [sel, launch]);
   const [name, setName] = useState(() => randomKnightName());
   const [agree, setAgree] = useState(false);
   const [minted, setMinted] = useState<{ challengeId: string; tier: TierId; name: string } | null>(null);

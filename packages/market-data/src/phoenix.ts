@@ -1,4 +1,5 @@
 import { createRequire } from "node:module";
+import { log } from "@garuda/log";
 import { createPhoenixClient, createPhoenixWsClient, toWebSocketUrl } from "@ellipsis-labs/rise";
 import type { L2Book, Level } from "@garuda/sim-engine";
 import { TIMEFRAME_MS, type Candle, type CandleTimeframe, type MarketDataProvider, type MarketInfo, type MarketSnapshot, type MarketTrade } from "./types.js";
@@ -172,7 +173,9 @@ export class PhoenixSdkProvider implements MarketDataProvider {
         this.lastMsgAt = lm.bookAt;
         gotBook();
       }
-    })().catch(() => {}).finally(drop);
+    })().catch((err: unknown) => {
+      log.warn(`[phoenix] book stream closed: ${err instanceof Error ? err.message : String(err)}`);
+    }).finally(drop);
     void (async () => {
       for await (const m of ws.markPrice(symbol, abort.signal) as AsyncIterable<{ markPrice: number }>) {
         lm.mark = Number(m.markPrice);
@@ -180,7 +183,9 @@ export class PhoenixSdkProvider implements MarketDataProvider {
         this.lastMsgAt = lm.markAt;
         gotMark();
       }
-    })().catch(() => {}).finally(drop);
+    })().catch((err: unknown) => {
+      log.warn(`[phoenix] mark stream closed: ${err instanceof Error ? err.message : String(err)}`);
+    }).finally(drop);
     return lm;
   }
 

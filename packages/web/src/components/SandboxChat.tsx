@@ -30,6 +30,10 @@ export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onNeed
   const [hi, setHi] = useState(-1);
   const [dismissed, setDismissed] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const onResultRef = useRef(onResult);
+  const onRanRef = useRef(onRan);
+  onResultRef.current = onResult;
+  onRanRef.current = onRan;
 
   useEffect(() => {
     let live = true;
@@ -56,14 +60,13 @@ export function SandboxChat({ signedIn, onSignIn, onResult, onEditInForm, onNeed
         if (!live || !r.thread) return;
         setThreadId(r.thread.threadId);
         setMessages(r.thread.messages);
-        if (r.thread.result) onResult(r.thread.result, r.thread.run);
-        if (r.thread.messages.length) onRan();
+        if (r.thread.result) onResultRef.current(r.thread.result, r.thread.run);
+        if (r.thread.messages.length) onRanRef.current();
       })
       .catch(() => undefined);
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, signedIn]);
 
   useEffect(() => {

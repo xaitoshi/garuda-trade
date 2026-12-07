@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { log } from "@garuda/log";
 import { api } from "../lib/api";
 import { px } from "../lib/format";
 import { TOKEN_ICONS } from "../lib/tokens";
@@ -51,6 +52,8 @@ export function MarketPicker({ markets, current, onPick, onClose }: { markets: R
   const [q, setQ] = useState("");
   const [group, setGroup] = useState(() => GROUPS.find((g) => g.test(markets.find((m) => m.symbol === current)?.class ?? ""))?.id ?? "crypto");
   const [views, setViews] = useState<Record<string, MarketView>>({});
+  const viewsRef = useRef(views);
+  viewsRef.current = views;
 
   useEffect(() => {
     ref.current?.showModal();
@@ -67,16 +70,17 @@ export function MarketPicker({ markets, current, onPick, onClose }: { markets: R
   useEffect(() => {
     let live = true;
     for (const r of rows) {
-      if (views[r.symbol]) continue;
+      if (viewsRef.current[r.symbol]) continue;
       api
         .market(r.symbol, 1)
         .then((v) => live && setViews((p) => ({ ...p, [r.symbol]: v })))
-        .catch(() => {});
+        .catch((err: unknown) => {
+          log.warn(`[markets] ${r.symbol}: ${err instanceof Error ? err.message : String(err)}`);
+        });
     }
     return () => {
       live = false;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows]);
 
   const pick = (s: string) => {

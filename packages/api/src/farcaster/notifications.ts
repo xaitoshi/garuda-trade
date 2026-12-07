@@ -1,4 +1,4 @@
-import { parseWebhookEvent, verifyAppKeyWithNeynar } from "@farcaster/miniapp-node";
+import { parseWebhookEvent, verifyAppKeyWithNeynar, type VerifyAppKeyResult } from "@farcaster/miniapp-node";
 import type { Db } from "@garuda/db";
 import { ServiceError } from "../service.js";
 
@@ -79,7 +79,7 @@ export class PgNotificationStore implements NotificationStore {
 type WebhookEvent = { event: string; notificationDetails?: { url: string; token: string } };
 
 /** Signature is always checked. The app key is checked against a hub only when NEYNAR_API_KEY is set. */
-async function verifyAppKey(fid: number, appKey: string): Promise<{ valid: boolean; appFid: number }> {
+async function verifyAppKey(fid: number, appKey: string): Promise<VerifyAppKeyResult> {
   if (!process.env.NEYNAR_API_KEY?.trim()) return { valid: true, appFid: 0 };
   try {
     return await verifyAppKeyWithNeynar(fid, appKey);

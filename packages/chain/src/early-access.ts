@@ -6,7 +6,7 @@ import { createUmi } from "@metaplex-foundation/umi-bundle-defaults";
 import { base58 } from "@metaplex-foundation/umi/serializers";
 import { DEVNET_GENESIS_HASH } from "./cluster.js";
 import type { FetchLike, JsonRpc } from "./rpc.js";
-import { RpcError } from "./rpc.js";
+import { RpcError, jsonRpcFetch } from "./rpc.js";
 import { withReference } from "./usdc.js";
 
 /**
@@ -30,7 +30,7 @@ export class EarlyRpc implements JsonRpc {
   private id = 0;
   constructor(
     readonly url: string,
-    private readonly fetchFn: FetchLike = fetch as unknown as FetchLike,
+    private readonly fetchFn: FetchLike = jsonRpcFetch,
   ) {}
   async call(method: string, params: unknown[] = []): Promise<unknown> {
     const res = await this.fetchFn(this.url, {

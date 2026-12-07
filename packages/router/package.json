@@ -12,6 +12,7 @@
   "dependencies": {
     "@ellipsis-labs/rise": "^0.7.4",
     "@garuda/db": "workspace:*",
+    "@garuda/log": "workspace:*",
     "@garuda/rules": "workspace:*",
     "@garuda/sim-engine": "workspace:*",
     "@solana/kit": "^8.4.0"

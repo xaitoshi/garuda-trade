@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { log } from "@garuda/log";
 import type { Db, Queryable } from "@garuda/db";
 import { PayoutChainError, usdToBaseUnits, type PayoutExecutor } from "@garuda/chain";
 import type { PayoutPolicy } from "@garuda/risk-engine";
@@ -351,7 +352,7 @@ export class PayoutService {
     this.policy = o.policy ?? o.service.payoutPolicy;
     this.now = o.now ?? Date.now;
     this.retry = { ...DEFAULT_RETRY, ...o.retry };
-    this.onError = o.onError ?? ((e, ctx) => console.error(`[payouts] ${ctx}:`, e instanceof Error ? e.message : e));
+    this.onError = o.onError ?? ((e, ctx) => log.error(`[payouts] ${ctx}:`, e instanceof Error ? e.message : e));
   }
 
   // ----------------------------------------------------------- user surface

@@ -88,6 +88,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string | null>(null);
   const attempted = useRef<string | null>(null);
   const privyAttempt = useRef<string | null>(null);
+  const accessTokenFn = useRef(privy.getAccessToken);
+  accessTokenFn.current = privy.getAccessToken;
 
   const health = usePoll(() => api.health(), 20_000, "health");
   const rules = usePoll(() => api.rules(), 600_000, "rules");
@@ -131,29 +133,31 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (!stored) return;
     if (stored.via === "privy") {
       // Privy finished loading and no longer has this wallet (logged out elsewhere, or another account): drop it.
-      if (privy.ready && privy.walletsReady && !privyAddresses.includes(stored.wallet)) apply(null);
+      if (privy.ready && privy.walletsReady && !walletsFromKey(privyKey).includes(stored.wallet)) apply(null);
     } else if (adapterAddress && stored.wallet !== adapterAddress) apply(null);
-  }, [stored, adapterAddress, apply, privy.ready, privy.walletsReady, privyKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [stored, adapterAddress, apply, privy.ready, privy.walletsReady, privyKey]);
 
   // ---- Privy: as soon as the user is logged in and a Solana wallet exists, trade the Privy token for a Garuda session.
   useEffect(() => {
     if (!privy.enabled || !privy.ready || !privy.authenticated || !privy.walletsReady) return;
     if (health.data && !health.data.authRequired) return;
-    if (stored?.via === "privy" && privyAddresses.includes(stored.wallet)) return;
+    const wallets = walletsFromKey(privyKey);
+    if (stored?.via === "privy" && wallets.includes(stored.wallet)) return;
     if (stored?.via === "wallet") return; // a browser-wallet session is already open; do not fight it
-    if (privyAddresses.length === 0) return; // the embedded wallet is still being created: wallets change, we run again
+    if (wallets.length === 0) return; // the embedded wallet is still being created: wallets change, we run again
     if (privyAttempt.current === privyKey) return;
     privyAttempt.current = privyKey;
+    const readAccessToken = accessTokenFn.current;
     let cancelled = false;
     void (async () => {
       setSigningIn(true);
       setError(null);
       try {
         for (let i = 0; ; i++) {
-          const accessToken = await privy.getAccessToken();
+          const accessToken = await readAccessToken();
           if (!accessToken) throw new Error("Privy did not return an access token. Sign in again.");
           try {
-            const out = await api.privyLogin(accessToken, privyAddresses[0], storedRef());
+            const out = await api.privyLogin(accessToken, wallets[0], storedRef());
             if (!cancelled) apply({ token: out.token, wallet: out.wallet, expiresAt: out.expiresAt, via: "privy" });
             return;
           } catch (e) {
@@ -174,7 +178,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       privyAttempt.current = null;
     };
-  }, [privy.enabled, privy.ready, privy.authenticated, privy.walletsReady, privyKey, stored, health.data, apply]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [privy.enabled, privy.ready, privy.authenticated, privy.walletsReady, privyKey, stored, health.data, apply]);
 
   const signIn = useCallback(async () => {
     if (!adapterAddress || !signMessage) {
@@ -261,6 +265,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [stored, anyAddress, adapterConnected, address, viaPrivy, signingIn, error, signIn, signOut, health.data, health.error, rules.data, open, privy, adapterWallet, paySigner],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}
+
+/** Base58 addresses contain no comma, so the joined key is the wallet set without a fresh array each render. */
+function walletsFromKey(key: string): string[] {
+  return key.length === 0 ? [] : key.split(",");
 }
 
 function publicKeyOf(address: string): PublicKey | null {

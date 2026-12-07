@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { log } from "@garuda/log";
 import { resolveMode, type RoutingConfig } from "./config.js";
 import type { RoutingStore } from "./store.js";
 import type {
@@ -105,7 +106,7 @@ export class PhoenixRouter {
     this.client = deps.client;
     this.traderBook = deps.traderBook;
     this.now = deps.now ?? Date.now;
-    this.log = deps.log ?? ((m) => console.log(`[garuda-router] ${m}`));
+    this.log = deps.log ?? ((m) => log.info(`[garuda-router] ${m}`));
     this.builderConfigured = deps.builderConfigured ?? false;
     const r = resolveMode(this.config, Boolean(this.client));
     this.mode = r.mode;

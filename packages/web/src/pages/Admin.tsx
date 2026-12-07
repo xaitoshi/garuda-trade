@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { AffiliateDesk } from "../components/AffiliateDesk";
 import { API_URL } from "../lib/config";
@@ -132,7 +132,7 @@ type RefundDue = { id: string; wallet: string; amountUsd: number; paidBaseUnits?
 function RefundDesk({ token, onError }: { token: string; onError: (m: string) => void }) {
   const [rows, setRows] = useState<RefundDue[] | null>(null);
   const [sig, setSig] = useState<Record<string, string>>({});
-  const load = async () => {
+  const load = useCallback(async () => {
     try {
       const out = await api.admin(token, "/admin/orders/refund-due");
       setRows((out.orders as RefundDue[]) ?? []);
@@ -142,10 +142,10 @@ function RefundDesk({ token, onError }: { token: string; onError: (m: string) =>
       const m = errorText(e);
       if (!/not configured|404/i.test(m)) onError(m);
     }
-  };
+  }, [token, onError]);
   useEffect(() => {
     void load();
-  }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [load]);
   const mark = async (id: string) => {
     try {
       await api.admin(token, `/admin/orders/${id}/refunded`, "POST", { signature: (sig[id] ?? "").trim() });

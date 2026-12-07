@@ -75,6 +75,7 @@ import { CachedProvider, PhoenixSdkProvider, PollingFeed, ReplayProvider, loadRe
 import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
 import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
 import { RiskWorker } from "./worker.js";
+import { log } from "@garuda/log";
 
 const env = process.env;
 const port = Number(env.PORT ?? 3000);
@@ -85,14 +86,14 @@ const authOff = env.GARUDA_AUTH === "off";
 const privyAppId = env.PRIVY_APP_ID?.trim();
 const privySecret = env.PRIVY_APP_SECRET?.trim();
 if (Boolean(privyAppId) !== Boolean(privySecret)) {
-  console.error("[garuda] set BOTH PRIVY_APP_ID and PRIVY_APP_SECRET (or neither, to run on wallet sign-in only)");
+  log.error("[garuda] set BOTH PRIVY_APP_ID and PRIVY_APP_SECRET (or neither, to run on wallet sign-in only)");
   process.exit(1);
 }
 const privy = privyAppId && privySecret ? new PrivyServerVerifier({ appId: privyAppId, appSecret: privySecret }) : undefined;
 
 let market: MarketDataProvider = new PhoenixSdkProvider();
 if (!(await market.ping())) {
-  console.warn("[garuda] Phoenix unreachable, falling back to RECORDED books (replay). Prices will not move.");
+  log.warn("[garuda] Phoenix unreachable, falling back to RECORDED books (replay). Prices will not move.");
   market = new ReplayProvider(loadRecordedMarkets());
 }
 // one shared, de-duplicated upstream for the worker and every HTTP caller (Phoenix rate-limits per IP)
@@ -144,7 +145,7 @@ let chainMode: ReturnType<typeof resolveChainMode>;
 try {
   chainMode = resolveChainMode(env);
 } catch (e) {
-  console.error(`[garuda] ${e instanceof Error ? e.message : e}`);
+  log.error(`[garuda] ${e instanceof Error ? e.message : e}`);
   process.exit(1);
 }
 const chainOn = chainMode.on;
@@ -168,7 +169,7 @@ if (chainMode.on) {
     if (executorKind !== "treasury-key") throw new Error(`unknown GARUDA_PAYOUT_EXECUTOR "${executorKind}" (treasury-key)`);
     payoutExecutor = new SolanaTreasuryPayout({ rpcUrl, rpc: new HttpRpc(rpcUrl), mint: usdc.mint, treasury: authority });
   } catch (e) {
-    console.error(`[garuda] refusing to start chain mode: ${e instanceof Error ? e.message : e}`);
+    log.error(`[garuda] refusing to start chain mode: ${e instanceof Error ? e.message : e}`);
     process.exit(1);
   }
 }
@@ -178,7 +179,7 @@ let payoutPolicy;
 try {
   payoutPolicy = payoutPolicyFromEnv(env);
 } catch (e) {
-  console.error(`[garuda] ${e instanceof Error ? e.message : e}`);
+  log.error(`[garuda] ${e instanceof Error ? e.message : e}`);
   process.exit(1);
 }
 // Garuda Beta Access (/early, docs/early-mint.md). Waitlist only unless EARLY_MINT_ENABLED=true. When enabled it runs on
@@ -191,14 +192,14 @@ const earlyBase = {
   cluster: earlyCluster,
   imageUrl: env.EARLY_IMAGE_URL ?? "https://garuda.markets/early/garuda-beta-access.png",
   metadataUri: env.EARLY_METADATA_URI ?? "https://garuda.markets/early/metadata.json",
-  log: (m: string) => console.log(m),
+  log: (m: string) => log.info(m),
 };
 // Owner's treasury for the $1.69 USDC proceeds (its USDC associated token account receives them; the buyer's transaction
 // creates that account idempotently if it is missing). Receive-only: the server never holds this wallet's key.
 const DEFAULT_EARLY_TREASURY = "CCezKqU697kanduvFk8GPwD484DGtKH46tfV9o7T2xKq";
 const earlyTreasury = (env.EARLY_MINT_TREASURY ?? env.EARLY_TREASURY ?? DEFAULT_EARLY_TREASURY).trim();
 if (!isSolanaAddress(earlyTreasury)) {
-  console.error(`[garuda-early] EARLY_MINT_TREASURY "${earlyTreasury}" is not a valid Solana address`);
+  log.error(`[garuda-early] EARLY_MINT_TREASURY "${earlyTreasury}" is not a valid Solana address`);
   process.exit(1);
 }
 let early: EarlyAccessService;
@@ -218,7 +219,7 @@ try {
   early = new EarlyAccessService({ ...earlyBase, enabled: true, minter, payment: { mint: usdcMint, treasury, verify: (i) => verifyUsdcPayment(rpc, { mint: usdcMint, treasury }, i) } });
   earlyLabel = `minting on ${earlyCluster} $${earlyBase.priceUsd} no cap`;
 } catch (e) {
-  if (!(e as { quiet?: boolean }).quiet) console.error(`[garuda-early] minting config rejected, /early stays waitlist only: ${e instanceof Error ? e.message : e}`);
+  if (!(e as { quiet?: boolean }).quiet) log.error(`[garuda-early] minting config rejected, /early stays waitlist only: ${e instanceof Error ? e.message : e}`);
   early = new EarlyAccessService({ ...earlyBase, enabled: false });
 }
 
@@ -233,13 +234,13 @@ if (mainnetCfg.on) {
     const rpc = new EarlyRpc(mainnetCfg.rpcUrl);
     await assertMainnetCluster(rpc);
     mainnetUsdc = new MainnetUsdcReceiver({ rpc, receiver: mainnetCfg.receiver });
-    if (mainnetCfg.publicRpc) console.warn("[garuda-checkout] CHECKOUT_RPC_URL is not set: using the public mainnet RPC (rate limited). Set a paid RPC for launch.");
+    if (mainnetCfg.publicRpc) log.warn("[garuda-checkout] CHECKOUT_RPC_URL is not set: using the public mainnet RPC (rate limited). Set a paid RPC for launch.");
   } catch (e) {
-    console.error(`[garuda-checkout] mainnet checkout config rejected, checkout stays OFF: ${e instanceof Error ? e.message : e}`);
+    log.error(`[garuda-checkout] mainnet checkout config rejected, checkout stays OFF: ${e instanceof Error ? e.message : e}`);
     mainnetUsdc = undefined;
   }
 } else if ((env.CHECKOUT_MAINNET ?? "").trim() === "true") {
-  console.error(`[garuda-checkout] mainnet checkout stays OFF: ${mainnetCfg.reason}`);
+  log.error(`[garuda-checkout] mainnet checkout stays OFF: ${mainnetCfg.reason}`);
 }
 
 // Mainnet knight mint. Separate from GARUDA_CHAIN (that switch stays devnet-only and is not loosened here).
@@ -248,13 +249,13 @@ if (mainnetCfg.on) {
 let mainnetKnights: MetaplexCoreKnights | undefined;
 const knightMintRequested = (env.KNIGHT_MINT_ENABLED ?? "").trim() === "true";
 if (knightMintRequested && chainOn) {
-  console.error("[garuda-knights] KNIGHT_MINT_ENABLED is set but GARUDA_CHAIN is on; mainnet knight mint stays off");
+  log.error("[garuda-knights] KNIGHT_MINT_ENABLED is set but GARUDA_CHAIN is on; mainnet knight mint stays off");
 } else if (knightMintRequested && !mainnetUsdc) {
-  console.error("[garuda-knights] mainnet mint stays OFF: mainnet checkout is off");
+  log.error("[garuda-knights] mainnet mint stays OFF: mainnet checkout is off");
 } else if (knightMintRequested && mainnetUsdc) {
   const mintCfg = knightMintConfig(env);
   if (!mintCfg.on) {
-    console.error(`[garuda-knights] mainnet mint stays OFF: ${mintCfg.reason}`);
+    log.error(`[garuda-knights] mainnet mint stays OFF: ${mintCfg.reason}`);
   } else {
     try {
       await assertMainnetCluster(new HttpRpc(mintCfg.rpcUrl, undefined, { allowMainnet: true }));
@@ -266,9 +267,9 @@ if (knightMintRequested && chainOn) {
         collection: mintCfg.collection,
         allowMainnet: true,
       });
-      console.log(`[garuda-knights] mainnet mint on, collection ${mainnetKnights.collection}`);
+      log.info(`[garuda-knights] mainnet mint on, collection ${mainnetKnights.collection}`);
     } catch (e) {
-      console.error(`[garuda-knights] mainnet mint config rejected, minting stays OFF: ${e instanceof Error ? e.message : e}`);
+      log.error(`[garuda-knights] mainnet mint config rejected, minting stays OFF: ${e instanceof Error ? e.message : e}`);
       mainnetKnights = undefined;
     }
   }
@@ -279,7 +280,7 @@ const tierWaitlist = new TierWaitlist(waitlistStore, saleConfig.waitlistTiers);
 // Admin API (approve, reject and retry payouts). Off (routes answer 404) unless GARUDA_ADMIN_TOKEN is set.
 const adminToken = env.GARUDA_ADMIN_TOKEN?.trim() || undefined;
 if (adminToken && adminToken.length < MIN_ADMIN_TOKEN_LENGTH) {
-  console.error(`[garuda] GARUDA_ADMIN_TOKEN must be at least ${MIN_ADMIN_TOKEN_LENGTH} characters (openssl rand -hex 32)`);
+  log.error(`[garuda] GARUDA_ADMIN_TOKEN must be at least ${MIN_ADMIN_TOKEN_LENGTH} characters (openssl rand -hex 32)`);
   process.exit(1);
 }
 
@@ -313,7 +314,7 @@ const service = new ChallengeService({
 try {
   router = await createRouterFromEnv(env, {
     store: routingStore,
-    log: (m) => console.log(`[garuda-router] ${m}`),
+    log: (m) => log.info(`[garuda-router] ${m}`),
     traderBook: async (id) => {
       const st = await service.getState(id, { refresh: false }).catch(() => undefined);
       if (!st) return undefined;
@@ -328,7 +329,7 @@ try {
   });
 } catch (e) {
   // A bad routing config must not take the API down: report it and run with routing off.
-  console.error(`[garuda-router] routing config rejected, routing stays OFF: ${e instanceof Error ? e.message : e}`);
+  log.error(`[garuda-router] routing config rejected, routing stays OFF: ${e instanceof Error ? e.message : e}`);
   router = undefined;
 }
 if (router?.mode !== "disabled") router?.start();
@@ -336,7 +337,7 @@ if (router?.mode !== "disabled") router?.start();
 try {
   liveHolder.current = await createFundedLiveFromEnv(env, {
     store: fundedLiveStore,
-    log: (m) => console.log(`[funded-live] ${m}`),
+    log: (m) => log.info(`[funded-live] ${m}`),
     openVenue: async (cfg, secret) => {
       const builderAuthority = env.PHOENIX_BUILDER_AUTHORITY?.trim();
       return DevnetPhoenixVenue.create({
@@ -363,7 +364,7 @@ try {
     },
   });
 } catch (e) {
-  console.error(`[funded-live] config rejected, funded routing stays OFF: ${e instanceof Error ? e.message : e}`);
+  log.error(`[funded-live] config rejected, funded routing stays OFF: ${e instanceof Error ? e.message : e}`);
   liveHolder.current = undefined;
 }
 let fundedReconcile: ReturnType<typeof setInterval> | undefined;
@@ -371,7 +372,7 @@ if (liveHolder.current?.mode === "live") {
   const ms = Number(env.FUNDED_LIVE_RECONCILE_MS ?? 60_000);
   if (Number.isFinite(ms) && ms > 0) {
     fundedReconcile = setInterval(() => {
-      void liveHolder.current?.reconcile().catch((e) => console.error(`[funded-live] reconcile: ${e instanceof Error ? e.message : e}`));
+      void liveHolder.current?.reconcile().catch((e) => log.error(`[funded-live] reconcile: ${e instanceof Error ? e.message : e}`));
     }, ms);
   }
 }
@@ -382,7 +383,7 @@ const onFulfilled = async (o: { id: string; wallet: string; kind: string; amount
   try {
     await referrals.recordPurchase({ orderId: o.id, wallet: o.wallet, kind: o.kind, amountUsd: o.amountUsd });
   } catch (e) {
-    console.error("[garuda-referrals] commission was not recorded:", e instanceof Error ? e.message : e);
+    log.error("[garuda-referrals] commission was not recorded:", e instanceof Error ? e.message : e);
   }
 };
 const purchases = usdc
@@ -391,7 +392,7 @@ const purchases = usdc
     ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
     : undefined;
 const sale0 = await squireSale.status().catch(() => undefined);
-console.log(
+log.info(
   `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} display ${saleConfig.displayCap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
 );
 const devnetFaucet = usdc ? { mint: usdc.mint, airdrop: (wallet: string, amountBaseUnits: bigint) => usdc!.airdropTest(wallet, amountBaseUnits) } : undefined;
@@ -404,16 +405,16 @@ if (chainOn) {
     try {
       const k = await service.reconcileKnights();
       const p = await purchases!.reconcile();
-      if (k.synced || k.failed || p.fulfilled || p.refunded || p.stillOwed) console.log(`[garuda-chain] reconcile knights ${JSON.stringify(k)} orders ${JSON.stringify(p)}`);
+      if (k.synced || k.failed || p.fulfilled || p.refunded || p.stillOwed) log.info(`[garuda-chain] reconcile knights ${JSON.stringify(k)} orders ${JSON.stringify(p)}`);
       const o = await payouts!.reconcile();
-      if (o.paid || o.failed) console.log(`[garuda-chain] reconcile payouts ${JSON.stringify(o)}`);
+      if (o.paid || o.failed) log.info(`[garuda-chain] reconcile payouts ${JSON.stringify(o)}`);
     } catch (e) {
-      console.error("[garuda-chain] reconcile failed:", e instanceof Error ? e.message : e);
+      log.error("[garuda-chain] reconcile failed:", e instanceof Error ? e.message : e);
     }
   };
   // Resume payouts a crash or an RPC outage left half done: finishes debits, resolves "sending" by chain lookup.
-  void payouts!.reconcile().then((o) => console.log(`[garuda-chain] startup payout reconcile ${JSON.stringify(o)}`), (e) => console.error("[garuda-chain] startup payout reconcile failed:", e instanceof Error ? e.message : e));
-  void service.reconcileKnights({ all: true }).catch((e) => console.error("[garuda-chain] startup sync failed:", e instanceof Error ? e.message : e));
+  void payouts!.reconcile().then((o) => log.info(`[garuda-chain] startup payout reconcile ${JSON.stringify(o)}`), (e) => log.error("[garuda-chain] startup payout reconcile failed:", e instanceof Error ? e.message : e));
+  void service.reconcileKnights({ all: true }).catch((e) => log.error("[garuda-chain] startup sync failed:", e instanceof Error ? e.message : e));
   reconciler = setInterval(() => void run(), reconcileEveryMs);
 } else if (mainnetUsdc && purchases) {
   // Mainnet: finish paid orders, pick up payments the browser did not report, expire stale quotes (frees their slot).
@@ -425,17 +426,17 @@ if (chainOn) {
         const m = await purchases.retryKnightMints();
         const k = await service.reconcileKnights();
         if (p.fulfilled || p.stillOwed || p.expired || p.late || m.minted || m.failed || m.pending || m.linked || k.synced || k.failed) {
-          console.log(`[garuda-checkout] reconcile ${JSON.stringify({ ...p, knightMints: m, knightSync: k })}`);
+          log.info(`[garuda-checkout] reconcile ${JSON.stringify({ ...p, knightMints: m, knightSync: k })}`);
         }
-      } else if (p.fulfilled || p.stillOwed || p.expired || p.late) console.log(`[garuda-checkout] reconcile ${JSON.stringify(p)}`);
+      } else if (p.fulfilled || p.stillOwed || p.expired || p.late) log.info(`[garuda-checkout] reconcile ${JSON.stringify(p)}`);
     } catch (e) {
-      console.error("[garuda-checkout] reconcile failed:", e instanceof Error ? e.message : e);
+      log.error("[garuda-checkout] reconcile failed:", e instanceof Error ? e.message : e);
     }
   };
   reconciler = setInterval(() => void run(), Number(env.CHECKOUT_RECONCILE_MS ?? 20_000));
   if (mainnetKnights) {
-    void purchases.retryKnightMints().catch((e) => console.error("[garuda-knights] startup mint retry failed:", e instanceof Error ? e.message : e));
-    void service.reconcileKnights({ all: true }).catch((e) => console.error("[garuda-knights] startup sync failed:", e instanceof Error ? e.message : e));
+    void purchases.retryKnightMints().catch((e) => log.error("[garuda-knights] startup mint retry failed:", e instanceof Error ? e.message : e));
+    void service.reconcileKnights({ all: true }).catch((e) => log.error("[garuda-knights] startup sync failed:", e instanceof Error ? e.message : e));
   }
 }
 
@@ -444,9 +445,9 @@ const worker = new RiskWorker({
   service,
   feed,
   staleAfterMs: Number(env.GARUDA_STALE_FEED_MS ?? 10_000),
-  onError: (err, ctx) => console.error(`[garuda-worker] ${ctx}:`, err instanceof Error ? err.message : err),
+  onError: (err, ctx) => log.error(`[garuda-worker] ${ctx}:`, err instanceof Error ? err.message : err),
   onResults: (snap, results) => {
-    for (const r of results) if (r.events.length) console.log(`[garuda-worker] ${snap.symbol} ${r.challengeId} ${r.events.map((e) => e.type).join(",")}`);
+    for (const r of results) if (r.events.length) log.info(`[garuda-worker] ${snap.symbol} ${r.challengeId} ${r.events.map((e) => e.type).join(",")}`);
   },
 });
 if (env.GARUDA_WORKER !== "off") await worker.start();
@@ -461,7 +462,7 @@ const chat = new ChatService({
   config: chatConfig,
   llm: chatKey ? new OpenRouterClient(chatKey, chatConfig, { referer: env.GARUDA_PUBLIC_URL ? new URL(env.GARUDA_PUBLIC_URL).origin : undefined }) : undefined,
 });
-console.log(`[garuda] sandbox chat ${chat.enabled() ? `on (${chatConfig.model})` : "off (no provider key)"}`);
+log.info(`[garuda] sandbox chat ${chat.enabled() ? `on (${chatConfig.model})` : "off (no provider key)"}`);
 const tape = recorderFromEnv(env);
 let recorder: TickRecorder | undefined;
 if (tape.enabled) {
@@ -473,7 +474,7 @@ if (tape.enabled) {
     maxRows: tape.maxRows,
   });
   await recorder.start();
-  console.log(`[garuda] sandbox recorder on: ${tape.symbols.join(",")}`);
+  log.info(`[garuda] sandbox recorder on: ${tape.symbols.join(",")}`);
 }
 
 const app = buildApp({
@@ -533,6 +534,6 @@ process.on("SIGTERM", () => void shutdown());
 
 // HOST=127.0.0.1 behind a local reverse proxy (our own server); the default suits containers (Railway)
 await app.listen({ port, host: env.HOST ?? "0.0.0.0" });
-console.log(
+log.info(
   `[garuda] listening on :${port} | market ${market.name} | storage ${storage} | auth ${authOff ? "OFF (dev only)" : privy ? "Privy (email + wallets) and wallet signature" : "wallet signature"} | worker ${env.GARUDA_WORKER === "off" ? "off" : `polling every ${env.GARUDA_POLL_MS ?? 1000}ms`} | payouts ${payouts ? `${payoutExecutor!.name} split ${payoutPolicy.split} auto<=$${payoutPolicy.autoMaxUsd}${adminToken ? " admin on" : " admin OFF"}` : "off"} | chain ${chainOn ? "solana DEVNET (knights + USDC)" : "off"} | early ${earlyLabel} | routing ${router?.healthLabel() ?? "disabled"}${router?.modeReason && router.mode === "disabled" && router.config.enabled ? ` (${router.modeReason})` : ""} | SIMULATED accounts`,
 );

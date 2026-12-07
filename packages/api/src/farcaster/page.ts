@@ -134,11 +134,15 @@ ${args.body}
 </div>
 <script type="module">
   import { sdk } from ${JSON.stringify(SDK_URL)};
-  sdk.actions.ready().catch(function () {});
+  sdk.actions.ready().catch(function (err) {
+    console.warn("[garuda] miniapp ready failed", err && err.message ? err.message : err);
+  });
   var follow = document.querySelector("[data-fid]");
   if (follow) follow.addEventListener("click", function () {
     var fid = Number(follow.getAttribute("data-fid"));
-    if (fid > 0) sdk.actions.viewProfile({ fid: fid }).catch(function () {});
+    if (fid > 0) sdk.actions.viewProfile({ fid: fid }).catch(function (err) {
+      console.warn("[garuda] miniapp profile failed", err && err.message ? err.message : err);
+    });
   });
 </script>
 </body>
@@ -376,8 +380,12 @@ export function shareHtml(origin: string, cast: { hash?: string; fid?: string })
         const who = author.username ? "@" + author.username : (author.fid ? "FID " + author.fid : "");
         line.textContent = [who, loc.cast.hash || ""].filter(Boolean).join(" · ");
       }
-    } catch (e) {}
-  }).catch(function () {});
+    } catch (e) {
+      console.warn("[garuda] cast context unavailable", e && e.message ? e.message : e);
+    }
+  }).catch(function (err) {
+    console.warn("[garuda] miniapp sdk failed to load", err && err.message ? err.message : err);
+  });
 </script>`,
   });
 }
