@@ -56,12 +56,13 @@
 }
 .mini-app .mini-tiers button.on { border-color: var(--fire); }
 .mini-app .mini-wallet-note { color: var(--mute); font-size: 13px; margin: 0 0 12px; }
-.knight-stack { display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px; }
-.knight-row { border: 1px solid #2c2d30; border-radius: 14px; background: #121314; overflow: hidden; }
+.knight-stack { display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin-bottom: 16px; }
+.knight-row { display: flex; flex-direction: column; align-items: stretch; width: 100%; border: 1px solid #2c2d30; border-radius: 14px; background: #121314; overflow: hidden; }
 .knight-sum {
   display: grid;
-  grid-template-columns: 72px 1fr;
+  grid-template-columns: 72px minmax(0, 1fr);
   gap: 12px;
+  flex: none;
   width: 100%;
   padding: 10px;
   border: 0;
@@ -72,20 +73,20 @@
 }
 .knight-sum img { width: 72px; height: 88px; object-fit: cover; object-position: 50% 8%; border-radius: 10px; background: #08090a; }
 .knight-sum-copy { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.knight-sum-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.knight-sum-top { display: flex; flex-direction: row; justify-content: space-between; align-items: baseline; gap: 8px; }
 .knight-sum-top b { font-size: 22px; letter-spacing: -0.5px; }
 .knight-price { color: #ff5f01; }
-.knight-sum-line { display: flex; justify-content: space-between; gap: 8px; color: #9a9a9a; font-size: 12px; }
+.knight-sum-line { display: flex; flex-direction: row; justify-content: space-between; gap: 8px; color: #9a9a9a; font-size: 12px; white-space: nowrap; }
 .knight-sum-line span:last-child { color: #f2f0ec; }
-.knight-more { display: grid; grid-template-rows: 0fr; transition: grid-template-rows .28s ease; }
-.knight-row.open .knight-more { grid-template-rows: 1fr; }
-.knight-more-inner { overflow: hidden; padding: 0 12px; }
-.knight-row.open .knight-more-inner { padding-bottom: 12px; }
-.knight-row dl { margin: 0 0 12px; }
-.knight-row dl div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid #2c2d30; font-size: 13px; }
+.knight-more { display: block; width: 100%; max-height: 0; overflow: hidden; transition: max-height .28s ease; }
+.knight-row.open .knight-more { max-height: 720px; }
+.knight-more-inner { display: block; width: 100%; box-sizing: border-box; padding: 0 12px 12px; }
+.knight-row dl { display: block; width: 100%; margin: 0 0 12px; }
+.knight-row dl div { display: flex; flex-direction: row; justify-content: space-between; align-items: baseline; gap: 12px; width: 100%; padding: 7px 0; border-top: 1px solid #2c2d30; font-size: 13px; white-space: nowrap; }
+.knight-row dt, .knight-row dd { display: block; margin: 0; }
 .knight-row dt { color: #9a9a9a; }
-.knight-row dd { margin: 0; text-align: right; }
-.knight-row .btn { width: 100%; }
+.knight-row dd { text-align: right; }
+.knight-row .btn { display: flex; width: 100%; box-sizing: border-box; justify-content: center; }
 
 /* Geist Pixel Circle on every mini-app surface. The main site is outside .mini-app. */
 .mini-app.mini-app,

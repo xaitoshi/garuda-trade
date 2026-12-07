@@ -7,6 +7,8 @@
  *   pnpm exec tsx scripts/miniapp-home.ts
  *
  * Writes packages/web/public/miniapp-home.png (1200x800 RGB, under 1MB).
+ * The knight is the upper bust only. Dots are lifted to mid-grey (never white)
+ * and the left edge fades into the ink background.
  */
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { inflateSync } from "node:zlib";
@@ -29,22 +31,21 @@ function markSvg(): string {
   return raw.includes("</style>") ? raw.replace("</style>", `${kill}</style>`) : raw;
 }
 
-function page(): string {
+function page(which: "knight" | "copy"): string {
   const font = readFileSync(fontPath).toString("base64");
   const knight = readFileSync(knightPath).toString("base64");
   const mark = markSvg().replace("<svg ", '<svg class="mark" ');
+  const bg = which === "copy" ? "transparent" : "#08090a";
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
 <style>
 @font-face{font-family:"Geist Pixel Circle";src:url("data:font/woff2;base64,${font}") format("woff2");font-weight:400;font-display:block}
-html,body{margin:0;width:${width}px;height:${height}px;background:#08090a;overflow:hidden}
-.stage{position:relative;width:${width}px;height:${height}px;background:#08090a;overflow:hidden}
-.bust{position:absolute;top:0;right:0;width:62%;height:100%;overflow:hidden}
-.knight{position:absolute;top:18px;left:50%;height:162%;width:auto;max-width:none;transform:translateX(-50%);filter:brightness(2.15) contrast(1.55)}
-.veil{position:absolute;inset:0;background:linear-gradient(90deg,#08090a 0%,#08090a 18%,rgba(8,9,10,.88) 32%,rgba(8,9,10,.28) 48%,rgba(8,9,10,0) 62%)}
-.copy{position:absolute;left:64px;top:0;bottom:0;width:460px;display:flex;flex-direction:column;justify-content:center}
+html,body{margin:0;width:${width}px;height:${height}px;background:${bg};overflow:hidden}
+.stage{position:relative;width:${width}px;height:${height}px;background:${bg};overflow:hidden}
+.knight{position:absolute;top:4px;left:168px;height:178%;width:auto;max-width:none}
+.copy{position:absolute;left:64px;top:0;bottom:0;width:480px;display:flex;flex-direction:column;justify-content:center}
 .brand{display:flex;align-items:center;gap:18px;margin:0 0 28px}
 .brand span,h1,p{margin:0;font-family:"Geist Pixel Circle",monospace;font-weight:400;letter-spacing:-1px;line-height:1.05}
 .brand span{font-size:36px;color:#f2f0ec}
@@ -55,16 +56,24 @@ svg.mark{height:72px;width:auto;display:block}
 </head>
 <body>
 <div class="stage">
-  <div class="bust"><img class="knight" src="data:image/png;base64,${knight}" alt="" /></div>
-  <div class="veil"></div>
-  <div class="copy">
-    <div class="brand">${mark}<span>Garuda</span></div>
-    <h1>First gamified onchain prop firm</h1>
-    <p>garuda.markets</p>
-  </div>
+  ${which === "knight" ? `<img class="knight" src="data:image/png;base64,${knight}" alt="" />` : ""}
+  ${which === "copy" ? `<div class="copy"><div class="brand">${mark}<span>Garuda</span></div><h1>First gamified onchain prop firm</h1><p>garuda.markets</p></div>` : ""}
 </div>
 </body>
 </html>`;
+}
+
+/** Lift the dither a little and stop short of white, so dots stay mid-grey. */
+function tone(v: number): number {
+  if (v <= 16) return v;
+  const t = (v - 16) / (255 - 16);
+  const lifted = 16 + (255 - 16) * Math.pow(t, 0.58);
+  return Math.min(168, Math.round(lifted));
+}
+
+function smoothstep(edge0: number, edge1: number, x: number): number {
+  const t = Math.min(1, Math.max(0, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
 }
 
 function paeth(a: number, b: number, c: number): number {
@@ -77,7 +86,7 @@ function paeth(a: number, b: number, c: number): number {
   return c;
 }
 
-function flattenToRgb(png: Buffer): Buffer {
+function decodePng(png: Buffer): { rgb: Buffer; alpha: Buffer } {
   if (png.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a") throw new Error("not a png");
   let o = 8;
   const idat: Buffer[] = [];
@@ -107,6 +116,7 @@ function flattenToRgb(png: Buffer): Buffer {
   const prev = Buffer.alloc(stride);
   const row = Buffer.alloc(stride);
   const rgb = Buffer.alloc(w * h * 3);
+  const alpha = Buffer.alloc(w * h, 255);
   let src = 0;
   for (let y = 0; y < h; y++) {
     const filter = raw[src++]!;
@@ -128,14 +138,15 @@ function flattenToRgb(png: Buffer): Buffer {
     row.copy(prev);
     for (let x = 0; x < w; x++) {
       const p = x * bpp;
-      const alpha = bpp === 4 ? row[p + 3]! / 255 : 1;
-      const o3 = (y * w + x) * 3;
-      rgb[o3] = Math.round(row[p]! * alpha + INK.r * (1 - alpha));
-      rgb[o3 + 1] = Math.round(row[p + 1]! * alpha + INK.g * (1 - alpha));
-      rgb[o3 + 2] = Math.round(row[p + 2]! * alpha + INK.b * (1 - alpha));
+      const a = bpp === 4 ? row[p + 3]! : 255;
+      const i3 = (y * w + x) * 3;
+      rgb[i3] = row[p]!;
+      rgb[i3 + 1] = row[p + 1]!;
+      rgb[i3 + 2] = row[p + 2]!;
+      alpha[y * w + x] = a;
     }
   }
-  return rgb;
+  return { rgb, alpha };
 }
 
 const { chromium } = createRequire(resolve(root, "packages/web/package.json"))("playwright") as {
@@ -149,16 +160,46 @@ try {
 }
 const browserPage = await browser.newPage();
 await browserPage.setViewportSize({ width, height });
-await browserPage.setContent(page(), { waitUntil: "load" });
+
+await browserPage.setContent(page("knight"), { waitUntil: "load" });
+const knightShot = await browserPage.screenshot({ type: "png", clip: { x: 0, y: 0, width, height }, omitBackground: false });
+
+await browserPage.setContent(page("copy"), { waitUntil: "load" });
 const loaded = await browserPage.evaluate(async () => {
   await document.fonts.ready;
   return document.fonts.check('64px "Geist Pixel Circle"');
 });
 if (!loaded) throw new Error("Geist Pixel Circle did not load");
-const shot = await browserPage.screenshot({ type: "png", clip: { x: 0, y: 0, width, height }, omitBackground: false });
+const copyShot = await browserPage.screenshot({ type: "png", clip: { x: 0, y: 0, width, height }, omitBackground: true });
 await browser.close();
-const rgb = flattenToRgb(shot);
-for (let i = 0; i < rgb.length; i++) rgb[i] = Math.min(255, Math.round(rgb[i]! / 8) * 8);
+
+const knight = decodePng(knightShot);
+const copy = decodePng(copyShot);
+const rgb = Buffer.alloc(width * height * 3);
+
+for (let y = 0; y < height; y++) {
+  for (let x = 0; x < width; x++) {
+    const i = y * width + x;
+    const i3 = i * 3;
+    const fade = smoothstep(260, 720, x);
+    const r = tone(knight.rgb[i3]!);
+    const g = tone(knight.rgb[i3 + 1]!);
+    const b = tone(knight.rgb[i3 + 2]!);
+    let pr = Math.round(INK.r * (1 - fade) + r * fade);
+    let pg = Math.round(INK.g * (1 - fade) + g * fade);
+    let pb = Math.round(INK.b * (1 - fade) + b * fade);
+    const a = copy.alpha[i]! / 255;
+    if (a > 0) {
+      pr = Math.round(copy.rgb[i3]! * a + pr * (1 - a));
+      pg = Math.round(copy.rgb[i3 + 1]! * a + pg * (1 - a));
+      pb = Math.round(copy.rgb[i3 + 2]! * a + pb * (1 - a));
+    }
+    rgb[i3] = Math.min(252, Math.round(pr / 4) * 4);
+    rgb[i3 + 1] = Math.min(252, Math.round(pg / 4) * 4);
+    rgb[i3 + 2] = Math.min(252, Math.round(pb / 4) * 4);
+  }
+}
+
 const png = encodePng(width, height, rgb);
 if (png[25] !== 2) throw new Error(`color type ${png[25]}`);
 if (png.length >= 1_000_000) throw new Error(`png is ${png.length} bytes`);
