@@ -56,6 +56,49 @@
 }
 .mini-app .mini-tiers button.on { border-color: var(--fire); }
 .mini-app .mini-wallet-note { color: var(--mute); font-size: 13px; margin: 0 0 12px; }
+.knight-carousel {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding-inline: 16px;
+  margin: 0 -16px 16px;
+  padding: 0 16px 8px;
+  scrollbar-width: none;
+}
+.knight-carousel::-webkit-scrollbar { display: none; }
+.knight-card {
+  position: relative;
+  flex: 0 0 86%;
+  scroll-snap-align: center;
+  min-height: 560px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #08090a;
+  border: 1px solid #2c2d30;
+}
+.knight-card .knight-fill { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 18%; }
+.knight-card-shade {
+  position: absolute; inset: 0;
+  background: linear-gradient(180deg, rgba(8,9,10,.15) 0%, rgba(8,9,10,.55) 38%, #08090a 68%);
+}
+.knight-card-body {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: 560px;
+  padding: 16px;
+  box-sizing: border-box;
+}
+.knight-card h2 { margin: 0; font-size: 36px; letter-spacing: -1px; }
+.knight-price { margin: 4px 0 12px; font-size: 22px; color: #ff5f01; }
+.knight-card dl { margin: 0 0 14px; }
+.knight-card dl div { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-top: 1px solid #2c2d30; font-size: 13px; }
+.knight-card dt { color: #9a9a9a; }
+.knight-card dd { margin: 0; text-align: right; }
+.knight-card .btn { width: 100%; }
 
 /* Geist Pixel Circle on every mini-app surface. The main site is outside .mini-app. */
 .mini-app.mini-app,

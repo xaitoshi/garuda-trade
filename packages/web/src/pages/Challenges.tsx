@@ -7,6 +7,7 @@ import { useSession } from "../lib/session";
 import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
 import { eligibilityFor } from "../lib/eligibility";
 import { LEVELS, randomKnightName, type KnightLevel } from "../lib/knight";
+import { maxPublishedLeverage, tierFacts } from "../lib/tierFacts";
 import { pct, shortAddr, usd } from "../lib/format";
 import { squireLaunch } from "../lib/squire";
 import { CONFIRMING_LABEL, checkoutExplorerUrl, checkoutNetworkLabel, knightMintLabel, showConfirmingSpinner, type KnightMintStatus } from "../lib/checkoutTransition";
@@ -112,15 +113,43 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   return (
     <main className={mini ? "pg-challenges mini-start" : "pg-challenges"} data-testid={mini ? "mini-checkout" : "challenges"}>
       {mini && (
-        <div className="mini-tiers" data-testid="mini-tiers">
+        <div className="knight-carousel" data-testid="knight-carousel">
           {PAID.map((t) => {
             const spec = tiers[t];
-            if (wl.has(t)) return <Link key={t} to="/challenges">Open on Garuda · {spec.name}</Link>;
+            const facts = tierFacts({
+              accountSize: spec.accountSize,
+              fee: spec.fee,
+              profitTargetPct: common.profitTargetPct,
+              maxDrawdownPct: common.maxDrawdownPct,
+              dailyLossPct: common.dailyLossPct,
+              profitSplit: common.profitSplit,
+              minTradingDays: common.minTradingDays,
+              bestDayMaxShare: common.bestDayMaxShare,
+              maxLeverage: maxPublishedLeverage(rules.markets),
+            });
+            const waiting = wl.has(t);
+            const squireClosed = t === "squire" && sq !== undefined && sqView && !sqView.open;
             return (
-              <button key={t} type="button" className={sel === t ? "on" : ""} onClick={() => choose(t)}>
-                <b>{spec.name}</b>
-                <span>{usd(spec.accountSize)} · {usd(spec.fee, 0)}</span>
-              </button>
+              <article key={t} className="knight-card" data-testid={`knight-card-${t}`}>
+                <KnightImg level={lvl(t)} variant="card" fill alt="" />
+                <div className="knight-card-shade" />
+                <div className="knight-card-body">
+                  <h2>{spec.name}</h2>
+                  <p className="knight-price">{usd(spec.fee, spec.fee % 1 ? 2 : 0)}</p>
+                  <dl>
+                    {facts.map((f) => (
+                      <div key={f.label}><dt>{f.label}</dt><dd>{f.value}</dd></div>
+                    ))}
+                  </dl>
+                  {waiting ? (
+                    <Link className="btn btn-fire" to="/challenges">Open on garuda.markets</Link>
+                  ) : (
+                    <button type="button" className="btn btn-fire" disabled={Boolean(squireClosed)} onClick={() => choose(t)} data-testid={`mini-buy-${t}`}>
+                      {squireClosed ? sqView?.btn : sel === t ? "Checkout below" : "Buy"}
+                    </button>
+                  )}
+                </div>
+              </article>
             );
           })}
         </div>
