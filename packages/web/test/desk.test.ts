@@ -3,6 +3,7 @@ import bs58 from "bs58";
 import { MINIAPP_TRADING } from "../src/lib/farcasterFlag";
 import { deskOrdersAllowed, signInWithSolanaProvider, tradingWalletStatus, type MiniappSigner, type SolanaProbe } from "../src/lib/desk";
 import { roundSize, sizeForPct } from "../src/lib/trade";
+import { limitTone } from "../src/lib/deskMeters";
 
 const probe = (over: Partial<{ inMiniApp: boolean; provider: Partial<MiniappSigner> | null; throwProvider: boolean }>): SolanaProbe => ({
   inMiniApp: async () => over.inMiniApp ?? false,
@@ -68,6 +69,15 @@ describe("mini app desk", () => {
       },
     });
     expect(session.token).toBe("gr_fc");
+  });
+
+  it("colours a loss meter amber from 70% used and red from 90%", () => {
+    expect(limitTone(0.69)).toBe("ok");
+    expect(limitTone(0.7)).toBe("amber");
+    expect(limitTone(0.89)).toBe("amber");
+    expect(limitTone(0.9)).toBe("red");
+    expect(limitTone(0.46)).toBe("ok");
+    expect(limitTone(0.2, true)).toBe("red");
   });
 
   it("sizes the ticket in base units from equity and leverage, and does not invent a leverage field", () => {
