@@ -14,6 +14,18 @@ export const HOSTED_MANIFEST_URL = "https://api.farcaster.xyz/miniapps/hosted-ma
 /** Public URL is https://garuda.markets/api/webhook. Nginx strips /api, so the process serves this path. */
 export const WEBHOOK_PATH = "/webhook";
 
+/**
+ * Origin for mini app embeds, launch URLs, and OG images.
+ * `GARUDA_PUBLIC_URL` stays the API origin (knight NFT metadata). When it ends in `/api`,
+ * the site origin is that value without the suffix. `MINIAPP_ORIGIN` (or `MINIAPP_PUBLIC_URL`) overrides it.
+ * No new variable is required in production: `https://garuda.markets/api` becomes `https://garuda.markets`.
+ */
+export function miniappOrigin(env: NodeJS.ProcessEnv = process.env, fallback = "https://garuda.markets"): string {
+  const explicit = (env.MINIAPP_ORIGIN ?? env.MINIAPP_PUBLIC_URL ?? "").trim();
+  const raw = explicit || (env.GARUDA_PUBLIC_URL ?? "").trim() || fallback;
+  return raw.replace(/\/+$/, "").replace(/\/api$/i, "") || fallback.replace(/\/+$/, "");
+}
+
 /** Hosted manifest castShareUrl. */
 export const CAST_SHARE_PATH = "/m/share";
 

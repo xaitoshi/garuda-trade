@@ -8,7 +8,7 @@ import { createTestDb } from "@garuda/db";
 import type { Fill, Order } from "@garuda/sim-engine";
 import { AuthService, InMemoryNotificationStore, InMemoryPayoutStore, InMemoryTraderStore, PgNotificationStore, PgTraderStore, PayoutService, buildApp, type Payout } from "../src/index.js";
 import { WEEK_MS, rMultiple } from "../src/farcaster/cards.js";
-import { FARCASTER_OWNER, HOSTED_MANIFEST_URL } from "../src/farcaster/manifest.js";
+import { FARCASTER_OWNER, HOSTED_MANIFEST_URL, miniappOrigin } from "../src/farcaster/manifest.js";
 import { parseMiniappEmbed } from "../src/farcaster/page.js";
 import { pngSize } from "../src/farcaster/png.js";
 import { makeRig } from "./helpers.js";
@@ -269,6 +269,53 @@ describe("farcaster mini app", () => {
     const gone = signedEvent(1490687, { event: "miniapp_removed" });
     expect((await app.inject({ method: "POST", url: "/webhook", payload: gone })).statusCode).toBe(200);
     expect((await notes.get(1490687, token))?.enabled).toBe(false);
+  });
+
+  it("derives the mini app origin by stripping a trailing /api, without a new env var", () => {
+    expect(miniappOrigin({ GARUDA_PUBLIC_URL: "https://garuda.markets/api" })).toBe("https://garuda.markets");
+    expect(miniappOrigin({ GARUDA_PUBLIC_URL: "https://garuda.markets/api/" })).toBe("https://garuda.markets");
+    expect(miniappOrigin({ GARUDA_PUBLIC_URL: "https://garuda.markets" })).toBe("https://garuda.markets");
+    expect(miniappOrigin({ GARUDA_PUBLIC_URL: "http://localhost:4500" })).toBe("http://localhost:4500");
+    expect(miniappOrigin({ GARUDA_PUBLIC_URL: "https://garuda.markets/api", MINIAPP_ORIGIN: "https://preview.example" })).toBe("https://preview.example");
+    expect(miniappOrigin({ MINIAPP_PUBLIC_URL: "https://alias.example/" })).toBe("https://alias.example");
+    expect(miniappOrigin({})).toBe("https://garuda.markets");
+  });
+
+  it("writes embed and launch URLs on the site origin when the API origin ends in /api", async () => {
+    const rig = makeRig();
+    const app = buildApp({
+      service: rig.svc,
+      rateLimits: false,
+      now: () => rig.clock.t,
+      miniapp: { origin: "https://garuda.markets/api" },
+    });
+    const home = parseMiniappEmbed((await app.inject({ method: "GET", url: "/m" })).body);
+    expect(home.imageUrl).toBe("https://garuda.markets/m/og/home.png");
+    expect(home.button.action.url).toBe("https://garuda.markets/m");
+    expect(home.button.action.splashImageUrl).toBe("https://garuda.markets/m/splash.png");
+    const share = parseMiniappEmbed((await app.inject({ method: "GET", url: "/m/share" })).body);
+    expect(share.imageUrl).toBe("https://garuda.markets/m/og/share.png");
+    expect(share.button.action.url).toBe("https://garuda.markets/m/share");
+    const frame = (await app.inject({ method: "GET", url: "/m/start" })).body;
+    expect(frame).toContain("https://garuda.markets/m/start");
+    expect(frame).not.toContain("https://garuda.markets/api/m");
+  });
+
+  it("rejects a non-JSON webhook with 415 and stores nothing", async () => {
+    const rig = makeRig();
+    const notes = new InMemoryNotificationStore();
+    const app = buildApp({ service: rig.svc, notifications: notes, rateLimits: false, now: () => 50 });
+    for (const contentType of ["text/plain", "application/octet-stream"]) {
+      const r = await app.inject({
+        method: "POST",
+        url: "/webhook",
+        headers: { "content-type": contentType },
+        payload: "not json",
+      });
+      expect(r.statusCode, contentType).toBe(415);
+      expect(r.json()).toMatchObject({ error: "unsupported_media_type" });
+    }
+    expect(await notes.get(1490687, "notif_token_do_not_echo")).toBeUndefined();
   });
 
   it("persists a notification token in the database", async () => {

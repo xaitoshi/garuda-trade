@@ -350,6 +350,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (err instanceof z.ZodError) {
       return reply.status(400).send({ error: "invalid_request", issues: err.issues });
     }
+    const statusCode = (err as { statusCode?: number; code?: string }).statusCode;
+    const code = (err as { code?: string }).code;
+    if (statusCode === 415 || code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
+      return reply.status(415).send({ error: "unsupported_media_type", message: "Unsupported Media Type" });
+    }
     app.log.error(err);
     return reply.status(500).send({ error: "internal_error", message: (err as Error).message });
   });

@@ -102,7 +102,7 @@ HTML is the default for the page routes. `Accept: application/json` returns the 
 
 Image routes: `/m/og/home.png`, `/m/og/trade/:id.png`, `/m/og/trader/:handle.png`, `/m/og/payout/:id.png`, `/m/og/challenge/:id.png`, `/m/og/leaderboard.png`, `/m/og/start.png`.
 
-Public origin for absolute image and launch URLs is `GARUDA_PUBLIC_URL` (already used for knight metadata), otherwise `https://garuda.markets`. No new secret.
+Embeds, launch URLs, and OG image URLs use `MINIAPP_ORIGIN` when set, otherwise `GARUDA_PUBLIC_URL` with a trailing `/api` removed (`https://garuda.markets/api` → `https://garuda.markets`). `GARUDA_PUBLIC_URL` itself is unchanged and still feeds knight NFT metadata. No new variable is required on deploy.
 
 The weekly board and the trade cards call `store.list()`, the same full read the existing `/leaderboard` does.
 

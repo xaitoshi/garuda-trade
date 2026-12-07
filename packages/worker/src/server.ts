@@ -65,6 +65,7 @@ import {
   InMemoryNotificationStore,
   PgNotificationStore,
   type NotificationStore,
+  miniappOrigin,
 } from "@garuda/api";
 import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, knightMintConfig, loadKeypairFile, resolveChainMode } from "@garuda/chain";
 import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, keypairFromSecret, verifyUsdcPayment, type EarlyCluster } from "@garuda/chain";
@@ -482,7 +483,7 @@ const app = buildApp({
   referrals,
   traders: traderStore,
   notifications: notificationStore,
-  miniapp: { origin: publicUrl },
+  miniapp: { origin: miniappOrigin(env, `http://localhost:${port}`) },
   service,
   purchases,
   launch: { sale: squireSale, waitlist: tierWaitlist, blockhash: mainnetUsdc ? () => mainnetUsdc!.latestBlockhash() : undefined },

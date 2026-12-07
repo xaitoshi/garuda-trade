@@ -13,7 +13,7 @@ import {
   type VenueFill,
 } from "./cards.js";
 import { InMemoryTraderStore, normalizeHandle, toPublicHandle, type TraderStore } from "./handles.js";
-import { CAST_SHARE_PATH, FARCASTER_OWNER, HOSTED_MANIFEST_URL, WEBHOOK_PATH } from "./manifest.js";
+import { CAST_SHARE_PATH, FARCASTER_OWNER, HOSTED_MANIFEST_URL, WEBHOOK_PATH, miniappOrigin } from "./manifest.js";
 import { InMemoryNotificationStore, acceptWebhook, type NotificationStore } from "./notifications.js";
 import {
   homeHtml,
@@ -62,7 +62,7 @@ const png = (reply: FastifyReply, body: Buffer) => reply.header("content-type", 
 export function registerFarcasterRoutes(app: FastifyInstance, opts: FarcasterRouteOpts) {
   const traders = opts.traders ?? new InMemoryTraderStore();
   const notifications = opts.notifications ?? new InMemoryNotificationStore();
-  const origin = (opts.origin ?? "https://garuda.markets").replace(/\/$/, "");
+  const origin = miniappOrigin({ GARUDA_PUBLIC_URL: opts.origin });
   const venues = async (id: string): Promise<VenueFill[]> => {
     if (opts.venueFills) return opts.venueFills(id);
     if (opts.fundedLive) return opts.fundedLive.publicFills(id);
@@ -84,6 +84,8 @@ export function registerFarcasterRoutes(app: FastifyInstance, opts: FarcasterRou
   app.get("/.well-known/farcaster.json", async (_req, reply) => reply.code(307).header("location", HOSTED_MANIFEST_URL).send());
 
   app.post(WEBHOOK_PATH, async (req, reply) => {
+    const type = String(req.headers["content-type"] ?? "").split(";")[0]?.trim().toLowerCase();
+    if (type !== "application/json") throw new ServiceError(415, "unsupported_media_type", "Unsupported Media Type");
     await acceptWebhook(req.body, notifications, opts.now());
     return reply.status(200).send({ ok: true });
   });
