@@ -160,6 +160,21 @@ Fire is the accent (the top rule, the primary button, the eyebrow). It is not a 
 
 The share image is the same palette, 3:2, drawn on the server (no browser, no native canvas). It does not invent a figure the JSON view does not have.
 
+Display type on these images, and on mini app headings and big figures, is the site's dotted face: **Geist Pixel Circle** (`packages/web/public/fonts/GeistPixel-Circle.woff2`), the same file `pilot-theme.css` loads as `--display`. Body copy stays Inter.
+
+### Manifest images
+
+These four files ship in `packages/web/public` and are served at the site root. The hosted manifest should point at them:
+
+| File | Size | URL |
+| --- | --- | --- |
+| `icon.png` | 1024×1024 RGB, no alpha | `https://garuda.markets/icon.png` |
+| `splash.png` | 200×200, mark on `#08090a` | `https://garuda.markets/splash.png` |
+| `miniapp-embed.png` | 1200×800, “Garuda” and “Tame the Phoenix” | `https://garuda.markets/miniapp-embed.png` |
+| `og.png` | 1200×630, same lockup for og and hero | `https://garuda.markets/og.png` |
+
+The mark is `packages/web/public/brand/garuda-mark.svg`. Ground is `#08090a`. `splashBackgroundColor` stays `#08090a`.
+
 ## 7. Start a challenge
 
 `/m/start` in the web app renders the existing challenge checkout: tier choice, `usePurchase`, `payQuote`, `confirmPayment`, and `CheckoutTransition`. Server purchase routes are unchanged.
