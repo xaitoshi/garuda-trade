@@ -118,6 +118,8 @@ export class DevnetPhoenixVenue implements FundedVenue {
   async place(order: VenueOrder): Promise<{ signature: string; price: number; size: number }> {
     const ixs = await this.buildOrderIxs(order);
     const signature = await this.sendIxs(ixs);
+    // The chain fill is not decoded here. The gateway applies whatever size a venue reports;
+    // this sender reports the requested size and the price cap. Reconcile is the backstop.
     return { signature, price: order.limitPrice, size: order.size };
   }
 

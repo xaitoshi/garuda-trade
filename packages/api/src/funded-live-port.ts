@@ -14,6 +14,10 @@ export interface FundedLiveOrder {
   type?: "market" | "limit";
   limitPrice?: number;
   accountSizeUsd?: number;
+  /** Market IOC price cap. Triggered limits pass the trader's limit here. */
+  priceLimit?: number;
+  /** Which path built the order. Logged only. */
+  source?: "place" | "trigger" | "breach" | "archive" | "flatten" | "correct";
 }
 
 export interface FundedSubaccountView {
@@ -55,6 +59,7 @@ export interface FundedLivePort {
     fundingEnabled?: boolean;
     mainnet?: boolean;
     killSwitch?: boolean;
+    autoCorrect?: boolean;
     cluster?: string;
     caps?: { maxOrderNotionalUsd: number; maxAccountNotionalUsd: number; maxGlobalNotionalUsd: number; maxLeverage: number };
     accounts?: FundedSubaccountView[];
@@ -66,5 +71,8 @@ export interface FundedLivePort {
   resumeAccount?(challengeId: string, actor: string): Promise<void>;
   fundAccount?(challengeId: string): Promise<{ ok: boolean; reason?: string; status: string }>;
   flatten?(actor: string): Promise<{ planned: number; sent: number }>;
-  reconcile?(): Promise<{ drift: { challengeId: string; symbol: string; expected: number; actual: number }[] }>;
+  reconcile?(): Promise<{
+    drift: { challengeId: string; symbol: string; expected: number; actual: number }[];
+    corrected?: { challengeId: string; symbol: string; side?: "buy" | "sell"; size: number; ok: boolean; reason?: string }[];
+  }>;
 }

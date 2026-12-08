@@ -15,6 +15,11 @@ export interface FundedLiveConfig {
   allowMainnet: boolean;
   /** Env kill switch. Resume is refused while this is set. */
   killSwitch: boolean;
+  /**
+   * Reconcile may send a reduce-only order that cuts excess venue exposure.
+   * Default false. Exact string `true` only. Never adds exposure.
+   */
+  autoCorrect: boolean;
   cluster: FundedCluster;
   markets: string[];
   maxOrderNotionalUsd: number;
@@ -43,6 +48,13 @@ export interface FundedLiveOrder {
   limitPrice?: number;
   /** Funded account size. Used for the leverage cap once the row exists. */
   accountSizeUsd?: number;
+  /**
+   * Market IOC price cap. When set on a market order, this replaces the slippage band.
+   * Triggered limits use the trader's limit so the send cannot fill through it.
+   */
+  priceLimit?: number;
+  /** Which gateway path built this order. Logged only. Not a secret. */
+  source?: "place" | "trigger" | "breach" | "archive" | "flatten" | "correct";
 }
 
 export interface FundedLiveFill {
@@ -161,6 +173,7 @@ export function fundedLiveConfigFromEnv(env: Record<string, string | undefined> 
     fundingEnabled: exactTrue(env.FUNDED_SUBACCOUNT_FUNDING),
     allowMainnet,
     killSwitch: exactTrue(env.FUNDED_LIVE_KILL),
+    autoCorrect: exactTrue(env.FUNDED_LIVE_AUTO_CORRECT),
     cluster,
     markets,
     maxOrderNotionalUsd: num(env, "FUNDED_LIVE_MAX_ORDER_NOTIONAL_USD", 10_000),
@@ -282,6 +295,8 @@ export class MockFundedVenue implements FundedVenue {
   error: Error = new VenueError("transient", true);
   /** When true, preview throws. place() is still not called by dry run. */
   previewThrows = false;
+  /** Fraction of the requested size a successful place() reports. 1 fills the order. */
+  fillFraction = 1;
   private seen = new Map<string, { signature: string; price: number; size: number }>();
   /** Legacy aggregate, kept in step with `books`. */
   book: Record<string, number> = {};
@@ -313,12 +328,13 @@ export class MockFundedVenue implements FundedVenue {
       this.failTimes -= 1;
       throw this.error;
     }
-    const res = { signature: `sig_${this.calls.length}`, price: order.limitPrice, size: order.size };
+    const frac = this.fillFraction > 0 && this.fillFraction < 1 ? this.fillFraction : 1;
+    const res = { signature: `sig_${this.calls.length}`, price: order.limitPrice, size: order.size * frac };
     this.seen.set(order.clientOrderId, res);
     const sign = order.side === "buy" ? 1 : -1;
     const book = (this.books[order.subaccountIndex] ??= {});
-    book[order.symbol] = (book[order.symbol] ?? 0) + sign * order.size;
-    this.book[order.symbol] = (this.book[order.symbol] ?? 0) + sign * order.size;
+    book[order.symbol] = (book[order.symbol] ?? 0) + sign * res.size;
+    this.book[order.symbol] = (this.book[order.symbol] ?? 0) + sign * res.size;
     return res;
   }
 
@@ -347,6 +363,7 @@ export interface FundedLiveStatus {
   fundingEnabled: boolean;
   mainnet: boolean;
   killSwitch: boolean;
+  autoCorrect: boolean;
   markets: string[];
   cluster: FundedCluster;
   delegateKeyLoaded: boolean;
@@ -481,6 +498,7 @@ export class FundedLiveRouter {
       fundingEnabled: this.config.fundingEnabled,
       mainnet: this.config.allowMainnet,
       killSwitch: this.config.killSwitch,
+      autoCorrect: this.config.autoCorrect,
       markets: this.config.markets,
       cluster: this.config.cluster,
       delegateKeyLoaded: Boolean(this.venue) && this.mode === "live",
@@ -656,7 +674,9 @@ export class FundedLiveRouter {
   }
 
   private toVenue(order: FundedLiveOrder, sub: number, increasing: boolean): VenueOrder {
-    const limit = order.type === "limit" && order.limitPrice ? order.limitPrice : this.limitPrice(order.side, order.refPrice);
+    const fromLimit = order.type === "limit" && order.limitPrice ? order.limitPrice : undefined;
+    const fromCap = order.priceLimit && order.priceLimit > 0 ? order.priceLimit : undefined;
+    const limit = fromLimit ?? fromCap ?? this.limitPrice(order.side, order.refPrice);
     return {
       clientOrderId: order.clientOrderId,
       symbol: order.symbol,
@@ -703,7 +723,7 @@ export class FundedLiveRouter {
         }
       }
       this.log(
-        `dry_run challenge=${order.challengeId} sub=${sub} symbol=${order.symbol} side=${order.side} size=${order.size} type=${built.orderType} limit=${built.limitPrice} reduceOnly=${built.reduceOnly}`,
+        `dry_run challenge=${order.challengeId} sub=${sub} symbol=${order.symbol} side=${order.side} size=${order.size} type=${built.orderType} limit=${built.limitPrice} reduceOnly=${built.reduceOnly} source=${order.source ?? "place"}`,
       );
     } else {
       this.log(`dry_run challenge=${order.challengeId} symbol=${order.symbol} size=${order.size} status=skipped`);
@@ -769,15 +789,18 @@ export class FundedLiveRouter {
       attempts += 1;
       try {
         const fill = await this.venue.place(venueOrder);
+        const filled = Math.max(0, Math.min(order.size, fill.size));
+        const filledSigned = order.side === "buy" ? filled : -filled;
+        const booked = order.positionSize + filledSigned;
         const attempt: FundedLiveAttempt = {
           id: `fl_${order.challengeId}_${order.clientOrderId}`,
           clientOrderId: order.clientOrderId,
           challengeId: order.challengeId,
           symbol: order.symbol,
           side: order.side,
-          size: fill.size,
+          size: filled,
           price: fill.price,
-          notional: fill.size * fill.price,
+          notional: filled * fill.price,
           status: "sent",
           signature: fill.signature,
           subaccountIndex: row.subaccountIndex,
@@ -785,10 +808,10 @@ export class FundedLiveRouter {
           ts: this.now(),
         };
         await this.store.insert(attempt);
-        this.remember(order.challengeId, order.symbol, next, fill.price);
+        this.remember(order.challengeId, order.symbol, booked, fill.price);
         await this.persist(row);
-        this.log(`sent challenge=${order.challengeId} symbol=${order.symbol} size=${fill.size} sig=${fill.signature} sub=${row.subaccountIndex}`);
-        return { ok: true, price: fill.price, size: fill.size, signature: fill.signature, subaccountIndex: row.subaccountIndex, liquidity: "taker" };
+        this.log(`sent challenge=${order.challengeId} symbol=${order.symbol} size=${filled} sig=${fill.signature} sub=${row.subaccountIndex} source=${order.source ?? "place"}`);
+        return { ok: true, price: fill.price, size: filled, signature: fill.signature, subaccountIndex: row.subaccountIndex, liquidity: "taker" };
       } catch (e) {
         const retryable = !(e instanceof VenueError) || e.retryable;
         lastError = e instanceof Error ? e.message : String(e);
@@ -833,15 +856,35 @@ export class FundedLiveRouter {
   }
 
   /**
-   * Compare each subaccount to the size this process sent there.
-   * Drift halts that account only. It does not write a trader fill and it does not flatten.
+   * A reduce that moves the venue toward `expected` without adding exposure.
+   * Undefined when the only way to match the book is to add size.
    */
-  async reconcile(): Promise<{ drift: { challengeId: string; symbol: string; expected: number; actual: number }[] }> {
-    if (!this.venue?.snapshot || this.mode !== "live") return { drift: [] };
+  private excessCut(expected: number, actual: number): { side: "buy" | "sell"; size: number } | undefined {
+    if (Math.abs(actual) <= 1e-8) return undefined;
+    const same = expected === 0 || Math.sign(expected) === Math.sign(actual);
+    if (same && Math.abs(expected) >= Math.abs(actual) - 1e-8) return undefined;
+    const target = same ? expected : 0;
+    const delta = target - actual;
+    if (Math.abs(delta) <= 1e-8) return undefined;
+    return { side: delta > 0 ? "buy" : "sell", size: Math.abs(delta) };
+  }
+
+  /**
+   * Compare each subaccount to the size this process sent there.
+   * Drift halts that account only. It does not write a trader fill.
+   * Auto-correct, off unless FUNDED_LIVE_AUTO_CORRECT=true, may send a reduce-only
+   * order that cuts excess venue size. It does not add exposure and it does not resume the account.
+   */
+  async reconcile(): Promise<{
+    drift: { challengeId: string; symbol: string; expected: number; actual: number }[];
+    corrected: { challengeId: string; symbol: string; side?: "buy" | "sell"; size: number; ok: boolean; reason?: string }[];
+  }> {
+    if (!this.venue?.snapshot || this.mode !== "live") return { drift: [], corrected: [] };
     await this.init();
     const snap = await this.venue.snapshot();
     const byIndex = new Map(snap.map((s) => [s.subaccountIndex, s]));
     const drift: { challengeId: string; symbol: string; expected: number; actual: number }[] = [];
+    const corrected: { challengeId: string; symbol: string; side?: "buy" | "sell"; size: number; ok: boolean; reason?: string }[] = [];
     for (const row of this.accounts.values()) {
       const actual = byIndex.get(row.subaccountIndex)?.positions ?? {};
       const expected = this.positions.get(row.challengeId);
@@ -861,13 +904,46 @@ export class FundedLiveRouter {
         row.driftDetail = JSON.stringify(diffs);
         for (const d of diffs) drift.push({ challengeId: row.challengeId, ...d });
         this.log(`drift challenge=${row.challengeId} sub=${row.subaccountIndex} ${row.driftDetail}`);
+        if (this.config.autoCorrect) {
+          for (const d of diffs) {
+            const cut = this.excessCut(d.expected, d.actual);
+            if (!cut) {
+              this.log(`auto_correct skipped challenge=${row.challengeId} symbol=${d.symbol} reason=would_increase`);
+              corrected.push({ challengeId: row.challengeId, symbol: d.symbol, size: 0, ok: false, reason: "would_increase" });
+              continue;
+            }
+            const price = expected?.get(d.symbol)?.price ?? 1;
+            const res = await this.submit({
+              challengeId: row.challengeId,
+              clientOrderId: `correct_${row.challengeId}_${d.symbol}_${Math.round(d.expected * 1e6)}_${Math.round(d.actual * 1e6)}`,
+              symbol: d.symbol,
+              side: cut.side,
+              size: cut.size,
+              reduceOnly: true,
+              refPrice: price > 0 ? price : 1,
+              positionSize: d.actual,
+              type: "market",
+              accountSizeUsd: row.accountSizeUsd,
+              source: "correct",
+            });
+            this.remember(row.challengeId, d.symbol, d.expected, price > 0 ? price : 1);
+            corrected.push({
+              challengeId: row.challengeId,
+              symbol: d.symbol,
+              side: cut.side,
+              size: cut.size,
+              ok: res.ok,
+              ...(res.ok ? {} : { reason: res.reason }),
+            });
+          }
+        }
       } else {
         row.drift = false;
         row.driftDetail = undefined;
       }
       await this.persist(row);
     }
-    return { drift };
+    return { drift, corrected };
   }
 
   /**
@@ -895,11 +971,11 @@ export class FundedLiveRouter {
           positionSize: p.size,
           type: "market",
           accountSizeUsd: row.accountSizeUsd,
+          source: "flatten",
         };
         if (this.mode !== "live" || !this.venue) {
-          const built = this.toVenue(order, row.subaccountIndex, false);
-          if (this.venue?.preview) await this.venue.preview(built).catch(() => undefined);
-          this.log(`flatten dry_run challenge=${row.challengeId} sub=${row.subaccountIndex} symbol=${symbol} size=${order.size}`);
+          if (this.mode === "dry_run") await this.recordDryRun(order);
+          else this.log(`flatten dry_run challenge=${row.challengeId} sub=${row.subaccountIndex} symbol=${symbol} size=${order.size}`);
           continue;
         }
         const res = await this.submit(order);

@@ -178,6 +178,47 @@ export class SimEngine {
     return { order, fills, ...this.execStats(fills, req.side, m) };
   }
 
+  /**
+   * Park a limit or a stop without matching it. Live funded brackets use this so a
+   * protective order cannot fill in the simulator ahead of the venue.
+   */
+  rest(account: SimAccount, req: OrderRequest, now: number): OrderResult {
+    const order: Order = {
+      id: account.nextId("ord"),
+      symbol: req.symbol,
+      side: req.side,
+      type: req.type,
+      size: req.size,
+      remaining: req.size,
+      limitPrice: req.limitPrice,
+      triggerPrice: req.type === "stop" ? req.triggerPrice : undefined,
+      reduceOnly: req.reduceOnly ?? false,
+      postOnly: req.postOnly ?? false,
+      status: "open",
+      createdAt: now,
+      updatedAt: now,
+    };
+    account.orders.set(order.id, order);
+    const reject = (reason: string): OrderResult => {
+      order.status = "rejected";
+      order.rejectReason = reason;
+      order.remaining = 0;
+      return { order, fills: [] };
+    };
+    if (req.type === "market") return reject("rest_market");
+    if (!(req.size > 0) || !Number.isFinite(req.size)) return reject("invalid_size");
+    if (req.type === "limit" && !(req.limitPrice! > 0)) return reject("invalid_limit_price");
+    if (req.type === "stop" && !(req.triggerPrice! > 0)) return reject("invalid_trigger_price");
+    if (order.reduceOnly) {
+      const pos = account.positionSize(order.symbol);
+      const reducible = req.side === "buy" ? Math.max(0, -pos) : Math.max(0, pos);
+      if (reducible <= EPS) return reject("reduce_only_no_position");
+      order.remaining = Math.min(order.remaining, reducible);
+      order.size = order.remaining;
+    }
+    return { order, fills: [] };
+  }
+
   cancel(account: SimAccount, orderId: string, now: number): Order | undefined {
     const o = account.orders.get(orderId);
     if (!o) return undefined;
@@ -450,7 +491,7 @@ export class SimEngine {
   applyExternalFill(
     account: SimAccount,
     req: OrderRequest,
-    exec: { price: number; size: number; now: number },
+    exec: { price: number; size: number; now: number; forced?: boolean },
   ): OrderResult {
     const now = exec.now;
     const size = exec.size;
@@ -472,8 +513,22 @@ export class SimEngine {
     };
     account.orders.set(order.id, order);
     if (!(size > 0) || !(exec.price > 0)) return { order, fills: [] };
-    const fill = this.applyFill(account, order, size, exec.price, "taker", now, false);
+    const fill = this.applyFill(account, order, size, exec.price, "taker", now, exec.forced ?? false);
     return { order, fills: [fill], ...this.execStats([fill], req.side, exec.price) };
+  }
+
+  /**
+   * Fill an order that already rests, at a venue price and size. The book is not walked.
+   * The caller updates `remaining` and status. A later book update must not fill this size again.
+   */
+  fillResting(
+    account: SimAccount,
+    order: Order,
+    exec: { price: number; size: number; now: number; forced?: boolean },
+  ): Fill | undefined {
+    if (!(exec.size > 0) || !(exec.price > 0)) return undefined;
+    if (exec.size > order.remaining + EPS) return undefined;
+    return this.applyFill(account, order, exec.size, exec.price, "taker", exec.now, exec.forced ?? false);
   }
 
   /** Apply one execution to the position + ledger. Average-entry accounting, supports flips. */

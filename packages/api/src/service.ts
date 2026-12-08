@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import type { FundedLivePort } from "./funded-live-port.js";
+import type { FundedLiveOrder, FundedLivePort } from "./funded-live-port.js";
+import { bookMid, closeClientOrderId, nextTrigger, triggerClientOrderId } from "./funded-exec.js";
 import { deriveKnightState, isKnightTier, isLive, type KnightHistoryRow, type KnightInfo, type KnightNft, type KnightTier, type MintKnightResult } from "@garuda/chain";
 import type { MarketDataProvider, MarketSnapshot } from "@garuda/market-data";
 import {
@@ -899,19 +900,22 @@ export class ChallengeService {
     const newFills: Fill[] = [];
     for (const [sym, snap] of results) {
       snaps.set(sym, snap);
-      newFills.push(...this.applySnapshot(ch, snap, t));
+      newFills.push(...(await this.applySnapshot(ch, snap, t)));
     }
     this.logFills(ch, newFills);
-    this.attachTakeProfits(ch, newFills);
-    this.evaluateRisk(ch, t);
+    await this.attachTakeProfits(ch, newFills);
+    await this.evaluateRisk(ch, t);
     await this.maybeLevelUp(ch, t);
     return snaps;
   }
 
   /** Ingest one snapshot: marks, funding accrual, resting-order fills (leverage re-checked at fill time). */
-  private applySnapshot(ch: Challenge, snap: MarketSnapshot, t: number): Fill[] {
+  private async applySnapshot(ch: Challenge, snap: MarketSnapshot, t: number): Promise<Fill[]> {
     this.ingest(ch, snap);
     this.engine.accrueFunding(ch.account, snap.symbol, snap.markPrice, snap.fundingRateHourly, t);
+    const phase = this.fundedPhase(ch);
+    if (phase === "live") return this.executeResting(ch, snap.book, t);
+    if (phase === "dry_run") await this.auditResting(ch, snap.book);
     return this.engine.onBook(ch.account, snap.book, t, this.fillGate(ch, t));
   }
 
@@ -976,24 +980,36 @@ export class ChallengeService {
    * fills (refresh and the streaming path). When either one closes the position the other is cancelled (the engine
    * drops reduce-only orders on a flat book).
    */
-  private attachTakeProfits(ch: Challenge, fills: Fill[]): void {
+  private async attachTakeProfits(ch: Challenge, fills: Fill[]): Promise<void> {
     const bySide = new Map<string, number>();
     for (const f of fills) {
       const o = ch.account.orders.get(f.orderId);
       if (!o || (o.takeProfit === undefined && o.stopLoss === undefined) || o.reduceOnly || f.forced) continue;
       bySide.set(o.id, (bySide.get(o.id) ?? 0) + f.size);
     }
+    const phase = this.fundedPhase(ch);
     for (const [orderId, size] of bySide) {
       const o = ch.account.orders.get(orderId)!;
       const book = ch.books.get(o.symbol);
       if (!book) continue;
       const ts = fills.find((f) => f.orderId === orderId)!.ts;
       const exit = o.side === "buy" ? "sell" : "buy";
-      if (o.takeProfit !== undefined) {
-        const tp = this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "limit", limitPrice: o.takeProfit, reduceOnly: true }, book, ts);
-        if (tp.fills.length) this.logFills(ch, tp.fills);
+      const children: OrderRequest[] = [];
+      if (o.takeProfit !== undefined) children.push({ symbol: o.symbol, side: exit, size, type: "limit", limitPrice: o.takeProfit, reduceOnly: true });
+      if (o.stopLoss !== undefined) children.push({ symbol: o.symbol, side: exit, size, type: "stop", triggerPrice: o.stopLoss, reduceOnly: true });
+      if (phase === "live") {
+        for (const req of children) this.engine.rest(ch.account, req, ts);
+        const extra = await this.executeResting(ch, book, ts);
+        if (extra.length) this.logFills(ch, extra);
+        continue;
       }
-      if (o.stopLoss !== undefined) this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "stop", triggerPrice: o.stopLoss, reduceOnly: true }, book, ts);
+      if (phase === "dry_run") {
+        for (const req of children) await this.auditOrder(ch, req, book, `bracket_${orderId}_${req.type}`);
+      }
+      for (const req of children) {
+        const placed = this.engine.submit(ch.account, req, book, ts);
+        if (placed.fills.length) this.logFills(ch, placed.fills);
+      }
     }
   }
 
@@ -1018,7 +1034,7 @@ export class ChallengeService {
    * Evaluate rules; on a breach, flatten the book. A pass needs every Path to Funded rule (closed-balance target, flat
    * book, minimum trading days, best-day rule), so there is nothing to close on a pass. Returns the events produced.
    */
-  private evaluateRisk(ch: Challenge, t: number): { events: RiskEvent[]; combat: CombatLogEntry[] } {
+  private async evaluateRisk(ch: Challenge, t: number): Promise<{ events: RiskEvent[]; combat: CombatLogEntry[] }> {
     const flat = ch.account.positions.size === 0;
     let gatesMet = true;
     if (ch.stage === "evaluation" && flat && ch.risk.status === "active") {
@@ -1039,7 +1055,7 @@ export class ChallengeService {
       for (const o of ch.account.openOrders()) this.engine.cancel(ch.account, o.id, t);
     }
     if (events.some((e) => e.type === "breach")) {
-      const forced = this.engine.closeAll(ch.account, ch.books, t);
+      const forced = await this.closeBook(ch, t, "breach");
       combat.push(...this.logFills(ch, forced));
       ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
     }
@@ -1066,10 +1082,10 @@ export class ChallengeService {
           const held = ch.books.get(snap.symbol);
           if (held && snap.book.ts < held.ts) return;
           const t = this.now();
-          const fills = this.applySnapshot(ch, snap, t);
+          const fills = await this.applySnapshot(ch, snap, t);
           this.logFills(ch, fills);
-          this.attachTakeProfits(ch, fills);
-          const risk = this.evaluateRisk(ch, t);
+          await this.attachTakeProfits(ch, fills);
+          const risk = await this.evaluateRisk(ch, t);
           await this.maybeLevelUp(ch, t);
           out.push({ challengeId: id, events: risk.events, fills, status: ch.risk.status });
         });
@@ -1083,6 +1099,218 @@ export class ChallengeService {
   async placeOrder(id: string, input: PlaceOrderInput, opts: { clientOrderId?: string } = {}): Promise<PlaceOrderResult> {
     const ch = await this.get(id);
     return this.mutate(ch, () => this.placeOrderInner(ch, input, opts.clientOrderId));
+  }
+
+  /** Disabled, evaluation, and demo stay on the simulator. */
+  private fundedPhase(ch: Challenge): "sim" | "dry_run" | "live" {
+    const live = this.fundedLive?.();
+    if (!live || live.mode === "disabled") return "sim";
+    if (ch.stage !== "funded" || ch.tier === "demo") return "sim";
+    return live.mode === "live" ? "live" : "dry_run";
+  }
+
+  private async haltFunded(ch: Challenge, actor: string): Promise<void> {
+    const live = this.fundedLive?.();
+    if (!live?.haltAccount) return;
+    try {
+      await live.haltAccount(ch.id, actor);
+    } catch {
+      await live.assign?.({ challengeId: ch.id, accountSizeUsd: ch.account.startingBalance }).catch(() => undefined);
+      await live.haltAccount(ch.id, actor).catch(() => undefined);
+    }
+  }
+
+  private triggerIntent(ch: Challenge, plan: NonNullable<ReturnType<typeof nextTrigger>>): FundedLiveOrder {
+    return {
+      challengeId: ch.id,
+      clientOrderId: triggerClientOrderId(plan.order.id, plan.order.remaining),
+      symbol: plan.order.symbol,
+      side: plan.order.side,
+      size: plan.size,
+      reduceOnly: plan.order.reduceOnly,
+      refPrice: plan.refPrice,
+      positionSize: ch.account.positionSize(plan.order.symbol),
+      type: "market",
+      accountSizeUsd: ch.account.startingBalance,
+      source: "trigger",
+      ...(plan.priceLimit !== undefined ? { priceLimit: plan.priceLimit } : {}),
+    };
+  }
+
+  /** Live mode: a triggered resting order is a Phoenix market. The venue size and price are the fill. */
+  private async executeResting(ch: Challenge, book: L2Book, t: number): Promise<Fill[]> {
+    const live = this.fundedLive?.();
+    if (!live) return [];
+    const mid = bookMid(book);
+    if (mid !== undefined) ch.account.setMark(book.symbol, mid);
+    const cancelFlat = (keep?: string) => {
+      if (Math.abs(ch.account.positionSize(book.symbol)) > 1e-12) return;
+      for (const o of ch.account.openOrders(book.symbol)) {
+        if (!o.reduceOnly || o.id === keep) continue;
+        o.status = "cancelled";
+        o.rejectReason = "reduce_only_no_position";
+        o.remaining = 0;
+        o.updatedAt = t;
+      }
+    };
+    cancelFlat();
+    const fills: Fill[] = [];
+    const skip = new Set<string>();
+    for (let n = 0; n < 20; n++) {
+      const plan = nextTrigger(ch.account.openOrders(book.symbol), book, ch.account.positionSize(book.symbol), this.fillGate(ch, t), skip);
+      if (!plan) break;
+      if (plan.size <= 1e-12) {
+        plan.order.status = "cancelled";
+        plan.order.rejectReason = plan.reason ?? "cancelled";
+        plan.order.remaining = 0;
+        plan.order.updatedAt = t;
+        continue;
+      }
+      const sent = await live.submit(this.triggerIntent(ch, plan));
+      if (!sent.ok || !(sent.size > 0) || !(sent.price > 0)) {
+        skip.add(plan.order.id);
+        const reason = sent.ok ? "venue_no_fill" : sent.reason;
+        if (plan.order.reduceOnly) {
+          await this.haltFunded(ch, "trigger");
+          ch.combatLog.push({ ts: t, kind: "warning", text: `${ch.knight}'s ${plan.order.symbol} exit did not reach Phoenix (${reason}). The account is halted.` });
+        } else {
+          plan.order.status = "cancelled";
+          plan.order.rejectReason = reason;
+          plan.order.remaining = 0;
+          plan.order.updatedAt = t;
+        }
+        continue;
+      }
+      const got = Math.min(sent.size, plan.size);
+      const fill = this.engine.fillResting(ch.account, plan.order, { price: sent.price, size: got, now: t });
+      if (fill) fills.push(fill);
+      const net = fill ? fill.realizedPnl - fill.fee : 0;
+      await live.notePnl(ch.id, net, t).catch(() => undefined);
+      plan.order.remaining = Math.max(0, plan.order.remaining - got);
+      plan.order.updatedAt = t;
+      if (plan.reason) {
+        plan.order.remaining = 0;
+        plan.order.status = "cancelled";
+        plan.order.rejectReason = plan.reason;
+      } else if (plan.dropRemainder || plan.order.remaining <= 1e-12) {
+        const incomplete = plan.order.remaining > 1e-12;
+        plan.order.remaining = 0;
+        plan.order.status = incomplete ? "partially_filled" : "filled";
+      } else {
+        plan.order.status = "partially_filled";
+      }
+      cancelFlat(plan.order.id);
+    }
+    return fills;
+  }
+
+  /** Dry run: audit the market that live mode would send, then the caller simulates. */
+  private async auditResting(ch: Challenge, book: L2Book): Promise<void> {
+    const live = this.fundedLive?.();
+    if (!live) return;
+    const skip = new Set<string>();
+    for (let n = 0; n < 20; n++) {
+      const plan = nextTrigger(ch.account.openOrders(book.symbol), book, ch.account.positionSize(book.symbol), this.fillGate(ch, this.now()), skip);
+      if (!plan) break;
+      skip.add(plan.order.id);
+      if (plan.size <= 1e-12) continue;
+      await live.recordDryRun(this.triggerIntent(ch, plan)).catch(() => undefined);
+    }
+  }
+
+  private async auditOrder(ch: Challenge, req: OrderRequest, book: L2Book, clientOrderId: string): Promise<void> {
+    const live = this.fundedLive?.();
+    if (!live) return;
+    const mid = bookMid(book) ?? ch.account.markOf(req.symbol) ?? req.limitPrice ?? req.triggerPrice ?? 0;
+    const intent: FundedLiveOrder = {
+      challengeId: ch.id,
+      clientOrderId,
+      symbol: req.symbol,
+      side: req.side,
+      size: req.size,
+      reduceOnly: req.reduceOnly ?? false,
+      refPrice: mid,
+      positionSize: ch.account.positionSize(req.symbol),
+      type: req.type === "limit" ? "limit" : "market",
+      ...(req.limitPrice !== undefined ? { limitPrice: req.limitPrice } : {}),
+      accountSizeUsd: ch.account.startingBalance,
+      source: "trigger",
+    };
+    await live.recordDryRun(intent).catch(() => undefined);
+  }
+
+  /**
+   * Flatten one funded book. Live mode sends a reduce-only market, retries once on a new key,
+   * then halts. It does not invent a simulator fill. Dry run audits, then the simulator closes.
+   */
+  private async closeBook(ch: Challenge, t: number, source: "breach" | "archive"): Promise<Fill[]> {
+    const phase = this.fundedPhase(ch);
+    if (phase !== "live") {
+      if (phase === "dry_run") await this.auditClose(ch, source);
+      return this.engine.closeAll(ch.account, ch.books, t);
+    }
+    for (const o of ch.account.openOrders()) this.engine.cancel(ch.account, o.id, t);
+    const live = this.fundedLive?.();
+    const fills: Fill[] = [];
+    if (!live) return fills;
+    for (const pos of [...ch.account.positions.values()]) {
+      for (const leg of ["a", "esc"] as const) {
+        const signed = ch.account.positionSize(pos.symbol);
+        if (Math.abs(signed) <= 1e-9) break;
+        const side = signed > 0 ? "sell" : "buy";
+        const size = Math.abs(signed);
+        const mark = ch.account.markOf(pos.symbol) ?? pos.entryPrice;
+        const sent = await live.submit({
+          challengeId: ch.id,
+          clientOrderId: closeClientOrderId(source, ch.id, pos.symbol, leg),
+          symbol: pos.symbol,
+          side,
+          size,
+          reduceOnly: true,
+          refPrice: mark,
+          positionSize: signed,
+          type: "market",
+          accountSizeUsd: ch.account.startingBalance,
+          source,
+        });
+        if (!sent.ok || !(sent.size > 0) || !(sent.price > 0)) continue;
+        const got = Math.min(sent.size, size);
+        const applied = this.engine.applyExternalFill(
+          ch.account,
+          { symbol: pos.symbol, side, size: got, type: "market", reduceOnly: true },
+          { price: sent.price, size: got, now: t, forced: true },
+        );
+        fills.push(...applied.fills);
+        const net = applied.fills.reduce((s, f) => s + f.realizedPnl - f.fee, 0);
+        await live.notePnl(ch.id, net, t).catch(() => undefined);
+      }
+      if (Math.abs(ch.account.positionSize(pos.symbol)) > 1e-8) {
+        await this.haltFunded(ch, source);
+        ch.combatLog.push({ ts: t, kind: "warning", text: `${ch.knight}'s ${pos.symbol} close did not finish on Phoenix. The account is halted.` });
+      }
+    }
+    return fills;
+  }
+
+  private async auditClose(ch: Challenge, source: "breach" | "archive"): Promise<void> {
+    const live = this.fundedLive?.();
+    if (!live) return;
+    for (const pos of ch.account.positions.values()) {
+      if (Math.abs(pos.size) <= 1e-12) continue;
+      await live.recordDryRun({
+        challengeId: ch.id,
+        clientOrderId: closeClientOrderId(source, ch.id, pos.symbol, "a"),
+        symbol: pos.symbol,
+        side: pos.size > 0 ? "sell" : "buy",
+        size: Math.abs(pos.size),
+        reduceOnly: true,
+        refPrice: ch.account.markOf(pos.symbol) ?? pos.entryPrice,
+        positionSize: pos.size,
+        type: "market",
+        accountSizeUsd: ch.account.startingBalance,
+        source,
+      }).catch(() => undefined);
+    }
   }
 
   /**
@@ -1100,7 +1328,7 @@ export class ChallengeService {
     const funded = ch.stage === "funded" && ch.tier !== "demo";
     if (!live || live.mode === "disabled" || !funded) return this.engine.submit(ch.account, req, snap.book, t);
     const key = clientOrderId?.trim() || `auto_${ch.id}_${ch.account.seq + 1}`;
-    const intent = {
+    const intent: FundedLiveOrder = {
       challengeId: ch.id,
       clientOrderId: key,
       symbol: req.symbol,
@@ -1112,12 +1340,14 @@ export class ChallengeService {
       type: req.type === "limit" ? ("limit" as const) : ("market" as const),
       ...(req.limitPrice !== undefined ? { limitPrice: req.limitPrice } : {}),
       accountSizeUsd: ch.account.startingBalance,
+      source: "place",
     };
     if (live.mode === "dry_run") {
       await live.recordDryRun(intent).catch(() => undefined);
       return this.engine.submit(ch.account, req, snap.book, t);
     }
-    if (req.type === "stop") return { rejected: "live_routing_stop_unsupported" };
+    // A stop rests until the mark crosses, then executeResting sends the market. It is not a simulator fill.
+    if (req.type === "stop") return this.engine.submit(ch.account, req, snap.book, t);
     if (req.type !== "market" && req.type !== "limit") return { rejected: "live_routing_market_only" };
     const sent = await live.submit(intent);
     if (!sent.ok) return { rejected: sent.reason };
@@ -1197,10 +1427,6 @@ export class ChallengeService {
     if (input.stopLoss !== undefined && !reduceOnly) {
       if (input.side === "buy" ? input.stopLoss >= entryRef : input.stopLoss <= entryRef) return this.reject(ch, "stop_loss_wrong_side");
     }
-    const liveNow = this.fundedLive?.();
-    if (liveNow?.mode === "live" && ch.stage === "funded" && ch.tier !== "demo" && (input.takeProfit !== undefined || input.stopLoss !== undefined)) {
-      return this.reject(ch, "live_routing_bracket_unsupported");
-    }
     const routed = await this.routeOrSimulate(ch, req, snap, t, clientOrderId);
     if ("rejected" in routed) return this.reject(ch, routed.rejected);
     const res = routed;
@@ -1209,11 +1435,11 @@ export class ChallengeService {
       if (input.takeProfit !== undefined) res.order.takeProfit = input.takeProfit;
       if (input.stopLoss !== undefined) res.order.stopLoss = input.stopLoss;
       // what filled straight away gets its TP / SL now; later fills get theirs as they happen (attachTakeProfits)
-      this.attachTakeProfits(ch, res.fills);
+      await this.attachTakeProfits(ch, res.fills);
     }
 
     const combat = this.logFills(ch, res.fills);
-    const risk = this.evaluateRisk(ch, t);
+    const risk = await this.evaluateRisk(ch, t);
     return {
       accepted: true,
       order: res.order,
@@ -1297,7 +1523,7 @@ export class ChallengeService {
             ch.combatLog.push({ ts: at, kind: "dawn", text: `${ch.knight} falls dormant after ${DORMANCY.dormantAfterDays} idle days` });
           } else {
             ch.archivedAt = at;
-            const forced = this.engine.closeAll(ch.account, ch.books, at);
+            const forced = await this.closeBook(ch, at, "archive");
             this.logFills(ch, forced);
             ch.risk.syncFinal(ch.account.balance, ch.account.equity(), at);
             ch.combatLog.push({ ts: at, kind: "dawn", text: `${ch.knight} is archived after ${DORMANCY.archiveAfterDays} dormant days` });

@@ -168,8 +168,9 @@ describe("funded orders follow the venue only when live", () => {
     expect(lim.accepted).toBe(true);
     expect(seen).toEqual(["limit"]);
     const stop = await svc.placeOrder(funded.id, { symbol: "SOL", side: "sell", size: 1, type: "stop", triggerPrice: 90, reduceOnly: true });
-    expect(stop.accepted).toBe(false);
-    expect(stop.reason).toBe("live_routing_stop_unsupported");
+    expect(stop.accepted).toBe(true);
+    expect(stop.fills).toEqual([]);
+    expect(stop.order?.status).toBe("open");
     expect(seen).toEqual(["limit"]);
   });
 });

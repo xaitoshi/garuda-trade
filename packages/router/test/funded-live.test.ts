@@ -45,6 +45,10 @@ describe("funded live routing", () => {
     expect(offCfg.fundingEnabled).toBe(false);
     expect(offCfg.allowMainnet).toBe(false);
     expect(offCfg.killSwitch).toBe(false);
+    expect(offCfg.autoCorrect).toBe(false);
+    expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_AUTO_CORRECT: "true" }).autoCorrect).toBe(true);
+    expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_AUTO_CORRECT: "1" }).autoCorrect).toBe(false);
+    expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_AUTO_CORRECT: "yes" }).autoCorrect).toBe(false);
     expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_ROUTING: "true" }).dryRun).toBe(true);
     expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_ROUTING: "yes" }).enabled).toBe(false);
     expect(fundedLiveConfigFromEnv({ FUNDED_SUBACCOUNT_FUNDING: "1" }).fundingEnabled).toBe(false);
@@ -125,8 +129,11 @@ describe("funded live routing", () => {
     const sub = venue.calls[0]!.subaccountIndex;
     venue.books[sub]!.EURUSD = 99;
     await r.assign({ challengeId: "ch_other", accountSizeUsd: 50_000 });
+    const callsBefore = venue.calls.length;
     const rec = await r.reconcile();
     expect(rec.drift).toEqual([{ challengeId: "ch_funded", symbol: "EURUSD", expected: 10, actual: 99 }]);
+    expect(rec.corrected).toEqual([]);
+    expect(venue.calls).toHaveLength(callsBefore);
     expect(r.halted()).toBe(false);
     const accounts = (await r.status()).accounts;
     expect(accounts.find((a) => a.challengeId === "ch_funded")?.halted).toBe(true);
@@ -278,6 +285,60 @@ describe("funded live routing", () => {
     } finally {
       await t.close();
     }
+  });
+
+  it("books a partial venue fill at the filled size", async () => {
+    const venue = new MockFundedVenue();
+    venue.fillFraction = 0.5;
+    const r = router(venue);
+    const fill = await r.submit(order({ size: 10, refPrice: 1 }));
+    expect(fill).toMatchObject({ ok: true, size: 5 });
+    const row = (await r.status()).accounts.find((a) => a.challengeId === "ch_funded");
+    expect(row?.positions[0]?.size).toBeCloseTo(5);
+    expect(venue.books[venue.calls[0]!.subaccountIndex]?.EURUSD).toBeCloseTo(5);
+  });
+
+  it("auto-correct cuts excess venue size and does not add exposure", async () => {
+    const venue = new MockFundedVenue();
+    const r = router(venue, { autoCorrect: true });
+    await r.submit(order({ size: 10, refPrice: 1 }));
+    const sub = venue.calls[0]!.subaccountIndex;
+    venue.books[sub]!.EURUSD = 99;
+    const rec = await r.reconcile();
+    expect(rec.drift).toEqual([{ challengeId: "ch_funded", symbol: "EURUSD", expected: 10, actual: 99 }]);
+    expect(rec.corrected).toEqual([expect.objectContaining({ side: "sell", size: 89, ok: true })]);
+    expect(venue.calls.at(-1)).toMatchObject({ side: "sell", size: 89, reduceOnly: true, orderType: "market" });
+    expect(venue.books[sub]!.EURUSD).toBeCloseTo(10);
+    const clean = await r.reconcile();
+    expect(clean.drift).toEqual([]);
+    expect((await r.status()).accounts.find((a) => a.challengeId === "ch_funded")?.halted).toBe(true);
+
+    const v2 = new MockFundedVenue();
+    const add = router(v2, { autoCorrect: true });
+    await add.submit(order({ clientOrderId: "open", size: 10, refPrice: 1 }));
+    const sub2 = v2.calls[0]!.subaccountIndex;
+    v2.books[sub2]!.EURUSD = 4;
+    const held = await add.reconcile();
+    expect(held.corrected).toEqual([expect.objectContaining({ ok: false, reason: "would_increase" })]);
+    expect(v2.calls).toHaveLength(1);
+    expect((await add.status()).accounts.find((a) => a.challengeId === "ch_funded")?.positions[0]?.size).toBeCloseTo(10);
+  });
+
+  it("dry-run flatten writes an audit row and does not place", async () => {
+    const store = new InMemoryFundedLiveStore();
+    const venue = new MockFundedVenue();
+    const live = new FundedLiveRouter({ config: cfg, store, venue });
+    await live.submit(order({ size: 10, refPrice: 1 }));
+    const dry = new FundedLiveRouter({
+      config: fundedLiveConfigFromEnv({ FUNDED_LIVE_ROUTING: "true", FUNDED_LIVE_API_URL: "https://perp-api.devnet.phoenix.trade" }),
+      store,
+      venue,
+    });
+    const before = venue.calls.length;
+    const flat = await dry.flatten("ops");
+    expect(flat).toEqual({ planned: 1, sent: 0 });
+    expect(venue.calls).toHaveLength(before);
+    expect(store.rows.some((row) => row.status === "dry_run" && row.clientOrderId.startsWith("flatten_"))).toBe(true);
   });
 
   it("daily loss blocks the next increase", async () => {
