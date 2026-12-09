@@ -1,8 +1,8 @@
 # PRD: Garuda Social
 
-Version 0.1 (draft, not yet approved) · 2026-12-10 · Owner: Anthony (garuda.markets)
+Version 0.2 · **Approved for Phase 1** (Garuda-only v1) · 2026-12-10 · Owner: Anthony (garuda.markets)
 
-This document is the spec. It is a PRD only. No code, no deploy, no migration is part of this change. It does not change payout math, Path to Funded numbers, checkout, or any live-money switch (`FUNDED_LIVE_ROUTING`, `CHECKOUT_MAINNET`, `FUNDED_SUBACCOUNT_FUNDING`, `ROUTING_ENABLED`, and the rest). Nothing here moves money.
+This document is the spec. Phase 1 is approved and built on branch `cursor/garuda-social-v1`; it deploys only when Anthony says. Phases 2–4 are not approved yet. It does not change payout math, Path to Funded numbers, checkout, or any live-money switch (`FUNDED_LIVE_ROUTING`, `CHECKOUT_MAINNET`, `FUNDED_SUBACCOUNT_FUNDING`, `ROUTING_ENABLED`, and the rest). Nothing here moves money.
 
 Related PRDs: `farcaster-mini-app.md` (cards, leaderboard, handles), `farcaster-mini-app-trading.md` (trading inside the frame), `account-menu-referrals.md` (account menu, referrals), `verifiable-funded.md` (what "verified" means for Garuda accounts). Concept designs: `/workspace/garuda-prop-social/` (reference mockup: "Social media for prop traders. Share funded trades. Flex payouts. One tap.").
 
@@ -19,6 +19,18 @@ One line: **an aggregate social platform for prop traders, where every card says
 Why it matters for Garuda: our locked definition is that funded traders' orders execute on a live public onchain venue. Almost every other "onchain" prop firm is simulated and only records accounts or payouts onchain (see section 6). A social layer that labels this honestly makes Garuda's verified execution visible, instead of looking the same as a payout screenshot.
 
 ## 2. Decisions already made (not reopened here)
+
+Answered by Anthony on 2026-12-10 (open questions 1, 2, 3, 4, 6):
+
+- **Anyone signed in (Privy) can post.** No Garuda-account or verified-link gate. A poster needs a handle (set when they join Social).
+- **"Paid by Propr/<firm>, verified onchain" can ship without telling the firms first** (Phase 2).
+- **Ship the Garuda-only v1 (Phase 1) first.** External links come later.
+- **Message button is hidden in v1.**
+- Firm names are plain text, no logos.
+- Copy trade and Stories stay out.
+
+Earlier decisions:
+
 
 - We build our own platform. We are not a Farcaster client.
 - Sign-in is Privy (already used; Privy users carry a Solana wallet, embedded or external, see `packages/api/src/privy.ts`).
@@ -55,7 +67,7 @@ Why it matters for Garuda: our locked definition is that funded traders' orders 
 
 ### 4.2 Later (not v1)
 
-- Stories (v2). Copy trade (not planned; reopens only if Anthony asks). DMs ("Message" button in the mockup is hidden in v1, open question 6). Quote reposts, lists, communities. Trader-wide search beyond handle. Push email digests.
+- Stories (v2). Copy trade (not planned; reopens only if Anthony asks). DMs ("Message" button in the mockup is hidden in v1, decided). Quote reposts, lists, communities. Trader-wide search beyond handle. Push email digests.
 - Own-wallet venue stats (Hyperliquid, Phoenix, o2) as a Tier 2 "venue-verified" source (phase 3).
 - Firm partnerships and read-only firm APIs (phase 4).
 - Any paid feature, tipping, or token. None proposed.
@@ -306,7 +318,7 @@ No ML in v1.
 | Misleading marketing of other firms | Affiliate or referral links to other firms are not allowed in v1. Garuda's own `?ref=` is the only referral shown. |
 | Posting investment advice | Footer and share text carry "Not financial advice. Past results do not predict future results." Legal review is open question 9. |
 
-Posting gate (open question 2): the default proposal is that anyone signed in with a handle can read and like; **posting needs at least one Garuda account or one verified link**. This keeps the feed to people with something to show.
+Posting gate (decided 2026-12-10): **anyone signed in can post** once they have a handle. Spam is held back by the guards above (rate limits, duplicate check, link and mention caps) and admin hide, not by an account gate.
 
 ## 13. API
 
@@ -396,6 +408,23 @@ Each phase ends in something he can open. Nothing deploys without his say. Order
 - 1.8 Moderation: rate limits, report, hide, admin queue, reserved handles.
 - 1.9 Tests: card builder (no client numbers), privacy (no wallet in any public response), ranking, empty states.
 
+**Phase 1 build plan (approved 2026-12-10, branch `cursor/garuda-social-v1`)**
+
+| # | Task | Where | Status |
+|---|---|---|---|
+| P1.1 | Migration `023_social.sql`: profiles, posts (replies via `parent_id`, card snapshot, soft delete, admin hide), likes, reposts, bookmarks, follows, notifications | `packages/db/migrations` | done |
+| P1.2 | `SocialStore`: memory and Postgres, counters kept in the same transaction | `packages/api/src/social/store.ts` | done |
+| P1.3 | Cards from our own records only: trade (closed fill, R null without a stop) and paid payout. Client sends ids, never numbers. Demo never counts | `social/cards.ts` | done |
+| P1.4 | Profile stats: avg R, win rate, challenges passed, funded accounts, Funded badge, payouts only when paid (empty state otherwise). Scope: all paid accounts once the trader joins Social, listed accounts only before | `social/cards.ts`, `service.ts` | done |
+| P1.5 | Service: posts, replies, like, repost, bookmark, views, follow, notifications, search; feeds For you (section 9), Following, Funded, Challenges | `social/service.ts` | done |
+| P1.6 | API under `/social/*`, optional Privy session for reads, required for writes; per-wallet rate limits; spam guards; admin hide | `social/routes.ts`, `app.ts` | done |
+| P1.7 | Share: `/social/share/:id` (OG + `fc:miniapp`), `/social/og/post/:id.png`; X and Farcaster intent links in the UI. Garuda never posts | `social/page.ts`, web | done |
+| P1.8 | Wiring: Pg store in the worker, shared handle store with `/m` | `worker/src/server.ts` | done |
+| P1.9 | Web: `/social` (light feed, composer, trade attach, tabs), `/social/u/:handle` (dark profile, Follow, Posts/Trades/Payouts), `/social/p/:id`, `/social/notifications`. No Message, no Copy trade | `packages/web` | in progress |
+| P1.10 | Tests: no wallet in public responses, card from source, null R, payout empty state, feeds, guards; memory + pg-mem + real Postgres | `packages/api/test/social.test.ts` | done |
+
+Left out of Phase 1 on purpose: milestone cards, blocks, mutes, reports queue, reserved handles, Farcaster push for social notifications, DMs.
+
 **Phase 2: External accounts, payout and account-record proof**
 - 2.1 Wallet link flow: challenge, signature, EVM verifier (EIP-191), link table, visibility switches, dispute path.
 - 2.2 `firm_sources` config and admin screen. Human review of each firm's payout addresses, with source links.
@@ -418,7 +447,9 @@ Each phase ends in something he can open. Nothing deploys without his say. Order
 
 ## 16. Open questions for Anthony
 
-1. **Posting gate.** Should posting require at least one Garuda account or one verified link (proposed), or any signed-in user?
+Answered 2026-12-10: 1 (anyone signed in), 2 (Phase 1 first), 3 (ship without asking), 4 (text only), 6 (hidden in v1). Still open: 5, 7, 8, 9, 10.
+
+1. **Posting gate.** *(answered)* Should posting require at least one Garuda account or one verified link (proposed), or any signed-in user?
 2. **How hard to push external firms in v1?** Proposed: ship Phase 1 first, then Phase 2 for Hypernova, FundedHive and Propr payout proof. Or hold the launch until external links are ready?
 3. **Can a Propr or Iceberg user be shown "Paid by Propr" without asking those firms?** The proof is public chain data plus the user's own signature. Do you want to get a heads-up or a partnership first, or just ship it?
 4. **Firm names and logos.** Proposed: text only, no logos. OK?
