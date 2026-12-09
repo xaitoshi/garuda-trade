@@ -16,6 +16,7 @@ export * from "./early.js";
 export * from "./claim-codes.js";
 export * from "./transparency.js";
 export * from "./funded-live-port.js";
+export * from "./review-settings.js";
 export * from "./trading/keys.js";
 export * from "./trading/limits.js";
 export * from "./trading/terms.js";

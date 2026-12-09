@@ -1,16 +1,29 @@
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { FUNDED_LIVE_MARKETS } from "@garuda/rules";
+import { phoenixSubaccountAddress } from "./subaccount-address.js";
+
+/** Collateral may be this many dollars under the account size and still count as deposited. */
+export const DEPOSIT_TOLERANCE_USD = 1;
+/** Phoenix isolated subaccounts are one byte. Index 0 is the treasury. */
+export const MAX_ISOLATED_SUBACCOUNT = 255;
+const PUBLIC_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 
 export type FundedLiveMode = "disabled" | "dry_run" | "live";
 export type FundedCluster = "devnet" | "mainnet";
-export type FundedSubaccountStatus = "awaiting_funding" | "funded";
+export type FundedSubaccountStatus = "awaiting_registration" | "awaiting_deposit" | "deposit_confirmed" | "funded" | "paused";
 
 export interface FundedLiveConfig {
   enabled: boolean;
   /** Default true. Live sends need this false. */
   dryRun: boolean;
-  /** USDC moves into a child subaccount. Default false. Exact string `true`. */
+  /**
+   * Ignored. USDC is never moved by this process. A set flag logs one warning.
+   * Kept so an old environment file does not change the parser.
+   */
   fundingEnabled: boolean;
+  /** Platform pubkey. Used only to derive the admin deposit address. Never logged. */
+  authority?: string;
   /** Mainnet URLs and perp-api.phoenix.trade. Default false. Exact string `true`. */
   allowMainnet: boolean;
   /** Env kill switch. Resume is refused while this is set. */
@@ -97,7 +110,6 @@ export interface FundedVenue {
   positions(): Promise<Record<string, number>>;
   snapshot?(): Promise<VenueSubaccount[]>;
   registerSubaccount?(index: number): Promise<{ signature?: string }>;
-  fundSubaccount?(index: number, amountUsd: number): Promise<{ signature?: string }>;
 }
 
 export class VenueError extends Error {
@@ -112,11 +124,11 @@ export class VenueError extends Error {
 
 /**
  * Legacy per-market hash. Routing does not use it.
- * Phoenix isolated subaccounts are one per funded account, allocated in the store.
+ * Live allocation is sequential, one isolated subaccount per funded account, in 1..255.
  */
 export function subaccountIndex(challengeId: string, symbol: string): number {
   const digest = createHash("sha256").update(`${challengeId}:${symbol}`).digest();
-  const n = digest.readUInt16BE(0) % 65535;
+  const n = digest.readUInt16BE(0) % MAX_ISOLATED_SUBACCOUNT;
   return n + 1;
 }
 
@@ -159,7 +171,13 @@ export function fundedLiveConfigFromEnv(env: Record<string, string | undefined> 
   if (clusterRaw !== "devnet" && clusterRaw !== "mainnet") throw new Error(`FUNDED_LIVE_CLUSTER must be devnet or mainnet (got "${clusterRaw}")`);
   if (clusterRaw === "mainnet" && !allowMainnet) throw new Error(`FUNDED_LIVE_CLUSTER=mainnet requires GARUDA_FUNDED_MAINNET=true`);
   const cluster = clusterRaw as FundedCluster;
-  const rpcUrl = env.FUNDED_LIVE_RPC_URL?.trim() || (cluster === "mainnet" ? "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com");
+  const explicitRpc = env.FUNDED_LIVE_RPC_URL?.trim();
+  const rpcUrl = explicitRpc || (cluster === "mainnet" ? PUBLIC_MAINNET_RPC : "https://api.devnet.solana.com");
+  if (!explicitRpc && cluster === "mainnet") {
+    console.warn(
+      "[funded-live] WARNING: FUNDED_LIVE_RPC_URL is not set. Falling back to the public mainnet RPC (https://api.mainnet-beta.solana.com). Public RPC drops transactions. Set FUNDED_LIVE_RPC_URL to a paid trading RPC before any send.",
+    );
+  }
   assertFundedLiveEndpoint(rpcUrl, { allowMainnet });
   const apiUrl = env.FUNDED_LIVE_API_URL?.trim() || undefined;
   if (apiUrl) assertFundedLiveEndpoint(apiUrl, { allowMainnet });
@@ -171,6 +189,7 @@ export function fundedLiveConfigFromEnv(env: Record<string, string | undefined> 
     enabled: flag(env.FUNDED_LIVE_ROUTING) === "true" || flag(env.FUNDED_LIVE_ROUTING) === "1",
     dryRun: !(flag(env.FUNDED_LIVE_DRY_RUN) === "false" || flag(env.FUNDED_LIVE_DRY_RUN) === "0"),
     fundingEnabled: exactTrue(env.FUNDED_SUBACCOUNT_FUNDING),
+    ...(env.FUNDED_FIRM_AUTHORITY?.trim() ? { authority: env.FUNDED_FIRM_AUTHORITY.trim() } : {}),
     allowMainnet,
     killSwitch: exactTrue(env.FUNDED_LIVE_KILL),
     autoCorrect: exactTrue(env.FUNDED_LIVE_AUTO_CORRECT),
@@ -227,6 +246,11 @@ export interface FundedSubaccount {
   lastReconcileAt?: number;
   createdAt: number;
   fundedAt?: number;
+  activatedAt?: number;
+  /** Admin label. Not a wallet. Not logged. */
+  activatedBy?: string;
+  /** Phoenix trader PDA. Filled on the admin status response. Not stored. */
+  depositAddress?: string;
   updatedAt: number;
   positions: FundedPosition[];
 }
@@ -279,7 +303,7 @@ export class InMemoryFundedLiveStore implements FundedLiveStore {
     let n = 1;
     const used = new Set(this.subs.filter((s) => s.traderPdaIndex === 0).map((s) => s.subaccountIndex));
     while (used.has(n)) n += 1;
-    if (n > 65535) throw new Error("no Phoenix subaccount index left");
+    if (n > MAX_ISOLATED_SUBACCOUNT) throw new Error("Phoenix isolated subaccounts stop at index 255 (0 is the treasury). No index left.");
     return n;
   }
 }
@@ -312,12 +336,6 @@ export class MockFundedVenue implements FundedVenue {
   async registerSubaccount(index: number) {
     this.registers.push(index);
     return { signature: `reg_${index}` };
-  }
-
-  async fundSubaccount(index: number, amountUsd: number) {
-    this.funds.push({ subaccountIndex: index, amountUsd });
-    this.collateral[index] = (this.collateral[index] ?? 0) + amountUsd;
-    return { signature: `fund_${index}` };
   }
 
   async place(order: VenueOrder) {
@@ -383,7 +401,8 @@ export interface FundResult {
 /**
  * Routes funded orders to one Phoenix isolated subaccount per funded account.
  * Off unless FUNDED_LIVE_ROUTING=true. Dry-run unless FUNDED_LIVE_DRY_RUN=false.
- * Mainnet is refused unless GARUDA_FUNDED_MAINNET=true. Funding is off unless FUNDED_SUBACCOUNT_FUNDING=true.
+ * Mainnet is refused unless GARUDA_FUNDED_MAINNET=true.
+ * USDC is never transferred. FUNDED_SUBACCOUNT_FUNDING is ignored.
  */
 export class FundedLiveRouter {
   readonly config: FundedLiveConfig;
@@ -424,6 +443,7 @@ export class FundedLiveRouter {
       this.mode = "live";
     }
     if (deps.config.killSwitch) this.haltCache = true;
+    if (deps.config.fundingEnabled) this.log("FUNDED_SUBACCOUNT_FUNDING is set and ignored: USDC moves into subaccounts are manual");
   }
 
   healthLabel(): string {
@@ -510,8 +530,77 @@ export class FundedLiveRouter {
         maxGlobalNotionalUsd: this.config.maxGlobalNotionalUsd,
         maxLeverage: this.config.maxLeverage,
       },
-      accounts: [...this.accounts.values()],
+      accounts: await this.publicAccounts(),
     };
+  }
+
+  /** Admin view. The deposit address is derived here and is not logged. */
+  async account(challengeId: string): Promise<FundedSubaccount | undefined> {
+    await this.init();
+    const row = this.accounts.get(challengeId);
+    if (!row) return undefined;
+    return this.withAddress(row);
+  }
+
+  private async publicAccounts(): Promise<FundedSubaccount[]> {
+    return Promise.all([...this.accounts.values()].map((row) => this.withAddress(row)));
+  }
+
+  private async withAddress(row: FundedSubaccount): Promise<FundedSubaccount> {
+    if (!this.config.authority) return { ...row };
+    try {
+      const depositAddress = await phoenixSubaccountAddress(this.config.authority, row.subaccountIndex, row.traderPdaIndex);
+      return { ...row, depositAddress };
+    } catch {
+      return { ...row };
+    }
+  }
+
+  /**
+   * Turn trading on. Only after a reconcile has confirmed the deposit.
+   * Does not move USDC.
+   */
+  async activateAccount(challengeId: string, actor: string): Promise<FundedSubaccount> {
+    await this.init();
+    const row = this.accounts.get(challengeId) ?? (await this.store.getSubaccount(challengeId));
+    if (!row) throw new Error("subaccount_missing");
+    if (row.status !== "deposit_confirmed") throw new Error("deposit_not_confirmed");
+    row.status = "funded";
+    row.activatedAt = this.now();
+    row.activatedBy = actor.replace(/[^\w .@-]/g, "").slice(0, 64) || "admin";
+    row.fundedAt = row.activatedAt;
+    row.error = undefined;
+    await this.persist(row);
+    this.log(`activated challenge=${challengeId} sub=${row.subaccountIndex}`);
+    return this.withAddress(row);
+  }
+
+  /** Block new exposure. Reduce-only closes still send. Positions stay. */
+  async pauseAccount(challengeId: string, actor: string): Promise<FundedSubaccount> {
+    await this.init();
+    const row = this.accounts.get(challengeId) ?? (await this.store.getSubaccount(challengeId));
+    if (!row) throw new Error("subaccount_missing");
+    if (row.status !== "funded") throw new Error("not_active");
+    row.status = "paused";
+    row.updatedAt = this.now();
+    await this.persist(row);
+    this.log(`paused challenge=${challengeId} sub=${row.subaccountIndex}`);
+    void actor;
+    return this.withAddress(row);
+  }
+
+  /** Resume a pause. The deposit is already confirmed, so this does not look at collateral again. */
+  async unpauseAccount(challengeId: string, actor: string): Promise<FundedSubaccount> {
+    await this.init();
+    const row = this.accounts.get(challengeId) ?? (await this.store.getSubaccount(challengeId));
+    if (!row) throw new Error("subaccount_missing");
+    if (row.status !== "paused") throw new Error("not_paused");
+    row.status = "funded";
+    row.updatedAt = this.now();
+    await this.persist(row);
+    this.log(`unpaused challenge=${challengeId} sub=${row.subaccountIndex}`);
+    void actor;
+    return this.withAddress(row);
   }
 
   /** Live Phoenix fills only: sent rows that carry a signature. */
@@ -557,7 +646,7 @@ export class FundedLiveRouter {
         challengeId: input.challengeId,
         subaccountIndex,
         traderPdaIndex: 0,
-        status: "awaiting_funding",
+        status: "awaiting_registration",
         onchain: false,
         accountSizeUsd: input.accountSizeUsd,
         collateralUsd: 0,
@@ -587,31 +676,8 @@ export class FundedLiveRouter {
   async fundAccount(challengeId: string): Promise<FundResult> {
     await this.init();
     const row = this.accounts.get(challengeId) ?? (await this.store.getSubaccount(challengeId));
-    if (!row) return { ok: false, reason: "subaccount_missing", status: "missing" };
-    if (!this.config.fundingEnabled) return { ok: false, reason: "funding_disabled", status: row.status };
-    if (this.mode !== "live" || !this.venue?.fundSubaccount) {
-      this.log(`fund dry_run challenge=${challengeId} sub=${row.subaccountIndex} usd=${row.accountSizeUsd} from=0`);
-      return { ok: false, reason: this.mode === "dry_run" ? "funding_dry_run" : "funding_not_live", status: row.status };
-    }
-    try {
-      if (!row.onchain && this.venue.registerSubaccount) {
-        await this.venue.registerSubaccount(row.subaccountIndex);
-        row.onchain = true;
-      }
-      const sent = await this.venue.fundSubaccount(row.subaccountIndex, row.accountSizeUsd);
-      row.status = "funded";
-      row.collateralUsd = row.accountSizeUsd;
-      row.fundedAt = this.now();
-      row.error = undefined;
-      await this.persist(row);
-      this.log(`funded challenge=${challengeId} sub=${row.subaccountIndex} usd=${row.accountSizeUsd} sig=${sent.signature ?? "-"}`);
-      return { ok: true, status: "funded", ...(sent.signature ? { signature: sent.signature } : {}) };
-    } catch (e) {
-      row.error = safeLog(e instanceof Error ? e.message : String(e));
-      await this.persist(row);
-      this.log(`fund failed challenge=${challengeId} sub=${row.subaccountIndex} err=${row.error}`);
-      return { ok: false, reason: "funding_failed", status: row.status };
-    }
+    this.log(`fund refused challenge=${challengeId} reason=funding_manual`);
+    return { ok: false, reason: "funding_manual", status: row?.status ?? "missing" };
   }
 
   private async finish(row: FundedSubaccount): Promise<FundedSubaccount> {
@@ -621,18 +687,13 @@ export class FundedLiveRouter {
         await this.venue.registerSubaccount(row.subaccountIndex);
         row.onchain = true;
         row.error = undefined;
-      }
-      if (this.config.fundingEnabled && row.status !== "funded" && this.venue.fundSubaccount && row.accountSizeUsd > 0) {
-        await this.venue.fundSubaccount(row.subaccountIndex, row.accountSizeUsd);
-        row.status = "funded";
-        row.collateralUsd = row.accountSizeUsd;
-        row.fundedAt = this.now();
-        row.error = undefined;
-        this.log(`funded challenge=${row.challengeId} sub=${row.subaccountIndex} usd=${row.accountSizeUsd}`);
+        if (row.status === "awaiting_registration") row.status = "awaiting_deposit";
+        this.log(`registered challenge=${row.challengeId} sub=${row.subaccountIndex}`);
       }
     } catch (e) {
       row.error = safeLog(e instanceof Error ? e.message : String(e));
-      this.log(`subaccount challenge=${row.challengeId} sub=${row.subaccountIndex} err=${row.error}`);
+      row.status = "awaiting_registration";
+      this.log(`register failed challenge=${row.challengeId} sub=${row.subaccountIndex} err=${row.error}`);
     }
     await this.persist(row);
     return row;
@@ -758,6 +819,12 @@ export class FundedLiveRouter {
     const increasing = Math.abs(next) > Math.abs(order.positionSize) + 1e-9;
     await this.init();
     const row = await this.ensure(order);
+    if (row.accountSizeUsd > 0 && row.status !== "funded") {
+      const closing = Boolean(order.reduceOnly) || !increasing;
+      if (!(row.status === "paused" && closing)) {
+        return { ok: false, reason: row.status === "paused" ? "funded_paused" : "funded_not_activated" };
+      }
+    }
     if (increasing && this.haltCache) return { ok: false, reason: "funded_live_halted" };
     if (increasing && row.halted) return { ok: false, reason: "account_halted" };
     if (increasing) {
@@ -896,7 +963,14 @@ export class FundedLiveRouter {
         if (Math.abs(e - a) > 1e-8) diffs.push({ symbol, expected: e, actual: a });
       }
       const col = byIndex.get(row.subaccountIndex)?.collateralUsd;
-      if (col !== undefined && Number.isFinite(col)) row.collateralUsd = col;
+      if (col !== undefined && Number.isFinite(col)) {
+        row.collateralUsd = col;
+        const need = row.accountSizeUsd;
+        if (need > 0 && col + DEPOSIT_TOLERANCE_USD >= need && (row.status === "awaiting_deposit" || row.status === "awaiting_registration")) {
+          row.status = "deposit_confirmed";
+          this.log(`deposit_confirmed challenge=${row.challengeId} sub=${row.subaccountIndex} collateral=${col} required=${need}`);
+        }
+      }
       row.lastReconcileAt = this.now();
       if (diffs.length) {
         row.drift = true;
@@ -987,11 +1061,16 @@ export class FundedLiveRouter {
   }
 }
 
-/** Parse FUNDED_FIRM_SIGNER_KEYPAIR. Never logs the value. */
+/**
+ * Parse FUNDED_FIRM_SIGNER_KEYPAIR. A value that starts with '[' is the JSON array.
+ * Anything else is a file path; the file holds that same JSON. The bytes are never logged.
+ */
 export function parseFirmSigner(raw: string): Uint8Array {
+  const trimmed = raw.trim();
+  const text = trimmed.startsWith("[") ? trimmed : readSignerFile(trimmed);
   let arr: unknown;
   try {
-    arr = JSON.parse(raw);
+    arr = JSON.parse(text);
   } catch {
     throw new Error("FUNDED_FIRM_SIGNER_KEYPAIR is not valid JSON");
   }
@@ -999,6 +1078,14 @@ export function parseFirmSigner(raw: string): Uint8Array {
     throw new Error("FUNDED_FIRM_SIGNER_KEYPAIR must be a JSON array of 64 bytes");
   }
   return Uint8Array.from(arr as number[]);
+}
+
+function readSignerFile(path: string): string {
+  try {
+    return readFileSync(path, "utf8");
+  } catch {
+    throw new Error("FUNDED_FIRM_SIGNER_KEYPAIR file could not be read");
+  }
 }
 
 /**
@@ -1022,7 +1109,8 @@ export async function createFundedLiveFromEnv(
   let venue: FundedVenue | undefined;
   let forceDisabled: string | undefined;
   const log = deps.log ?? ((m: string) => console.log(m));
-  if (cfg.enabled && cfg.dryRun && cfg.apiUrl && deps.openPreview) {
+  if (cfg.enabled && cfg.dryRun && !cfg.authority) forceDisabled = "FUNDED_FIRM_AUTHORITY is not set";
+  if (!forceDisabled && cfg.enabled && cfg.dryRun && cfg.apiUrl && deps.openPreview) {
     try {
       venue = await deps.openPreview(cfg);
     } catch (e) {

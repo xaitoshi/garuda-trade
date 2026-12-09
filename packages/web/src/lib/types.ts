@@ -165,7 +165,8 @@ export interface PathToFunded {
   bestDay: BestDayCheck;
   eligible: boolean;
   claim?: FundedClaim;
-  next: "trade" | "claim" | "under_review" | "funded" | "rejected" | "none";
+  next: "trade" | "claim" | "under_review" | "awaiting_funding" | "funded" | "rejected" | "none";
+  reviewTarget?: string;
 }
 
 export type ScalingTier = Exclude<TierId, "demo">;
@@ -214,6 +215,7 @@ export interface ScalingRules {
 export interface PlaceOrderResult {
   accepted: boolean;
   reason?: string;
+  message?: string;
   order?: Order;
   fills: Fill[];
   avgPrice?: number;

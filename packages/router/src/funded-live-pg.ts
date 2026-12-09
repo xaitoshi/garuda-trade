@@ -97,8 +97,8 @@ export class PgFundedLiveStore implements FundedLiveStore {
     await this.db.tx(async (q) => {
       await q.query(
         `INSERT INTO funded_subaccounts
-          (challenge_id, subaccount_index, trader_pda_index, status, onchain, account_size_usd, collateral_usd, halted, drift, drift_detail, error, last_reconcile_at, created_at, funded_at, updated_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+          (challenge_id, subaccount_index, trader_pda_index, status, onchain, account_size_usd, collateral_usd, halted, drift, drift_detail, error, last_reconcile_at, created_at, funded_at, updated_at, activated_at, activated_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
          ON CONFLICT (challenge_id) DO UPDATE SET
           subaccount_index = EXCLUDED.subaccount_index,
           trader_pda_index = EXCLUDED.trader_pda_index,
@@ -112,7 +112,9 @@ export class PgFundedLiveStore implements FundedLiveStore {
           error = EXCLUDED.error,
           last_reconcile_at = EXCLUDED.last_reconcile_at,
           funded_at = EXCLUDED.funded_at,
-          updated_at = EXCLUDED.updated_at`,
+          updated_at = EXCLUDED.updated_at,
+          activated_at = EXCLUDED.activated_at,
+          activated_by = EXCLUDED.activated_by`,
         [
           row.challengeId,
           row.subaccountIndex,
@@ -129,6 +131,8 @@ export class PgFundedLiveStore implements FundedLiveStore {
           row.createdAt,
           row.fundedAt ?? null,
           row.updatedAt,
+          row.activatedAt ?? null,
+          row.activatedBy ?? null,
         ],
       );
       await replacePositions(q, row);
@@ -138,9 +142,16 @@ export class PgFundedLiveStore implements FundedLiveStore {
   async nextSubaccountIndex() {
     const row = (await this.db.query<Row>("SELECT COALESCE(MAX(subaccount_index), 0) AS n FROM funded_subaccounts WHERE trader_pda_index = 0")).rows[0];
     const n = Number(row?.n ?? 0) + 1;
-    if (n > 65535) throw new Error("no Phoenix subaccount index left");
+    if (n > 255) throw new Error("Phoenix isolated subaccounts stop at index 255 (0 is the treasury). No index left.");
     return Math.max(1, n);
   }
+}
+
+function normalizeStatus(raw: unknown): FundedSubaccount["status"] {
+  const status = String(raw);
+  if (status === "awaiting_funding") return "awaiting_deposit";
+  if (status === "awaiting_registration" || status === "awaiting_deposit" || status === "deposit_confirmed" || status === "funded" || status === "paused") return status;
+  return "awaiting_deposit";
 }
 
 function mapSub(r: Row, positions: Row[]): FundedSubaccount {
@@ -150,7 +161,7 @@ function mapSub(r: Row, positions: Row[]): FundedSubaccount {
     challengeId: String(r.challenge_id),
     subaccountIndex: Number(r.subaccount_index),
     traderPdaIndex: Number(r.trader_pda_index ?? 0),
-    status: r.status === "funded" ? "funded" : "awaiting_funding",
+    status: normalizeStatus(r.status),
     onchain: flag(r.onchain),
     accountSizeUsd: Number(r.account_size_usd),
     collateralUsd: Number(r.collateral_usd ?? 0),
@@ -161,6 +172,8 @@ function mapSub(r: Row, positions: Row[]): FundedSubaccount {
     ...(num(r.last_reconcile_at) !== undefined ? { lastReconcileAt: num(r.last_reconcile_at) } : {}),
     createdAt: Number(r.created_at),
     ...(num(r.funded_at) !== undefined ? { fundedAt: num(r.funded_at) } : {}),
+    ...(num(r.activated_at) !== undefined ? { activatedAt: num(r.activated_at) } : {}),
+    ...(r.activated_by ? { activatedBy: String(r.activated_by) } : {}),
     updatedAt: Number(r.updated_at),
     positions: positions.map((p) => ({ symbol: String(p.symbol), size: Number(p.size), price: Number(p.price) })),
   };

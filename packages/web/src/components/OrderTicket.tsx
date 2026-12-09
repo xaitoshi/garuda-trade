@@ -110,7 +110,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
         stopLoss: withSl ? sl : undefined,
       });
       if (!res.accepted) {
-        setMsg({ ok: false, text: reasonText(res.reason) });
+        setMsg({ ok: false, text: res.message || reasonText(res.reason) });
       } else {
         let text = res.fills.length ? `Filled ${num(res.fills.reduce((a, f) => a + f.size, 0), 4)} ${symbol} @ ${px(res.avgPrice ?? mark)}` : tab === "stop" ? `Stop set: triggers at ${px(trigger)}` : "Limit order resting on the book";
         // the server places the TP (reduce-only limit) and SL (reduce-only stop) for whatever fills, now or later
@@ -323,6 +323,8 @@ const REASONS: Record<string, string> = {
   no_liquidity: "The book has no liquidity on that side right now.",
   "circuit_breaker:spread": "Paused: the spread is unusually wide.",
   "circuit_breaker:depth": "Paused: the book is too thin right now.",
+  funded_not_activated: "Your funded account is being set up",
+  funded_paused: "This funded account is paused. You can still close a position.",
   leverage_cap_exceeded: "That would exceed the leverage cap.",
   reduce_only_no_position: "Reduce-only needs an open position to reduce.",
   post_only_would_cross: "Post-only limit would cross the book.",

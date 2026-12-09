@@ -725,6 +725,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     svc.reviewClaim(req.params.id, { decision: "reject", reason: rejectPayoutBody.parse(req.body ?? {}).reason, actor: actorOf(req) }),
   );
 
+  const reviewBody = z.object({
+    minReviewHours: z.number().min(0).max(720).optional(),
+    reviewTargetText: z.string().trim().min(1).max(120).optional(),
+    claimsPaused: z.boolean().optional(),
+  });
+  app.get("/admin/review-settings", async () => svc.reviewSettings());
+  app.post("/admin/review-settings", async (req) => svc.setReviewSettings(reviewBody.parse(req.body ?? {})));
+
   /** Mint test USDC from the server's devnet mint authority. Refused when checkout is off. Capped at $10,000 per call. */
   app.post("/admin/devnet-usdc/airdrop", async (req) => {
     const faucet = opts.devnetFaucet;
@@ -1086,6 +1094,38 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         throw new ServiceError(404, "subaccount_missing", e instanceof Error ? e.message : String(e));
       }
       return opts.fundedLive.status();
+    });
+    app.post<{ Params: { id: string } }>("/admin/funded-live/accounts/:id/activate", async (req) => {
+      if (!opts.fundedLive?.activateAccount) throw new ServiceError(404, "not_found", "Not found");
+      try {
+        return { account: await opts.fundedLive.activateAccount(req.params.id, actorOf(req)), ...(await opts.fundedLive.status()) };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg === "deposit_not_confirmed") throw new ServiceError(409, "deposit_not_confirmed", "Activate is available after the deposit is confirmed");
+        if (msg === "subaccount_missing") throw new ServiceError(404, "subaccount_missing", "No subaccount for this account");
+        throw new ServiceError(409, "activate_failed", msg);
+      }
+    });
+    app.post<{ Params: { id: string } }>("/admin/funded-live/accounts/:id/pause", async (req) => {
+      if (!opts.fundedLive?.pauseAccount) throw new ServiceError(404, "not_found", "Not found");
+      try {
+        return { account: await opts.fundedLive.pauseAccount(req.params.id, actorOf(req)), ...(await opts.fundedLive.status()) };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg === "not_active") throw new ServiceError(409, "not_active", "Only an active funded account can be paused");
+        if (msg === "subaccount_missing") throw new ServiceError(404, "subaccount_missing", "No subaccount for this account");
+        throw new ServiceError(409, "pause_failed", msg);
+      }
+    });
+    app.post<{ Params: { id: string } }>("/admin/funded-live/accounts/:id/unpause", async (req) => {
+      if (!opts.fundedLive?.unpauseAccount) throw new ServiceError(404, "not_found", "Not found");
+      try {
+        return { account: await opts.fundedLive.unpauseAccount(req.params.id, actorOf(req)), ...(await opts.fundedLive.status()) };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (msg === "not_paused") throw new ServiceError(409, "not_paused", "This account is not paused");
+        throw new ServiceError(409, "unpause_failed", msg);
+      }
     });
     app.post<{ Params: { id: string } }>("/admin/funded-live/accounts/:id/fund", async (req) => {
       if (!opts.fundedLive?.fundAccount) throw new ServiceError(404, "not_found", "Not found");

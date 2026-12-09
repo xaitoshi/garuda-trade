@@ -23,8 +23,8 @@ import { assertFundedLiveEndpoint, VenueError, type FundedVenue, type VenueOrder
  * `placeIsolatedMarketOrder` does not take a trader subaccount index and sweeps collateral
  * back to the parent, so this client uses `buildPlaceMarketOrder` / `buildPlaceLimitOrder`
  * with an explicit `traderSubaccountIndex`. Register is `buildRegisterTrader` (isolated) plus
- * `buildSyncParentToChild`. Funding is `buildTransferCollateral` from subaccount 0.
- * Collateral is not swept back to the parent.
+ * `buildSyncParentToChild`. This client never transfers collateral. Anthony funds each
+ * child with the Phoenix CLI (`transfer <usd> --from 0 --to <index>`).
  *
  * Preview mode builds those instructions and does not sign or send.
  * A mainnet URL throws unless `allowMainnet` is set. Tests do not call this class.
@@ -98,21 +98,6 @@ export class DevnetPhoenixVenue implements FundedVenue {
       traderSubaccountIndex: index,
     });
     return { signature: await this.sendIxs([...asIxs(reg), ...asIxs(sync)]) };
-  }
-
-  async fundSubaccount(index: number, amountUsd: number): Promise<{ signature: string }> {
-    if (!(index > 0)) throw new VenueError("refusing to fund subaccount 0", false);
-    if (!(amountUsd > 0)) throw new VenueError("funding amount must be positive", false);
-    const authority = this.authority();
-    const ix = await this.px.ixs.buildTransferCollateral({
-      authority: authority as never,
-      ...(this.signer ? { positionAuthority: this.signer.address as never } : {}),
-      traderPdaIndex: 0,
-      srcSubaccountIndex: 0,
-      dstSubaccountIndex: index,
-      amount: BigInt(Math.round(amountUsd * 1_000_000)),
-    });
-    return { signature: await this.sendIxs(asIxs(ix)) };
   }
 
   async place(order: VenueOrder): Promise<{ signature: string; price: number; size: number }> {

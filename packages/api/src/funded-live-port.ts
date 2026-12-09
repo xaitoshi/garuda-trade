@@ -33,6 +33,9 @@ export interface FundedSubaccountView {
   driftDetail?: string;
   error?: string;
   lastReconcileAt?: number;
+  depositAddress?: string;
+  activatedAt?: number;
+  activatedBy?: string;
   positions: { symbol: string; size: number; price: number }[];
 }
 
@@ -70,6 +73,10 @@ export interface FundedLivePort {
   haltAccount?(challengeId: string, actor: string): Promise<void>;
   resumeAccount?(challengeId: string, actor: string): Promise<void>;
   fundAccount?(challengeId: string): Promise<{ ok: boolean; reason?: string; status: string }>;
+  account?(challengeId: string): Promise<FundedSubaccountView | undefined>;
+  activateAccount?(challengeId: string, actor: string): Promise<FundedSubaccountView>;
+  pauseAccount?(challengeId: string, actor: string): Promise<FundedSubaccountView>;
+  unpauseAccount?(challengeId: string, actor: string): Promise<FundedSubaccountView>;
   flatten?(actor: string): Promise<{ planned: number; sent: number }>;
   reconcile?(): Promise<{
     drift: { challengeId: string; symbol: string; expected: number; actual: number }[];

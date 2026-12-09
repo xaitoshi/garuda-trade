@@ -209,7 +209,13 @@ app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>
       setLevel("SOL", 0);
     }
     if (scenario === "progress") await openLong(c.id, 6000); // an open position: shows the "flat" requirement unmet
-    if ((scenario === "funded" || scenario === "review") && st.status === "passed") st = await service.claimFunded(c.id, { actorWallet: wallet });
+    if ((scenario === "funded" || scenario === "review") && st.status === "passed") {
+      st = await service.claimFunded(c.id, { actorWallet: wallet });
+      if (scenario === "funded") {
+        await service.setReviewSettings({ minReviewHours: 0 });
+        st = await service.reviewClaim(c.id, { decision: "approve", actor: "stub" });
+      }
+    }
     return reply.send({ id: c.id, status: st.status, fundedId: st.pathToFunded?.claim?.fundedId });
   }
   return reply.code(400).send({ error: "unknown scenario" });

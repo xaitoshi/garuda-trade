@@ -1,11 +1,16 @@
-import { describe, expect, it } from "vitest";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import { createTestDb } from "@garuda/db";
 import { PgFundedLiveStore } from "../src/funded-live-pg.js";
 import {
   FundedLiveRouter,
   InMemoryFundedLiveStore,
+  MAX_ISOLATED_SUBACCOUNT,
   MockFundedVenue,
   VenueError,
+  parseFirmSigner,
   assertFundedLiveEndpoint,
   createFundedLiveFromEnv,
   fundedLiveConfigFromEnv,
@@ -27,6 +32,14 @@ function order(over: Partial<FundedLiveOrder> = {}): FundedLiveOrder {
     positionSize: 0,
     ...over,
   };
+}
+
+async function unlock(r: FundedLiveRouter, venue: MockFundedVenue, id: string, usd: number) {
+  const row = await r.assign({ challengeId: id, accountSizeUsd: usd });
+  venue.collateral[row.subaccountIndex] = usd;
+  await r.reconcile();
+  await r.activateAccount(id, "test");
+  return row;
 }
 
 function router(venue?: MockFundedVenue, over: Partial<typeof cfg> = {}, logs: string[] = []) {
@@ -139,6 +152,10 @@ describe("funded live routing", () => {
     expect(accounts.find((a) => a.challengeId === "ch_funded")?.halted).toBe(true);
     expect(accounts.find((a) => a.challengeId === "ch_other")?.halted).toBe(false);
     expect(await r.submit(order({ challengeId: "ch_funded", clientOrderId: "more", positionSize: 10 }))).toMatchObject({ ok: false, reason: "account_halted" });
+    const other = (await r.status()).accounts.find((a) => a.challengeId === "ch_other")!;
+    venue.collateral[other.subaccountIndex] = 50_000;
+    await r.reconcile();
+    await r.activateAccount("ch_other", "test");
     expect(await r.submit(order({ challengeId: "ch_other", clientOrderId: "ok2", size: 10, refPrice: 1 }))).toMatchObject({ ok: true });
     const fills = await r.publicFills("ch_funded");
     expect(fills).toHaveLength(1);
@@ -158,10 +175,13 @@ describe("funded live routing", () => {
     const b = await r.assign({ challengeId: "ch_b", accountSizeUsd: 25_000 });
     expect(a.subaccountIndex).toBeGreaterThan(0);
     expect(b.subaccountIndex).not.toBe(a.subaccountIndex);
-    expect(a.status).toBe("awaiting_funding");
+    expect(a.status).toBe("awaiting_deposit");
     expect(venue.funds).toHaveLength(0);
+    expect(venue.registers).toEqual([a.subaccountIndex, b.subaccountIndex]);
     const again = await r.assign({ challengeId: "ch_a", accountSizeUsd: 10_000 });
     expect(again.subaccountIndex).toBe(a.subaccountIndex);
+    await unlock(r, venue, "ch_a", 10_000);
+    await unlock(r, venue, "ch_b", 25_000);
     const first = await r.submit(order({ challengeId: "ch_a", size: 10, refPrice: 1, accountSizeUsd: 10_000 }));
     const second = await r.submit(order({ challengeId: "ch_b", clientOrderId: "b", size: 10, refPrice: 1, accountSizeUsd: 25_000 }));
     expect(first.ok && second.ok).toBe(true);
@@ -178,7 +198,8 @@ describe("funded live routing", () => {
   it("rejects over the order, account, total, and leverage caps", async () => {
     const venue = new MockFundedVenue();
     const r = router(venue, { maxOrderNotionalUsd: 1_000, maxAccountNotionalUsd: 50_000, maxGlobalNotionalUsd: 500, maxLeverage: 5 });
-    await r.assign({ challengeId: "ch_funded", accountSizeUsd: 100 });
+    await unlock(r, venue, "ch_funded", 100);
+    await unlock(r, venue, "ch_b", 50_000);
     expect(await r.submit(order({ size: 2_000, refPrice: 1 }))).toMatchObject({ ok: false, reason: "order_notional_limit" });
     expect(await r.submit(order({ clientOrderId: "lev", size: 600, refPrice: 1 }))).toMatchObject({ ok: false, reason: "leverage_limit" });
     expect(await r.submit(order({ clientOrderId: "ok", size: 400, refPrice: 1 }))).toMatchObject({ ok: true });
@@ -195,12 +216,12 @@ describe("funded live routing", () => {
       FUNDED_LIVE_KILL: "true",
     });
     const r = new FundedLiveRouter({ config: killed, store: new InMemoryFundedLiveStore(), venue });
-    await r.assign({ challengeId: "ch_funded", accountSizeUsd: 50_000 });
+    await unlock(r, venue, "ch_funded", 50_000);
     expect(await r.submit(order())).toMatchObject({ ok: false, reason: "funded_live_halted" });
     await expect(r.resume("ops")).rejects.toThrow(/FUNDED_LIVE_KILL/);
     expect(venue.calls).toHaveLength(0);
     const live = router(venue);
-    await live.assign({ challengeId: "ch_funded", accountSizeUsd: 50_000 });
+    await unlock(live, venue, "ch_funded", 50_000);
     await live.submit(order({ size: 10, refPrice: 1 }));
     const before = venue.calls.length;
     await live.halt("ops");
@@ -215,23 +236,27 @@ describe("funded live routing", () => {
     const dry = router(venue, { dryRun: true, enabled: true, fundingEnabled: true, allowMainnet: true, cluster: "mainnet" });
     expect(dry.mode).toBe("dry_run");
     const row = await dry.assign({ challengeId: "ch_funded", accountSizeUsd: 5_000 });
-    expect(row.status).toBe("awaiting_funding");
+    expect(row.status).toBe("awaiting_registration");
     expect(venue.registers).toHaveLength(0);
     expect(venue.funds).toHaveLength(0);
-    expect(await dry.fundAccount("ch_funded")).toMatchObject({ ok: false, reason: "funding_dry_run" });
+    expect(await dry.fundAccount("ch_funded")).toMatchObject({ ok: false, reason: "funding_manual" });
     await dry.recordDryRun(order());
     expect(venue.calls).toHaveLength(0);
     expect(venue.previews.length).toBeGreaterThan(0);
     const gated = router(new MockFundedVenue());
     await gated.assign({ challengeId: "ch_funded", accountSizeUsd: 5_000 });
-    expect(await gated.fundAccount("ch_funded")).toMatchObject({ ok: false, reason: "funding_disabled" });
+    expect(await gated.fundAccount("ch_funded")).toMatchObject({ ok: false, reason: "funding_manual" });
     const liveVenue = new MockFundedVenue();
-    const live = router(liveVenue, { fundingEnabled: true });
+    const logs: string[] = [];
+    const live = new FundedLiveRouter({ config: { ...cfg, fundingEnabled: true }, store: new InMemoryFundedLiveStore(), venue: liveVenue, log: (m) => logs.push(m) });
     const funded = await live.assign({ challengeId: "ch_funded", accountSizeUsd: 5_000 });
-    expect(funded.status).toBe("funded");
-    expect(funded.collateralUsd).toBe(5_000);
-    expect(liveVenue.funds).toEqual([{ subaccountIndex: funded.subaccountIndex, amountUsd: 5_000 }]);
+    expect(funded.status).toBe("awaiting_deposit");
+    expect(funded.onchain).toBe(true);
+    expect(liveVenue.funds).toHaveLength(0);
     expect(liveVenue.registers).toEqual([funded.subaccountIndex]);
+    expect(await live.fundAccount("ch_funded")).toMatchObject({ ok: false, reason: "funding_manual" });
+    expect(liveVenue.funds).toHaveLength(0);
+    expect(logs.some((l) => l.includes("ignored"))).toBe(true);
     let opened = false;
     const main = await createFundedLiveFromEnv(
       {
@@ -240,6 +265,7 @@ describe("funded live routing", () => {
         FUNDED_LIVE_CLUSTER: "mainnet",
         FUNDED_LIVE_API_URL: "https://perp-api.phoenix.trade",
         FUNDED_LIVE_RPC_URL: "https://api.mainnet-beta.solana.com",
+        FUNDED_FIRM_AUTHORITY: "So11111111111111111111111111111111111111112",
       },
       {
         store: new InMemoryFundedLiveStore(),
@@ -262,7 +288,7 @@ describe("funded live routing", () => {
   it("a limit order uses the trader's price on the same subaccount", async () => {
     const venue = new MockFundedVenue();
     const r = router(venue);
-    await r.assign({ challengeId: "ch_funded", accountSizeUsd: 50_000 });
+    await unlock(r, venue, "ch_funded", 50_000);
     const fill = await r.submit(order({ type: "limit", limitPrice: 1.08, size: 10, refPrice: 1.1 }));
     expect(fill.ok).toBe(true);
     if (fill.ok) expect(fill.price).toBeCloseTo(1.08, 8);
@@ -275,7 +301,7 @@ describe("funded live routing", () => {
       const store = new PgFundedLiveStore(t.db);
       const venue = new MockFundedVenue();
       const r = new FundedLiveRouter({ config: cfg, store, venue });
-      const row = await r.assign({ challengeId: "ch_pg", accountSizeUsd: 8_000 });
+      const row = await unlock(r, venue, "ch_pg", 8_000);
       await r.submit(order({ challengeId: "ch_pg", size: 4, refPrice: 1, accountSizeUsd: 8_000 }));
       const again = new FundedLiveRouter({ config: cfg, store, venue: new MockFundedVenue() });
       await again.init();
@@ -339,6 +365,96 @@ describe("funded live routing", () => {
     expect(flat).toEqual({ planned: 1, sent: 0 });
     expect(venue.calls).toHaveLength(before);
     expect(store.rows.some((row) => row.status === "dry_run" && row.clientOrderId.startsWith("flatten_"))).toBe(true);
+  });
+
+  it("confirms a deposit without activating, then blocks orders until Activate, and pause still allows a close", async () => {
+    const venue = new MockFundedVenue();
+    const r = router(venue, { authority: "So11111111111111111111111111111111111111112" });
+    const row = await r.assign({ challengeId: "ch_funded", accountSizeUsd: 5_000 });
+    expect(row.status).toBe("awaiting_deposit");
+    expect(venue.funds).toHaveLength(0);
+    expect(await r.fundAccount("ch_funded")).toMatchObject({ ok: false, reason: "funding_manual" });
+    expect(venue.funds).toHaveLength(0);
+    await expect(r.activateAccount("ch_funded", "anthony")).rejects.toThrow(/deposit_not_confirmed/);
+    expect(await r.submit(order({ accountSizeUsd: 5_000, size: 10, refPrice: 1 }))).toMatchObject({ ok: false, reason: "funded_not_activated" });
+
+    venue.collateral[row.subaccountIndex] = 4_998;
+    expect((await r.reconcile()).drift).toEqual([]);
+    expect((await r.account("ch_funded"))?.status).toBe("awaiting_deposit");
+
+    venue.collateral[row.subaccountIndex] = 5_000;
+    await r.reconcile();
+    expect((await r.account("ch_funded"))?.status).toBe("deposit_confirmed");
+    expect(await r.submit(order({ clientOrderId: "early", accountSizeUsd: 5_000, size: 1, refPrice: 1 }))).toMatchObject({ ok: false, reason: "funded_not_activated" });
+
+    const over = router(new MockFundedVenue(), {});
+    const overVenue = new MockFundedVenue();
+    const overRouter = router(overVenue);
+    const overRow = await overRouter.assign({ challengeId: "ch_over", accountSizeUsd: 5_000 });
+    overVenue.collateral[overRow.subaccountIndex] = 6_000;
+    await overRouter.reconcile();
+    const confirmed = await overRouter.account("ch_over");
+    expect(confirmed?.status).toBe("deposit_confirmed");
+    expect(confirmed?.activatedAt).toBeUndefined();
+    void over;
+
+    const on = await r.activateAccount("ch_funded", "anthony");
+    expect(on.status).toBe("funded");
+    expect(on.activatedBy).toBe("anthony");
+    expect(on.activatedAt).toEqual(expect.any(Number));
+    expect(on.depositAddress).toMatch(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+    expect(await r.submit(order({ clientOrderId: "live", accountSizeUsd: 5_000, size: 10, refPrice: 1 }))).toMatchObject({ ok: true });
+
+    await r.pauseAccount("ch_funded", "anthony");
+    expect(await r.submit(order({ clientOrderId: "more", accountSizeUsd: 5_000, size: 1, refPrice: 1, positionSize: 10 }))).toMatchObject({ ok: false, reason: "funded_paused" });
+    expect(await r.submit(order({ clientOrderId: "flat", accountSizeUsd: 5_000, side: "sell", size: 10, reduceOnly: true, refPrice: 1, positionSize: 10 }))).toMatchObject({ ok: true });
+    expect(venue.funds).toHaveLength(0);
+    expect(overVenue.funds).toHaveLength(0);
+  });
+
+  it("stops at isolated subaccount 255", async () => {
+    const r = router(new MockFundedVenue());
+    for (let i = 1; i <= MAX_ISOLATED_SUBACCOUNT; i++) {
+      const row = await r.assign({ challengeId: `ch_${i}`, accountSizeUsd: 0 });
+      expect(row.subaccountIndex).toBeLessThanOrEqual(255);
+      expect(row.subaccountIndex).toBeGreaterThan(0);
+    }
+    await expect(r.assign({ challengeId: "ch_overflow", accountSizeUsd: 1_000 })).rejects.toThrow(/255/);
+  });
+
+  it("reads a signer file when the value is a path, and does not echo the bytes", () => {
+    const secret = Array.from({ length: 64 }, (_, i) => i);
+    const dir = mkdtempSync(join(tmpdir(), "garuda-signer-"));
+    const file = join(dir, "signer.json");
+    writeFileSync(file, JSON.stringify(secret));
+    const parsed = parseFirmSigner(file);
+    expect(Array.from(parsed)).toEqual(secret);
+    expect(() => parseFirmSigner(join(dir, "missing.json"))).toThrow(/could not be read/);
+    try {
+      parseFirmSigner(join(dir, "missing.json"));
+    } catch (e) {
+      expect(String(e)).not.toContain(JSON.stringify(secret));
+    }
+  });
+
+  it("warns loudly when mainnet has no FUNDED_LIVE_RPC_URL, and dry run requires the firm pubkey", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      fundedLiveConfigFromEnv({
+        GARUDA_FUNDED_MAINNET: "true",
+        FUNDED_LIVE_CLUSTER: "mainnet",
+        FUNDED_LIVE_API_URL: "https://perp-api.phoenix.trade",
+      });
+      expect(warn.mock.calls.some((c) => String(c[0]).includes("FUNDED_LIVE_RPC_URL") && String(c[0]).includes("public mainnet"))).toBe(true);
+    } finally {
+      warn.mockRestore();
+    }
+    const missing = await createFundedLiveFromEnv(
+      { FUNDED_LIVE_ROUTING: "true", FUNDED_LIVE_API_URL: "https://perp-api.devnet.phoenix.trade" },
+      { store: new InMemoryFundedLiveStore(), openPreview: async () => new MockFundedVenue() },
+    );
+    expect(missing.mode).toBe("disabled");
+    expect(missing.healthLabel()).toBe("disabled");
   });
 
   it("daily loss blocks the next increase", async () => {

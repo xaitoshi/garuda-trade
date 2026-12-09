@@ -23,6 +23,7 @@ import {
   type OrderStore,
   type PayoutStore,
   MIN_ADMIN_TOKEN_LENGTH,
+  PgReviewSettingsStore,
   EarlyAccessService,
   InMemoryEarlyStore,
   PgEarlyStore,
@@ -105,6 +106,7 @@ let orderStore: OrderStore = new InMemoryOrderStore();
 let payoutStore: PayoutStore = new InMemoryPayoutStore();
 let routingStore: RoutingStore = new InMemoryRoutingStore();
 let fundedLiveStore: FundedLiveStore = new InMemoryFundedLiveStore();
+let reviewStore: import("@garuda/api").ReviewSettingsStore | undefined;
 let claimStore: ClaimStore = new InMemoryClaimStore();
 let earlyStore: EarlyStore = new InMemoryEarlyStore();
 let uploadStore: UploadStore = new InMemoryUploadStore();
@@ -125,6 +127,7 @@ if (env.DATABASE_URL) {
   payoutStore = new PgPayoutStore(db);
   routingStore = new PgRoutingStore(db);
   fundedLiveStore = new PgFundedLiveStore(db);
+  reviewStore = new PgReviewSettingsStore(db);
   claimStore = new PgClaimStore(db);
   earlyStore = new PgEarlyStore(db);
   uploadStore = new PgUploadStore(db);
@@ -298,6 +301,7 @@ const service = new ChallengeService({
   },
   // Path to Funded: the risk review is a manual ops step unless set to "auto" (dev only). There is no identity check.
   fundedReview: env.GARUDA_FUNDED_REVIEW === "auto" ? "auto" : "manual",
+  ...(reviewStore ? { reviewSettings: reviewStore } : {}),
   market,
   store,
   payoutPolicy,

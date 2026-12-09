@@ -74,6 +74,7 @@ export function PathToFundedPanel({ c }: { c: ChallengeState }) {
 const STEPS = [
   { id: "claim", label: "Claim" },
   { id: "under_review", label: "Risk review" },
+  { id: "awaiting_funding", label: "Funding" },
   { id: "funded", label: "Funded" },
 ] as const;
 
@@ -115,7 +116,7 @@ export function ClaimFunded({ c, onState }: { c: ChallengeState; onState?: (s: C
       </ol>
       {p.next === "claim" && (
         <>
-          <p className="mute note">You met every requirement. Claim the funded account. Garuda reviews the challenge, usually within one business day, and approval opens it.</p>
+          <p className="mute note">You met every requirement. Claim the funded account. Garuda reviews the challenge ({p.reviewTarget ?? "1–3 business days"}). Approval does not start trading until the account is funded and activated.</p>
           <button className="btn btn-fire" style={{ width: "100%", padding: 18 }} onClick={() => void claim()} disabled={busy} data-testid="claim-funded">
             {busy ? "Claiming..." : "Eligible: claim funded account"}
           </button>
@@ -124,7 +125,13 @@ export function ClaimFunded({ c, onState }: { c: ChallengeState; onState?: (s: C
       {p.next === "under_review" && (
         <div data-testid="under-review">
           <b>Under review</b>
-          <p className="mute note">The risk review usually takes about one business day. It checks for hedging across accounts, collusion, feed or latency exploits, account sharing, and all in gambling. No identity documents are required.</p>
+          <p className="mute note">Under review. This usually takes {p.reviewTarget ?? "1–3 business days"}. The review checks for hedging across accounts, collusion, feed or latency exploits, account sharing, and all-in gambling. No identity documents are required.</p>
+        </div>
+      )}
+      {p.next === "awaiting_funding" && (
+        <div data-testid="awaiting-funding">
+          <b>Approved. Your funded account is being set up.</b>
+          <p className="mute note">Trading opens after the account is funded and activated. You will see it here when it is ready.</p>
         </div>
       )}
       {p.next === "funded" && p.claim?.fundedId && (

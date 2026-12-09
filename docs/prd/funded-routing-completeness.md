@@ -178,16 +178,62 @@ No default changes.
 7. Tests listed in section 4, on the mock venue and the API rig.
 8. Leave the founder checklist as Anthony-only. Do not flip a flag.
 
+## 6a. Manual deposits and a manual activation (Anthony only)
+
+The process never moves USDC. There is no transfer from subaccount 0 to a child. `FUNDED_SUBACCOUNT_FUNDING` is ignored. If it is set, the process logs one warning and does nothing with it. The Phoenix web app does not move collateral between subaccounts. Anthony funds a child with the Phoenix CLI, as the firm authority:
+
+```
+transfer <usd> --from 0 --to <index>
+```
+
+`<usd>` is the account size. `<index>` is the subaccount index on `/admin` (1–255). Index 0 is the platform treasury he onboarded in the Phoenix UI. This process never creates index 0.
+
+Phoenix isolated subaccounts stop at index 255, and each one holds one position (`max_positions = 1`). The allocation is one subaccount per funded account, indexes 1 through 255, not one per market. A second open market on that account is rejected (`isolated_one_position`). When the book is flat, the same subaccount can switch markets. That is one manual deposit per trader, and at most 255 funded accounts. A per-market subaccount would multiply the deposits and burn the 255 indexes. The cross-margin parent (index 0) stays the treasury shared by the firm, not a trader. The old `subaccountIndex(challengeId, symbol)` hash is not used for allocation.
+
+| Status | Meaning | Trading |
+| --- | --- | --- |
+| `awaiting_registration` | Index reserved. Live register has not succeeded. | Off |
+| `awaiting_deposit` | Isolated subaccount is registered. Collateral is still short of the account size. | Off |
+| `deposit_confirmed` | A reconcile saw collateral at or above the account size, within $1. | Off |
+| `funded` | Anthony clicked Activate. `activated_at` and `activated_by` are set. | On |
+| `paused` | Anthony clicked Deactivate. Positions stay. | New exposure off. Reduce-only closes still send. |
+
+Reconcile reads each subaccount's collateral from the venue snapshot. Crossing the line sets `deposit_confirmed`. It does not activate the account and it does not write a fill.
+
+Until the status is `funded`, a live order is rejected with `funded_not_activated`. The trader sees "Your funded account is being set up". Nothing is simulated in place of that order. Dry run and disabled mode still simulate, as they do today.
+
+A paused account rejects an increase with `funded_paused` and still accepts a reduce-only close.
+
+`/admin` lists each subaccount with its index, challenge id, required USD, collateral, status, and the Phoenix trader-account address (the PDA of the firm authority, portfolio 0, and that subaccount index). That address is the deposit target. It is returned only on the admin API. It is not written to the log. No trader wallet is logged.
+
+Activate is enabled only for `deposit_confirmed`. Deactivate is enabled only for `funded`. Resume from a pause does not need a new deposit.
+
+## 6b. Approval is always manual
+
+`GARUDA_FUNDED_REVIEW=auto` does not approve a claim. There is no auto-approve path.
+
+Settings live in `review_settings` (memory when there is no database):
+
+| Setting | Default | Effect |
+| --- | --- | --- |
+| Minimum review hours | 24 | Approve returns `review_period` until `claimedAt` plus this many hours. The button stays disabled and shows a countdown. |
+| Review target text | `1–3 business days` | Shown to the trader while the claim is under review. |
+| Claims paused | off | New claims return `claims_paused`. A claim already in review can still be decided. |
+
+`/admin` Claims / Approvals shows the queue: trader label truncated to four and four characters, tier, size, pass time, days in review, closed PnL, drawdown used, best-day share, trading days, trade count, and a link to that account's terminal. Reject stores a reason and the trader sees it. After approval the row shows the subaccount status from section 6a.
+
+The trader's claim reads: under review, approved and being set up, funded, or rejected with the reason.
+
 ## 6. Founder go-live checklist (Anthony only)
 
 Carried from `docs/prd/funded-subaccount-mirror.md` section 12. Nobody but Anthony turns these on. This environment does not.
 
 1. Onboard the platform wallet at Phoenix (cross account, portfolio 0, subaccount 0) and fund it with USDC. The balance has to cover the sum of live account sizes, plus losses and fees. This repo does not create that account and does not hold the owner key in git.
-2. Put SOL on the signer for fees. Set `FUNDED_FIRM_AUTHORITY` to the platform pubkey. Set `FUNDED_FIRM_SIGNER_KEYPAIR` to a 64-byte JSON array. If that key is a delegate rather than the authority, `DelegateTrader` has to be set on the parent first so `buildSyncParentToChild` copies it. A transfer the delegate cannot sign is refused, and the row stays `awaiting_funding` until the authority funds it.
-3. Set a paid mainnet RPC on `FUNDED_LIVE_RPC_URL`. Public RPC drops transactions.
+2. Put SOL on the signer for fees. Set `FUNDED_FIRM_AUTHORITY` to the firm wallet pubkey. Dry run will not start without it. Set `FUNDED_FIRM_SIGNER_KEYPAIR` to a 64-byte JSON array, or to a path of a file that contains that array (a path is anything that does not start with `[`). The value is never logged. If that key is a delegate rather than the authority, `DelegateTrader` has to be set on the parent first so `buildSyncParentToChild` copies it. This process never transfers USDC. `FUNDED_SUBACCOUNT_FUNDING` is ignored.
+3. Set a paid mainnet RPC on `FUNDED_LIVE_RPC_URL`. That variable is the trading RPC. If it is unset on mainnet, the process falls back to the public mainnet RPC and logs a loud warning. Public RPC drops transactions.
 4. Choose the four caps. The defaults (10k per order, 50k per account, 250k total, 5x) will reject a full-size 25x FX order. Raise them on purpose.
 5. Turn on `FUNDED_LIVE_ROUTING=true` and `GARUDA_FUNDED_MAINNET=true` with `FUNDED_LIVE_CLUSTER=mainnet` and `FUNDED_LIVE_API_URL=https://perp-api.phoenix.trade`. Leave `FUNDED_LIVE_DRY_RUN` unset so it stays a dry run. Leave `FUNDED_LIVE_AUTO_CORRECT` unset. Read the `[funded-live] dry_run … sub=` lines, including stops, brackets, and a scripted breach on a devnet account before any mainnet send.
-6. Set `FUNDED_SUBACCOUNT_FUNDING=true` and click Fund on each `awaiting_funding` row, or approve new accounts after the flag is on. Confirm collateral on `/admin`.
+6. Approve a claim yourself from `/admin` after the review hours. The subaccount registers and shows `awaiting_deposit`, the required USD, and the deposit address. Send that much USDC onto that subaccount yourself. Reconcile (or wait for the timer) until the row says `deposit_confirmed`. Click Activate. Trading stays off until that click. Pause later from the same row if you need to stop new orders without closing the position.
 7. Set `FUNDED_LIVE_DRY_RUN=false` and restart. Watch the first signatures and per-account drift. A breach, an archive, a stop, and a take-profit must show a Phoenix signature. A simulator fill on a funded account in this mode is a bug.
 8. To stop: `POST /admin/funded-live/halt`, or `FUNDED_LIVE_KILL=true` and restart. Flatten only by clicking Flatten. To stop the process from sending at all, unset `FUNDED_LIVE_ROUTING` and restart. Close anything still open on Phoenix with the platform wallet if the process is gone.
 9. Auto-correct stays off until Anthony has watched real drift. Turning it on only cuts excess venue size. It does not add exposure and it does not resume a halted account.

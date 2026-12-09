@@ -125,6 +125,7 @@ describe("Path to Funded: claim and risk review (no identity check)", () => {
     // idempotent
     expect((await r.svc.claimFunded(c.id, { actorWallet: A })).pathToFunded!.claim!.claimedAt).toBe(st.pathToFunded!.claim!.claimedAt);
     expect((await r.svc.listClaims("under_review")).map((x) => x.challengeId)).toEqual([c.id]);
+    await r.svc.setReviewSettings({ minReviewHours: 0 });
 
     st = await r.svc.reviewClaim(c.id, { decision: "approve", actor: "ops" });
     expect(st.pathToFunded).toMatchObject({ next: "funded", claim: { status: "approved" } });
@@ -150,6 +151,7 @@ describe("Path to Funded: claim and risk review (no identity check)", () => {
     expect(listed.map((x) => x.challengeId)).toEqual([c.id]);
     expect(listed[0]!.claim.status).toBe("under_review");
     expect(listed[0]!.wallet).not.toBe(A);
+    await r.svc.setReviewSettings({ minReviewHours: 0 });
     const st = await r.svc.reviewClaim(c.id, { decision: "approve", actor: "ops" });
     expect(st.pathToFunded!.claim!.status).toBe("approved");
   });
@@ -188,8 +190,9 @@ describe("Path to Funded: claim and risk review (no identity check)", () => {
     const c = await r.svc.create({ tier: "knight", wallet: A });
     await passEvaluation(r, c.id);
     const st = await r.svc.claimFunded(c.id);
-    expect(st.pathToFunded).toMatchObject({ next: "funded", claim: { status: "approved", reviewedBy: "auto" } });
+    expect(st.pathToFunded).toMatchObject({ next: "under_review", claim: { status: "under_review" } });
     expect(st.pathToFunded!.claim).not.toHaveProperty("kyc");
+    expect(st.pathToFunded!.claim?.reviewedBy).toBeUndefined();
   });
 });
 
@@ -246,6 +249,7 @@ describe("Path to Funded over HTTP", () => {
     const denied = await app.inject({ method: "POST", url: `/admin/claims/${rejected.id}/reject`, headers: { ...admin, "x-admin-actor": "ops@garuda" }, payload: { reason: "hedged across accounts" } });
     expect(denied.statusCode).toBe(200);
     expect(denied.json().pathToFunded).toMatchObject({ next: "rejected", claim: { status: "rejected", reason: "hedged across accounts" } });
+    await rig.svc.setReviewSettings({ minReviewHours: 0 });
     const ok = await app.inject({ method: "POST", url: `/admin/claims/${c.id}/approve`, headers: { ...admin, "x-admin-actor": "ops@garuda" } });
     expect(ok.statusCode).toBe(200);
     expect(ok.json().pathToFunded.claim).toMatchObject({ status: "approved", reviewedBy: "ops@garuda" });

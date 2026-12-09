@@ -32,11 +32,11 @@ describe("PgChallengeStore", () => {
       const c = await r.svc.create({ tier: "knight", wallet: W });
       const passed = await passEvaluation(r, c.id);
       const st = await r.svc.claimFunded(c.id);
-      expect(st.pathToFunded!.claim!.status).toBe("approved");
+      expect(st.pathToFunded!.claim!.status).toBe("under_review");
       const { svc2 } = await r.restart();
       const again = await svc2.getState(c.id, { refresh: false });
       expect(again.status).toBe("passed");
-      expect(again.pathToFunded).toMatchObject({ tradingDays: passed.pathToFunded!.tradingDays, next: "funded", claim: { status: "approved", fundedId: st.pathToFunded!.claim!.fundedId } });
+      expect(again.pathToFunded).toMatchObject({ tradingDays: passed.pathToFunded!.tradingDays, next: "under_review", claim: { status: "under_review" } });
       expect(again.pathToFunded!.bestDay.share).toBeCloseTo(passed.pathToFunded!.bestDay.share!, 9);
     } finally {
       await r.t.close();
