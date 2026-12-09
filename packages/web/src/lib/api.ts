@@ -293,3 +293,6 @@ export interface SandboxBacktest {
 }
 
 export const errorText = (e: unknown): string => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : "Something went wrong");
+
+/** Generic JSON call with the session token. Used by feature clients (lib/social.ts). */
+export const apiCall = call;

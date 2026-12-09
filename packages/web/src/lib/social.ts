@@ -1,0 +1,185 @@
+import { apiCall } from "./api";
+
+/** Garuda Social client (docs/prd/garuda-social.md, Phase 1). Nothing here ever carries a wallet: authors are handles. */
+
+export type FeedTab = "for-you" | "following" | "funded" | "challenges";
+
+export interface TradeCard {
+  kind: "trade";
+  verification: "T1";
+  id: string;
+  pair: string;
+  side: "long" | "short";
+  r: number | null;
+  pnlUsd: number;
+  pnlPct: number;
+  entry: number | null;
+  exit: number;
+  size: number;
+  accountSize: number;
+  stage: "evaluation" | "funded";
+  stageLabel: "Challenge" | "Funded";
+  status: string;
+  knight: string;
+  tier: string;
+  ts: number;
+  accountId?: string;
+  proof: { kind: "venue"; signature: string; explorerUrl: string } | { kind: "simulated"; note: string };
+}
+
+export interface PayoutCard {
+  kind: "payout";
+  verification: "T1";
+  id: string;
+  amountUsd: number;
+  paidAt: number;
+  stageLabel: "Challenge" | "Funded";
+  knight: string;
+  accountSize: number;
+  explorerUrl?: string;
+}
+
+export type SocialCard = TradeCard | PayoutCard;
+export type AttachableTrade = TradeCard & { source: { accountId: string; fillId: string } };
+
+export interface Author {
+  handle: string;
+  displayName: string | null;
+  verified: boolean;
+  funded: { accountSize: number } | null;
+}
+
+export interface Post {
+  id: string;
+  author: Author;
+  body: string;
+  card: SocialCard | null;
+  createdAt: number;
+  parentId: string | null;
+  replyTo: string | null;
+  counts: { likes: number; replies: number; reposts: number; views: number };
+  viewer: { liked: boolean; reposted: boolean; bookmarked: boolean; mine: boolean } | null;
+  repostedBy?: string;
+  shareUrl: string;
+}
+
+export interface FeedPage {
+  items: Post[];
+  nextCursor: string | null;
+}
+
+export interface Stats {
+  scope: "all" | "listed";
+  accounts: number;
+  avgR: number | null;
+  ratedTrades: number;
+  winRate: number | null;
+  closedTrades: number;
+  challengesPassed: number;
+  fundedAccounts: number;
+  payouts: { count: number; totalUsd: number } | null;
+  funded: { accountSize: number; tier: string } | null;
+}
+
+export interface Profile {
+  handle: string;
+  displayName: string | null;
+  bio: string | null;
+  joined: boolean;
+  joinedAt: number | null;
+  verified: boolean;
+  funded: { accountSize: number; tier: string } | null;
+  stats: Stats;
+  counts: { followers: number; following: number; posts: number };
+  viewer: { following: boolean; self: boolean } | null;
+  shareUrl: string;
+}
+
+export interface Me {
+  handle: string | null;
+  displayName: string | null;
+  bio: string | null;
+  joined: boolean;
+  unread: number;
+}
+
+export interface Notice {
+  id: string;
+  kind: "follow" | "like" | "reply" | "repost" | "mention";
+  actor: string;
+  postId: string | null;
+  createdAt: number;
+  read: boolean;
+}
+
+export type CardInput = { kind: "trade"; accountId: string; id: string } | { kind: "payout"; id: string };
+type Reaction = "like" | "repost" | "bookmark";
+
+const q = (cursor?: string | null) => (cursor ? `cursor=${encodeURIComponent(cursor)}` : "");
+const enc = encodeURIComponent;
+
+export const social = {
+  feed: (tab: FeedTab, cursor?: string | null) => apiCall<FeedPage>(`/social/feed?tab=${tab}${cursor ? `&${q(cursor)}` : ""}`),
+  post: (id: string) => apiCall<{ post: Post; replies: Post[]; parent: Post | null }>(`/social/posts/${enc(id)}`),
+  create: (body: string, card?: CardInput, parentId?: string) =>
+    apiCall<Post>("/social/posts", { method: "POST", body: { body, ...(card ? { card } : {}), ...(parentId ? { parentId } : {}) } }),
+  remove: (id: string) => apiCall<{ id: string; deleted: true }>(`/social/posts/${enc(id)}`, { method: "DELETE" }),
+  react: (id: string, kind: Reaction, on: boolean) =>
+    apiCall<{ counts: Post["counts"] }>(`/social/posts/${enc(id)}/${kind}`, { method: on ? "POST" : "DELETE", ...(on ? { body: {} } : {}) }),
+  views: (ids: string[]) => apiCall<{ counted: number }>("/social/posts/views", { method: "POST", body: { ids } }),
+  me: () => apiCall<Me>("/social/me"),
+  join: (input: { handle?: string; displayName?: string | null; bio?: string | null }) => apiCall<Me>("/social/me", { method: "POST", body: input }),
+  attachable: () => apiCall<{ trades: AttachableTrade[]; payouts: PayoutCard[] }>("/social/me/attachable"),
+  profile: (handle: string) => apiCall<Profile>(`/social/profiles/${enc(handle)}`),
+  profilePosts: (handle: string, cursor?: string | null) => apiCall<FeedPage>(`/social/profiles/${enc(handle)}/posts?${q(cursor)}`),
+  profileTrades: (handle: string) => apiCall<{ items: TradeCard[]; scope: "all" | "listed" }>(`/social/profiles/${enc(handle)}/trades`),
+  profilePayouts: (handle: string) => apiCall<{ items: PayoutCard[]; ledger: boolean }>(`/social/profiles/${enc(handle)}/payouts`),
+  follow: (handle: string, on: boolean) => apiCall<{ following: boolean; counts: { followers: number; following: number } }>(`/social/follows/${enc(handle)}`, { method: on ? "POST" : "DELETE", ...(on ? { body: {} } : {}) }),
+  search: (term: string) => apiCall<{ items: Author[] }>(`/social/search?q=${enc(term)}`),
+  notifications: () => apiCall<{ items: Notice[]; unread: number }>("/social/notifications"),
+  readAll: () => apiCall<{ unread: 0 }>("/social/notifications/read", { method: "POST", body: {} }),
+};
+
+// ---------------------------------------------------------------- pure helpers (tested in test/social.test.ts)
+
+/** X compose intent. Opens X with the text and link filled in; the user posts it, Garuda never does. */
+export function xIntent(text: string, url: string): string {
+  return `https://x.com/intent/tweet?text=${enc(text)}&url=${enc(url)}`;
+}
+
+/** Farcaster compose intent with the share page as the embed (it carries the fc:miniapp card). */
+export function farcasterIntent(text: string, url: string): string {
+  return `https://farcaster.xyz/~/compose?text=${enc(text)}&embeds[]=${enc(url)}`;
+}
+
+export const usd = (n: number, signed = false) => {
+  const sign = signed ? (n > 0 ? "+" : n < 0 ? "-" : "") : n < 0 ? "-" : "";
+  return `${sign}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+};
+
+/** Short account size, e.g. $100K. */
+export const sizeLabel = (n: number) => (n >= 1000 ? `$${Math.round(n / 1000)}K` : `$${n}`);
+
+export const rLabel = (r: number | null) => (r === null ? "no stop" : `${r > 0 ? "+" : ""}${r.toFixed(1)}R`);
+
+/** Average R as the mockup's risk:reward ("1:2.6"). Null shows a dash, never 1:0. */
+export const rrLabel = (r: number | null) => (r === null ? "—" : `1:${r.toFixed(1)}`);
+
+export const pctLabel = (n: number | null) => (n === null ? "—" : `${Math.round(n * 100)}%`);
+
+export function ago(ts: number, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - ts) / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)}m`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h`;
+  return new Date(ts).toLocaleDateString("en-US", { day: "numeric", month: "short" });
+}
+
+/** What the share text says. Numbers come from the stored card only. */
+export function shareText(p: Pick<Post, "author" | "card" | "body">): string {
+  const c = p.card;
+  if (c?.kind === "trade") return `${c.pair} ${c.side} ${usd(c.pnlUsd, true)} (${rLabel(c.r)}) on a ${sizeLabel(c.accountSize)} Garuda ${c.stageLabel.toLowerCase()} account. Verified by Garuda.`;
+  if (c?.kind === "payout") return `Paid ${usd(c.amountUsd)} from a ${sizeLabel(c.accountSize)} Garuda account. Verified by Garuda.`;
+  const body = p.body.length > 200 ? `${p.body.slice(0, 197)}…` : p.body;
+  return `${body} @${p.author.handle} on Garuda`;
+}

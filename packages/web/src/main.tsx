@@ -11,6 +11,7 @@ import "./calledit.css";
 import "./early.css";
 import "./sandbox.css";
 import "./ceremony.css";
+import "./social.css";
 import "./landing-dots.css";
 import "./miniapp.css";
 import { App } from "./App";

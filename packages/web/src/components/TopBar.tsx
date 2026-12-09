@@ -14,6 +14,7 @@ const TABS = [
   ["/sandbox", "Sandbox"],
   ["/barracks", "Barracks"],
   ["/leaderboard", "Leaderboard"],
+  ["/social", "Social"],
   ["/payouts", "Payouts"],
   ["/calledit", "Called It"],
 ] as const;

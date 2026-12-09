@@ -420,7 +420,7 @@ Each phase ends in something he can open. Nothing deploys without his say. Order
 | P1.6 | API under `/social/*`, optional Privy session for reads, required for writes; per-wallet rate limits; spam guards; admin hide | `social/routes.ts`, `app.ts` | done |
 | P1.7 | Share: `/social/share/:id` (OG + `fc:miniapp`), `/social/og/post/:id.png`; X and Farcaster intent links in the UI. Garuda never posts | `social/page.ts`, web | done |
 | P1.8 | Wiring: Pg store in the worker, shared handle store with `/m` | `worker/src/server.ts` | done |
-| P1.9 | Web: `/social` (light feed, composer, trade attach, tabs), `/social/u/:handle` (dark profile, Follow, Posts/Trades/Payouts), `/social/p/:id`, `/social/notifications`. No Message, no Copy trade | `packages/web` | in progress |
+| P1.9 | Web: `/social` (light feed, composer, trade attach, tabs), `/social/u/:handle` (dark profile, Follow, Posts/Trades/Payouts), `/social/p/:id`, `/social/notifications`. No Message, no Copy trade | `packages/web` | done |
 | P1.10 | Tests: no wallet in public responses, card from source, null R, payout empty state, feeds, guards; memory + pg-mem + real Postgres | `packages/api/test/social.test.ts` | done |
 
 Left out of Phase 1 on purpose: milestone cards, blocks, mutes, reports queue, reserved handles, Farcaster push for social notifications, DMs.

@@ -31,6 +31,7 @@ import { Sandbox } from "./pages/Sandbox";
 import { SandboxDocs } from "./pages/SandboxDocs";
 import { MiniHome, MiniLayout, MiniLeaderboard, MiniPayout, MiniProgress, MiniShare, MiniStart, MiniTrade, MiniTrader } from "./pages/MiniApp";
 import { MiniDesk } from "./pages/Desk";
+import { SocialFeed, SocialNotifications, SocialPost, SocialProfile, SocialSearch } from "./pages/Social";
 import { Footer } from "./components/Footer";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
@@ -104,6 +105,11 @@ function Shell() {
         <Route path="/early" element={<Early />} />
         <Route path="/sandbox" element={<Sandbox />} />
         <Route path="/sandbox/docs" element={<SandboxDocs />} />
+        <Route path="/social" element={<SocialFeed />} />
+        <Route path="/social/u/:handle" element={<SocialProfile />} />
+        <Route path="/social/p/:id" element={<SocialPost />} />
+        <Route path="/social/notifications" element={<SocialNotifications />} />
+        <Route path="/social/search" element={<SocialSearch />} />
         <Route path="/m" element={<MiniLayout />}>
           <Route index element={<MiniHome />} />
           <Route path="leaderboard" element={<MiniLeaderboard />} />

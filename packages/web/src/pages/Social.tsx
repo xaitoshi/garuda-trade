@@ -1,0 +1,626 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
+import { errorText } from "../lib/api";
+import { useSession } from "../lib/session";
+import {
+  ago,
+  farcasterIntent,
+  pctLabel,
+  rLabel,
+  rrLabel,
+  shareText,
+  sizeLabel,
+  social,
+  usd,
+  xIntent,
+  type AttachableTrade,
+  type Author,
+  type CardInput,
+  type FeedTab,
+  type Me,
+  type Notice,
+  type PayoutCard,
+  type Post,
+  type Profile,
+  type SocialCard,
+  type TradeCard,
+} from "../lib/social";
+
+/**
+ * Garuda Social, Phase 1 (docs/prd/garuda-social.md). Light feed, dark profile, as in the concept mockup.
+ * No Message button and no Copy trade in v1. Sharing opens X or Farcaster with the text filled in; Garuda never posts.
+ */
+
+const TABS: [FeedTab, string][] = [
+  ["for-you", "For you"],
+  ["following", "Following"],
+  ["funded", "Funded"],
+  ["challenges", "Challenges"],
+];
+
+function useMe() {
+  const { signedIn } = useSession();
+  const [me, setMe] = useState<Me | null>(null);
+  const reload = useCallback(() => {
+    if (!signedIn) return setMe(null);
+    social.me().then(setMe).catch(() => setMe(null));
+  }, [signedIn]);
+  useEffect(reload, [reload]);
+  return { me, reload };
+}
+
+function SignInButton({ label = "Sign in" }: { label?: string }) {
+  const s = useSession();
+  return (
+    <button className="so-btn so-btn-dark" onClick={() => (s.privyEnabled ? s.privyLogin() : void s.signIn())} disabled={s.signingIn}>
+      {s.signingIn ? "Signing in…" : label}
+    </button>
+  );
+}
+
+const Avatar = ({ a, size = 32 }: { a: Pick<Author, "handle" | "displayName">; size?: number }) => (
+  <span className="so-avatar" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden>
+    {(a.displayName ?? a.handle).slice(0, 1).toUpperCase()}
+  </span>
+);
+
+const Check = () => (
+  <svg className="so-check" viewBox="0 0 16 16" width="14" height="14" aria-label="Has a Garuda account">
+    <circle cx="8" cy="8" r="8" fill="currentColor" />
+    <path d="M4.5 8.2l2.2 2.2 4.8-4.8" stroke="var(--so-check-ink)" strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+function Name({ a }: { a: Author }) {
+  return (
+    <Link to={`/social/u/${a.handle}`} className="so-name">
+      <b>{a.displayName ?? a.handle}</b>
+      {a.verified && <Check />}
+      <span className="so-handle">@{a.handle}</span>
+    </Link>
+  );
+}
+
+function TradeCardView({ c }: { c: TradeCard }) {
+  const up = c.pnlUsd >= 0;
+  return (
+    <div className="so-card so-trade" data-testid="trade-card">
+      <div className="so-trade-icon" aria-hidden>{c.side === "long" ? "↑" : "↓"}</div>
+      <div className="so-trade-main">
+        <div className="so-trade-pair">
+          {c.pair}-PERP · {c.side === "long" ? "Long" : "Short"}
+        </div>
+        <div className="so-mute">
+          {c.size} {c.pair} · {c.entry !== null ? `${c.entry.toLocaleString()} → ` : ""}
+          {c.exit.toLocaleString()}
+        </div>
+        <div className="so-tags">
+          <span className={`so-tag ${c.stage === "funded" ? "so-tag-fire" : ""}`}>{c.stageLabel} {sizeLabel(c.accountSize)}</span>
+          <span className="so-tag" title={c.proof.kind === "venue" ? "Filled on the venue" : c.proof.note}>
+            Verified by Garuda{c.proof.kind === "venue" ? " · venue fill" : ""}
+          </span>
+        </div>
+      </div>
+      <div className="so-trade-num">
+        <div className={up ? "so-up" : "so-down"}>{usd(c.pnlUsd, true)}</div>
+        <div className="so-fire">{rLabel(c.r)}</div>
+      </div>
+    </div>
+  );
+}
+
+function PayoutCardView({ c }: { c: PayoutCard }) {
+  return (
+    <div className="so-card so-payout" data-testid="payout-card">
+      <div className="so-payout-head">
+        <span>PAYOUT RECEIVED</span>
+        <span>{new Date(c.paidAt).toLocaleDateString("en-US", { day: "numeric", month: "short" }).toUpperCase()}</span>
+      </div>
+      <div className="so-payout-amt">{usd(c.amountUsd)}</div>
+      <div className="so-mute">
+        {sizeLabel(c.accountSize)} account · Verified by Garuda
+        {c.explorerUrl && (
+          <>
+            {" · "}
+            <a href={c.explorerUrl} target="_blank" rel="noreferrer">transaction</a>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+const CardView = ({ c }: { c: SocialCard }) => (c.kind === "trade" ? <TradeCardView c={c} /> : <PayoutCardView c={c} />);
+
+function ShareMenu({ post }: { post: Post }) {
+  const [open, setOpen] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const text = shareText(post);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(post.shareUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    } catch {
+      /* clipboard blocked: the link stays visible in the menu */
+    }
+  };
+  return (
+    <span className="so-share">
+      <button className="so-act" onClick={() => setOpen((v) => !v)} aria-label="Share" aria-expanded={open}>
+        <svg viewBox="0 0 16 16" width="15" height="15"><path d="M8 2v8M4.5 5.5L8 2l3.5 3.5M3 9v4h10V9" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+      {open && (
+        <span className="so-share-menu" role="menu">
+          <a role="menuitem" href={xIntent(text, post.shareUrl)} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}>Share to X</a>
+          <a role="menuitem" href={farcasterIntent(text, post.shareUrl)} target="_blank" rel="noreferrer" onClick={() => setOpen(false)}>Share to Farcaster</a>
+          <button role="menuitem" onClick={copy}>{copied ? "Copied" : "Copy link"}</button>
+        </span>
+      )}
+    </span>
+  );
+}
+
+function PostItem({ post, onChange, onOpen }: { post: Post; onChange: (p: Post | null) => void; onOpen?: () => void }) {
+  const { signedIn } = useSession();
+  const [busy, setBusy] = useState(false);
+  const toggle = async (kind: "like" | "repost" | "bookmark") => {
+    if (!signedIn || !post.viewer || busy) return;
+    const key = kind === "like" ? "liked" : kind === "repost" ? "reposted" : "bookmarked";
+    const on = !post.viewer[key];
+    setBusy(true);
+    try {
+      const r = await social.react(post.id, kind, on);
+      onChange({ ...post, counts: r.counts, viewer: { ...post.viewer, [key]: on } });
+    } catch {
+      /* stays as it was */
+    } finally {
+      setBusy(false);
+    }
+  };
+  const remove = async () => {
+    if (!confirm("Delete this post?")) return;
+    await social.remove(post.id);
+    onChange(null);
+  };
+  const v = post.viewer;
+  return (
+    <article className="so-post" data-testid="post">
+      {post.repostedBy && <div className="so-reposted">↻ @{post.repostedBy} reposted</div>}
+      <div className="so-post-row">
+        <Avatar a={post.author} />
+        <div className="so-post-body">
+          <div className="so-post-head">
+            <Name a={post.author} />
+            <span className="so-mute">· {ago(post.createdAt)}</span>
+            {post.author.funded && <span className="so-funded-mini">Funded {sizeLabel(post.author.funded.accountSize)}</span>}
+            {v?.mine && <button className="so-more" onClick={remove} aria-label="Delete post">Delete</button>}
+          </div>
+          {post.replyTo && <div className="so-mute so-replying">Replying to @{post.replyTo}</div>}
+          {post.body && (
+            <p className="so-text" onClick={onOpen} role={onOpen ? "link" : undefined}>
+              {post.body}
+            </p>
+          )}
+          {post.card && <CardView c={post.card} />}
+          <div className="so-actions">
+            <Link className="so-act" to={`/social/p/${post.id}`} aria-label="Replies">
+              <svg viewBox="0 0 16 16" width="15" height="15"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z" stroke="currentColor" strokeWidth="1.3" fill="none" strokeLinejoin="round" /></svg>
+              {post.counts.replies}
+            </Link>
+            <button className={`so-act ${v?.reposted ? "on" : ""}`} onClick={() => toggle("repost")} disabled={!v || v.mine} aria-label="Repost">
+              <svg viewBox="0 0 16 16" width="15" height="15"><path d="M3 6V4.5h8.5L10 3M13 10v1.5H4.5L6 13" stroke="currentColor" strokeWidth="1.3" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
+              {post.counts.reposts}
+            </button>
+            <button className={`so-act ${v?.liked ? "on" : ""}`} onClick={() => toggle("like")} disabled={!v} aria-label="Like">
+              <svg viewBox="0 0 16 16" width="15" height="15"><path d="M8 13.5S2.5 10 2.5 6.2A2.7 2.7 0 0 1 8 4.8a2.7 2.7 0 0 1 5.5 1.4C13.5 10 8 13.5 8 13.5z" stroke="currentColor" strokeWidth="1.3" fill={v?.liked ? "currentColor" : "none"} /></svg>
+              {post.counts.likes}
+            </button>
+            <span className="so-act so-views" aria-label="Views">
+              <svg viewBox="0 0 16 16" width="15" height="15"><path d="M3 13V9M6.5 13V6M10 13V8M13.5 13V3" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
+              {post.counts.views}
+            </span>
+            <span className="so-act-right">
+              <button className={`so-act ${v?.bookmarked ? "on" : ""}`} onClick={() => toggle("bookmark")} disabled={!v} aria-label="Bookmark">
+                <svg viewBox="0 0 16 16" width="15" height="15"><path d="M4 2.5h8v11l-4-3-4 3z" stroke="currentColor" strokeWidth="1.3" fill={v?.bookmarked ? "currentColor" : "none"} strokeLinejoin="round" /></svg>
+              </button>
+              <ShareMenu post={post} />
+            </span>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function PostList({ items, setItems, empty }: { items: Post[]; setItems: (f: (p: Post[]) => Post[]) => void; empty: ReactNode }) {
+  const navigate = useNavigate();
+  const sent = useRef(new Set<string>());
+  useEffect(() => {
+    const fresh = items.map((p) => p.id).filter((id) => !sent.current.has(id)).slice(0, 50);
+    if (fresh.length === 0) return;
+    fresh.forEach((id) => sent.current.add(id));
+    social.views(fresh).catch(() => {});
+  }, [items]);
+  if (items.length === 0) return <div className="so-empty">{empty}</div>;
+  return (
+    <>
+      {items.map((p) => (
+        <PostItem
+          key={`${p.id}:${p.repostedBy ?? ""}`}
+          post={p}
+          onOpen={() => navigate(`/social/p/${p.id}`)}
+          onChange={(np) => setItems((list) => (np ? list.map((x) => (x.id === np.id ? { ...np, repostedBy: x.repostedBy } : x)) : list.filter((x) => x.id !== p.id)))}
+        />
+      ))}
+    </>
+  );
+}
+
+function JoinCard({ onJoined }: { onJoined: () => void }) {
+  const [handle, setHandle] = useState("");
+  const [name, setName] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const submit = async () => {
+    setErr(null);
+    try {
+      await social.join({ handle, displayName: name || null });
+      onJoined();
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+  return (
+    <div className="so-join" data-testid="join">
+      <b>Join Garuda Social</b>
+      <p className="so-mute">Pick a handle to post. Your profile shows stats from your paid Garuda accounts (win rate, avg RR, challenges passed, funded accounts, real payouts). Your wallet is never shown.</p>
+      <div className="so-join-row">
+        <input placeholder="handle" value={handle} onChange={(e) => setHandle(e.target.value.toLowerCase())} maxLength={20} />
+        <input placeholder="Display name (optional)" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
+        <button className="so-btn so-btn-dark" onClick={submit} disabled={handle.length < 2}>Join</button>
+      </div>
+      {err && <div className="so-err">{err}</div>}
+    </div>
+  );
+}
+
+function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a thought" }: { me: Me; onPosted: (p: Post) => void; parentId?: string; placeholder?: string }) {
+  const [body, setBody] = useState("");
+  const [card, setCard] = useState<{ input: CardInput; view: SocialCard } | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [options, setOptions] = useState<{ trades: AttachableTrade[]; payouts: PayoutCard[] } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const openPicker = async () => {
+    setPicking((v) => !v);
+    if (!options) social.attachable().then(setOptions).catch((e) => setErr(errorText(e)));
+  };
+  const submit = async () => {
+    setBusy(true);
+    setErr(null);
+    try {
+      const p = await social.create(body, card?.input, parentId);
+      setBody("");
+      setCard(null);
+      setPicking(false);
+      onPosted(p);
+    } catch (e) {
+      setErr(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="so-composer" data-testid="composer">
+      <Avatar a={{ handle: me.handle ?? "?", displayName: me.displayName }} />
+      <div className="so-composer-main">
+        <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder={placeholder} maxLength={500} rows={2} />
+        {card && (
+          <div className="so-attached">
+            <CardView c={card.view} />
+            <button className="so-link" onClick={() => setCard(null)}>Remove card</button>
+          </div>
+        )}
+        {picking && (
+          <div className="so-picker">
+            {!options && <div className="so-mute">Loading your trades…</div>}
+            {options && options.trades.length === 0 && options.payouts.length === 0 && <div className="so-mute">No closed trades or paid payouts on your paid accounts yet.</div>}
+            {options?.payouts.map((p) => (
+              <button key={p.id} className="so-pick" onClick={() => (setCard({ input: { kind: "payout", id: p.id }, view: p }), setPicking(false))}>
+                Payout {usd(p.amountUsd)} · {sizeLabel(p.accountSize)}
+              </button>
+            ))}
+            {options?.trades.map((t) => {
+              const { source, ...view } = t;
+              return (
+                <button key={`${source.accountId}:${source.fillId}`} className="so-pick" onClick={() => (setCard({ input: { kind: "trade", accountId: source.accountId, id: source.fillId }, view }), setPicking(false))}>
+                  {t.pair} {t.side} · {usd(t.pnlUsd, true)} · {rLabel(t.r)} · {t.stageLabel} {sizeLabel(t.accountSize)}
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <div className="so-composer-bar">
+          {!parentId && <button className="so-link" onClick={openPicker}>{picking ? "Close" : "Attach a trade"}</button>}
+          <span className="so-mute">{body.length}/500</span>
+          <button className="so-btn so-btn-dark" onClick={submit} disabled={busy || (!body.trim() && !card)}>{parentId ? "Reply" : "Post"}</button>
+        </div>
+        {err && <div className="so-err">{err}</div>}
+      </div>
+    </div>
+  );
+}
+
+function BottomNav({ me }: { me: Me | null }) {
+  return (
+    <nav className="so-bottom" aria-label="Social">
+      <NavLink to="/social" end aria-label="Feed">
+        <svg viewBox="0 0 20 20" width="20" height="20"><path d="M3 9l7-6 7 6v8h-5v-5H8v5H3z" fill="currentColor" /></svg>
+      </NavLink>
+      <NavLink to="/social/search" aria-label="Search">
+        <svg viewBox="0 0 20 20" width="20" height="20"><circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M13 13l4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
+      </NavLink>
+      <NavLink to={me?.handle ? `/social/u/${me.handle}` : "/social"} aria-label="Profile">
+        <svg viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="7" r="3.5" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M3.5 17c1-3.5 3.5-5 6.5-5s5.5 1.5 6.5 5" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg>
+      </NavLink>
+      <NavLink to="/social/notifications" aria-label="Notifications" className="so-bell">
+        <svg viewBox="0 0 20 20" width="20" height="20"><path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 1.5h-13zM8 17.5h4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinejoin="round" strokeLinecap="round" /></svg>
+        {me && me.unread > 0 && <i>{me.unread > 9 ? "9+" : me.unread}</i>}
+      </NavLink>
+    </nav>
+  );
+}
+
+// ---------------------------------------------------------------- pages
+
+export function SocialFeed() {
+  const { signedIn } = useSession();
+  const { me, reload } = useMe();
+  const [tab, setTab] = useState<FeedTab>("for-you");
+  const [items, setItems] = useState<Post[]>([]);
+  const [next, setNext] = useState<string | null>(null);
+  const [state, setState] = useState<"loading" | "ok" | "error" | "signin">("loading");
+  const load = useCallback(async (t: FeedTab) => {
+    if (t === "following" && !signedIn) return setState("signin");
+    setState("loading");
+    try {
+      const page = await social.feed(t);
+      setItems(page.items);
+      setNext(page.nextCursor);
+      setState("ok");
+    } catch {
+      setState("error");
+    }
+  }, [signedIn]);
+  useEffect(() => void load(tab), [tab, load]);
+  const more = async () => {
+    if (!next) return;
+    const page = await social.feed(tab, next);
+    setItems((x) => [...x, ...page.items]);
+    setNext(page.nextCursor);
+  };
+  return (
+    <div className="so-root so-light" data-testid="social-feed">
+      <div className="so-col">
+        <header className="so-top">
+          <span className="so-brand">Garuda Social</span>
+          <span className="so-top-right">
+            <Link to="/social/search" aria-label="Search" className="so-icon">⌕</Link>
+            {!signedIn && <SignInButton />}
+          </span>
+        </header>
+        <div className="so-tabs" role="tablist">
+          {TABS.map(([id, label]) => (
+            <button key={id} role="tab" aria-selected={tab === id} className={tab === id ? "on" : ""} onClick={() => setTab(id)}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {signedIn && me && !me.joined && <JoinCard onJoined={reload} />}
+        {signedIn && me?.joined && <Composer me={me} onPosted={(p) => setItems((x) => [p, ...x])} />}
+        {state === "loading" && <div className="so-empty">Loading…</div>}
+        {state === "error" && <div className="so-empty">The feed did not load. <button className="so-link" onClick={() => load(tab)}>Retry</button></div>}
+        {state === "signin" && <div className="so-empty">Sign in to see people you follow. <SignInButton /></div>}
+        {state === "ok" && (
+          <PostList
+            items={items}
+            setItems={setItems}
+            empty={tab === "following" ? "Follow traders to fill this tab." : tab === "funded" ? "No funded trades shared yet." : tab === "challenges" ? "No challenge trades shared yet." : "No posts yet. Be the first."}
+          />
+        )}
+        {state === "ok" && next && <button className="so-more-btn" onClick={more}>Load more</button>}
+      </div>
+      <BottomNav me={me} />
+    </div>
+  );
+}
+
+type ProfileTab = "posts" | "trades" | "payouts";
+
+export function SocialProfile() {
+  const { handle = "" } = useParams();
+  const { signedIn } = useSession();
+  const { me } = useMe();
+  const [p, setP] = useState<Profile | null>(null);
+  const [missing, setMissing] = useState(false);
+  const [tab, setTab] = useState<ProfileTab>("posts");
+  const [posts, setPosts] = useState<Post[] | null>(null);
+  const [trades, setTrades] = useState<TradeCard[] | null>(null);
+  const [payouts, setPayouts] = useState<PayoutCard[] | null>(null);
+  useEffect(() => {
+    setP(null);
+    setMissing(false);
+    setPosts(null);
+    setTrades(null);
+    setPayouts(null);
+    social.profile(handle).then(setP).catch(() => setMissing(true));
+    social.profilePosts(handle).then((r) => setPosts(r.items)).catch(() => setPosts([]));
+  }, [handle, signedIn]);
+  useEffect(() => {
+    if (tab === "trades" && trades === null) social.profileTrades(handle).then((r) => setTrades(r.items)).catch(() => setTrades([]));
+    if (tab === "payouts" && payouts === null) social.profilePayouts(handle).then((r) => setPayouts(r.items)).catch(() => setPayouts([]));
+  }, [tab, handle, trades, payouts]);
+  const follow = async () => {
+    if (!p?.viewer) return;
+    const on = !p.viewer.following;
+    const r = await social.follow(p.handle, on);
+    setP({ ...p, viewer: { ...p.viewer, following: r.following }, counts: { ...p.counts, followers: r.counts.followers } });
+  };
+  if (missing) {
+    return (
+      <div className="so-root so-dark"><div className="so-col"><div className="so-empty">No trader called @{handle}.</div></div><BottomNav me={me} /></div>
+    );
+  }
+  const s = p?.stats;
+  return (
+    <div className="so-root so-dark" data-testid="social-profile">
+      <div className="so-col">
+        <div className="so-cover" aria-hidden />
+        {p && s && (
+          <section className="so-profile">
+            <div className="so-profile-top">
+              <Avatar a={p} size={72} />
+              <div className="so-profile-btns">
+                {p.viewer && !p.viewer.self && (
+                  <button className={`so-btn ${p.viewer.following ? "so-btn-ghost" : "so-btn-light"}`} onClick={follow} data-testid="follow">
+                    {p.viewer.following ? "Following" : "Follow"}
+                  </button>
+                )}
+                {!p.viewer && <SignInButton label="Follow" />}
+              </div>
+            </div>
+            <h1 className="so-profile-name">
+              {p.displayName ?? p.handle} {p.verified && <Check />}
+              {p.funded && <span className="so-funded">● Funded {sizeLabel(p.funded.accountSize)}</span>}
+            </h1>
+            <div className="so-mute">@{p.handle}</div>
+            {p.bio && <p className="so-bio">{p.bio}</p>}
+            <div className="so-statline" data-testid="stats">
+              <span><b>{rrLabel(s.avgR)}</b> avg RR</span>
+              <span><b>{pctLabel(s.winRate)}</b> win rate</span>
+              <span><b>{s.challengesPassed}</b> challenges passed</span>
+            </div>
+            <div className="so-statline">
+              <span><b>{s.payouts ? usd(s.payouts.totalUsd) : "No payouts yet"}</b>{s.payouts ? " total payouts" : ""}</span>
+              <span><b>{s.fundedAccounts}</b> funded accounts</span>
+            </div>
+            <div className="so-statline so-mute">
+              <span><b>{p.counts.following}</b> Following</span>
+              <span><b>{p.counts.followers}</b> Followers</span>
+              {p.joinedAt && <span>Joined {new Date(p.joinedAt).toLocaleDateString("en-US", { month: "short", year: "numeric" })}</span>}
+            </div>
+            <div className="so-scope so-mute">
+              {s.scope === "all" ? "Stats from all paid Garuda accounts." : "Stats from publicly listed Garuda accounts."} {s.closedTrades} closed trades{s.ratedTrades < s.closedTrades ? `, ${s.ratedTrades} with a stop (avg RR uses these)` : ""}.
+            </div>
+          </section>
+        )}
+        <div className="so-tabs so-tabs-dark" role="tablist">
+          {(["posts", "trades", "payouts"] as ProfileTab[]).map((t) => (
+            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
+              {t[0]!.toUpperCase() + t.slice(1)}
+            </button>
+          ))}
+        </div>
+        {tab === "posts" && (posts === null ? <div className="so-empty">Loading…</div> : <PostList items={posts} setItems={(f) => setPosts((x) => f(x ?? []))} empty="No posts yet." />)}
+        {tab === "trades" && (trades === null ? <div className="so-empty">Loading…</div> : trades.length === 0 ? <div className="so-empty">No closed trades to show.</div> : <div className="so-cards">{trades.map((t) => <TradeCardView key={`${t.accountId ?? ""}:${t.id}:${t.ts}`} c={t} />)}</div>)}
+        {tab === "payouts" && (payouts === null ? <div className="so-empty">Loading…</div> : payouts.length === 0 ? <div className="so-empty" data-testid="payouts-empty">No payouts yet. Paid payouts show here once they settle.</div> : <div className="so-cards">{payouts.map((c) => <PayoutCardView key={c.id} c={c} />)}</div>)}
+      </div>
+      <BottomNav me={me} />
+    </div>
+  );
+}
+
+export function SocialPost() {
+  const { id = "" } = useParams();
+  const { me } = useMe();
+  const navigate = useNavigate();
+  const [data, setData] = useState<{ post: Post; replies: Post[]; parent: Post | null } | null>(null);
+  const [gone, setGone] = useState(false);
+  useEffect(() => {
+    setData(null);
+    setGone(false);
+    social.post(id).then(setData).catch(() => setGone(true));
+  }, [id]);
+  return (
+    <div className="so-root so-light">
+      <div className="so-col">
+        <header className="so-top">
+          <button className="so-link" onClick={() => navigate(-1)}>← Back</button>
+          <span className="so-brand">Post</span>
+          <span />
+        </header>
+        {gone && <div className="so-empty">This post is gone.</div>}
+        {data && (
+          <>
+            {data.parent && <PostList items={[data.parent]} setItems={() => {}} empty="" />}
+            <PostList items={[data.post]} setItems={(f) => setData((d) => (d ? { ...d, post: f([d.post])[0] ?? d.post } : d))} empty="" />
+            {me?.joined && <Composer me={me} parentId={data.post.id} placeholder={`Reply to @${data.post.author.handle}`} onPosted={(p) => setData((d) => (d ? { ...d, replies: [...d.replies, p] } : d))} />}
+            <PostList items={data.replies} setItems={(f) => setData((d) => (d ? { ...d, replies: f(d.replies) } : d))} empty="No replies yet." />
+          </>
+        )}
+      </div>
+      <BottomNav me={me} />
+    </div>
+  );
+}
+
+const NOTICE_TEXT: Record<Notice["kind"], string> = { follow: "followed you", like: "liked your post", reply: "replied to your post", repost: "reposted your post", mention: "mentioned you" };
+
+export function SocialNotifications() {
+  const { signedIn } = useSession();
+  const { me, reload } = useMe();
+  const [items, setItems] = useState<Notice[] | null>(null);
+  useEffect(() => {
+    if (!signedIn) return;
+    social.notifications().then((r) => {
+      setItems(r.items);
+      if (r.unread > 0) social.readAll().then(reload).catch(() => {});
+    }).catch(() => setItems([]));
+  }, [signedIn, reload]);
+  return (
+    <div className="so-root so-light">
+      <div className="so-col">
+        <header className="so-top"><span className="so-brand">Notifications</span><span /></header>
+        {!signedIn && <div className="so-empty">Sign in to see notifications. <SignInButton /></div>}
+        {signedIn && items === null && <div className="so-empty">Loading…</div>}
+        {items && items.length === 0 && <div className="so-empty">Nothing yet.</div>}
+        {items?.map((n) => (
+          <Link key={n.id} className={`so-notice ${n.read ? "" : "unread"}`} to={n.postId ? `/social/p/${n.postId}` : `/social/u/${n.actor}`}>
+            <Avatar a={{ handle: n.actor, displayName: null }} size={28} />
+            <span><b>@{n.actor}</b> {NOTICE_TEXT[n.kind]}</span>
+            <span className="so-mute">{ago(n.createdAt)}</span>
+          </Link>
+        ))}
+      </div>
+      <BottomNav me={me} />
+    </div>
+  );
+}
+
+export function SocialSearch() {
+  const { me } = useMe();
+  const [term, setTerm] = useState("");
+  const [items, setItems] = useState<Author[]>([]);
+  useEffect(() => {
+    const t = setTimeout(() => {
+      if (term.trim().length < 2) return setItems([]);
+      social.search(term).then((r) => setItems(r.items)).catch(() => setItems([]));
+    }, 250);
+    return () => clearTimeout(t);
+  }, [term]);
+  return (
+    <div className="so-root so-light">
+      <div className="so-col">
+        <header className="so-top"><span className="so-brand">Search</span><span /></header>
+        <input className="so-search" placeholder="Search handles" value={term} onChange={(e) => setTerm(e.target.value)} autoFocus />
+        {items.map((a) => (
+          <Link key={a.handle} to={`/social/u/${a.handle}`} className="so-notice">
+            <Avatar a={a} size={28} />
+            <span className="so-name"><b>{a.displayName ?? a.handle}</b>{a.verified && <Check />}<span className="so-handle">@{a.handle}</span></span>
+          </Link>
+        ))}
+      </div>
+      <BottomNav me={me} />
+    </div>
+  );
+}
