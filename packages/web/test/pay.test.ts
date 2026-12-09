@@ -1,6 +1,7 @@
 import { Keypair, Transaction, type Connection } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
-import { buildPaymentTx, payQuote } from "../src/lib/pay";
+import { BROWSER_CONFIRM_TIMEOUT_MS, buildPaymentTx, confirmPayment, payQuote } from "../src/lib/pay";
+import { api } from "../src/lib/api";
 import { privyChain, wireTransaction } from "../src/lib/privyTx";
 import type { PaySigner } from "../src/lib/session";
 import type { PaymentInstructions } from "../src/lib/types";
@@ -85,5 +86,54 @@ describe("Privy transaction plumbing", () => {
     expect(privyChain("testnet")).toBe("solana:testnet");
     expect(privyChain("mainnet-beta")).toBe("solana:mainnet");
     expect(privyChain("weird")).toBe("solana:devnet");
+  });
+});
+
+describe("checkout does not get stuck on a hanging browser confirmation", () => {
+  const hangingConn = () =>
+    ({
+      getTokenAccountBalance: vi.fn(async () => ({ value: { amount: "30000000" } })),
+      getLatestBlockhash: vi.fn(async () => ({ blockhash: "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k", lastValidBlockHeight: 100 })),
+      confirmTransaction: vi.fn(() => new Promise(() => undefined)), // never settles
+    }) as unknown as Connection;
+
+  it("payQuote returns after the short timeout and the server confirm is still called", async () => {
+    vi.useFakeTimers();
+    try {
+      const confirmSpy = vi.spyOn(api, "confirm").mockResolvedValue({ status: "fulfilled", order: { id: "ord_1", status: "fulfilled" } } as never);
+      const conn = hangingConn();
+      const signer: PaySigner = { publicKey: k(), send: vi.fn(async () => "5".repeat(88)) };
+      const q = quote();
+      // Same order as usePurchase: payQuote, then the server confirm poll.
+      const flow = (async () => {
+        const sig = await payQuote(q, { signer, connection: conn, stub: false });
+        return confirmPayment(q.orderId, sig, 60, 2000);
+      })();
+      await vi.advanceTimersByTimeAsync(BROWSER_CONFIRM_TIMEOUT_MS + 10);
+      const out = await flow;
+      expect(conn.confirmTransaction).toHaveBeenCalledTimes(1);
+      expect(confirmSpy).toHaveBeenCalledWith("ord_1", "5".repeat(88));
+      expect(out.status).toBe("fulfilled");
+      confirmSpy.mockRestore();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a browser confirm error is not fatal", async () => {
+    const conn = {
+      getTokenAccountBalance: vi.fn(async () => ({ value: { amount: "30000000" } })),
+      getLatestBlockhash: vi.fn(async () => ({ blockhash: "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k", lastValidBlockHeight: 100 })),
+      confirmTransaction: vi.fn(async () => { throw new Error("rpc down"); }),
+    } as unknown as Connection;
+    const signer: PaySigner = { publicKey: k(), send: vi.fn(async () => "5".repeat(88)) };
+    await expect(payQuote(quote(), { signer, connection: conn, stub: false })).resolves.toBe("5".repeat(88));
+  });
+
+  it("when the server poll gives up while pending, it says the payment is processing and not to pay again", async () => {
+    const confirmSpy = vi.spyOn(api, "confirm").mockResolvedValue({ status: "pending", order: { id: "ord_1" } } as never);
+    await expect(confirmPayment("ord_1", "5".repeat(88), 3, 1)).rejects.toThrow(/still processing.*Do not pay again/);
+    expect(confirmSpy).toHaveBeenCalledTimes(3);
+    confirmSpy.mockRestore();
   });
 });

@@ -65,22 +65,33 @@ export async function payQuote(q: PaymentInstructions, ctx: PayContext, onStep?:
   onStep?.("wallet");
   const signature = await ctx.signer.send(tx, conn, q.cluster);
   onStep?.("confirming");
-  if (main) {
-    // The server confirms at finalized commitment; a slow browser RPC here is not a failure.
-    await conn.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed").catch(() => undefined);
-  } else {
-    await conn.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed");
-  }
+  // Do not wait on the browser RPC to confirm: the public mainnet RPC can hang, and the server confirms (at finalized
+  // commitment on mainnet) in confirmPayment. Ask the browser RPC, but race it against a short timeout; errors and
+  // timeouts here are not failures.
+  await settleWithin(conn.confirmTransaction({ signature, blockhash, lastValidBlockHeight }, "confirmed"), BROWSER_CONFIRM_TIMEOUT_MS);
   return signature;
+}
+
+/** How long to give the browser RPC to confirm before handing over to the server poll. */
+export const BROWSER_CONFIRM_TIMEOUT_MS = 5000;
+
+/** Resolve when `p` settles or after `ms`, whichever is first. Never rejects. */
+export function settleWithin(p: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    p.then(
+      () => { clearTimeout(t); resolve(); },
+      () => { clearTimeout(t); resolve(); },
+    );
+  });
 }
 
 /** Ask the API to verify the payment. A 202 means the transfer is not visible yet: retry for a while. */
 export async function confirmPayment(orderId: string, signature: string, tries = 20, waitMs = 1500): Promise<ConfirmOutcome> {
-  let last: ConfirmOutcome | undefined;
   for (let i = 0; i < tries; i++) {
     try {
-      last = await api.confirm(orderId, signature);
-      if (last.status !== "pending") return last;
+      const out = await api.confirm(orderId, signature);
+      if (out.status !== "pending") return out;
     } catch (e) {
       // 404/422 right after sending can just mean the node has not indexed it yet.
       if (!(e instanceof ApiError) || (e.status !== 404 && e.status !== 409 && e.status < 500)) throw e;
@@ -88,6 +99,8 @@ export async function confirmPayment(orderId: string, signature: string, tries =
     }
     await new Promise((r) => setTimeout(r, waitMs));
   }
-  if (last) return last;
-  throw new Error("The payment is still pending. It will complete automatically once confirmed; check Barracks in a minute.");
+  throw new Error(STILL_PROCESSING_MESSAGE);
 }
+
+/** Shown when the server poll gives up while the payment is still pending. Never tells the buyer to pay again. */
+export const STILL_PROCESSING_MESSAGE = "Your payment was sent but is still processing. Refresh this page in a minute to check, or look in Barracks. Do not pay again.";
