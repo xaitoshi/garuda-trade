@@ -126,7 +126,7 @@ export function when(ts?: number): string {
   return new Date(ts).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
 
-type RefundDue = { id: string; wallet: string; amountUsd: number; paidBaseUnits?: string; signature?: string; failure?: string; createdAt: number };
+type RefundDue = { id: string; wallet: string; amountUsd: number; quantity?: number; paidBaseUnits?: string; signature?: string; failure?: string; createdAt: number };
 
 /** Mainnet Squire orders that took money but delivered nothing (paid after sell-out). Refund by hand, then record it here. */
 function RefundDesk({ token, onError }: { token: string; onError: (m: string) => void }) {
@@ -158,12 +158,13 @@ function RefundDesk({ token, onError }: { token: string; onError: (m: string) =>
   if (rows.length === 0) return <p className="mute" data-testid="refund-due-empty">No refunds owed.</p>;
   return (
     <table className="admin-table" data-testid="refund-due">
-      <thead><tr><th>Order</th><th>Wallet</th><th>Paid</th><th>Payment tx</th><th>Why</th><th>Refund tx</th><th /></tr></thead>
+      <thead><tr><th>Order</th><th>Wallet</th><th>Accounts</th><th>Paid</th><th>Payment tx</th><th>Why</th><th>Refund tx</th><th /></tr></thead>
       <tbody>
         {rows.map((o) => (
           <tr key={o.id}>
             <td className="mono">{o.id}</td>
             <td className="mono">{o.wallet}</td>
+            <td>{o.quantity ?? 1}</td>
             <td>{o.paidBaseUnits ? (Number(o.paidBaseUnits) / 1e6).toFixed(2) : o.amountUsd} USDC</td>
             <td className="mono">{o.signature ? <a href={`https://solscan.io/tx/${o.signature}`} target="_blank" rel="noreferrer">{o.signature.slice(0, 10)}…</a> : "—"}</td>
             <td>{o.failure ?? ""}</td>

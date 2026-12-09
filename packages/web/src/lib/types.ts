@@ -314,6 +314,10 @@ export interface PaymentInstructions {
   reference: string;
   expiresAt: number;
   cluster: string;
+  /** Accounts this payment buys (multi-account checkout). Absent from older servers = 1. */
+  quantity?: number;
+  /** Fee per account. */
+  unitUsd?: number;
 }
 
 export interface PaymentOrder {
@@ -329,6 +333,17 @@ export interface PaymentOrder {
   /** Mainnet knight mint, when the server is minting. Absent on the devnet path. */
   knightMint?: "pending" | "minted" | "failed";
   failure?: string;
+  /** Multi-account checkout: accounts in this order (absent = 1) and one entry per account. */
+  quantity?: number;
+  units?: { key: string; challengeId?: string; knightId?: string; knightMint?: "pending" | "minted" | "failed" }[];
+}
+
+export interface PurchaseAllowance {
+  tier: TierId;
+  maxPerCheckout: number;
+  perWallet: number;
+  held: number;
+  left: number;
 }
 
 export interface ConfirmOutcome {

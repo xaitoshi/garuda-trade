@@ -1,5 +1,5 @@
 import { API_URL } from "./config";
-import type { EarlyOutcome, EarlyStatus, KnightInfo, Candle, MarketTrade, ChallengeState, ConfirmOutcome, Health, MarketView, PaymentInstructions, PaymentOrder, PayoutQuote, PayoutView, PlaceOrderResult, ReviveInfo, Rules, TierId } from "./types";
+import type { EarlyOutcome, EarlyStatus, KnightInfo, Candle, MarketTrade, ChallengeState, ConfirmOutcome, Health, MarketView, PaymentInstructions, PaymentOrder, PayoutQuote, PurchaseAllowance, PayoutView, PlaceOrderResult, ReviveInfo, Rules, TierId } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -104,7 +104,10 @@ export const api = {
   requestPayout: (id: string, idempotencyKey: string) => post<PayoutView>(`/challenges/${id}/payouts`, undefined, { "idempotency-key": idempotencyKey }),
   payouts: () => call<{ payouts: PayoutView[] }>("/payouts").then((r) => r.payouts),
 
-  quoteChallenge: (tier: TierId, knightName?: string, knightAsset?: string) => post<PaymentInstructions>("/purchases/challenge", { tier, knightName, knightAsset }),
+  quoteChallenge: (tier: TierId, knightName?: string, knightAsset?: string, quantity?: number) =>
+    post<PaymentInstructions>("/purchases/challenge", { tier, knightName, knightAsset, ...(quantity && quantity > 1 ? { quantity } : {}) }),
+  /** How many accounts of a tier the signed-in wallet may still buy. */
+  purchaseAllowance: (tier: TierId) => call<PurchaseAllowance>(`/purchases/allowance?tier=${encodeURIComponent(tier)}`),
   quoteRevive: (challengeId: string) => post<PaymentInstructions>("/purchases/revive", { challengeId }),
   confirm: (orderId: string, signature: string) => post<ConfirmOutcome>(`/purchases/${orderId}/confirm`, { signature }, undefined, [202]),
   order: (orderId: string) => call<PaymentOrder>(`/purchases/${orderId}`),

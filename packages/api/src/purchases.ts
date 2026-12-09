@@ -20,6 +20,16 @@ export type OrderStatus = "pending" | "paid" | "fulfilled" | "refund_pending" | 
 /** Mainnet knight mint. Absent on the devnet path. `failed` is retried; it does not refund the order. */
 export type KnightMintStatus = "pending" | "minted" | "failed";
 
+/** Multi-account checkout: one account of a `quantity > 1` order. Unit 1 is mirrored in the order's top-level fields. */
+export interface OrderUnit {
+  /** `<orderId>` for unit 1, `<orderId>_<n>` after. Fixes the challenge id, the sale slot and the knight asset. */
+  key: string;
+  challengeId?: string;
+  knightId?: string;
+  knightMint?: KnightMintStatus;
+  knightMintError?: string;
+}
+
 export interface PaymentOrder {
   id: string;
   kind: OrderKind;
@@ -35,6 +45,12 @@ export interface PaymentOrder {
   discountPct: number;
   amountUsd: number;
   amountBaseUnits: string;
+  /** Accounts bought by this order (1..MAX_ACCOUNTS_PER_CHECKOUT). Absent (old orders and single buys) = 1. */
+  quantity?: number;
+  /** Fee per account when quantity > 1. amountBaseUnits = usdToBaseUnits(unitUsd) * quantity. */
+  unitUsd?: number;
+  /** quantity > 1: one entry per account, in order. Top-level challengeId / knightId mirror units[0]; knightMint is the aggregate. */
+  units?: OrderUnit[];
   /** Unique key the payer must include in the transfer (Solana Pay reference). */
   reference: string;
   status: OrderStatus;
@@ -151,7 +167,29 @@ export interface PaymentInstructions {
   reference: string;
   expiresAt: number;
   cluster: "devnet" | "mainnet-beta";
+  /** Accounts this payment buys. */
+  quantity: number;
+  /** Fee per account (amountUsd = unitUsd * quantity). */
+  unitUsd: number;
 }
+
+/** Most accounts one checkout can buy. */
+export const MAX_ACCOUNTS_PER_CHECKOUT = 10;
+/** Most accounts of one tier a wallet can hold through checkout (paid, fulfilled, and live quotes, by quantity). */
+export const MAX_ACCOUNTS_PER_WALLET_TIER = 10;
+
+export const orderQuantity = (o: Pick<PaymentOrder, "quantity">): number => o.quantity ?? 1;
+/** Unit key: the order id for unit 1 (so a single buy keeps its old ids), `<orderId>_<n>` for unit n >= 2. */
+export const unitKey = (orderId: string, index: number): string => (index === 0 ? orderId : `${orderId}_${index + 1}`);
+export const orderUnitKeys = (o: Pick<PaymentOrder, "id" | "quantity">): string[] => Array.from({ length: orderQuantity(o) }, (_, i) => unitKey(o.id, i));
+/** Knight names for a multi order: "Name", "Name #2", ... within the 24-character limit. */
+export function unitKnightName(name: string | undefined, index: number): string | undefined {
+  if (!name || index === 0) return name;
+  const suffix = ` #${index + 1}`;
+  return `${name.slice(0, 24 - suffix.length).trimEnd()}${suffix}`;
+}
+const aggregateMint = (units: OrderUnit[]): KnightMintStatus =>
+  units.every((u) => u.knightMint === "minted") ? "minted" : units.some((u) => u.knightMint === "failed") ? "failed" : "pending";
 
 export type ConfirmOutcome =
   | { status: "pending"; order: PaymentOrder }
@@ -190,6 +228,8 @@ interface FindsSignatures {
 }
 const canFind = (u: unknown): u is FindsSignatures => typeof (u as FindsSignatures)?.findSignatures === "function";
 const LATE_PAYMENT_LOOKBACK_MS = 24 * 60 * 60_000;
+/** `failure` written on a pending quote that a newer quote of another quantity replaced. */
+const REPLACED_QUOTE = "replaced_by_new_quote";
 
 const QUOTE_TTL_MS = 30 * 60_000;
 
@@ -253,15 +293,36 @@ export class PurchaseService {
       reference: o.reference,
       expiresAt: o.expiresAt,
       cluster: this.cluster,
+      quantity: orderQuantity(o),
+      unitUsd: o.unitUsd ?? o.amountUsd,
     };
   }
 
-  private async newOrder(a: Pick<PaymentOrder, "kind" | "wallet" | "tier" | "sourceChallengeId" | "knightAsset" | "knightName" | "listUsd" | "discountPct" | "amountUsd">): Promise<PaymentOrder> {
+  /**
+   * Accounts of `tier` this wallet holds or is buying through checkout, by quantity: paid and fulfilled orders,
+   * unexpired quotes, and quotes replaced by a newer one while their original expiry has not passed (a payment already
+   * signed for the old quote can still land and be fulfilled by the late-payment path).
+   */
+  async accountsHeld(wallet: string, tier: TierId): Promise<number> {
+    const rows = await this.store.list({ wallet, status: ["pending", "paid", "fulfilled", "expired"] });
     const t = this.now();
+    return rows
+      .filter((o) => o.kind === "challenge" && o.tier === tier && (o.status === "paid" || o.status === "fulfilled" || (o.expiresAt > t && (o.status === "pending" || o.failure === REPLACED_QUOTE))))
+      .reduce((n, o) => n + orderQuantity(o), 0);
+  }
+
+  private async newOrder(
+    a: Pick<PaymentOrder, "kind" | "wallet" | "tier" | "sourceChallengeId" | "knightAsset" | "knightName" | "listUsd" | "discountPct" | "amountUsd">,
+    quantity = 1,
+  ): Promise<PaymentOrder> {
+    const t = this.now();
+    // Multi: price one account in base units and multiply, so the total never drifts with float math.
+    const multi = quantity > 1 ? { quantity, unitUsd: a.amountUsd, amountUsd: Math.round(a.amountUsd * quantity * 100) / 100 } : undefined;
     const o: PaymentOrder = {
       ...a,
+      ...multi,
       id: `ord_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
-      amountBaseUnits: usdToBaseUnits(a.amountUsd, this.usdc.decimals).toString(),
+      amountBaseUnits: (usdToBaseUnits(a.amountUsd, this.usdc.decimals) * BigInt(quantity)).toString(),
       reference: base58Encode(randomBytes(32)),
       status: "pending",
       createdAt: t,
@@ -269,12 +330,18 @@ export class PurchaseService {
       expiresAt: t + this.ttl,
     };
     if (this.sale && o.kind === "challenge") {
-      // The slot is taken before the order exists, so a sold-out sale never leaves a payable quote behind.
-      if (!(await this.sale.hold(o.id, o.expiresAt, o.wallet))) throw new ServiceError(409, "sold_out", "Squire is sold out");
+      // The slots are taken before the order exists, so a sold-out sale never leaves a payable quote behind.
+      // One slot per account, all or nothing.
+      const keys = orderUnitKeys(o);
+      if (!(await this.sale.holdAll(keys, o.expiresAt, o.wallet))) {
+        const left = (await this.sale.status()).left;
+        if (keys.length > 1 && left > 0) throw new ServiceError(409, "not_enough_left", `Only ${left} Squire left`, { left });
+        throw new ServiceError(409, "sold_out", "Squire is sold out", { left: 0 });
+      }
       try {
         await this.store.save(o);
       } catch (e) {
-        await this.sale.release(o.id);
+        await this.sale.releaseAll(keys);
         throw e;
       }
       return o;
@@ -307,20 +374,47 @@ export class PurchaseService {
   }
 
   /** Quote a challenge purchase. Fails now (before anyone pays) when the account could not be opened: caps, tier gating, knight ownership. */
-  async quoteChallenge(a: { wallet: string; tier: TierId; knightAsset?: string; knightName?: string }): Promise<PaymentInstructions> {
+  async quoteChallenge(a: { wallet: string; tier: TierId; knightAsset?: string; knightName?: string; quantity?: number }): Promise<PaymentInstructions> {
     if (a.tier === "demo" || !(a.tier in CHALLENGE_FEES_USD)) throw new ServiceError(400, "unknown_tier", "Only paid tiers are bought");
+    const quantity = a.quantity ?? 1;
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ACCOUNTS_PER_CHECKOUT) {
+      throw new ServiceError(400, "bad_quantity", `Buy between 1 and ${MAX_ACCOUNTS_PER_CHECKOUT} accounts at a time`, { max: MAX_ACCOUNTS_PER_CHECKOUT });
+    }
+    if (quantity > 1 && a.knightAsset) throw new ServiceError(400, "bad_quantity", "A knight levels into one account: buy one at a time with knightAsset");
     if (this.sale) {
       if (a.tier !== this.sale.config.tier) throw new ServiceError(409, "waitlist_only", "Only Squire is on sale. Join the waitlist for this tier.");
       const g = this.sale.gate(a.wallet, this.now());
       if (!g.ok) throw new ServiceError(403, g.reason, g.reason === "sale_not_open" ? "Squire is not on sale yet" : "Squire checkout is closed", { opensAt: this.sale.config.opensAt });
-      // One open quote per wallet: asking again returns the same quote instead of taking another slot.
+      // One open quote per wallet: asking again for the same quantity returns the same quote instead of taking more
+      // slots. A different quantity replaces it, unless a payment for it was already submitted.
       const open = (await this.store.list({ wallet: a.wallet, status: ["pending"] })).find((x) => x.kind === "challenge" && x.tier === a.tier && x.expiresAt > this.now());
-      if (open) return this.instructions(open);
+      if (open) {
+        if (orderQuantity(open) === quantity) return this.instructions(open);
+        await this.replaceQuote(open.id);
+      }
     }
-    await this.svc.assertCanCreate({ tier: a.tier, wallet: a.wallet, knightAsset: a.knightAsset });
+    const held = await this.accountsHeld(a.wallet, a.tier);
+    if (held + quantity > MAX_ACCOUNTS_PER_WALLET_TIER) {
+      const left = Math.max(0, MAX_ACCOUNTS_PER_WALLET_TIER - held);
+      throw new ServiceError(409, "wallet_limit", `Each wallet can hold up to ${MAX_ACCOUNTS_PER_WALLET_TIER} ${TIERS[a.tier].name} accounts${left ? `: you can buy ${left} more` : ""}`, { limit: MAX_ACCOUNTS_PER_WALLET_TIER, owned: held, left });
+    }
+    await this.svc.assertCanCreate({ tier: a.tier, wallet: a.wallet, knightAsset: a.knightAsset }, quantity);
     const fee = CHALLENGE_FEES_USD[a.tier];
-    const o = await this.newOrder({ kind: "challenge", wallet: a.wallet, tier: a.tier, knightAsset: a.knightAsset, knightName: a.knightName?.trim().slice(0, 24) || undefined, listUsd: fee, discountPct: 0, amountUsd: fee });
+    const o = await this.newOrder({ kind: "challenge", wallet: a.wallet, tier: a.tier, knightAsset: a.knightAsset, knightName: a.knightName?.trim().slice(0, 24) || undefined, listUsd: fee, discountPct: 0, amountUsd: fee }, quantity);
     return this.instructions(o);
+  }
+
+  /** Drop an unpaid quote so the wallet can quote another quantity. Refused once a signature was submitted for it. */
+  private replaceQuote(orderId: string): Promise<void> {
+    return this.serial(orderId, async () => {
+      const cur = await this.store.get(orderId);
+      if (!cur || cur.status === "expired") return;
+      if (cur.status !== "pending" || cur.submittedSignature) {
+        throw new ServiceError(409, "order_in_flight", "Your last checkout is still confirming. Check Barracks in a minute before buying again.", { orderId });
+      }
+      await this.update(cur, { status: "expired", failure: REPLACED_QUOTE });
+      if (this.sale) await this.sale.releaseAll(orderUnitKeys(cur));
+    });
   }
 
   /** Quote a revive: 20% off the tier fee (rulebook section 17). Only the current holder of a Wounded knight can buy it. */
@@ -397,6 +491,11 @@ export class PurchaseService {
   ): Promise<{ kind: "paid"; order: PaymentOrder } | { kind: "pending" } | { kind: "invalid"; reason: string; detail?: Record<string, unknown> }> {
     const other = await this.store.findBySignature(signature);
     if (other && other.id !== o.id) throw new ServiceError(409, "signature_reused", "That transfer already paid for another order");
+    // Multi: the total must be exactly unit x quantity, so a corrupted row can never be paid short.
+    if (orderQuantity(o) > 1) {
+      const expected = usdToBaseUnits(o.unitUsd ?? 0, this.usdc.decimals) * BigInt(orderQuantity(o));
+      if (!o.unitUsd || BigInt(o.amountBaseUnits) !== expected) return { kind: "invalid", reason: "amount_mismatch", detail: { required: expected.toString() } };
+    }
     const v = await this.usdc.verifyPayment({
       signature,
       wallet: o.wallet,
@@ -406,6 +505,7 @@ export class PurchaseService {
     });
     if (v.status === "pending") return { kind: "pending" };
     if (v.status === "invalid") return { kind: "invalid", reason: v.reason, detail: v.detail };
+    if (v.paidBaseUnits < BigInt(o.amountBaseUnits)) return { kind: "invalid", reason: "underpaid", detail: { paid: v.paidBaseUnits.toString(), required: o.amountBaseUnits } };
     try {
       const order = await this.update(o, { status: "paid", signature, payerTokenAccount: v.payerTokenAccount, paidBaseUnits: v.paidBaseUnits.toString() });
       return { kind: "paid", order };
@@ -427,6 +527,7 @@ export class PurchaseService {
    */
   private async mintKnightBestEffort(o: PaymentOrder): Promise<PaymentOrder> {
     if (o.knightMint === "minted" || !o.challengeId) return o;
+    if (orderQuantity(o) > 1) return this.mintUnitKnights(o);
     const asset = this.svc.knightAssetForOrder(o.id);
     try {
       const res = await this.svc.mintKnightForChallenge(o.challengeId, o.id);
@@ -434,6 +535,27 @@ export class PurchaseService {
     } catch (e) {
       return this.update(o, { knightMint: "failed", ...(asset ? { knightId: asset } : {}), knightMintError: knightMintErrorText(e) });
     }
+  }
+
+  /** Multi order: mint every unit whose knight has not landed. Each unit key has its own deterministic asset. */
+  private async mintUnitKnights(o: PaymentOrder): Promise<PaymentOrder> {
+    const units = (o.units ?? []).map((u) => ({ ...u }));
+    for (const u of units) {
+      if (u.knightMint === "minted" || !u.challengeId) continue;
+      const asset = this.svc.knightAssetForOrder(u.key);
+      try {
+        const res = await this.svc.mintKnightForChallenge(u.challengeId, u.key);
+        u.knightMint = "minted";
+        u.knightId = res.asset;
+        delete u.knightMintError;
+      } catch (e) {
+        u.knightMint = "failed";
+        if (asset) u.knightId = asset;
+        u.knightMintError = knightMintErrorText(e);
+      }
+    }
+    const knightMint = aggregateMint(units);
+    return this.update(o, { units, knightMint, knightId: units[0]?.knightId ?? o.knightId, knightMintError: knightMint === "minted" ? undefined : units.find((u) => u.knightMintError)?.knightMintError });
   }
 
   /**
@@ -450,7 +572,8 @@ export class PurchaseService {
         const cur = await this.store.get(o.id);
         if (!cur) return;
         if (cur.knightMint === "minted" && cur.knightId && cur.challengeId) {
-          if (await this.svc.ensureKnightLinked(cur.challengeId, cur.knightId)) out.linked++;
+          const pairs = cur.units?.length ? cur.units.map((u) => [u.challengeId, u.knightId] as const) : [[cur.challengeId, cur.knightId] as const];
+          for (const [ch, kn] of pairs) if (ch && kn && (await this.svc.ensureKnightLinked(ch, kn))) out.linked++;
           return;
         }
         if (cur.knightMint !== "pending" && cur.knightMint !== "failed") return;
@@ -472,6 +595,7 @@ export class PurchaseService {
 
   /** Mint / open the account. Any failure after the money is taken goes to refund; success is fulfilled. Idempotent by order id. */
   private async openPaidAccount(o: PaymentOrder): Promise<ConfirmOutcome> {
+    if (o.kind === "challenge" && orderQuantity(o) > 1) return this.openPaidAccounts(o);
     if (this.sale && o.kind === "challenge" && !o.challengeId) {
       // The money is in. Turn the held slot into a sale, or take a free one if the hold lapsed. None left: the
       // buyer paid after the sale sold out, so the order is flagged for a manual refund (never sent automatically).
@@ -508,6 +632,57 @@ export class PurchaseService {
       o = await this.update(o, { status: "refund_pending", failure: msg });
       return this.refund(o);
     }
+  }
+
+  /**
+   * Multi order: open one account per unit, each under its fixed id (a retry returns the account that exists, so it
+   * never opens a second one). Progress is saved per unit. A failure before any account opened refunds like a single
+   * order; a failure after some opened keeps the order `paid` for the reconciler to finish (delivered accounts are
+   * never refunded).
+   */
+  private async openPaidAccounts(o: PaymentOrder): Promise<ConfirmOutcome> {
+    const keys = orderUnitKeys(o);
+    const units: OrderUnit[] = keys.map((key, i) => ({ ...(o.units?.[i] ?? {}), key }));
+    if (this.sale && units.some((u) => !u.challengeId)) {
+      // All N held slots become sales, or none: the whole order is then flagged for a manual refund.
+      if (!(await this.sale.sellAll(keys, o.wallet))) {
+        o = await this.update(o, { status: "refund_due", failure: "sold_out_after_payment" });
+        return { status: "refund_pending", order: o };
+      }
+    }
+    const unitUsd = o.unitUsd ?? Math.round((o.amountUsd / keys.length) * 100) / 100;
+    try {
+      for (let i = 0; i < units.length; i++) {
+        const u = units[i]!;
+        if (u.challengeId) continue;
+        const st = await this.svc.create(
+          { tier: o.tier, wallet: o.wallet, knight: unitKnightName(o.knightName, i), stage: "evaluation" },
+          { id: orderChallengeId(u.key), paid: { orderId: u.key, ref: o.signature!, amountUsd: unitUsd } },
+        );
+        u.challengeId = st.id;
+        u.knightId = st.knightId;
+        if (this.bestEffortKnightMint) {
+          u.knightMint = "pending";
+          const predicted = this.svc.knightAssetForOrder(u.key);
+          if (predicted) u.knightId = predicted;
+        }
+        o = await this.update(o, { units: units.map((x) => ({ ...x })) });
+      }
+    } catch (e) {
+      const msg = e instanceof ServiceError ? `${e.code}: ${e.message}` : (e as Error).message;
+      if (units.some((u) => u.challengeId)) {
+        o = await this.update(o, { failure: `partial: ${msg}` });
+        return { status: "pending", order: o };
+      }
+      if (this.sale) await this.sale.freeAll(keys);
+      o = await this.update(o, { status: "refund_pending", failure: msg });
+      return this.refund(o);
+    }
+    const patch: Partial<PaymentOrder> = { status: "fulfilled", units, challengeId: units[0]!.challengeId, knightId: units[0]!.knightId, failure: undefined };
+    if (this.bestEffortKnightMint) patch.knightMint = aggregateMint(units);
+    o = await this.update(o, patch);
+    if (this.onFulfilled) await this.onFulfilled(o);
+    return { status: "fulfilled", order: o };
   }
 
   /** Send the money back to the payer's token account. Idempotent per order. A failed send keeps the order in refund_failed for a retry. */
@@ -550,7 +725,7 @@ export class PurchaseService {
           }
           if (this.now() > cur.expiresAt) {
             await this.update(cur, { status: "expired" });
-            if (this.sale) await this.sale.release(cur.id);
+            if (this.sale) await this.sale.releaseAll(orderUnitKeys(cur));
             out.expired++;
           }
           return;

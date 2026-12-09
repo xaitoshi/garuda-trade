@@ -26,7 +26,7 @@ import { DEFAULT_RATE_LIMITS, RateLimiter, type RateLimitConfig } from "./rate-l
 import { RPC_PROXY_MAX_BODY_BYTES, type RpcProxy } from "./rpc-proxy.js";
 import { DEFAULT_ART_DIR, collectionMetadata, isKnightTierName, readArt, tierMetadata, usdToBaseUnits } from "@garuda/chain";
 import { payoutView, type Payout, type PayoutService, type PayoutStatus } from "./payouts.js";
-import type { PurchaseService } from "./purchases.js";
+import { MAX_ACCOUNTS_PER_CHECKOUT, MAX_ACCOUNTS_PER_WALLET_TIER, type PurchaseService } from "./purchases.js";
 import type { SquireSale } from "./squire-sale.js";
 import type { TierWaitlist } from "./tier-waitlist.js";
 import { ChallengeService, ServiceError } from "./service.js";
@@ -58,6 +58,8 @@ const purchaseChallengeBody = z.object({
   wallet: z.string().min(1).max(64).optional(),
   /** Cosmetic name for the knight a paid challenge mints. */
   knightName: z.string().trim().min(1).max(24).optional(),
+  /** Accounts to buy in one payment (multi-account checkout). Default 1. */
+  quantity: z.number().int().min(1).max(MAX_ACCOUNTS_PER_CHECKOUT).optional(),
 });
 const waitlistBody = z.object({ tier: z.string().min(1).max(20), email: z.string().min(3).max(320) });
 const purchaseReviveBody = z.object({ challengeId: z.string().min(1).max(64), wallet: z.string().min(1).max(64).optional() });
@@ -832,7 +834,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   app.post("/purchases/challenge", async (req, reply) => {
     const body = purchaseChallengeBody.parse(req.body);
-    return reply.status(201).send(await purchases().quoteChallenge({ wallet: buyer(req, body.wallet), tier: body.tier as TierId, knightAsset: body.knightAsset, knightName: body.knightName }));
+    return reply.status(201).send(await purchases().quoteChallenge({ wallet: buyer(req, body.wallet), tier: body.tier as TierId, knightAsset: body.knightAsset, knightName: body.knightName, quantity: body.quantity }));
+  });
+
+  /** How many accounts of a tier this wallet may still buy: min(per checkout, per-wallet limit minus what it holds). */
+  app.get("/purchases/allowance", async (req) => {
+    const q = z.object({ tier: tierEnum, wallet: z.string().min(1).max(64).optional() }).parse(req.query);
+    const held = await purchases().accountsHeld(buyer(req, q.wallet), q.tier as TierId);
+    const left = Math.max(0, MAX_ACCOUNTS_PER_WALLET_TIER - held);
+    return { tier: q.tier, maxPerCheckout: MAX_ACCOUNTS_PER_CHECKOUT, perWallet: MAX_ACCOUNTS_PER_WALLET_TIER, held, left: Math.min(left, MAX_ACCOUNTS_PER_CHECKOUT) };
   });
 
   app.post("/purchases/revive", async (req, reply) => {

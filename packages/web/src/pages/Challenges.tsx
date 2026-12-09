@@ -10,8 +10,9 @@ import { LEVELS, randomKnightName, type KnightLevel } from "../lib/knight";
 import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../lib/tierFacts";
 import { pct, shortAddr, usd } from "../lib/format";
 import { squireLaunch } from "../lib/squire";
+import { MAX_PER_CHECKOUT, clampQuantity, maxQuantity, quantityLabel, totalUsd } from "../lib/quantity";
 import { CONFIRMING_LABEL, checkoutExplorerUrl, checkoutNetworkLabel, knightMintLabel, showConfirmingSpinner, type KnightMintStatus } from "../lib/checkoutTransition";
-import type { Health, PaymentInstructions, Rules, TierId, TierSpec } from "../lib/types";
+import type { Health, PaymentInstructions, PurchaseAllowance, Rules, TierId, TierSpec } from "../lib/types";
 import { Check, KnightImg, Lock, Logo, Spark } from "../components/Art";
 import { CheckoutTransition, ConfirmDots } from "../components/CheckoutTransition";
 import { WalletButton } from "../components/TopBar";
@@ -51,7 +52,8 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   }, [sel, launch]); // eslint-disable-line react-hooks/exhaustive-deps
   const [name, setName] = useState(() => randomKnightName());
   const [agree, setAgree] = useState(false);
-  const [minted, setMinted] = useState<{ challengeId: string; tier: TierId; name: string } | null>(null);
+  const [minted, setMinted] = useState<{ challengeId: string; tier: TierId; name: string; count: number } | null>(null);
+  const [qty, setQty] = useState(1);
   const [paid, setPaid] = useState<PaidCheckout | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoErr, setDemoErr] = useState<string | null>(null);
@@ -60,6 +62,17 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
 
   const list = usePoll(() => api.challenges(), 15_000, "ch-list", signedIn);
   const wounded = (list.data ?? []).filter((c) => c.status === "wounded");
+  // What the wallet may still buy of the selected tier (per-wallet cap). Older servers have no route: ignore.
+  const [allowance, setAllowance] = useState<PurchaseAllowance | null>(null);
+  useEffect(() => {
+    setAllowance(null);
+    if (!signedIn || !sel || sel === "demo") return;
+    let live = true;
+    api.purchaseAllowance(sel).then((a) => live && setAllowance(a), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [signedIn, sel, address, minted]);
 
   useEffect(() => {
     if (sel && payRef.current) payRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -71,6 +84,8 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const saleBlocked = sel === "squire" && sq !== undefined && !sqView?.open;
   const chosen = sel && sel !== "demo" && !wl.has(sel) && !saleBlocked ? tiers[sel] : undefined;
   const elig = chosen ? eligibilityFor(chosen.id) : undefined;
+  const maxQty = maxQuantity({ saleLeft: chosen?.id === "squire" && sq && !sq.testSlot ? sq.left : undefined, walletLeft: allowance?.tier === chosen?.id ? allowance?.left : undefined });
+  const quantity = clampQuantity(qty, maxQty);
 
   async function startDemo() {
     setDemoBusy(true);
@@ -88,6 +103,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     setMinted(null);
     setPaid(null);
     buy.reset();
+    setQty(1);
     setSel(t);
   }
 
@@ -97,12 +113,13 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     try {
       const quoteBox: { current: PaymentInstructions | null } = { current: null };
       const order = await buy.run(async () => {
-        const q = await api.quoteChallenge(chosen.id, knightName);
+        const q = await api.quoteChallenge(chosen.id, knightName, undefined, quantity);
         quoteBox.current = q;
         return q;
       });
-      setPaid({ amountUsd: order.amountUsd, signature: order.signature, cluster: quoteBox.current?.cluster, knightMint: order.knightMint });
-      setMinted({ challengeId: order.challengeId ?? "", tier: chosen.id, name: knightName ?? "Sir Unnamed" });
+      const count = order.quantity ?? quoteBox.current?.quantity ?? 1;
+      setPaid({ amountUsd: order.amountUsd, signature: order.signature, cluster: quoteBox.current?.cluster, knightMint: order.knightMint, quantity: count });
+      setMinted({ challengeId: order.challengeId ?? "", tier: chosen.id, name: knightName ?? "Sir Unnamed", count });
     } catch {
       /* buy.error shows it */
     }
@@ -282,6 +299,9 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
               paid={paid}
               tierName={chosen?.name ?? (minted ? tiers[minted.tier].name : undefined)}
               knightName={minted?.name ?? name}
+              quantity={quantity}
+              maxQuantity={maxQty}
+              setQuantity={(n) => setQty(clampQuantity(n, maxQty))}
             />
             <Reveal tier={minted?.tier ?? chosen?.id} minted={minted} rules={rules} name={name} spec={chosen} />
           </div>
@@ -389,6 +409,8 @@ const Row = ({ k, v }: { k: string; v: string }) => (
 
 type PaidCheckout = {
   amountUsd: number;
+  /** Accounts bought (multi-account checkout). */
+  quantity?: number;
   signature?: string;
   cluster?: string;
   knightMint?: KnightMintStatus;
@@ -418,7 +440,7 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
         <span className="pay-tick" aria-hidden><Check /></span>
         <div>
           <h3>Payment confirmed</h3>
-          <p className="mute">{knightName ? `${knightName} · ` : ""}{tierName} Trial</p>
+          <p className="mute" data-testid="receipt-what">{knightName ? `${knightName} · ` : ""}{quantityLabel(`${tierName} Trial`, paid.quantity ?? 1)}</p>
         </div>
       </div>
       <div className="pay-amt">
@@ -439,16 +461,19 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
   );
 }
 
-function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName }: {
+function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName, quantity, maxQuantity: maxQty, setQuantity }: {
   chosen: TierSpec | undefined; name: string; setName: (s: string) => void; agree: boolean; setAgree: (b: boolean) => void; onPay: () => void;
   buy: ReturnType<typeof usePurchase>; done: boolean; walletName?: string; address?: string; signedIn: boolean; chain: unknown; mainnet?: boolean;
-  paid: PaidCheckout | null; tierName?: string; knightName: string;
+  paid: PaidCheckout | null; tierName?: string; knightName: string; quantity: number; maxQuantity: number; setQuantity: (n: number) => void;
 }) {
   const [revealed, setRevealed] = useState(false);
   useEffect(() => {
     if (!done) setRevealed(false);
   }, [done]);
-  const fee = buy.quote?.amountUsd ?? chosen?.fee ?? 0;
+  // The server's quote wins, but only while it is for the quantity on screen (a failed try can leave an old quote).
+  const quoted = buy.quote && (buy.quote.quantity ?? 1) === quantity ? buy.quote.amountUsd : undefined;
+  const fee = quoted ?? (chosen ? totalUsd(chosen.fee, quantity) : 0);
+  const lockQty = done || buy.busy;
   const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done;
   const confirming = showConfirmingSpinner(buy.step, done, revealed);
   return (
@@ -475,10 +500,18 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
                   <button type="button" className="btn btn-ghost btn-sm" onClick={() => setName(randomKnightName())} disabled={done || buy.busy} aria-label="Random name">Roll</button>
                 </span>
               </label>
-              <div className="line"><span>{chosen.name} Trial · {usd(chosen.accountSize / 1000)}k</span><b>{usd(chosen.fee, 2)}</b></div>
+              <div className="line qty-line" data-testid="qty-line">
+                <span>Accounts <span className="mute" style={{ fontSize: 12 }}>(max {maxQty < MAX_PER_CHECKOUT ? `${maxQty} for you` : MAX_PER_CHECKOUT})</span></span>
+                <span className="qty-step" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  <button type="button" className="btn btn-ghost btn-sm" aria-label="One fewer account" onClick={() => setQuantity(quantity - 1)} disabled={lockQty || quantity <= 1} data-testid="qty-minus">−</button>
+                  <b className="mono" data-testid="qty-value" aria-live="polite" style={{ minWidth: 20, textAlign: "center" }}>{quantity}</b>
+                  <button type="button" className="btn btn-ghost btn-sm" aria-label="One more account" onClick={() => setQuantity(quantity + 1)} disabled={lockQty || quantity >= maxQty} data-testid="qty-plus">+</button>
+                </span>
+              </div>
+              <div className="line"><span>{quantityLabel(`${chosen.name} Trial`, quantity)} · {usd(chosen.accountSize / 1000)}k</span><b>{usd(chosen.fee * quantity, 2)}</b></div>
               <div className="line"><span>Network fee</span><b>~$0.01 in SOL</b></div>
               <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b>{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>USDC</span></b></div>
-              <div className="line"><span>You receive</span><b>{usd(chosen.accountSize / 1000)}k challenge account</b></div>
+              <div className="line"><span>You receive</span><b>{quantity > 1 ? `${quantity} × ${usd(chosen.accountSize / 1000)}k challenge accounts` : `${usd(chosen.accountSize / 1000)}k challenge account`}</b></div>
             </>
           ) : (
             <p className="mute" style={{ margin: "6px 0 18px" }}>Pick a trial above. Fees are paid in USDC; your challenge account opens once the payment confirms.</p>
@@ -500,7 +533,7 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
   );
 }
 
-function Reveal({ tier, minted, rules, name, spec }: { tier: TierId | undefined; minted: { challengeId: string; tier: TierId; name: string } | null; rules: Rules; name: string; spec: TierSpec | undefined }) {
+function Reveal({ tier, minted, rules, name, spec }: { tier: TierId | undefined; minted: { challengeId: string; tier: TierId; name: string; count: number } | null; rules: Rules; name: string; spec: TierSpec | undefined }) {
   const level = (tier && tier !== "demo" ? lvl(tier) : 1) as KnightLevel;
   const t = tier && tier !== "demo" ? rules.tiers[tier] : undefined;
   const [copied, setCopied] = useState(false);
@@ -519,7 +552,7 @@ function Reveal({ tier, minted, rules, name, spec }: { tier: TierId | undefined;
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div>
           <div className="lbl">Step 3</div>
-          <h2 className="pt" style={{ marginTop: 6 }}>{minted ? "Your knight awakens." : "Your knight awaits."}</h2>
+          <h2 className="pt" style={{ marginTop: 6 }}>{minted ? (minted.count > 1 ? `Your ${minted.count} knights awaken.` : "Your knight awakens.") : "Your knight awaits."}</h2>
         </div>
         <span className="slot-tag" style={{ position: "static" }}>{minted ? "REVEAL" : "PREVIEW"}</span>
       </div>
@@ -546,7 +579,9 @@ function Reveal({ tier, minted, rules, name, spec }: { tier: TierId | undefined;
           </div>
           <div className="rb">
             <button className="btn btn-ghost btn-sm" onClick={() => void share()} disabled={!minted}>{copied ? "Copied" : "Share"}</button>
-            {minted && minted.challengeId ? (
+            {minted && minted.count > 1 ? (
+              <Link className="btn btn-fire btn-sm" style={{ flex: 1 }} to="/barracks" data-testid="enter-battle">See all {minted.count} in Barracks</Link>
+            ) : minted && minted.challengeId ? (
               <Link className="btn btn-fire btn-sm" style={{ flex: 1 }} to={`/terminal/${minted.challengeId}`} data-testid="enter-battle">Enter battle</Link>
             ) : (
               <span className="btn btn-fire btn-sm" style={{ flex: 1, opacity: 0.4 }}>Enter battle</span>

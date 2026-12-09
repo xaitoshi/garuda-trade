@@ -298,4 +298,34 @@ export class SquireSale {
   releaseExpired() {
     return this.slots.releaseExpired(this.config.sale, this.now());
   }
+
+  /**
+   * Multi-account checkout: one slot per unit key (`<orderId>`, `<orderId>_2`, ...). All or nothing: when any unit
+   * cannot get a slot, every hold taken here is released and the result is false. Each hold is idempotent per key.
+   */
+  async holdAll(keys: readonly string[], expiresAt: number, wallet: string): Promise<boolean> {
+    for (const k of keys) {
+      if (!(await this.hold(k, expiresAt, wallet))) {
+        await this.releaseAll(keys);
+        return false;
+      }
+    }
+    return true;
+  }
+  /** Turn every unit's slot into a sale. All or nothing: when one cannot be sold, every unit slot is freed. */
+  async sellAll(keys: readonly string[], wallet: string): Promise<boolean> {
+    for (const k of keys) {
+      if (!(await this.sell(k, wallet))) {
+        await this.freeAll(keys);
+        return false;
+      }
+    }
+    return true;
+  }
+  async releaseAll(keys: readonly string[]): Promise<void> {
+    for (const k of keys) await this.release(k);
+  }
+  async freeAll(keys: readonly string[]): Promise<void> {
+    for (const k of keys) await this.free(k);
+  }
 }

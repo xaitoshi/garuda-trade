@@ -1,0 +1,32 @@
+# PRD: multi-account checkout (buy 1 to 10 challenges at once)
+
+Status: built on `cursor/multi-account-checkout` (off `cursor/farcaster-mini-app-f7b0` @ b6eb440). Owner: Anthony. Nothing deploys without his go.
+
+## Problem
+Checkout sells one challenge per order. A buyer who wants several Squires has to run checkout (and sign) once per account, and the "one open quote per wallet" rule makes that slow.
+
+## Goal
+One checkout buys `quantity` (1 to 10) accounts of one tier with one USDC transfer. Each account is its own challenge with its own knight NFT.
+
+## Design
+- **API.** `POST /purchases/challenge` takes optional `quantity` (integer 1..10, default 1). Every response field stays the same; the order and the quote also carry `quantity` and `unitUsd`.
+- **Amount.** The server prices it: `amountBaseUnits = usdToBaseUnits(tier fee) * quantity` (integer math, no float drift), `amountUsd = fee * quantity` (cents). The client never sends an amount. Confirm and the reconciler verify the transfer onchain against the order's `amountBaseUnits` exactly as today (finalized, right mint, receiver ATA, reference, payer signed, not older than the quote; **underpaid is rejected**, overpay is accepted as before). Before verifying, the service also checks `amountBaseUnits == unit * quantity` so a corrupted row can never be paid short.
+- **Units.** Unit 1 uses the order id (so a quantity-1 order is byte-for-byte the old shape). Unit `i >= 2` uses the key `<orderId>_<i>`. That key gives the challenge id (`ch_<hex>_<i>`), the sale slot row, and the deterministic knight asset address, so every retry lands on the same rows and the same asset. Orders with `quantity > 1` carry `units[]` (key, challengeId, knightId, knightMint, knightMintError). Top-level `challengeId` / `knightId` mirror unit 1; top-level `knightMint` is the aggregate (`minted` only when every unit is minted).
+- **Reservation (Squire sale).** No schema change. `sale_slots` already has one row per slot with a unique `order_id`; a multi order holds one row per unit key, so the existing `(sale, slot)` primary key still makes overselling impossible. A quote holds all N slots or none (a partial hold is released and the quote fails `409 sold_out` / `409 not_enough_left` with `left`). Holds expire with the quote and are dropped by the existing `releaseExpired`; expire/release/free act on every unit key. On payment all N holds become sold; if they cannot all be sold (paid after the hold lapsed and the sale filled), every unit slot is freed and the whole order becomes `refund_due` (manual refund, never automatic), same as a single order today.
+- **Supply clamp.** `/launch` counts slot rows, so `sold` and `left` count accounts, not orders. The web clamps the picker to `left` (and to the wallet's remaining allowance); the server enforces it again.
+- **Per-wallet cap.** New: at most **10 accounts per wallet per tier** (`MAX_ACCOUNTS_PER_WALLET_TIER = 10`), counting the wallet's `paid` and `fulfilled` challenge orders plus its unexpired `pending` quotes, by quantity. Over it: `409 wallet_limit` with `{ limit, owned, left }`. The $200k aggregate evaluation cap (rulebook section 20) is still checked for all N at quote time (`assertCanCreate` with a count) and per account at open time. Allowlisted test wallets keep their one extra enforced slot past the display cap and are subject to the same 10-per-wallet cap.
+- **One open quote per wallet.** Asking again with the same quantity returns the same quote (no new slots). Asking with a different quantity replaces the old quote (it expires, its holds are released) unless a signature was already submitted for it, which returns `409 order_in_flight`. A payment that still lands on a replaced quote is picked up by the existing late-payment path. So a replaced quote keeps counting toward the wallet cap until its original expiry passes (its sale slots are still released right away). After that original expiry the late-payment path (up to 24h) could still fulfil it, so a wallet could in theory go past 10 if someone pays an old reference by hand.
+- **Fulfilment (idempotent).** For each unit without a challenge: `create` with the unit's fixed id (an existing id returns the existing account, so retries never double-create). Progress is saved per unit. All units open: order `fulfilled`, `onFulfilled` (referrals) fires once with the order total. A unit failing after at least one opened: the order stays `paid` with `failure` set and the reconciler retries the rest (never a refund for delivered accounts). A failure before any unit opened behaves as today (slots freed, refund path).
+- **Knights.** After fulfilment each unit mints its own knight (`mintKnightForChallenge(unit challenge, unit key)`). A failed unit mint keeps the order fulfilled and `knightMint: failed`; the existing `retryKnightMints` loop retries only the units not yet minted (deterministic asset per unit key, so a retry cannot mint twice). Unit knights are named `<name>`, `<name> #2`, ... (24 chars max).
+- **Web.** Quantity stepper (1..max) in the pay panel next to the Pay button with the total (`Pay $117 USDC` for 3 Squires); max = min(10, Squire left, wallet allowance). Receipt shows `3 x Squire Trial`; the reveal links to Barracks for multi orders. Barracks lists challenges, so all N show with no change. Admin refund-due rows show the quantity.
+- **Backward compatible.** Missing `quantity` = 1. Old orders (no `quantity`, no `units`) take the exact old path. No DB migration: orders are stored as JSON in `payment_orders.data`, and slots reuse `sale_slots`.
+
+## Out of scope
+Mixed tiers in one checkout, partial delivery with partial refunds, the knight backfill CLI for multi orders (the reconcile retry loop covers their mints).
+
+## Tests
+- API: amount = unit x quantity, underpay of a multi order rejected; quantity bounds; supply clamp (all-or-nothing hold, `left` counts accounts, expiry releases all N); per-wallet cap counting existing orders and live quotes; quote replace; N challenges + N knights; confirm/reconcile retries never double-create; partial knight failure retried per unit; HTTP `quantity` validation; quantity-1 orders keep the old shape.
+- Web: quantity clamp/max helpers and the total label.
+
+## Rollout
+API first (`pm2 restart garuda-api`, no `.env` change, no migration), then the web swap. Old web keeps working against the new API (quantity defaults to 1). Rollback: swap the previous web root and `/opt/garuda` back.

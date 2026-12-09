@@ -486,12 +486,12 @@ export class ChallengeService {
   }
 
   /** Everything `create` checks that does not change anything (caps, knight ownership for funded): lets a checkout fail BEFORE the user pays. */
-  async assertCanCreate(input: CreateChallengeInput): Promise<void> {
+  async assertCanCreate(input: CreateChallengeInput, count = 1): Promise<void> {
     const spec = TIERS[input.tier];
     if (!spec || input.tier === "demo") throw new ServiceError(400, "unknown_tier");
     const stage = input.stage ?? "evaluation";
     if (stage === "funded" && this.claimGate) throw new ServiceError(403, "claim_required", "Funded accounts open through the Path to Funded claim");
-    await this.assertCanOpen({ tier: input.tier, stage, wallet: input.wallet });
+    await this.assertCanOpen({ tier: input.tier, stage, wallet: input.wallet, count });
     if (this.knights && input.wallet && stage === "funded") await this.verifyKnight(input);
   }
 
@@ -738,7 +738,8 @@ export class ChallengeService {
   }
 
   /** Account caps (rulebook section 20) and the Demo rules (one active per wallet, 1h restart after a breach). */
-  private async assertCanOpen(a: { tier: TierId; stage: Stage; wallet?: string }): Promise<void> {
+  /** `count`: how many accounts of this tier would open together (multi-account checkout). Default 1. */
+  private async assertCanOpen(a: { tier: TierId; stage: Stage; wallet?: string; count?: number }): Promise<void> {
     if (!a.wallet) return; // identity unknown: nothing to aggregate (the HTTP layer always supplies the signed-in wallet)
     const held = await this.store.summaries({ wallet: a.wallet });
     if (a.tier === "demo") {
@@ -749,7 +750,7 @@ export class ChallengeService {
       if (opens !== undefined) throw new ServiceError(429, "demo_cooldown", "A breached Demo restarts 1 hour after the breach", { availableAt: opens });
       return;
     }
-    const cap = checkAccountCaps({ held: held.map(toHeld), stage: a.stage, tier: a.tier });
+    const cap = checkAccountCaps({ held: held.map(toHeld), stage: a.stage, tier: a.tier, size: TIERS[a.tier].accountSize * (a.count ?? 1) });
     if (!cap.ok) {
       throw new ServiceError(403, cap.reason!, `Aggregate ${a.stage} account size would exceed $${cap.cap.toLocaleString("en-US")}`, cap);
     }
