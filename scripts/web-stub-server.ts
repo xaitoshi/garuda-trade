@@ -9,6 +9,7 @@
  *   POST /dev/stub-pay  { orderId }                       registers a simulated USDC transfer for the quote
  *   POST /dev/seed      { wallet, scenario }              wounded | progress | passed | funded accounts for that wallet
  *   POST /dev/seed      { challengeId, scenario: "history" }  a few closed trades, for a fuller combat log
+ *   POST /dev/level     { symbol, move }                    set one stub price offset (screens)
  */
 import { randomBytes } from "node:crypto";
 import {
@@ -139,6 +140,14 @@ async function openLong(id: string, usd: number) {
   const r = await service.placeOrder(id, { symbol: "SOL", side: "buy", size: await notional("SOL", usd), type: "market" });
   if (!r.accepted) throw new Error(`seed order rejected: ${r.reason}`);
 }
+
+// Move one symbol's stub price (fraction of the recording, e.g. 0.01 = +1%). Screens only; the stub has no real market.
+app.post<{ Body: { symbol?: string; move?: number } }>("/dev/level", async (req, reply) => {
+  const { symbol, move } = req.body ?? {};
+  if (!symbol || !SYMS.includes(symbol) || typeof move !== "number") return reply.code(400).send({ error: "symbol and move required" });
+  setLevel(symbol, move);
+  return reply.send({ ok: true });
+});
 
 app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>("/dev/seed", async (req, reply) => {
   const { wallet, challengeId, scenario } = req.body ?? {};

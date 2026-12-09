@@ -81,6 +81,8 @@ function Name({ a }: { a: Author }) {
   );
 }
 
+const px = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 2 });
+
 function TradeCardView({ c }: { c: TradeCard }) {
   const up = c.pnlUsd >= 0;
   return (
@@ -91,8 +93,8 @@ function TradeCardView({ c }: { c: TradeCard }) {
           {c.pair}-PERP · {c.side === "long" ? "Long" : "Short"}
         </div>
         <div className="so-mute">
-          {c.size} {c.pair} · {c.entry !== null ? `${c.entry.toLocaleString()} → ` : ""}
-          {c.exit.toLocaleString()}
+          {px(c.size)} {c.pair} · {c.entry !== null ? `${px(c.entry)} → ` : ""}
+          {px(c.exit)}
         </div>
         <div className="so-tags">
           <span className={`so-tag ${c.stage === "funded" ? "so-tag-fire" : ""}`}>{c.stageLabel} {sizeLabel(c.accountSize)}</span>
@@ -351,6 +353,10 @@ function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a th
   );
 }
 
+const PROFILE_ICON = (
+  <svg viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="7" r="3.5" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M3.5 17c1-3.5 3.5-5 6.5-5s5.5 1.5 6.5 5" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg>
+);
+
 function BottomNav({ me }: { me: Me | null }) {
   return (
     <nav className="so-bottom" aria-label="Social">
@@ -360,9 +366,11 @@ function BottomNav({ me }: { me: Me | null }) {
       <NavLink to="/social/search" aria-label="Search">
         <svg viewBox="0 0 20 20" width="20" height="20"><circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M13 13l4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>
       </NavLink>
-      <NavLink to={me?.handle ? `/social/u/${me.handle}` : "/social"} aria-label="Profile">
-        <svg viewBox="0 0 20 20" width="20" height="20"><circle cx="10" cy="7" r="3.5" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M3.5 17c1-3.5 3.5-5 6.5-5s5.5 1.5 6.5 5" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinecap="round" /></svg>
-      </NavLink>
+      {me?.handle ? (
+        <NavLink to={`/social/u/${me.handle}`} aria-label="Profile">{PROFILE_ICON}</NavLink>
+      ) : (
+        <span className="so-nav-off" aria-label="Profile (join Social first)">{PROFILE_ICON}</span>
+      )}
       <NavLink to="/social/notifications" aria-label="Notifications" className="so-bell">
         <svg viewBox="0 0 20 20" width="20" height="20"><path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 1.5h-13zM8 17.5h4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinejoin="round" strokeLinecap="round" /></svg>
         {me && me.unread > 0 && <i>{me.unread > 9 ? "9+" : me.unread}</i>}

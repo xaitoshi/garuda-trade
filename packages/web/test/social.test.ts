@@ -15,6 +15,8 @@ describe("social helpers", () => {
     expect(rLabel(2.06)).toBe("+2.1R");
     expect(rrLabel(null)).toBe("—");
     expect(rrLabel(2.6)).toBe("1:2.6");
+    expect(rrLabel(-0.4)).toBe("-0.4R");
+    expect(rLabel(-0.01)).toBe("0.0R");
     expect(pctLabel(null)).toBe("—");
     expect(pctLabel(0.61)).toBe("61%");
     expect(sizeLabel(100_000)).toBe("$100K");

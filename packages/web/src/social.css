@@ -107,3 +107,4 @@
 .so-notice .so-mute{margin-left:auto;font-size:12px}
 .so-notice.unread{background:rgba(255,95,1,.06)}
 @media (max-width:640px){.so-col{border:0}.so-bottom{gap:36px}}
+.so-nav-off{color:#c4c4c6;display:flex}

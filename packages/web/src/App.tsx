@@ -73,6 +73,8 @@ function Shell() {
   // /early is a standalone waitlist page: no app nav, no footer. The centered logo links home.
   const bare = pathname.replace(/\/+$/, "") === "/early";
   const mini = pathname === "/m" || pathname.startsWith("/m/");
+  // Garuda Social has its own bottom bar, so the app's mobile nav and footer stay off there.
+  const socialPage = pathname === "/social" || pathname.startsWith("/social/");
   useRevealAll();
   return (
     <>
@@ -124,8 +126,8 @@ function Shell() {
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      {!bare && !mini && <Footer />}
-      {!bare && !mini && <MobileNav />}
+      {!bare && !mini && !socialPage && <Footer />}
+      {!bare && !mini && !socialPage && <MobileNav />}
     </>
   );
 }

@@ -160,10 +160,14 @@ export const usd = (n: number, signed = false) => {
 /** Short account size, e.g. $100K. */
 export const sizeLabel = (n: number) => (n >= 1000 ? `$${Math.round(n / 1000)}K` : `$${n}`);
 
-export const rLabel = (r: number | null) => (r === null ? "no stop" : `${r > 0 ? "+" : ""}${r.toFixed(1)}R`);
+export const rLabel = (r: number | null) => {
+  if (r === null) return "no stop";
+  const v = Math.abs(r) < 0.05 ? 0 : r;
+  return `${v > 0 ? "+" : ""}${v.toFixed(1)}R`;
+};
 
 /** Average R as the mockup's risk:reward ("1:2.6"). Null shows a dash, never 1:0. */
-export const rrLabel = (r: number | null) => (r === null ? "—" : `1:${r.toFixed(1)}`);
+export const rrLabel = (r: number | null) => (r === null ? "—" : r > 0 ? `1:${r.toFixed(1)}` : rLabel(r));
 
 export const pctLabel = (n: number | null) => (n === null ? "—" : `${Math.round(n * 100)}%`);
 
