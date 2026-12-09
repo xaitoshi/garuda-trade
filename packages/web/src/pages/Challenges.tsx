@@ -403,7 +403,6 @@ function PayNotes({ chain, mainnet }: { chain: unknown; mainnet?: boolean }) {
   return (
     <>
       {net === "stub" && <div className="dim note mono" style={{ marginTop: 10 }}>Stub server: the payment is simulated, no wallet transfer happens.</div>}
-      {mainnet && <p className="devnet-note" data-testid="mainnet-pay-note" style={{ marginTop: 12 }}>Solana mainnet. Real USDC. Set your wallet to Mainnet before you pay.</p>}
       {net && net !== "stub" && <p className="devnet-note" data-testid="devnet-pay-note" style={{ marginTop: 12 }}>Solana {net}. Test USDC only. Set your wallet to Devnet before you pay.</p>}
     </>
   );
