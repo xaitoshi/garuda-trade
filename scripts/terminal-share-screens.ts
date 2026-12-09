@@ -45,7 +45,8 @@ const session = JSON.parse(await page.evaluate(() => sessionStorage.getItem("gar
 const seeded = await fetch(`${api}/dev/seed`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wallet: session.wallet, scenario: "funded" }) }).then((r) => r.json()) as any;
 const fundedId = seeded.fundedId as string;
 // Two stopped winning trades on the funded account.
-for (const [symbol, size, move] of [["ETH", 4, 0.021], ["SOL", 60, 0.024]] as const) {
+// Different position sizes and moves so the realised P&L values have different lengths (e.g. +$2.10 and +$1,234.56).
+for (const [symbol, size, move] of [["ETH", 0.2, 0.005], ["SOL", 5, 0.006], ["ETH", 4, 0.021], ["SOL", 700, 0.04]] as const) {
   const h = { "content-type": "application/json", authorization: `Bearer ${session.token}` };
   const m = await fetch(`${api}/markets/${symbol}?depth=1`).then((r) => r.json()) as any;
   const mark = Number(m.markPrice ?? m.mark ?? m.mid);
@@ -82,6 +83,8 @@ if (await join.count()) {
 await page.locator("[data-testid=composer] [data-testid=trade-card]").first().waitFor({ timeout: 15_000 });
 await page.waitForTimeout(800);
 await page.setViewportSize({ width: 430, height: 932 });
+await page.evaluate(() => window.scrollTo(0, 0));
+await page.waitForTimeout(400);
 await page.screenshot({ path: `${out}/composer-prefill.png` });
 console.log("done");
 await browser.close();

@@ -199,14 +199,14 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                 <th>Size</th>
                 <th>Price</th>
                 <th>Fee</th>
-                <th>Realised</th>
-                {desk && <th></th>}
+                <th className={desk ? undefined : "pos-realised"}>Realised</th>
+                {desk ? <th></th> : <th className="pos-social-col" aria-label="Share to Social"></th>}
               </tr>
             </thead>
             <tbody>
               {c.recentFills.length === 0 && (
                 <tr>
-                  <td colSpan={desk ? 8 : 7} className="mute">No fills yet.</td>
+                  <td colSpan={8} className="mute">No fills yet.</td>
                 </tr>
               )}
               {[...c.recentFills].reverse().map((f) => (
@@ -217,14 +217,18 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                   <td>{num(f.size, 4)}</td>
                   <td>{px(f.price)}</td>
                   <td>{usd(f.fee, 2)}</td>
-                  <td className={f.realizedPnl >= 0 ? "up" : "dn"}>
+                  <td className={`${f.realizedPnl >= 0 ? "up" : "dn"}${desk ? "" : " pos-realised"}`}>
                     {f.realizedPnl === 0 ? "-" : usdSigned(f.realizedPnl, 2)}
-                    {!desk && canShareToSocial(c, f) && (
-                      <Link className="pos-social-share" to={socialAttachHref(c.id, f.id)} title="Share to Social" aria-label="Share to Social" data-testid="share-to-social">
-                        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 2v8M4.5 5.5L8 2l3.5 3.5M3 9v4h10V9" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                      </Link>
-                    )}
                   </td>
+                  {!desk && (
+                    <td className="pos-social-col">
+                      {canShareToSocial(c, f) && (
+                        <Link className="pos-social-share" to={socialAttachHref(c.id, f.id)} title="Share to Social" aria-label="Share to Social" data-testid="share-to-social">
+                          <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 2v8M4.5 5.5L8 2l3.5 3.5M3 9v4h10V9" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                        </Link>
+                      )}
+                    </td>
+                  )}
                   {desk && (
                     <td>
                       {c.listing?.listed && (f.closedSize ?? 0) > 0 && (

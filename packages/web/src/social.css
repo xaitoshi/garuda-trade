@@ -112,3 +112,14 @@
 .pos-social-share{display:inline-flex;align-items:center;margin-left:6px;vertical-align:-2px;color:var(--mute,#8a8a8d);opacity:.7}
 .pos-social-share:hover{opacity:1;color:#ff5f01}
 .so-prefill-hint{padding:8px 16px;font-size:13px}
+/* Terminal history: "Share to Social" sits in its own fixed 28px column at the far right (no header text), so every icon
+   lines up whatever the P&L length. Rows without the button keep an empty cell of the same width.
+   Realised keeps its position and is right-aligned with tabular numbers. */
+table th.pos-social-col,table td.pos-social-col{width:28px;min-width:28px;max-width:28px;padding-left:4px;padding-right:10px;text-align:center;box-sizing:border-box}
+table th.pos-realised,table td.pos-realised{text-align:right;font-variant-numeric:tabular-nums}
+.pos-social-share{margin-left:0;justify-content:center}
+/* Composer: the empty text box is visible on the light feed. The site sets color-scheme: dark, which made the placeholder
+   render pale on white, so the light feed uses light controls. */
+.so-light{color-scheme:light}
+.so-light .so-composer textarea{min-height:44px;padding:8px 10px;border:1px solid #d6d3cd;border-radius:10px;background:#fff}
+.so-light .so-composer textarea::placeholder{color:#6b6b70;opacity:1}
