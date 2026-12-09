@@ -23,6 +23,7 @@ import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance
 import { CANDLE_TIMEFRAMES, type CandleTimeframe, type MarketSnapshot } from "@garuda/market-data";
 import type { AuthService } from "./auth.js";
 import { DEFAULT_RATE_LIMITS, RateLimiter, type RateLimitConfig } from "./rate-limit.js";
+import { RPC_PROXY_MAX_BODY_BYTES, type RpcProxy } from "./rpc-proxy.js";
 import { DEFAULT_ART_DIR, collectionMetadata, isKnightTierName, readArt, tierMetadata, usdToBaseUnits } from "@garuda/chain";
 import { payoutView, type Payout, type PayoutService, type PayoutStatus } from "./payouts.js";
 import type { PurchaseService } from "./purchases.js";
@@ -153,6 +154,8 @@ export interface AppOptions {
    * A signed-in allowlisted wallet may also see `squire.testSlot` when that wallet can still check out.
    */
   launch?: { sale: SquireSale; waitlist: TierWaitlist; blockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }> };
+  /** Allowlisted JSON-RPC forwarder for browser checkout (POST /rpc). Absent = no route (the web falls back to the public RPC). */
+  rpcProxy?: RpcProxy;
   /**
    * Devnet test-USDC airdrop. Present only when the server key is the mint authority of GARUDA_USDC_MINT.
    * Admin routes only. Never wired for mainnet.
@@ -352,6 +355,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     }
     const statusCode = (err as { statusCode?: number; code?: string }).statusCode;
     const code = (err as { code?: string }).code;
+    if (_req.url.split("?")[0] === "/rpc" && statusCode && statusCode >= 400 && statusCode < 500) {
+      // JSON-RPC shaped, and no echo of the body or of any parser detail.
+      return reply.status(statusCode === 413 ? 413 : 400).send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: statusCode === 413 ? "Request too large" : "Invalid request" } });
+    }
     if (statusCode === 415 || code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
       return reply.status(415).send({ error: "unsupported_media_type", message: "Unsupported Media Type" });
     }
@@ -360,6 +367,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
 
   app.get("/metrics", async () => opts.metrics?.() ?? {});
+
+  if (opts.rpcProxy) {
+    const proxy = opts.rpcProxy;
+    app.post("/rpc", { bodyLimit: RPC_PROXY_MAX_BODY_BYTES }, async (req, reply) => {
+      const out = await proxy.handle(req.body, req.ip);
+      for (const [k, v] of Object.entries(out.headers ?? {})) reply.header(k, v);
+      return reply.status(out.status).send(out.body);
+    });
+  }
 
   app.get("/health", async () => ({
     ...(await opts.health?.()),

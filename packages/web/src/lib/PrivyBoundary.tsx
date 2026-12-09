@@ -1,14 +1,22 @@
 import { useCallback, useMemo, type ReactNode } from "react";
 import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
 import { toSolanaWalletConnectors, useSignAndSendTransaction, useWallets } from "@privy-io/react-auth/solana";
-import { createSolanaRpc, createSolanaRpcSubscriptions } from "@solana/kit";
+import { createDefaultRpcTransport, createSolanaRpc, createSolanaRpcFromTransport, createSolanaRpcSubscriptions } from "@solana/kit";
 import type { Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { EARLY_RPC, PRIVY_APP_ID, SOLANA_RPC } from "./config";
+import { EARLY_RPC, PRIVY_APP_ID, RPC_PROXY_URL, SOLANA_RPC } from "./config";
+import { createProxyFirstTransport } from "./rpcFetch";
 import { PrivyCtx, type PrivyState } from "./privyState";
 import { privyChain, wireTransaction } from "./privyTx";
 
 const wsUrl = (http: string) => http.replace(/^http/, "ws");
+
+function mainnetRpc() {
+  if (!RPC_PROXY_URL) return createSolanaRpc(EARLY_RPC);
+  const proxy = createDefaultRpcTransport({ url: RPC_PROXY_URL });
+  const pub = createDefaultRpcTransport({ url: EARLY_RPC });
+  return createSolanaRpcFromTransport(createProxyFirstTransport(proxy as never, pub as never) as never);
+}
 
 /** Loaded lazily (only when VITE_PRIVY_APP_ID is set), so the Privy SDK stays out of the wallet-only bundle's startup path. */
 export default function PrivyBoundary({ children }: { children: ReactNode }) {
@@ -24,7 +32,8 @@ export default function PrivyBoundary({ children }: { children: ReactNode }) {
           // The cluster the API checks out on (devnet; the API refuses mainnet). Add 'solana:mainnet' when that ships.
           "solana:devnet": { rpc: createSolanaRpc(SOLANA_RPC), rpcSubscriptions: createSolanaRpcSubscriptions(wsUrl(SOLANA_RPC)) },
           // Mainnet is used by the /early Beta Access mint only (a $1.69 USDC payment).
-          "solana:mainnet": { rpc: createSolanaRpc(EARLY_RPC), rpcSubscriptions: createSolanaRpcSubscriptions(wsUrl(EARLY_RPC)) },
+          // Requests go through Garuda's RPC proxy first and fall back to the public RPC. Subscriptions stay on the public socket (lazy; unused by checkout).
+          "solana:mainnet": { rpc: mainnetRpc(), rpcSubscriptions: createSolanaRpcSubscriptions(wsUrl(EARLY_RPC)) },
         },
       },
     }),

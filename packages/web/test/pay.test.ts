@@ -1,6 +1,6 @@
 import { Keypair, Transaction, type Connection } from "@solana/web3.js";
 import { describe, expect, it, vi } from "vitest";
-import { BROWSER_CONFIRM_TIMEOUT_MS, buildPaymentTx, confirmPayment, payQuote } from "../src/lib/pay";
+import { BALANCE_CHECK_TIMEOUT_MS, BROWSER_CONFIRM_TIMEOUT_MS, buildPaymentTx, confirmPayment, payQuote, waitForSignature } from "../src/lib/pay";
 import { api } from "../src/lib/api";
 import { privyChain, wireTransaction } from "../src/lib/privyTx";
 import type { PaySigner } from "../src/lib/session";
@@ -26,7 +26,7 @@ const connection = (balance: string | Error) =>
       return { value: { amount: balance } };
     }),
     getLatestBlockhash: vi.fn(async () => ({ blockhash: "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k", lastValidBlockHeight: 100 })),
-    confirmTransaction: vi.fn(async () => ({ value: {} })),
+    getSignatureStatuses: vi.fn(async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] })),
   }) as unknown as Connection;
 
 describe("USDC checkout with an embedded (Privy) wallet signer", () => {
@@ -94,7 +94,7 @@ describe("checkout does not get stuck on a hanging browser confirmation", () => 
     ({
       getTokenAccountBalance: vi.fn(async () => ({ value: { amount: "30000000" } })),
       getLatestBlockhash: vi.fn(async () => ({ blockhash: "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k", lastValidBlockHeight: 100 })),
-      confirmTransaction: vi.fn(() => new Promise(() => undefined)), // never settles
+      getSignatureStatuses: vi.fn(() => new Promise(() => undefined)), // never settles
     }) as unknown as Connection;
 
   it("payQuote returns after the short timeout and the server confirm is still called", async () => {
@@ -111,7 +111,7 @@ describe("checkout does not get stuck on a hanging browser confirmation", () => 
       })();
       await vi.advanceTimersByTimeAsync(BROWSER_CONFIRM_TIMEOUT_MS + 10);
       const out = await flow;
-      expect(conn.confirmTransaction).toHaveBeenCalledTimes(1);
+      expect(conn.getSignatureStatuses).toHaveBeenCalled();
       expect(confirmSpy).toHaveBeenCalledWith("ord_1", "5".repeat(88));
       expect(out.status).toBe("fulfilled");
       confirmSpy.mockRestore();
@@ -124,10 +124,17 @@ describe("checkout does not get stuck on a hanging browser confirmation", () => 
     const conn = {
       getTokenAccountBalance: vi.fn(async () => ({ value: { amount: "30000000" } })),
       getLatestBlockhash: vi.fn(async () => ({ blockhash: "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k", lastValidBlockHeight: 100 })),
-      confirmTransaction: vi.fn(async () => { throw new Error("rpc down"); }),
+      getSignatureStatuses: vi.fn(async () => { throw new Error("rpc down"); }),
     } as unknown as Connection;
     const signer: PaySigner = { publicKey: k(), send: vi.fn(async () => "5".repeat(88)) };
-    await expect(payQuote(quote(), { signer, connection: conn, stub: false })).resolves.toBe("5".repeat(88));
+    vi.useFakeTimers();
+    try {
+      const p = payQuote(quote(), { signer, connection: conn, stub: false });
+      await vi.advanceTimersByTimeAsync(BROWSER_CONFIRM_TIMEOUT_MS + 10);
+      await expect(p).resolves.toBe("5".repeat(88));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("when the server poll gives up while pending, it says the payment is processing and not to pay again", async () => {
@@ -135,5 +142,62 @@ describe("checkout does not get stuck on a hanging browser confirmation", () => 
     await expect(confirmPayment("ord_1", "5".repeat(88), 3, 1)).rejects.toThrow(/still processing.*Do not pay again/);
     expect(confirmSpy).toHaveBeenCalledTimes(3);
     confirmSpy.mockRestore();
+  });
+});
+
+describe("pre-sign balance check and signature polling", () => {
+  const sigConn = (over: Record<string, unknown>) =>
+    ({
+      getLatestBlockhash: vi.fn(async () => ({ blockhash: "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k", lastValidBlockHeight: 100 })),
+      getSignatureStatuses: vi.fn(async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] })),
+      ...over,
+    }) as unknown as Connection;
+
+  it("a hanging balance check times out, is not fatal, and the wallet still gets the transaction", async () => {
+    vi.useFakeTimers();
+    try {
+      const conn = sigConn({ getTokenAccountBalance: vi.fn(() => new Promise(() => undefined)) });
+      const send = vi.fn(async () => "5".repeat(88));
+      const signer: PaySigner = { publicKey: k(), send };
+      const p = payQuote(quote(), { signer, connection: conn, stub: false });
+      await vi.advanceTimersByTimeAsync(BALANCE_CHECK_TIMEOUT_MS + 10);
+      await vi.advanceTimersByTimeAsync(BROWSER_CONFIRM_TIMEOUT_MS + 10);
+      await expect(p).resolves.toBe("5".repeat(88));
+      expect(send).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still refuses when the balance is known to be too low", async () => {
+    const conn = sigConn({ getTokenAccountBalance: vi.fn(async () => ({ value: { amount: "1" } })) });
+    const signer: PaySigner = { publicKey: k(), send: vi.fn() };
+    await expect(payQuote(quote(), { signer, connection: conn, stub: false })).rejects.toThrow(/Not enough USDC/);
+  });
+
+  it("waitForSignature returns as soon as the status is confirmed, polls until then, and never throws", async () => {
+    vi.useFakeTimers();
+    try {
+      let n = 0;
+      const conn = { getSignatureStatuses: vi.fn(async () => (++n < 3 ? (n === 1 ? { value: [null] } : (() => { throw new Error("x"); })()) : { value: [{ confirmationStatus: "confirmed", err: null }] })) } as unknown as Connection;
+      const p = waitForSignature(conn, "sig", 5000, 1000);
+      await vi.advanceTimersByTimeAsync(2100);
+      await p;
+      expect(conn.getSignatureStatuses).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("waitForSignature gives up after the deadline when the RPC never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      const conn = { getSignatureStatuses: vi.fn(() => new Promise(() => undefined)) } as unknown as Connection;
+      const p = waitForSignature(conn, "sig", 5000, 1000);
+      await vi.advanceTimersByTimeAsync(5010);
+      await expect(p).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

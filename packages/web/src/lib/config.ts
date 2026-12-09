@@ -25,6 +25,8 @@ export const PRIVY_PREVIEW: boolean = import.meta.env.VITE_PRIVY_PREVIEW === "1"
  * EARLY_ART is the one file to swap for new artwork (keep the same name so the onchain metadata keeps resolving).
  */
 export const EARLY_RPC: string = (import.meta.env.VITE_EARLY_RPC as string | undefined) ?? "https://api.mainnet-beta.solana.com";
+/** Garuda's own allowlisted RPC proxy (POST /api/rpc). Absolute, since web3.js and kit need a full URL. null outside a browser. */
+export const RPC_PROXY_URL: string | null = typeof location !== "undefined" && location.origin && location.origin !== "null" ? new URL(`${API_URL}/rpc`, location.origin).toString() : null;
 export const EARLY_ART = "/early/garuda-beta-access.png?v=2";
 /** Lighter page preview of the same art (720px WebP). Bump ?v= when the art changes so caches refetch. */
 export const EARLY_ART_PREVIEW = "/early/garuda-beta-access-720.webp?v=2";

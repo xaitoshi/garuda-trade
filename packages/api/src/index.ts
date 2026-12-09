@@ -8,6 +8,7 @@ export * from "./payouts.js";
 export * from "./auth.js";
 export * from "./base58.js";
 export * from "./rate-limit.js";
+export * from "./rpc-proxy.js";
 export * from "./app.js";
 export * from "./privy.js";
 export * from "./tweets.js";

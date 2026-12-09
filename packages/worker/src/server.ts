@@ -18,6 +18,7 @@ import {
   PayoutService,
   PurchaseService,
   buildApp,
+  RpcProxy,
   type AuthStore,
   type ChallengeStore,
   type OrderStore,
@@ -274,6 +275,10 @@ if (knightMintRequested && chainOn) {
     }
   }
 }
+// Browser checkout RPC proxy (POST /rpc): only with mainnet checkout ON and a paid CHECKOUT_RPC_URL. CHECKOUT_RPC_PROXY=0 turns it off.
+const rpcProxy =
+  mainnetUsdc && mainnetCfg.on && !mainnetCfg.publicRpc && (env.CHECKOUT_RPC_PROXY ?? "").trim() !== "0" ? new RpcProxy({ url: mainnetCfg.rpcUrl }) : undefined;
+console.log(`[garuda-checkout] browser rpc proxy ${rpcProxy ? "ON" : "off"}`);
 const squireSale = new SquireSale(saleConfig, slotStore, Boolean(mainnetUsdc));
 const tierWaitlist = new TierWaitlist(waitlistStore, saleConfig.waitlistTiers);
 
@@ -487,6 +492,7 @@ const app = buildApp({
   service,
   purchases,
   launch: { sale: squireSale, waitlist: tierWaitlist, blockhash: mainnetUsdc ? () => mainnetUsdc!.latestBlockhash() : undefined },
+  rpcProxy,
   devnetFaucet,
   payouts,
   adminToken,
