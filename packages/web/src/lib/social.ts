@@ -187,3 +187,33 @@ export function shareText(p: Pick<Post, "author" | "card" | "body">): string {
   const body = p.body.length > 200 ? `${p.body.slice(0, 197)}…` : p.body;
   return `${body} @${p.author.handle} on Garuda`;
 }
+
+// ---------------------------------------------------------------- terminal share (prefill)
+
+/** `/social?attach=trade:<accountId>:<fillId>`. Ids are letters, digits, _ . - so ":" is only a separator. */
+export const ATTACH_ID_RE = /^[A-Za-z0-9_.-]{1,96}$/;
+
+export type AttachPrefill = { kind: "trade"; accountId: string; id: string };
+
+export function parseAttachParam(raw: string | null | undefined): AttachPrefill | null {
+  if (!raw) return null;
+  const parts = raw.split(":");
+  if (parts.length !== 3 || parts[0] !== "trade") return null;
+  const [, accountId, id] = parts as [string, string, string];
+  if (!ATTACH_ID_RE.test(accountId) || !ATTACH_ID_RE.test(id)) return null;
+  return { kind: "trade", accountId, id };
+}
+
+export const attachParam = (accountId: string, fillId: string) => `trade:${accountId}:${fillId}`;
+
+export const socialAttachHref = (accountId: string, fillId: string) => `/social?attach=${encodeURIComponent(attachParam(accountId, fillId))}`;
+
+/**
+ * Same eligibility as the server's attachable trades (social/cards.ts tradeCard): a closing fill
+ * (it reduced exposure, so closedSize > 0 and it has a closed direction) on a paid, non-demo account.
+ */
+export function canShareToSocial(account: { id: string; tier: string; demo?: boolean }, fill: { closedSize?: number; closedDirection?: string; size: number }): boolean {
+  if (account.demo || account.tier === "demo") return false;
+  if (!ATTACH_ID_RE.test(account.id)) return false;
+  return (fill.closedSize ?? 0) > 0 && Boolean(fill.closedDirection) && fill.size > 0;
+}

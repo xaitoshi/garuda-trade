@@ -30,3 +30,34 @@ describe("social helpers", () => {
     expect(shareText({ author, body: "gm", card: null })).toBe("gm @kai on Garuda");
   });
 });
+
+import { canShareToSocial, parseAttachParam, socialAttachHref } from "../src/lib/social";
+
+describe("terminal share: prefill parsing", () => {
+  it("parses trade:<accountId>:<fillId>", () => {
+    expect(parseAttachParam("trade:ch_54b818aa:fill_ch_54b818aa_5")).toEqual({ kind: "trade", accountId: "ch_54b818aa", id: "fill_ch_54b818aa_5" });
+    expect(socialAttachHref("ch_1", "fill_ch_1_2")).toBe("/social?attach=trade%3Ach_1%3Afill_ch_1_2");
+  });
+
+  it("rejects anything else", () => {
+    for (const bad of [null, "", "trade", "trade:ch_1", "payout:po_1:x", "trade:ch_1:fill 2", "trade:ch_1:fill/2", "trade::fill", `trade:ch_1:${"a".repeat(97)}`, "trade:ch_1:fill:extra"]) {
+      expect(parseAttachParam(bad), String(bad)).toBeNull();
+    }
+  });
+});
+
+describe("terminal share: eligibility (same as attachable trades)", () => {
+  const closing = { size: 10, closedSize: 10, closedDirection: "long" };
+  it("shows for closing fills on paid accounts", () => {
+    expect(canShareToSocial({ id: "ch_1", tier: "knight", demo: false }, closing)).toBe(true);
+    expect(canShareToSocial({ id: "ch_1", tier: "squire" }, { ...closing, closedDirection: "short" })).toBe(true);
+  });
+
+  it("hides for demo, opening fills, and missing closed direction", () => {
+    expect(canShareToSocial({ id: "ch_1", tier: "demo", demo: true }, closing)).toBe(false);
+    expect(canShareToSocial({ id: "ch_1", tier: "knight" }, { size: 10, closedSize: 0 })).toBe(false);
+    expect(canShareToSocial({ id: "ch_1", tier: "knight" }, { size: 10 })).toBe(false);
+    expect(canShareToSocial({ id: "ch_1", tier: "knight" }, { size: 10, closedSize: 5 })).toBe(false);
+    expect(canShareToSocial({ id: "bad id", tier: "knight" }, closing)).toBe(false);
+  });
+});

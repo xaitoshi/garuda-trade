@@ -108,3 +108,7 @@
 .so-notice.unread{background:rgba(255,95,1,.06)}
 @media (max-width:640px){.so-col{border:0}.so-bottom{gap:36px}}
 .so-nav-off{color:#c4c4c6;display:flex}
+/* Terminal history: small "Share to Social" icon inside the Realised cell. Inline, so the row layout does not change. */
+.pos-social-share{display:inline-flex;align-items:center;margin-left:6px;vertical-align:-2px;color:var(--mute,#8a8a8d);opacity:.7}
+.pos-social-share:hover{opacity:1;color:#ff5f01}
+.so-prefill-hint{padding:8px 16px;font-size:13px}

@@ -9,6 +9,7 @@ import { ClosePosition } from "./ClosePosition";
 import { ProtectPosition, protectionOf } from "./ProtectPosition";
 import { useSession } from "../lib/session";
 import { clock, num, pctSigned, px, usd, usdSigned } from "../lib/format";
+import { canShareToSocial, socialAttachHref } from "../lib/social";
 
 type Tab = "positions" | "orders" | "history" | "balances";
 
@@ -216,7 +217,14 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                   <td>{num(f.size, 4)}</td>
                   <td>{px(f.price)}</td>
                   <td>{usd(f.fee, 2)}</td>
-                  <td className={f.realizedPnl >= 0 ? "up" : "dn"}>{f.realizedPnl === 0 ? "-" : usdSigned(f.realizedPnl, 2)}</td>
+                  <td className={f.realizedPnl >= 0 ? "up" : "dn"}>
+                    {f.realizedPnl === 0 ? "-" : usdSigned(f.realizedPnl, 2)}
+                    {!desk && canShareToSocial(c, f) && (
+                      <Link className="pos-social-share" to={socialAttachHref(c.id, f.id)} title="Share to Social" aria-label="Share to Social" data-testid="share-to-social">
+                        <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 2v8M4.5 5.5L8 2l3.5 3.5M3 9v4h10V9" stroke="currentColor" strokeWidth="1.4" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                      </Link>
+                    )}
+                  </td>
                   {desk && (
                     <td>
                       {c.listing?.listed && (f.closedSize ?? 0) > 0 && (

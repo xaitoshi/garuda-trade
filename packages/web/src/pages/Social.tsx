@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink, useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, NavLink, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { errorText } from "../lib/api";
 import { useSession } from "../lib/session";
 import {
@@ -24,6 +24,8 @@ import {
   type Profile,
   type SocialCard,
   type TradeCard,
+  parseAttachParam,
+  type AttachPrefill,
 } from "../lib/social";
 
 /**
@@ -286,13 +288,35 @@ function JoinCard({ onJoined }: { onJoined: () => void }) {
   );
 }
 
-function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a thought" }: { me: Me; onPosted: (p: Post) => void; parentId?: string; placeholder?: string }) {
+function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a thought", prefill, onPrefillDone }: { me: Me; onPosted: (p: Post) => void; parentId?: string; placeholder?: string; prefill?: AttachPrefill | null; onPrefillDone?: () => void }) {
   const [body, setBody] = useState("");
   const [card, setCard] = useState<{ input: CardInput; view: SocialCard } | null>(null);
   const [picking, setPicking] = useState(false);
   const [options, setOptions] = useState<{ trades: AttachableTrade[]; payouts: PayoutCard[] } | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [prefillNote, setPrefillNote] = useState<string | null>(null);
+  // Prefill from /social?attach=trade:<accountId>:<id>. The card comes from the viewer's own attachable list (the same
+  // eligibility and numbers the server uses), so an attach param can never attach someone else's trade or made-up numbers.
+  useEffect(() => {
+    if (!prefill) return;
+    let live = true;
+    social
+      .attachable()
+      .then((opts) => {
+        if (!live) return;
+        setOptions(opts);
+        const t = opts.trades.find((x) => x.source.accountId === prefill.accountId && x.source.fillId === prefill.id);
+        if (t) {
+          const { source, ...view } = t;
+          setCard({ input: { kind: "trade", accountId: source.accountId, id: source.fillId }, view });
+        } else setPrefillNote("That trade can't be shared. Pick one of your closed trades instead.");
+      })
+      .catch((e) => live && setPrefillNote(errorText(e)));
+    return () => {
+      live = false;
+    };
+  }, [prefill]);
   const openPicker = async () => {
     setPicking((v) => !v);
     if (!options) social.attachable().then(setOptions).catch((e) => setErr(errorText(e)));
@@ -305,6 +329,7 @@ function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a th
       setBody("");
       setCard(null);
       setPicking(false);
+      if (prefill) onPrefillDone?.();
       onPosted(p);
     } catch (e) {
       setErr(errorText(e));
@@ -320,7 +345,7 @@ function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a th
         {card && (
           <div className="so-attached">
             <CardView c={card.view} />
-            <button className="so-link" onClick={() => setCard(null)}>Remove card</button>
+            <button className="so-link" onClick={() => { setCard(null); if (prefill) onPrefillDone?.(); }}>Remove card</button>
           </div>
         )}
         {picking && (
@@ -347,6 +372,7 @@ function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a th
           <span className="so-mute">{body.length}/500</span>
           <button className="so-btn so-btn-dark" onClick={submit} disabled={busy || (!body.trim() && !card)}>{parentId ? "Reply" : "Post"}</button>
         </div>
+        {prefillNote && <div className="so-err" data-testid="prefill-note">{prefillNote}</div>}
         {err && <div className="so-err">{err}</div>}
       </div>
     </div>
@@ -384,6 +410,10 @@ function BottomNav({ me }: { me: Me | null }) {
 export function SocialFeed() {
   const { signedIn } = useSession();
   const { me, reload } = useMe();
+  const [params, setParams] = useSearchParams();
+  const rawAttach = params.get("attach");
+  const prefill = useMemo(() => parseAttachParam(rawAttach), [rawAttach]);
+  const clearPrefill = () => setParams((p) => { const n = new URLSearchParams(p); n.delete("attach"); return n; }, { replace: true });
   const [tab, setTab] = useState<FeedTab>("for-you");
   const [items, setItems] = useState<Post[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -425,7 +455,13 @@ export function SocialFeed() {
           ))}
         </div>
         {signedIn && me && !me.joined && <JoinCard onJoined={reload} />}
-        {signedIn && me?.joined && <Composer me={me} onPosted={(p) => setItems((x) => [p, ...x])} />}
+        {signedIn && me?.joined && <Composer me={me} prefill={prefill} onPrefillDone={clearPrefill} onPosted={(p) => setItems((x) => [p, ...x])} />}
+        {prefill && !(signedIn && me?.joined) && (
+          <div className="so-prefill-hint so-mute" data-testid="prefill-hint">
+            Your trade will be attached once you {signedIn ? "pick a handle and join" : "sign in"}.
+          </div>
+        )}
+        {rawAttach && !prefill && <div className="so-prefill-hint so-err">That share link is not valid.</div>}
         {state === "loading" && <div className="so-empty">Loading…</div>}
         {state === "error" && <div className="so-empty">The feed did not load. <button className="so-link" onClick={() => load(tab)}>Retry</button></div>}
         {state === "signin" && <div className="so-empty">Sign in to see people you follow. <SignInButton /></div>}

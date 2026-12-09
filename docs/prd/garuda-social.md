@@ -423,6 +423,12 @@ Each phase ends in something he can open. Nothing deploys without his say. Order
 | P1.9 | Web: `/social` (light feed, composer, trade attach, tabs), `/social/u/:handle` (dark profile, Follow, Posts/Trades/Payouts), `/social/p/:id`, `/social/notifications`. No Message, no Copy trade | `packages/web` | done |
 | P1.10 | Tests: no wallet in public responses, card from source, null R, payout empty state, feeds, guards; memory + pg-mem + real Postgres | `packages/api/test/social.test.ts` | done |
 
+**Terminal share (approved by Anthony 2026-12-10, branch `cursor/garuda-social-terminal-share`)**
+- On /terminal, the History tab shows a small share icon (tooltip "Share to Social") inside the Realised cell of each closed trade. Inline, so the row layout does not change. Opens `/social?attach=trade:<accountId>:<fillId>`.
+- Shown only when the trade can make a card: a closing fill (closedSize > 0 with a closed direction) on a paid, non-demo account, the same rule as the attachable-trades endpoint. Hidden otherwise, and hidden on the /m desk.
+- /social reads `attach`, and the composer takes the card from the viewer's own `GET /social/me/attachable` list, so the numbers come from the server. Posting validates the card again on the server as before. A trade not in that list shows a short note instead of a card.
+- Signed out or no handle: the URL keeps `attach`, a hint says the trade will be attached, and after sign-in and the existing join card the composer opens with the card attached.
+
 Left out of Phase 1 on purpose: milestone cards, blocks, mutes, reports queue, reserved handles, Farcaster push for social notifications, DMs.
 
 **Phase 2: External accounts, payout and account-record proof**
