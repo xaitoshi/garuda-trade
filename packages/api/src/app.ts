@@ -39,6 +39,11 @@ import type { TradingLimits } from "./trading/limits.js";
 import type { ChatService } from "./trading/chat.js";
 import type { ReferralService } from "./referrals.js";
 import { registerFarcasterRoutes, type FarcasterRouteOpts } from "./farcaster/routes.js";
+import { InMemoryTraderStore } from "./farcaster/handles.js";
+import { miniappOrigin } from "./farcaster/manifest.js";
+import { MemorySocialStore, type SocialStore } from "./social/store.js";
+import { SocialService, type SocialLimits } from "./social/service.js";
+import { registerSocialRoutes } from "./social/routes.js";
 
 const tierEnum = z.enum(TIER_IDS as [string, ...string[]]);
 
@@ -215,6 +220,8 @@ export interface AppOptions {
   miniapp?: { origin?: string; venueFills?: FarcasterRouteOpts["venueFills"]; trading?: boolean };
   /** Farcaster notification tokens. Defaults to memory inside the mini app routes. */
   notifications?: FarcasterRouteOpts["notifications"];
+  /** Garuda Social (docs/prd/garuda-social.md, Phase 1). Defaults to memory. Handles are shared with the mini app. */
+  social?: { store?: SocialStore; limits?: SocialLimits };
 }
 
 /** True only when MINIAPP_TRADING_ENABLED is `1` or `true`. Anything else, including unset, is off. */
@@ -954,17 +961,55 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   if (opts.trading) registerTradingRoutes(app, { trading: opts.trading, auth, limits: opts.tradingLimits, now, chat: opts.chat });
 
+  const traders = opts.traders ?? new InMemoryTraderStore();
   registerFarcasterRoutes(app, {
     service: svc,
     payouts: opts.payouts,
     fundedLive: opts.fundedLive,
-    traders: opts.traders,
+    traders,
     origin: opts.miniapp?.origin,
     now,
     auth: Boolean(auth),
     buyer,
     venueFills: opts.miniapp?.venueFills,
     notifications: opts.notifications,
+  });
+
+  const socialOrigin = miniappOrigin({ GARUDA_PUBLIC_URL: opts.miniapp?.origin });
+  const social = new SocialService({
+    store: opts.social?.store ?? new MemorySocialStore(),
+    traders,
+    challenges: (wallet) => svc.store.list(wallet === undefined ? {} : { wallet }),
+    payouts: async () => (opts.payouts ? opts.payouts.list({}) : null),
+    payout: async (id) => {
+      if (!opts.payouts) return undefined;
+      try {
+        return await opts.payouts.get(id);
+      } catch (e) {
+        if (e instanceof ServiceError && e.status === 404) return undefined;
+        throw e;
+      }
+    },
+    venues: async (id) => (opts.miniapp?.venueFills ? opts.miniapp.venueFills(id) : opts.fundedLive ? opts.fundedLive.publicFills(id) : []),
+    now,
+    origin: socialOrigin,
+    limits: opts.social?.limits,
+  });
+  registerSocialRoutes(app, {
+    social,
+    origin: socialOrigin,
+    // Social reads are public; writes need a session. In open mode (no auth, dev and tests) the x-garuda-wallet header stands in.
+    viewer: async (req) => {
+      if (!auth) {
+        const h = req.headers["x-garuda-wallet"];
+        return typeof h === "string" && h.length > 0 ? h : undefined;
+      }
+      const header = req.headers.authorization;
+      const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
+      if (!token) return undefined;
+      const session = await auth.authenticate(token).catch(() => undefined);
+      return session?.wallet;
+    },
   });
 
   return app;
