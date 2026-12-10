@@ -178,3 +178,9 @@ table th.pos-realised,table td.pos-realised{text-align:right;font-variant-numeri
 /* Tablet icon rail: keep the Sign in label on one line. */
 .so-side-signin .so-btn{white-space:nowrap;padding:7px 12px}
 @media (min-width:768px) and (max-width:1023px){.so-side-signin .so-btn{font-size:12px;padding:6px 8px}.so-side-post{font-size:14px}}
+
+/* Feed tabs and the header share the same 16px inset from the column borders: the first tab label starts 16px from the left
+   border (aligned with "Home") and the last ends 16px from the right border, with equal gaps between the labels. The site-wide
+   button{text-align:inherit} had left-aligned the labels inside equal quarters, which left "Challenges" far from the right. */
+.so-tabs{justify-content:space-between;padding:0 16px}
+.so-tabs button{flex:0 0 auto;text-align:center;padding:12px 0}
