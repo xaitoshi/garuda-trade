@@ -77,9 +77,32 @@ for (const [symbol, size, move] of [["ETH", 4, 0.021], ["SOL", 60, 0.024]] as co
 }
 const riaSeed = await req("POST", "/dev/seed", { wallet: ria.address, scenario: "progress" });
 
+// Empty-feed pass: handles exist but nobody has posted yet.
 await req("POST", "/social/me", { handle: "kai", displayName: "Kai", bio: "Crypto perps. Asia open through New York. Sized to the book, never the ego." }, tk);
 await req("POST", "/social/me", { handle: "ria", displayName: "Ria" }, tr);
 await req("POST", "/social/me", { handle: "noah", displayName: "Noah" }, tn);
+{
+  const browser0 = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+  const page0 = await browser0.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1 });
+  const shot0 = async (path: string, file: string, w: number, h: number) => {
+    await page0.setViewportSize({ width: w, height: h });
+    await page0.goto(base + path, { waitUntil: "networkidle" });
+    await page0.evaluate("window.scrollTo(0,0)");
+    await page0.waitForTimeout(900);
+    const m = await page0.evaluate(`(() => { const o = {}; for (const [k, s] of [["side","[data-testid=social-sidenav]"],["col",".so-layout>.so-col"],["rail","[data-testid=social-rail]"]]) { const e = document.querySelector(s); if (!e) { o[k] = null; continue; } const r = e.getBoundingClientRect(); o[k] = [Math.round(r.x), Math.round(r.width)]; } o.scrollW = document.documentElement.scrollWidth; o.vw = window.innerWidth; return o; })()`);
+    await page0.screenshot({ path: `${out}/${file}` });
+    console.log(`${out}/${file}`, JSON.stringify(m));
+  };
+  await shot0("/social", "empty-1440-feed.png", 1440, 900);
+  await shot0("/social/u/noah", "empty-1440-profile-noah.png", 1440, 900);
+  await shot0("/social/notifications", "empty-1440-notifications.png", 1440, 900);
+  await shot0("/social/search?q=zzqqxx", "empty-1440-search-noresults.png", 1440, 900);
+  await shot0("/social", "empty-820-feed.png", 820, 1000);
+  await shot0("/social/notifications", "empty-820-notifications.png", 820, 1000);
+  await shot0("/social/search?q=zzqqxx", "empty-820-search-noresults.png", 820, 1000);
+  await browser0.close();
+}
+
 
 const kaiTrades = (await req("GET", "/social/me/attachable", undefined, tk)).trades as any[];
 const riaTrades = (await req("GET", "/social/me/attachable", undefined, tr)).trades as any[];

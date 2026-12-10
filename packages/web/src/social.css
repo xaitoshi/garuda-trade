@@ -130,13 +130,15 @@ table th.pos-realised,table td.pos-realised{text-align:right;font-variant-numeri
 .so-side,.so-rail{display:none}
 @media (min-width:768px){
   .so-root{padding-bottom:32px}
-  .so-layout{display:grid;grid-template-columns:76px minmax(0,600px);justify-content:center;gap:0 12px;max-width:1280px;margin:0 auto;padding:0 12px}
+  /* Fixed tracks (not minmax) and no margin:auto on .so-col, so an empty feed still fills the centre column. */
+  .so-layout{display:grid;grid-template-columns:76px min(600px,calc(100% - 88px));justify-content:center;gap:0 12px;max-width:1280px;margin:0 auto;padding:0 12px}
+  .so-layout>.so-col{width:100%;max-width:none;margin:0}
   .so-side{display:flex;flex-direction:column;gap:4px;position:sticky;top:12px;align-self:start;padding:8px 0;min-width:0}
   .so-bottom{display:none}
   .so-col{min-height:calc(100vh - 80px)}
 }
 @media (min-width:1024px){
-  .so-layout{grid-template-columns:240px minmax(0,600px) 320px;gap:0 24px}
+  .so-layout{grid-template-columns:240px min(600px,calc(100% - 608px)) 320px;gap:0 24px}
 }
 .so-side-brand{display:none;font-weight:700;font-size:18px;letter-spacing:-.3px;padding:10px 14px 14px}
 @media (min-width:1024px){.so-side-brand{display:block}}
