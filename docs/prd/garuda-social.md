@@ -429,6 +429,14 @@ Each phase ends in something he can open. Nothing deploys without his say. Order
 - /social reads `attach`, and the composer takes the card from the viewer's own `GET /social/me/attachable` list, so the numbers come from the server. Posting validates the card again on the server as before. A trade not in that list shows a short note instead of a card.
 - Signed out or no handle: the URL keeps `attach`, a hint says the trade will be attached, and after sign-in and the existing join card the composer opens with the card attached.
 
+**Desktop layout (Anthony, 2026-12-10: "/social ... should actually ... adapt to the full desktop view")**
+- One shell (`SocialShell`) wraps every /social page: feed, profile, post, notifications, search, composer.
+- Phone (<768px): unchanged. One centre column and the floating bottom bar.
+- Tablet (768-1023px): two columns. A narrow icon-only left nav (Home, Search, Notifications, Profile, Post) plus the centre column (up to 600px).
+- Desktop (>=1024px): three columns, X-style. Left nav with labels (240px), centre column (600px), right rail (320px). The layout is centred, up to 1280px wide.
+- Right rail content comes from the API only: a search box (goes to /social/search?q=), "Traders in the feed" (distinct authors in the For you feed, up to 5, not ranked) and "Payouts shared" (payout cards in the feed, shown only when there are some). No invented stats or placeholder numbers.
+- The left-nav Post button opens /social?compose=1 and focuses the composer. The site top bar stays. Profile keeps its dark style and the side columns follow it.
+
 Left out of Phase 1 on purpose: milestone cards, blocks, mutes, reports queue, reserved handles, Farcaster push for social notifications, DMs.
 
 **Phase 2: External accounts, payout and account-record proof**

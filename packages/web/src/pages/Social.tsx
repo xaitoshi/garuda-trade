@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, NavLink, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Link, NavLink, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { errorText } from "../lib/api";
 import { useSession } from "../lib/session";
 import {
@@ -405,6 +405,132 @@ function BottomNav({ me }: { me: Me | null }) {
   );
 }
 
+// ---------------------------------------------------------------- responsive shell (desktop three columns, tablet two, phone one)
+
+const RAIL_ICON = {
+  home: <svg viewBox="0 0 20 20" width="22" height="22"><path d="M3 9l7-6 7 6v8h-5v-5H8v5H3z" fill="currentColor" /></svg>,
+  search: <svg viewBox="0 0 20 20" width="22" height="22"><circle cx="9" cy="9" r="5.5" stroke="currentColor" strokeWidth="1.8" fill="none" /><path d="M13 13l4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg>,
+  bell: <svg viewBox="0 0 20 20" width="22" height="22"><path d="M5 14V9a5 5 0 0 1 10 0v5l1.5 1.5h-13zM8 17.5h4" stroke="currentColor" strokeWidth="1.8" fill="none" strokeLinejoin="round" strokeLinecap="round" /></svg>,
+};
+
+function SideNav({ me }: { me: Me | null }) {
+  const { signedIn } = useSession();
+  const { pathname } = useLocation();
+  const profileTo = me?.handle ? `/social/u/${me.handle}` : null;
+  const cls = ({ isActive }: { isActive: boolean }) => `so-side-link${isActive ? " on" : ""}`;
+  return (
+    <aside className="so-side" aria-label="Social navigation" data-testid="social-sidenav">
+      <div className="so-side-brand">Garuda Social</div>
+      <NavLink to="/social" end className={cls}>{RAIL_ICON.home}<span>Home</span></NavLink>
+      <NavLink to="/social/search" className={cls}>{RAIL_ICON.search}<span>Search</span></NavLink>
+      <NavLink to="/social/notifications" className={cls}>
+        <span className="so-side-ico">{RAIL_ICON.bell}{me && me.unread > 0 && <i>{me.unread > 9 ? "9+" : me.unread}</i>}</span>
+        <span>Notifications</span>
+      </NavLink>
+      {profileTo ? (
+        <NavLink to={profileTo} className={cls}>{PROFILE_ICON}<span>Profile</span></NavLink>
+      ) : (
+        <span className="so-side-link so-side-disabled">{PROFILE_ICON}<span>Profile</span></span>
+      )}
+      <Link to="/social?compose=1" className="so-side-post" data-testid="side-post">Post</Link>
+      {!signedIn && <div className="so-side-signin"><SignInButton /></div>}
+      {signedIn && me && !me.joined && pathname !== "/social" && <Link to="/social" className="so-side-join">Pick a handle to post</Link>}
+    </aside>
+  );
+}
+
+interface RailData {
+  traders: Author[];
+  payouts: { post: Post; card: PayoutCard }[];
+}
+
+/** Right rail: search, traders seen in the For you feed, and payout cards shared in the feed. All from the API; empty means empty. */
+function useRailData(): RailData {
+  const [data, setData] = useState<RailData>({ traders: [], payouts: [] });
+  useEffect(() => {
+    let live = true;
+    Promise.all([social.feed("for-you"), social.feed("funded").catch(() => ({ items: [] as Post[], nextCursor: null }))])
+      .then(([fy, fu]) => {
+        if (!live) return;
+        const traders: Author[] = [];
+        for (const p of fy.items) if (!traders.some((t) => t.handle === p.author.handle)) traders.push(p.author);
+        const payouts: RailData["payouts"] = [];
+        for (const p of [...fu.items, ...fy.items]) {
+          if (p.card?.kind === "payout" && !payouts.some((x) => x.card.id === (p.card as PayoutCard).id)) payouts.push({ post: p, card: p.card });
+        }
+        setData({ traders: traders.slice(0, 5), payouts: payouts.slice(0, 4) });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+  return data;
+}
+
+function RightRail({ me }: { me: Me | null }) {
+  const navigate = useNavigate();
+  const { traders, payouts } = useRailData();
+  const [term, setTerm] = useState("");
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    navigate(term.trim() ? `/social/search?q=${encodeURIComponent(term.trim())}` : "/social/search");
+  };
+  const people = traders.filter((t) => t.handle !== me?.handle);
+  return (
+    <aside className="so-rail" aria-label="Discover" data-testid="social-rail">
+      <form className="so-rail-search" onSubmit={submit} role="search">
+        <input placeholder="Search handles" value={term} onChange={(e) => setTerm(e.target.value)} aria-label="Search handles" />
+      </form>
+      <section className="so-rail-card">
+        <h2>Traders in the feed</h2>
+        {people.length === 0 ? (
+          <p className="so-mute">No traders posting yet.</p>
+        ) : (
+          people.map((a) => (
+            <Link key={a.handle} to={`/social/u/${a.handle}`} className="so-rail-row">
+              <Avatar a={a} size={34} />
+              <span className="so-rail-who">
+                <span className="so-name"><b>{a.displayName ?? a.handle}</b>{a.verified && <Check />}</span>
+                <span className="so-handle">@{a.handle}</span>
+              </span>
+              {a.funded && <span className="so-funded-mini">Funded {sizeLabel(a.funded.accountSize)}</span>}
+            </Link>
+          ))
+        )}
+      </section>
+      {payouts.length > 0 && (
+        <section className="so-rail-card">
+          <h2>Payouts shared</h2>
+          {payouts.map(({ post, card }) => (
+            <Link key={post.id} to={`/social/p/${post.id}`} className="so-rail-row">
+              <Avatar a={post.author} size={34} />
+              <span className="so-rail-who">
+                <span className="so-name"><b>{post.author.displayName ?? post.author.handle}</b></span>
+                <span className="so-handle">@{post.author.handle}</span>
+              </span>
+              <span className="so-rail-amt">{usd(card.amountUsd)}</span>
+            </Link>
+          ))}
+        </section>
+      )}
+    </aside>
+  );
+}
+
+function SocialShell({ theme, me, children, testId }: { theme: "light" | "dark"; me: Me | null; children: ReactNode; testId?: string }) {
+  return (
+    <div className={`so-root so-${theme}`} data-testid={testId}>
+      <div className="so-layout">
+        <SideNav me={me} />
+        <div className="so-col">{children}</div>
+        <RightRail me={me} />
+      </div>
+      <BottomNav me={me} />
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- pages
 
 export function SocialFeed() {
@@ -412,6 +538,16 @@ export function SocialFeed() {
   const { me, reload } = useMe();
   const [params, setParams] = useSearchParams();
   const rawAttach = params.get("attach");
+  // Left-nav "Post" links to /social?compose=1: focus the composer.
+  const wantCompose = params.get("compose") === "1";
+  useEffect(() => {
+    if (!wantCompose) return;
+    const t = document.querySelector<HTMLTextAreaElement>("[data-testid=composer] textarea");
+    if (t) {
+      t.focus();
+      t.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }, [wantCompose, me?.joined]);
   const prefill = useMemo(() => parseAttachParam(rawAttach), [rawAttach]);
   const clearPrefill = () => setParams((p) => { const n = new URLSearchParams(p); n.delete("attach"); return n; }, { replace: true });
   const [tab, setTab] = useState<FeedTab>("for-you");
@@ -438,10 +574,9 @@ export function SocialFeed() {
     setNext(page.nextCursor);
   };
   return (
-    <div className="so-root so-light" data-testid="social-feed">
-      <div className="so-col">
+    <SocialShell theme="light" me={me} testId="social-feed">
         <header className="so-top">
-          <span className="so-brand">Garuda Social</span>
+          <span className="so-brand"><span className="so-brand-narrow">Garuda Social</span><span className="so-brand-wide">Home</span></span>
           <span className="so-top-right">
             <Link to="/social/search" aria-label="Search" className="so-icon">⌕</Link>
             {!signedIn && <SignInButton />}
@@ -473,9 +608,7 @@ export function SocialFeed() {
           />
         )}
         {state === "ok" && next && <button className="so-more-btn" onClick={more}>Load more</button>}
-      </div>
-      <BottomNav me={me} />
-    </div>
+    </SocialShell>
   );
 }
 
@@ -512,13 +645,12 @@ export function SocialProfile() {
   };
   if (missing) {
     return (
-      <div className="so-root so-dark"><div className="so-col"><div className="so-empty">No trader called @{handle}.</div></div><BottomNav me={me} /></div>
+      <SocialShell theme="dark" me={me}><div className="so-empty">No trader called @{handle}.</div></SocialShell>
     );
   }
   const s = p?.stats;
   return (
-    <div className="so-root so-dark" data-testid="social-profile">
-      <div className="so-col">
+    <SocialShell theme="dark" me={me} testId="social-profile">
         <div className="so-cover" aria-hidden />
         {p && s && (
           <section className="so-profile">
@@ -568,9 +700,7 @@ export function SocialProfile() {
         {tab === "posts" && (posts === null ? <div className="so-empty">Loading…</div> : <PostList items={posts} setItems={(f) => setPosts((x) => f(x ?? []))} empty="No posts yet." />)}
         {tab === "trades" && (trades === null ? <div className="so-empty">Loading…</div> : trades.length === 0 ? <div className="so-empty">No closed trades to show.</div> : <div className="so-cards">{trades.map((t) => <TradeCardView key={`${t.accountId ?? ""}:${t.id}:${t.ts}`} c={t} />)}</div>)}
         {tab === "payouts" && (payouts === null ? <div className="so-empty">Loading…</div> : payouts.length === 0 ? <div className="so-empty" data-testid="payouts-empty">No payouts yet. Paid payouts show here once they settle.</div> : <div className="so-cards">{payouts.map((c) => <PayoutCardView key={c.id} c={c} />)}</div>)}
-      </div>
-      <BottomNav me={me} />
-    </div>
+    </SocialShell>
   );
 }
 
@@ -586,8 +716,7 @@ export function SocialPost() {
     social.post(id).then(setData).catch(() => setGone(true));
   }, [id]);
   return (
-    <div className="so-root so-light">
-      <div className="so-col">
+    <SocialShell theme="light" me={me}>
         <header className="so-top">
           <button className="so-link" onClick={() => navigate(-1)}>← Back</button>
           <span className="so-brand">Post</span>
@@ -602,9 +731,7 @@ export function SocialPost() {
             <PostList items={data.replies} setItems={(f) => setData((d) => (d ? { ...d, replies: f(d.replies) } : d))} empty="No replies yet." />
           </>
         )}
-      </div>
-      <BottomNav me={me} />
-    </div>
+    </SocialShell>
   );
 }
 
@@ -622,8 +749,7 @@ export function SocialNotifications() {
     }).catch(() => setItems([]));
   }, [signedIn, reload]);
   return (
-    <div className="so-root so-light">
-      <div className="so-col">
+    <SocialShell theme="light" me={me}>
         <header className="so-top"><span className="so-brand">Notifications</span><span /></header>
         {!signedIn && <div className="so-empty">Sign in to see notifications. <SignInButton /></div>}
         {signedIn && items === null && <div className="so-empty">Loading…</div>}
@@ -635,15 +761,14 @@ export function SocialNotifications() {
             <span className="so-mute">{ago(n.createdAt)}</span>
           </Link>
         ))}
-      </div>
-      <BottomNav me={me} />
-    </div>
+    </SocialShell>
   );
 }
 
 export function SocialSearch() {
   const { me } = useMe();
-  const [term, setTerm] = useState("");
+  const [params] = useSearchParams();
+  const [term, setTerm] = useState(params.get("q") ?? "");
   const [items, setItems] = useState<Author[]>([]);
   useEffect(() => {
     const t = setTimeout(() => {
@@ -653,8 +778,7 @@ export function SocialSearch() {
     return () => clearTimeout(t);
   }, [term]);
   return (
-    <div className="so-root so-light">
-      <div className="so-col">
+    <SocialShell theme="light" me={me}>
         <header className="so-top"><span className="so-brand">Search</span><span /></header>
         <input className="so-search" placeholder="Search handles" value={term} onChange={(e) => setTerm(e.target.value)} autoFocus />
         {items.map((a) => (
@@ -663,8 +787,6 @@ export function SocialSearch() {
             <span className="so-name"><b>{a.displayName ?? a.handle}</b>{a.verified && <Check />}<span className="so-handle">@{a.handle}</span></span>
           </Link>
         ))}
-      </div>
-      <BottomNav me={me} />
-    </div>
+    </SocialShell>
   );
 }

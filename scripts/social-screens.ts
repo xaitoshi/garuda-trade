@@ -117,6 +117,16 @@ await shot("/social/u/kai", "profile-kai-payouts.png", async () => {
   await page.getByRole("tab", { name: "Payouts" }).click();
   await page.waitForTimeout(600);
 });
+// Desktop and phone layouts (2026-12-10 desktop pass).
+const postPath = p1 ? `/social/p/${p1.id}` : "/social";
+await page.setViewportSize({ width: 1440, height: 900 });
+await shot("/social", "desktop-1440-feed.png");
+await shot("/social/u/kai", "desktop-1440-profile.png");
+await shot(postPath, "desktop-1440-post.png");
+await page.setViewportSize({ width: 390, height: 844 });
+await shot("/social", "phone-390-feed.png");
+await page.setViewportSize({ width: 820, height: 1000 });
+await shot("/social", "tablet-820-feed.png");
 await browser.close();
 stop();
 process.exit(0);

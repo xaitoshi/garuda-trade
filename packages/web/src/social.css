@@ -123,3 +123,56 @@ table th.pos-realised,table td.pos-realised{text-align:right;font-variant-numeri
 .so-light{color-scheme:light}
 .so-light .so-composer textarea{min-height:44px;padding:8px 10px;border:1px solid #d6d3cd;border-radius:10px;background:#fff}
 .so-light .so-composer textarea::placeholder{color:#6b6b70;opacity:1}
+
+/* Responsive layout. Phone (<768px): one centre column and the bottom bar, as before.
+   Tablet (768-1023px): left nav + centre. Desktop (>=1024px): left nav + centre (600px) + right rail (320px). */
+.so-layout{display:block}
+.so-side,.so-rail{display:none}
+@media (min-width:768px){
+  .so-root{padding-bottom:32px}
+  .so-layout{display:grid;grid-template-columns:76px minmax(0,600px);justify-content:center;gap:0 12px;max-width:1280px;margin:0 auto;padding:0 12px}
+  .so-side{display:flex;flex-direction:column;gap:4px;position:sticky;top:12px;align-self:start;padding:8px 0;min-width:0}
+  .so-bottom{display:none}
+  .so-col{min-height:calc(100vh - 80px)}
+}
+@media (min-width:1024px){
+  .so-layout{grid-template-columns:240px minmax(0,600px) 320px;gap:0 24px}
+}
+.so-side-brand{display:none;font-weight:700;font-size:18px;letter-spacing:-.3px;padding:10px 14px 14px}
+@media (min-width:1024px){.so-side-brand{display:block}}
+.so-side-link{display:flex;align-items:center;gap:16px;padding:11px 14px;border-radius:999px;color:var(--so-ink);font-size:17px;justify-content:center}
+@media (min-width:1024px){.so-side-link{justify-content:flex-start}}
+.so-side-link span:last-child{display:none}
+@media (min-width:1024px){.so-side-link span:last-child{display:inline}}
+.so-side-link:hover{background:rgba(127,127,127,.1)}
+.so-side-link.on{font-weight:700}
+.so-side-link.so-side-disabled{opacity:.4}
+.so-side-ico{position:relative;display:inline-flex}
+.so-side-ico i{position:absolute;top:-6px;right:-8px;background:var(--so-fire);color:#fff;font-style:normal;font-size:10px;border-radius:999px;padding:0 5px;font-weight:700}
+.so-side-post{margin:12px 6px 0;display:flex;align-items:center;justify-content:center;height:46px;border-radius:999px;background:var(--so-fire);color:#fff!important;font-weight:700;font-size:16px}
+.so-dark .so-side-post{color:#08090a!important}
+.so-side-signin,.so-side-join{margin:12px 6px 0;text-align:center;font-size:13px}
+.so-side-join{color:var(--so-mute)}
+.so-rail{flex-direction:column;gap:14px;position:sticky;top:12px;align-self:start;padding:8px 0}
+@media (min-width:1024px){.so-rail{display:flex}}
+.so-rail-search input{width:100%;box-sizing:border-box;border:1px solid var(--so-line);border-radius:999px;padding:11px 16px;font:inherit;background:var(--so-panel);color:var(--so-ink);outline:none}
+.so-rail-search input:focus{border-color:var(--so-fire)}
+.so-rail-card{border:1px solid var(--so-line);border-radius:16px;background:var(--so-panel);padding:12px 0 4px}
+.so-dark .so-rail-card{background:var(--so-panel)}
+.so-rail-card h2{font-size:17px;font-weight:700;margin:0;padding:0 16px 8px}
+.so-rail-card p{margin:0;padding:0 16px 12px;font-size:14px}
+.so-rail-row{display:flex;align-items:center;gap:10px;padding:10px 16px}
+.so-rail-row:hover{background:rgba(127,127,127,.07)}
+.so-rail-who{display:flex;flex-direction:column;min-width:0;flex:1}
+.so-rail-who .so-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.so-rail-amt{font-weight:700;color:var(--so-fire);white-space:nowrap}
+/* The centre header repeats the brand on phones; on wider screens the left nav carries it. */
+/* On phones the feed header says "Garuda Social"; on tablet and desktop the left nav carries the name, so it says "Home". */
+.so-brand-wide{display:none}
+@media (min-width:768px){.so-top .so-icon{display:none}.so-brand-wide{display:inline}.so-brand-narrow{display:none}}
+
+/* Tablet and desktop: the left nav already has Sign in, so the centre header's copy is hidden. */
+@media (min-width:768px){.so-layout .so-col .so-top .so-btn{display:none}}
+/* Tablet icon rail: keep the Sign in label on one line. */
+.so-side-signin .so-btn{white-space:nowrap;padding:7px 12px}
+@media (min-width:768px) and (max-width:1023px){.so-side-signin .so-btn{font-size:12px;padding:6px 8px}.so-side-post{font-size:14px}}
