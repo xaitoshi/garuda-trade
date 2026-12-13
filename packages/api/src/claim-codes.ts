@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Db } from "@garuda/db";
+import { CHALLENGE_FEES_USD } from "@garuda/chain";
 import { TIERS } from "@garuda/risk-engine";
 import type { ChallengeService } from "./service.js";
 
@@ -7,15 +8,28 @@ const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 export type ClaimCodeStatus = "unused" | "claimed" | "expired" | "revoked";
 
+/** free_squire: opens a free $5,000 Squire. usd_off / pct_off: a discount on a paid checkout (docs/prd/checkout-claim-code.md part 2). */
+export type ClaimKind = "free_squire" | "usd_off" | "pct_off";
+export const CLAIM_KINDS: readonly ClaimKind[] = ["free_squire", "usd_off", "pct_off"];
+
 export interface ClaimRedemption {
   id: string;
   wallet: string;
   challengeId: string;
   createdAt: number;
+  /** used (default, and every free Squire redemption) or reserved (a discount quote waiting for payment). */
+  status?: "used" | "reserved";
+  /** Discount codes: the checkout order this use belongs to. */
+  orderId?: string;
+  /** Reserved only: when the reservation stops counting (the order's expiry). */
+  expiresAt?: number;
 }
 
 export interface ClaimCode {
   code: string;
+  kind: ClaimKind;
+  /** usd_off: dollars. pct_off: percent. Absent for free_squire. */
+  value?: number;
   label?: string;
   note?: string;
   maxUses: number;
@@ -29,6 +43,8 @@ export interface ClaimCode {
 
 export interface ClaimCodeView {
   code: string;
+  kind: ClaimKind;
+  value?: number;
   label?: string;
   note?: string;
   maxUses: number;
@@ -54,9 +70,14 @@ export function claimCodeStatus(row: ClaimCode, now: number): ClaimCodeStatus {
   return "unused";
 }
 
+const isUsed = (r: ClaimRedemption) => (r.status ?? "used") === "used";
+const isLiveReservation = (r: ClaimRedemption, now: number) => r.status === "reserved" && (r.expiresAt ?? 0) > now;
+
 export function toClaimCodeView(row: ClaimCode, now: number): ClaimCodeView {
   return {
     code: row.code,
+    kind: row.kind,
+    ...(row.value !== undefined ? { value: row.value } : {}),
     label: row.label,
     note: row.note,
     maxUses: row.maxUses,
@@ -66,7 +87,7 @@ export function toClaimCodeView(row: ClaimCode, now: number): ClaimCodeView {
     createdAt: row.createdAt,
     createdBy: row.createdBy,
     status: claimCodeStatus(row, now),
-    claimers: row.redemptions.map((r) => ({ wallet: truncateWallet(r.wallet), challengeId: r.challengeId, createdAt: r.createdAt })),
+    claimers: row.redemptions.filter(isUsed).map((r) => ({ wallet: truncateWallet(r.wallet), challengeId: r.challengeId, createdAt: r.createdAt })),
   };
 }
 
@@ -104,8 +125,8 @@ export class InMemoryClaimStore implements ClaimStore {
   }
 }
 
-function newCode(bytes = randomBytes(8)): string {
-  let out = "SQ";
+function newCode(kind: ClaimKind = "free_squire", bytes = randomBytes(8)): string {
+  let out = kind === "free_squire" ? "SQ" : "DC";
   for (const b of bytes) out += ALPHABET[b % ALPHABET.length];
   return out.slice(0, 10);
 }
@@ -121,7 +142,19 @@ export class ClaimCodeService {
     private readonly now: () => number = Date.now,
   ) {}
 
-  async generate(input: { count?: number; maxUses?: number; expiresAt?: number; label?: string; note?: string; actor: string }): Promise<ClaimCodeView[]> {
+  async generate(input: { count?: number; maxUses?: number; expiresAt?: number; label?: string; note?: string; kind?: ClaimKind; value?: number; actor: string }): Promise<ClaimCodeView[]> {
+    const kind = input.kind ?? "free_squire";
+    if (!CLAIM_KINDS.includes(kind)) throw new ClaimError(400, "bad_kind", "kind must be free_squire, usd_off or pct_off");
+    let value: number | undefined;
+    if (kind === "usd_off") {
+      const v = input.value;
+      if (typeof v !== "number" || !Number.isFinite(v) || v < 0.01 || v > 10_000) throw new ClaimError(400, "bad_value", "A dollar-off code needs a value from 0.01 to 10,000");
+      value = Math.round(v * 100) / 100;
+    } else if (kind === "pct_off") {
+      const v = input.value;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 1 || v > 99) throw new ClaimError(400, "bad_value", "A percent-off code needs a whole number from 1 to 99");
+      value = v;
+    }
     const count = input.count ?? 1;
     if (!Number.isInteger(count) || count < 1 || count > 50) throw new ClaimError(400, "bad_count", "count must be 1 to 50");
     const maxUses = input.maxUses ?? 1;
@@ -131,11 +164,13 @@ export class ClaimCodeService {
     const rows: ClaimCode[] = [];
     const seen = new Set((await this.store.list()).map((r) => r.code));
     while (rows.length < count) {
-      const code = newCode();
+      const code = newCode(kind);
       if (seen.has(code)) continue;
       seen.add(code);
       rows.push({
         code,
+        kind,
+        ...(value !== undefined ? { value } : {}),
         ...(input.label?.trim() ? { label: input.label.trim().slice(0, 80) } : {}),
         ...(input.note?.trim() ? { note: input.note.trim().slice(0, 280) } : {}),
         maxUses,
@@ -169,31 +204,44 @@ export class ClaimCodeService {
 
   csv(): Promise<string> {
     return this.list().then((rows) => {
-      const header = "code,status,uses,maxUses,expiresAt,label,createdAt";
-      const lines = rows.map((r) => [r.code, r.status, r.uses, r.maxUses, r.expiresAt ?? "", csvCell(r.label ?? ""), r.createdAt].join(","));
+      // kind and value are appended so the original columns keep their position.
+      const header = "code,status,uses,maxUses,expiresAt,label,createdAt,kind,value";
+      const lines = rows.map((r) => [r.code, r.status, r.uses, r.maxUses, r.expiresAt ?? "", csvCell(r.label ?? ""), r.createdAt, r.kind, r.value ?? ""].join(","));
       return [header, ...lines].join("\n") + "\n";
     });
   }
 
   /** Public check. Does not say who redeemed it. */
-  async lookup(code: string): Promise<{ code: string; status: ClaimCodeStatus; tier: "squire"; accountSize: number; expiresAt?: number }> {
+  async lookup(code: string): Promise<{ code: string; status: ClaimCodeStatus; kind: ClaimKind; value?: number; tier?: "squire"; accountSize?: number; expiresAt?: number }> {
     const row = await this.store.get(normalise(code));
     if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid");
     const status = claimCodeStatus(row, this.now());
-    return { code: row.code, status, tier: "squire", accountSize: TIERS.squire.accountSize, ...(row.expiresAt !== undefined ? { expiresAt: row.expiresAt } : {}) };
+    const free = row.kind === "free_squire";
+    return {
+      code: row.code,
+      status,
+      kind: row.kind,
+      ...(row.value !== undefined ? { value: row.value } : {}),
+      ...(free ? { tier: "squire" as const, accountSize: TIERS.squire.accountSize } : {}),
+      ...(row.expiresAt !== undefined ? { expiresAt: row.expiresAt } : {}),
+    };
   }
 
   /**
-   * Validate only (checkout "Have a code?"). Same checks and errors as redeem, in the same order, and writes nothing.
-   * Codes are Squire only: any other tier is refused.
+   * Validate only (checkout "Have a code?"). Same checks and errors as redeem or a quote, in the same order, and writes
+   * nothing. A free Squire code is Squire only. A discount code works on any paid tier and returns the server's price.
    */
-  async check(code: string, wallet: string, tier?: string): Promise<{ code: string; valid: true; tier: "squire"; accountSize: number; priceUsd: 0; expiresAt?: number }> {
-    assertSquireTier(tier);
+  async check(code: string, wallet: string, tier?: string, quantity = 1): Promise<CheckResult> {
     const key = normalise(code);
     if (!key) throw new ClaimError(400, "code_required", "Enter a code");
     const row = await this.store.get(key);
+    if (row && row.kind !== "free_squire") {
+      const q = this.discountQuote(row, wallet, this.now(), tier ?? "squire", quantity);
+      return { valid: true, ...q, ...(row.expiresAt !== undefined ? { expiresAt: row.expiresAt } : {}) };
+    }
+    assertSquireTier(tier);
     assertRedeemable(row, wallet, this.now());
-    return { code: row.code, valid: true, tier: "squire", accountSize: TIERS.squire.accountSize, priceUsd: 0, ...(row.expiresAt !== undefined ? { expiresAt: row.expiresAt } : {}) };
+    return { code: row.code, valid: true, kind: "free_squire", tier: "squire", accountSize: TIERS.squire.accountSize, priceUsd: 0, ...(row.expiresAt !== undefined ? { expiresAt: row.expiresAt } : {}) };
   }
 
   async redeem(code: string, wallet: string, knight?: string, tier?: string): Promise<{ state: Awaited<ReturnType<ChallengeService["create"]>>; replayed: boolean }> {
@@ -215,6 +263,70 @@ export class ClaimCodeService {
     });
   }
 
+  /** The discount this code gives on this order, or the reason it cannot be used. Pure: no writes. */
+  private discountQuote(row: ClaimCode, wallet: string, now: number, tier: string, quantity: number): DiscountQuote {
+    if (tier === "demo" || !(tier in CHALLENGE_FEES_USD)) throw new ClaimError(400, "unknown_tier", "Codes apply to paid challenges");
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10) throw new ClaimError(400, "bad_quantity", "Buy between 1 and 10 accounts at a time");
+    assertDiscountUsable(row, wallet, now);
+    const fee = CHALLENGE_FEES_USD[tier as keyof typeof CHALLENGE_FEES_USD];
+    const list = Math.round(fee * quantity * 100) / 100;
+    const name = TIERS[tier as keyof typeof TIERS]?.name ?? tier;
+    const { discountUsd, totalUsd } = priceWithDiscount(row, list, name + " order total");
+    return { code: row.code, kind: row.kind as "usd_off" | "pct_off", value: row.value!, tier, quantity, listUsd: list, discountUsd, totalUsd };
+  }
+
+  /**
+   * Hold one use of a discount code for a checkout order, under the per-code lock. Everything is checked again here
+   * (revoked, expired, this wallet, max uses including other live reservations, the price). The wallet's own older
+   * reservations are dropped (the caller expires those orders first). Returns the price to charge.
+   */
+  async reserveDiscount(i: { code: string; wallet: string; orderId: string; tier: string; quantity: number; expiresAt: number }): Promise<DiscountQuote> {
+    const key = normalise(i.code);
+    if (!key) throw new ClaimError(400, "code_required", "Enter a code");
+    return this.store.withCode(key, async (row) => {
+      const now = this.now();
+      if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid");
+      if (row.kind === "free_squire") throw new ClaimError(400, "code_is_free_squire", "This code gives a free Squire. Use Claim free Squire instead of paying.");
+      const q = this.discountQuote(row, i.wallet, now, i.tier, i.quantity);
+      row.redemptions = row.redemptions.filter((r) => !(r.status === "reserved" && (r.wallet === i.wallet || (r.expiresAt ?? 0) <= now)));
+      row.redemptions.push({ id: `rsv_${i.orderId}`, wallet: i.wallet, challengeId: "", createdAt: now, status: "reserved", orderId: i.orderId, expiresAt: i.expiresAt });
+      await this.store.save(row);
+      return q;
+    });
+  }
+
+  /** Payment confirmed: the reservation becomes a use. Idempotent. A reservation that already lapsed is recorded anyway. */
+  async consumeDiscount(code: string, orderId: string, wallet: string): Promise<void> {
+    await this.store.withCode(normalise(code), async (row) => {
+      if (!row) return;
+      const now = this.now();
+      const mine = row.redemptions.find((r) => r.orderId === orderId);
+      if (mine) {
+        if (isUsed(mine)) return;
+        mine.status = "used";
+        delete mine.expiresAt;
+      } else {
+        if (row.redemptions.some((r) => r.wallet === wallet && isUsed(r))) return; // one use per wallet, ever
+        row.redemptions = row.redemptions.filter((r) => !(r.status === "reserved" && r.wallet === wallet));
+        row.redemptions.push({ id: `rdm_${orderId}`, wallet, challengeId: "", createdAt: now, status: "used", orderId });
+      }
+      row.uses = row.redemptions.filter(isUsed).length;
+      await this.store.save(row);
+    });
+  }
+
+  /** The order expired, was replaced, or was refunded: give the use back. Idempotent. */
+  async releaseDiscount(code: string, orderId: string): Promise<void> {
+    await this.store.withCode(normalise(code), async (row) => {
+      if (!row) return;
+      const before = row.redemptions.length;
+      row.redemptions = row.redemptions.filter((r) => r.orderId !== orderId);
+      if (row.redemptions.length === before) return;
+      row.uses = row.redemptions.filter(isUsed).length;
+      await this.store.save(row);
+    });
+  }
+
   counts(now = this.now()): Promise<{ issued: number; unused: number; claimed: number; expired: number; revoked: number }> {
     return this.store.list().then((rows) => {
       const counts = { issued: rows.length, unused: 0, claimed: 0, expired: 0, revoked: 0 };
@@ -231,11 +343,49 @@ function assertSquireTier(tier: string | undefined): void {
 
 /** The redeem gates, shared by redeem and the validate-only check. Fails closed on revoked and expired codes. */
 function assertRedeemable(row: ClaimCode | undefined, wallet: string, now: number): asserts row is ClaimCode {
+  if (row && row.kind !== "free_squire") throw new ClaimError(400, "code_not_free", "This is a discount code. Enter it at checkout.");
   if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid");
   if (row.revokedAt) throw new ClaimError(410, "code_revoked", "This code has been revoked");
   if (row.redemptions.some((r) => r.wallet === wallet)) throw new ClaimError(409, "code_already_redeemed", "This wallet already redeemed that code");
   if (row.expiresAt !== undefined && row.expiresAt <= now) throw new ClaimError(410, "code_expired", "This code has expired");
   if (row.uses >= row.maxUses) throw new ClaimError(409, "code_exhausted", "This code has already been used");
+}
+
+export interface DiscountQuote {
+  code: string;
+  kind: "usd_off" | "pct_off";
+  value: number;
+  tier: string;
+  quantity: number;
+  /** Tier fee x quantity, before the code. */
+  listUsd: number;
+  discountUsd: number;
+  /** What is paid. Always at least $0.01. */
+  totalUsd: number;
+}
+
+export type CheckResult =
+  | { code: string; valid: true; kind: "free_squire"; tier: "squire"; accountSize: number; priceUsd: 0; expiresAt?: number }
+  | ({ valid: true; expiresAt?: number } & DiscountQuote);
+
+/** Revoked, expired, this wallet already used it, or every use taken (used plus other wallets' live reservations). Fails closed. */
+function assertDiscountUsable(row: ClaimCode, wallet: string, now: number): void {
+  if (row.revokedAt) throw new ClaimError(410, "code_revoked", "This code has been revoked");
+  if (row.redemptions.some((r) => r.wallet === wallet && isUsed(r))) throw new ClaimError(409, "code_already_redeemed", "This wallet already used that code");
+  if (row.expiresAt !== undefined && row.expiresAt <= now) throw new ClaimError(410, "code_expired", "This code has expired");
+  const taken = row.redemptions.filter((r) => r.wallet !== wallet && (isUsed(r) || isLiveReservation(r, now))).length;
+  if (taken >= row.maxUses) throw new ClaimError(409, "code_exhausted", "This code has already been used");
+}
+
+/** The discount in whole cents. A discount at or above the total (or a total under one cent) is not allowed: no $0 order. */
+export function priceWithDiscount(row: Pick<ClaimCode, "kind" | "value">, listUsd: number, what: string): { discountUsd: number; totalUsd: number } {
+  const listCents = Math.round(listUsd * 100);
+  const off = row.kind === "usd_off" ? Math.round((row.value ?? 0) * 100) : row.kind === "pct_off" ? Math.round((listCents * (row.value ?? 0)) / 100) : 0;
+  if (off <= 0 || listCents - off < 1) {
+    const label = row.kind === "pct_off" ? row.value + "%" : "$" + (off / 100).toFixed(2);
+    throw new ClaimError(400, "discount_exceeds_price", "This code takes " + label + " off, which is not less than the " + what + " of $" + listUsd.toFixed(2) + ".");
+  }
+  return { discountUsd: off / 100, totalUsd: (listCents - off) / 100 };
 }
 
 export class ClaimError extends Error {
@@ -246,6 +396,10 @@ export class ClaimError extends Error {
   ) {
     super(message);
   }
+}
+
+export function normaliseClaimCode(code: string): string {
+  return normalise(code);
 }
 
 function normalise(code: string): string {
@@ -267,9 +421,9 @@ export class PgClaimStore implements ClaimStore {
     await this.db.tx(async (q) => {
       for (const r of rows) {
         await q.query(
-          `INSERT INTO claim_codes (code, label, note, max_uses, uses, expires_at, revoked_at, created_at, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-          [r.code, r.label ?? null, r.note ?? null, r.maxUses, r.uses, r.expiresAt ?? null, r.revokedAt ?? null, r.createdAt, r.createdBy],
+          `INSERT INTO claim_codes (code, label, note, max_uses, uses, expires_at, revoked_at, created_at, created_by, kind, value)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          [r.code, r.label ?? null, r.note ?? null, r.maxUses, r.uses, r.expiresAt ?? null, r.revokedAt ?? null, r.createdAt, r.createdBy, r.kind, r.value ?? null],
         );
       }
     });
@@ -294,11 +448,15 @@ export class PgClaimStore implements ClaimStore {
         `UPDATE claim_codes SET label = $2, note = $3, max_uses = $4, uses = $5, expires_at = $6, revoked_at = $7 WHERE code = $1`,
         [row.code, row.label ?? null, row.note ?? null, row.maxUses, row.uses, row.expiresAt ?? null, row.revokedAt ?? null],
       );
+      // The row is the whole truth for this code: drop redemptions it no longer has (a released reservation), then upsert.
+      const keep = new Set(row.redemptions.map((r) => r.id));
+      const have = (await q.query<Row>("SELECT id FROM claim_redemptions WHERE code = $1", [row.code])).rows.map((x) => String(x.id));
+      for (const id of have) if (!keep.has(id)) await q.query("DELETE FROM claim_redemptions WHERE id = $1", [id]);
       for (const r of row.redemptions) {
         await q.query(
-          `INSERT INTO claim_redemptions (id, code, wallet, challenge_id, created_at) VALUES ($1, $2, $3, $4, $5)
-           ON CONFLICT (id) DO NOTHING`,
-          [r.id, row.code, r.wallet, r.challengeId, r.createdAt],
+          `INSERT INTO claim_redemptions (id, code, wallet, challenge_id, created_at, status, order_id, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           ON CONFLICT (id) DO UPDATE SET status = $6, order_id = $7, expires_at = $8`,
+          [r.id, row.code, r.wallet, r.challengeId, r.createdAt, r.status ?? "used", r.orderId ?? null, r.expiresAt ?? null],
         );
       }
     });
@@ -315,6 +473,8 @@ export class PgClaimStore implements ClaimStore {
     const num = (v: unknown) => (v === null || v === undefined ? undefined : Number(v));
     return {
       code: String(row.code),
+      kind: (row.kind ? String(row.kind) : "free_squire") as ClaimKind,
+      ...(num(row.value) !== undefined ? { value: num(row.value) } : {}),
       ...(row.label ? { label: String(row.label) } : {}),
       ...(row.note ? { note: String(row.note) } : {}),
       maxUses: Number(row.max_uses),
@@ -328,6 +488,9 @@ export class PgClaimStore implements ClaimStore {
         wallet: String(r.wallet),
         challengeId: String(r.challenge_id),
         createdAt: Number(r.created_at),
+        status: (r.status === "reserved" ? "reserved" : "used") as "used" | "reserved",
+        ...(r.order_id ? { orderId: String(r.order_id) } : {}),
+        ...(num(r.expires_at) !== undefined ? { expiresAt: num(r.expires_at) } : {}),
       })),
     };
   }

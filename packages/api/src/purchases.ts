@@ -6,6 +6,7 @@ import { base58Encode } from "./base58.js";
 import { ChallengeService, ServiceError, reviveChallengeId } from "./service.js";
 import type { PaymentProvider, PaymentReceipt, PaymentRequest } from "./payments.js";
 import type { SquireSale } from "./squire-sale.js";
+import { ClaimError, normaliseClaimCode, type ClaimCodeService, type DiscountQuote } from "./claim-codes.js";
 
 export type OrderKind = "challenge" | "revive";
 /**
@@ -72,6 +73,11 @@ export interface PaymentOrder {
   /** Why it was refunded / what went wrong last. */
   failure?: string;
   refundSignature?: string;
+  /** Discount code applied to this order (normalised). amountUsd is already net of it; listUsd is the per-account list fee. */
+  discountCode?: string;
+  discountKind?: "usd_off" | "pct_off";
+  /** Dollars the code took off the whole order. */
+  discountUsd?: number;
 }
 
 export interface OrderStore {
@@ -171,6 +177,9 @@ export interface PaymentInstructions {
   quantity: number;
   /** Fee per account (amountUsd = unitUsd * quantity). */
   unitUsd: number;
+  /** Discount code on this order: amountUsd is already net of discountUsd (the whole-order discount). */
+  discountCode?: string;
+  discountUsd?: number;
 }
 
 /** Most accounts one checkout can buy. */
@@ -220,6 +229,8 @@ export interface PurchaseOptions {
    * Off by default: devnet still mints inside create and refunds when that mint fails.
    */
   bestEffortKnightMint?: boolean;
+  /** Discount codes (usd_off / pct_off) on checkout. Without it a quote that carries a code is refused. */
+  claimCodes?: ClaimCodeService;
 }
 
 /** Mainnet receivers can look up a payment by the order's reference key (Solana Pay), without the buyer's signature. */
@@ -239,6 +250,13 @@ function knightMintErrorText(e: unknown): string {
   return msg.replace(/\[[\d,\s]{8,}\]/g, "[redacted]").slice(0, 240);
 }
 
+const newOrderId = () => `ord_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+
+/** A code failure at quote time reads the same as any other checkout refusal. */
+function asServiceError(e: unknown): unknown {
+  return e instanceof ClaimError ? new ServiceError(e.status, e.code, e.message) : e;
+}
+
 export const orderChallengeId = (orderId: string) => reviveChallengeId(orderId);
 
 export class PurchaseService {
@@ -251,8 +269,10 @@ export class PurchaseService {
   readonly sale?: SquireSale;
   private readonly onFulfilled?: (order: PaymentOrder) => Promise<void>;
   private readonly bestEffortKnightMint: boolean;
+  private readonly codes?: ClaimCodeService;
 
   constructor(o: PurchaseOptions) {
+    this.codes = o.claimCodes;
     this.svc = o.service;
     this.usdc = o.usdc;
     this.store = o.store ?? new InMemoryOrderStore();
@@ -295,7 +315,16 @@ export class PurchaseService {
       cluster: this.cluster,
       quantity: orderQuantity(o),
       unitUsd: o.unitUsd ?? o.amountUsd,
+      ...(o.discountCode ? { discountCode: o.discountCode, discountUsd: o.discountUsd } : {}),
     };
+  }
+
+  private releaseDiscount(o: Pick<PaymentOrder, "id" | "discountCode">): Promise<void> {
+    return o.discountCode && this.codes ? this.codes.releaseDiscount(o.discountCode, o.id) : Promise.resolve();
+  }
+
+  private consumeDiscount(o: Pick<PaymentOrder, "id" | "discountCode" | "wallet">): Promise<void> {
+    return o.discountCode && this.codes ? this.codes.consumeDiscount(o.discountCode, o.id, o.wallet) : Promise.resolve();
   }
 
   /**
@@ -314,20 +343,26 @@ export class PurchaseService {
   private async newOrder(
     a: Pick<PaymentOrder, "kind" | "wallet" | "tier" | "sourceChallengeId" | "knightAsset" | "knightName" | "listUsd" | "discountPct" | "amountUsd">,
     quantity = 1,
+    extra: { id?: string; expiresAt?: number; discount?: DiscountQuote } = {},
   ): Promise<PaymentOrder> {
     const t = this.now();
+    const d = extra.discount;
     // Multi: price one account in base units and multiply, so the total never drifts with float math.
-    const multi = quantity > 1 ? { quantity, unitUsd: a.amountUsd, amountUsd: Math.round(a.amountUsd * quantity * 100) / 100 } : undefined;
+    // A discounted order is one total: the discount applies once to the whole order, so the total is priced directly.
+    const multi = d
+      ? quantity > 1 ? { quantity, unitUsd: Math.round((d.totalUsd / quantity) * 100) / 100, amountUsd: d.totalUsd } : undefined
+      : quantity > 1 ? { quantity, unitUsd: a.amountUsd, amountUsd: Math.round(a.amountUsd * quantity * 100) / 100 } : undefined;
     const o: PaymentOrder = {
       ...a,
       ...multi,
-      id: `ord_${randomUUID().replace(/-/g, "").slice(0, 16)}`,
-      amountBaseUnits: (usdToBaseUnits(a.amountUsd, this.usdc.decimals) * BigInt(quantity)).toString(),
+      ...(d ? { discountCode: d.code, discountKind: d.kind, discountUsd: d.discountUsd } : {}),
+      id: extra.id ?? newOrderId(),
+      amountBaseUnits: d ? usdToBaseUnits(d.totalUsd, this.usdc.decimals).toString() : (usdToBaseUnits(a.amountUsd, this.usdc.decimals) * BigInt(quantity)).toString(),
       reference: base58Encode(randomBytes(32)),
       status: "pending",
       createdAt: t,
       updatedAt: t,
-      expiresAt: t + this.ttl,
+      expiresAt: extra.expiresAt ?? t + this.ttl,
     };
     if (this.sale && o.kind === "challenge") {
       // The slots are taken before the order exists, so a sold-out sale never leaves a payable quote behind.
@@ -374,13 +409,15 @@ export class PurchaseService {
   }
 
   /** Quote a challenge purchase. Fails now (before anyone pays) when the account could not be opened: caps, tier gating, knight ownership. */
-  async quoteChallenge(a: { wallet: string; tier: TierId; knightAsset?: string; knightName?: string; quantity?: number }): Promise<PaymentInstructions> {
+  async quoteChallenge(a: { wallet: string; tier: TierId; knightAsset?: string; knightName?: string; quantity?: number; code?: string }): Promise<PaymentInstructions> {
     if (a.tier === "demo" || !(a.tier in CHALLENGE_FEES_USD)) throw new ServiceError(400, "unknown_tier", "Only paid tiers are bought");
     const quantity = a.quantity ?? 1;
     if (!Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ACCOUNTS_PER_CHECKOUT) {
       throw new ServiceError(400, "bad_quantity", `Buy between 1 and ${MAX_ACCOUNTS_PER_CHECKOUT} accounts at a time`, { max: MAX_ACCOUNTS_PER_CHECKOUT });
     }
     if (quantity > 1 && a.knightAsset) throw new ServiceError(400, "bad_quantity", "A knight levels into one account: buy one at a time with knightAsset");
+    const wantCode = a.code?.trim() ? normaliseClaimCode(a.code) : undefined;
+    if (wantCode && !this.codes) throw new ServiceError(400, "codes_unavailable", "Codes are not available at checkout right now");
     if (this.sale) {
       if (a.tier !== this.sale.config.tier) throw new ServiceError(409, "waitlist_only", "Only Squire is on sale. Join the waitlist for this tier.");
       const g = this.sale.gate(a.wallet, this.now());
@@ -389,7 +426,7 @@ export class PurchaseService {
       // slots. A different quantity replaces it, unless a payment for it was already submitted.
       const open = (await this.store.list({ wallet: a.wallet, status: ["pending"] })).find((x) => x.kind === "challenge" && x.tier === a.tier && x.expiresAt > this.now());
       if (open) {
-        if (orderQuantity(open) === quantity) return this.instructions(open);
+        if (orderQuantity(open) === quantity && open.discountCode === wantCode) return this.instructions(open);
         await this.replaceQuote(open.id);
       }
     }
@@ -400,8 +437,30 @@ export class PurchaseService {
     }
     await this.svc.assertCanCreate({ tier: a.tier, wallet: a.wallet, knightAsset: a.knightAsset }, quantity);
     const fee = CHALLENGE_FEES_USD[a.tier];
-    const o = await this.newOrder({ kind: "challenge", wallet: a.wallet, tier: a.tier, knightAsset: a.knightAsset, knightName: a.knightName?.trim().slice(0, 24) || undefined, listUsd: fee, discountPct: 0, amountUsd: fee }, quantity);
-    return this.instructions(o);
+    const base = { kind: "challenge" as const, wallet: a.wallet, tier: a.tier, knightAsset: a.knightAsset, knightName: a.knightName?.trim().slice(0, 24) || undefined, listUsd: fee };
+    if (!wantCode) return this.instructions(await this.newOrder({ ...base, discountPct: 0, amountUsd: fee }, quantity));
+    // Discount code: one use is reserved for this order (and given back if the quote expires or is replaced). The price
+    // comes from the code row on the server, never from the client.
+    const codes = this.codes!;
+    for (const old of await this.store.list({ wallet: a.wallet, status: ["pending"] })) {
+      if (old.kind === "challenge" && old.discountCode === wantCode) await this.replaceQuote(old.id);
+    }
+    const id = newOrderId();
+    const expiresAt = this.now() + this.ttl;
+    let dq: DiscountQuote;
+    try {
+      dq = await codes.reserveDiscount({ code: wantCode, wallet: a.wallet, orderId: id, tier: a.tier, quantity, expiresAt });
+    } catch (e) {
+      throw asServiceError(e);
+    }
+    const listTotal = Math.round(fee * quantity * 100) / 100;
+    const discountPct = dq.kind === "pct_off" ? dq.value : Math.round((dq.discountUsd / listTotal) * 10_000) / 100;
+    try {
+      return this.instructions(await this.newOrder({ ...base, discountPct, amountUsd: dq.totalUsd }, quantity, { id, expiresAt, discount: dq }));
+    } catch (e) {
+      await codes.releaseDiscount(wantCode, id);
+      throw e;
+    }
   }
 
   /** Drop an unpaid quote so the wallet can quote another quantity. Refused once a signature was submitted for it. */
@@ -413,6 +472,7 @@ export class PurchaseService {
         throw new ServiceError(409, "order_in_flight", "Your last checkout is still confirming. Check Barracks in a minute before buying again.", { orderId });
       }
       await this.update(cur, { status: "expired", failure: REPLACED_QUOTE });
+      await this.releaseDiscount(cur);
       if (this.sale) await this.sale.releaseAll(orderUnitKeys(cur));
     });
   }
@@ -469,6 +529,7 @@ export class PurchaseService {
       if (o.status === "pending" || late) {
         if (!this.sale && this.now() > o.expiresAt) {
           o = await this.update(o, { status: "expired" });
+          await this.releaseDiscount(o);
           throw new ServiceError(410, "order_expired", "This quote has expired: request a new one (a late payment can be refunded: contact support with the signature)");
         }
         const r = await this.tryPay(o, a.signature);
@@ -492,7 +553,12 @@ export class PurchaseService {
     const other = await this.store.findBySignature(signature);
     if (other && other.id !== o.id) throw new ServiceError(409, "signature_reused", "That transfer already paid for another order");
     // Multi: the total must be exactly unit x quantity, so a corrupted row can never be paid short.
-    if (orderQuantity(o) > 1) {
+    if (o.discountCode) {
+      // Discounted: the stored total must equal list x quantity minus the discount, to the cent, and match its base units.
+      const expected = usdToBaseUnits(o.amountUsd, this.usdc.decimals);
+      const netCents = Math.round((o.listUsd * orderQuantity(o) - (o.discountUsd ?? 0)) * 100);
+      if (netCents < 1 || netCents !== Math.round(o.amountUsd * 100) || BigInt(o.amountBaseUnits) !== expected) return { kind: "invalid", reason: "amount_mismatch", detail: { required: expected.toString() } };
+    } else if (orderQuantity(o) > 1) {
       const expected = usdToBaseUnits(o.unitUsd ?? 0, this.usdc.decimals) * BigInt(orderQuantity(o));
       if (!o.unitUsd || BigInt(o.amountBaseUnits) !== expected) return { kind: "invalid", reason: "amount_mismatch", detail: { required: expected.toString() } };
     }
@@ -588,6 +654,7 @@ export class PurchaseService {
 
   /** Open the account, then (mainnet knight mint only) mint without ever turning a mint error into a refund. */
   private async fulfil(o: PaymentOrder): Promise<ConfirmOutcome> {
+    await this.consumeDiscount(o);
     const outcome = await this.openPaidAccount(o);
     if (outcome.status !== "fulfilled" || !this.bestEffortKnightMint || outcome.order.kind !== "challenge" || outcome.order.knightMint === "minted") return outcome;
     return { status: "fulfilled", order: await this.mintKnightBestEffort(outcome.order) };
@@ -687,6 +754,7 @@ export class PurchaseService {
 
   /** Send the money back to the payer's token account. Idempotent per order. A failed send keeps the order in refund_failed for a retry. */
   private async refund(o: PaymentOrder): Promise<ConfirmOutcome> {
+    await this.releaseDiscount(o); // the money goes back, so the code use does too
     if (this.sale) {
       // Receive-only mainnet checkout: never send money from here. An admin refunds by hand and marks it refunded.
       if (o.status !== "refund_due") o = await this.update(o, { status: "refund_due" });
@@ -725,6 +793,7 @@ export class PurchaseService {
           }
           if (this.now() > cur.expiresAt) {
             await this.update(cur, { status: "expired" });
+            await this.releaseDiscount(cur);
             if (this.sale) await this.sale.releaseAll(orderUnitKeys(cur));
             out.expired++;
           }

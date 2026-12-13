@@ -1,16 +1,16 @@
 import { ApiError } from "./api";
 import type { TierId } from "./types";
 
-/** Checkout "Have a code?" (docs/prd/checkout-claim-code.md). Codes are existing Squire claim codes. */
+/** Checkout "Have a code?" (docs/prd/checkout-claim-code.md). Free Squire codes and discount codes ($ off, % off). */
 
-/** The code box only shows on the Squire checkout. */
+/** The code box shows on every paid tier (never the Demo). */
 export function codeBoxFor(tier: TierId | undefined): boolean {
-  return tier === "squire";
+  return tier !== undefined && tier !== "demo";
 }
 
-/** A code opens one account: quantity is 1 while a code is applied. */
-export function checkoutQuantity(quantity: number, codeApplied: boolean): number {
-  return codeApplied ? 1 : quantity;
+/** A free Squire code opens one account: quantity is 1 while it is applied. A discount code keeps the quantity. */
+export function checkoutQuantity(quantity: number, freeCodeApplied: boolean): number {
+  return freeCodeApplied ? 1 : quantity;
 }
 
 /** Normalise like the server: trim, upper case, drop spaces and dashes. */
@@ -18,12 +18,38 @@ export function normaliseCode(code: string): string {
   return code.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
 }
 
-export interface CodeCheck {
+export interface FreeCodeCheck {
   code: string;
   valid: true;
+  kind?: "free_squire";
   tier: "squire";
   accountSize: number;
   priceUsd: 0;
+}
+
+/** A discount code, priced by the server for this tier and quantity. The whole order gets the discount once. */
+export interface DiscountCodeCheck {
+  code: string;
+  valid: true;
+  kind: "usd_off" | "pct_off";
+  value: number;
+  tier: TierId;
+  quantity: number;
+  /** Tier fee x quantity before the code. */
+  listUsd: number;
+  discountUsd: number;
+  totalUsd: number;
+}
+
+export type CodeCheck = FreeCodeCheck | DiscountCodeCheck;
+
+export const isDiscountCode = (c: CodeCheck | null | undefined): c is DiscountCodeCheck => c?.kind === "usd_off" || c?.kind === "pct_off";
+
+const money = (n: number) => "$" + n.toFixed(2);
+
+/** "$20.00 off" or "15% off ($5.85)". */
+export function discountSummary(c: DiscountCodeCheck): string {
+  return c.kind === "pct_off" ? c.value + "% off (" + money(c.discountUsd) + ")" : money(c.discountUsd) + " off";
 }
 
 const MESSAGES: Record<string, string> = {
@@ -33,7 +59,8 @@ const MESSAGES: Record<string, string> = {
   code_revoked: "This code has been revoked.",
   code_already_redeemed: "This wallet already redeemed that code.",
   code_exhausted: "This code has already been used.",
-  code_squire_only: "Codes only work for the Squire challenge.",
+  code_squire_only: "That is a free Squire code. It only works on the Squire challenge.",
+  code_is_free_squire: "That is a free Squire code. It only works on the Squire challenge.",
   wallet_required: "Sign in to use a code.",
   unauthorized: "Sign in to use a code.",
   rate_limited: "Too many tries. Wait a minute and try again.",

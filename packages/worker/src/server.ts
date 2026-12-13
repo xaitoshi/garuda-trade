@@ -397,9 +397,9 @@ const onFulfilled = async (o: { id: string; wallet: string; kind: string; amount
   }
 };
 const purchases = usdc
-  ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled })
+  ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled, claimCodes })
   : mainnetUsdc
-    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
+    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled, claimCodes, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
     : undefined;
 const sale0 = await squireSale.status().catch(() => undefined);
 console.log(

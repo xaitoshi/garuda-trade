@@ -65,6 +65,8 @@ const purchaseChallengeBody = z.object({
   knightName: z.string().trim().min(1).max(24).optional(),
   /** Accounts to buy in one payment (multi-account checkout). Default 1. */
   quantity: z.number().int().min(1).max(MAX_ACCOUNTS_PER_CHECKOUT).optional(),
+  /** Discount code (usd_off / pct_off). The price is always computed on the server; there is no client amount. */
+  code: z.string().trim().min(1).max(32).optional(),
 });
 const waitlistBody = z.object({ tier: z.string().min(1).max(20), email: z.string().min(3).max(320) });
 const purchaseReviveBody = z.object({ challengeId: z.string().min(1).max(64), wallet: z.string().min(1).max(64).optional() });
@@ -841,7 +843,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   app.post("/purchases/challenge", async (req, reply) => {
     const body = purchaseChallengeBody.parse(req.body);
-    return reply.status(201).send(await purchases().quoteChallenge({ wallet: buyer(req, body.wallet), tier: body.tier as TierId, knightAsset: body.knightAsset, knightName: body.knightName, quantity: body.quantity }));
+    const wallet = buyer(req, body.wallet);
+    // A code is a guessable secret: quotes that carry one share the claim-code rate limit with /claim/check.
+    if (body.code) limit(req, reply, claimLimiter, "claim:" + wallet, "claim");
+    return reply.status(201).send(await purchases().quoteChallenge({ wallet, tier: body.tier as TierId, knightAsset: body.knightAsset, knightName: body.knightName, quantity: body.quantity, code: body.code }));
   });
 
   /** How many accounts of a tier this wallet may still buy: min(per checkout, per-wallet limit minus what it holds). */
@@ -1065,9 +1070,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
       if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
       limit(req, reply, claimLimiter, `claim:${wallet}`, "claim");
-      const body = z.object({ code: z.string().min(1).max(32), tier: z.string().max(32).optional() }).parse(req.body ?? {});
+      const body = z.object({ code: z.string().min(1).max(32), tier: z.string().max(32).optional(), quantity: z.number().int().min(1).max(MAX_ACCOUNTS_PER_CHECKOUT).optional() }).parse(req.body ?? {});
       try {
-        return await opts.claimCodes.check(body.code, wallet, body.tier);
+        return await opts.claimCodes.check(body.code, wallet, body.tier, body.quantity);
       } catch (e) {
         if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
         throw e;
@@ -1109,6 +1114,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
           expiresAt: z.number().optional(),
           label: z.string().max(80).optional(),
           note: z.string().max(280).optional(),
+          kind: z.enum(["free_squire", "usd_off", "pct_off"]).optional(),
+          value: z.number().positive().max(10_000).optional(),
         })
         .parse(req.body ?? {});
       try {

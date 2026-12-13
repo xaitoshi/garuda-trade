@@ -104,8 +104,8 @@ export const api = {
   requestPayout: (id: string, idempotencyKey: string) => post<PayoutView>(`/challenges/${id}/payouts`, undefined, { "idempotency-key": idempotencyKey }),
   payouts: () => call<{ payouts: PayoutView[] }>("/payouts").then((r) => r.payouts),
 
-  quoteChallenge: (tier: TierId, knightName?: string, knightAsset?: string, quantity?: number) =>
-    post<PaymentInstructions>("/purchases/challenge", { tier, knightName, knightAsset, ...(quantity && quantity > 1 ? { quantity } : {}) }),
+  quoteChallenge: (tier: TierId, knightName?: string, knightAsset?: string, quantity?: number, code?: string) =>
+    post<PaymentInstructions>("/purchases/challenge", { tier, knightName, knightAsset, ...(quantity && quantity > 1 ? { quantity } : {}), ...(code ? { code } : {}) }),
   /** How many accounts of a tier the signed-in wallet may still buy. */
   purchaseAllowance: (tier: TierId) => call<PurchaseAllowance>(`/purchases/allowance?tier=${encodeURIComponent(tier)}`),
   quoteRevive: (challengeId: string) => post<PaymentInstructions>("/purchases/revive", { challengeId }),
@@ -129,7 +129,7 @@ export const api = {
   lookupCode: (code: string) => call<{ code: string; status: string; tier: string; accountSize: number }>(`/claim/lookup?code=${encodeURIComponent(code)}`, { auth: false }),
   redeemCode: (code: string, knight?: string, tier?: TierId) => post<{ state: ChallengeState }>(`/claim/redeem`, { code, knight, ...(tier ? { tier } : {}) }),
   /** Validate only: same errors as redeem, writes nothing. Signed in. */
-  checkCode: (code: string, tier: TierId = "squire") => post<import("./claimCode").CodeCheck>(`/claim/check`, { code, tier }),
+  checkCode: (code: string, tier: TierId = "squire", quantity?: number) => post<import("./claimCode").CodeCheck>(`/claim/check`, { code, tier, ...(quantity && quantity > 1 ? { quantity } : {}) }),
   admin: (token: string, path: string, method = "GET", body?: unknown) =>
     call<Record<string, unknown>>(path, { method, body, auth: false, headers: { authorization: `Bearer ${token}` } }),
 

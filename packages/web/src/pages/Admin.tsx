@@ -17,7 +17,17 @@ async function downloadCsv(token: string) {
   URL.revokeObjectURL(url);
 }
 
-type CodeRow = { code: string; status: string; uses: number; maxUses: number; label?: string; expiresAt?: number };
+type CodeKind = "free_squire" | "usd_off" | "pct_off";
+type CodeRow = { code: string; status: string; uses: number; maxUses: number; label?: string; expiresAt?: number; kind?: CodeKind; value?: number };
+
+const KIND_LABEL: Record<CodeKind, string> = { free_squire: "Free Squire", usd_off: "$ off", pct_off: "% off" };
+
+/** "Free Squire", "$20 off" or "15% off". Rows from an older server have no kind: free Squire. */
+export function codeKindText(c: Pick<CodeRow, "kind" | "value">): string {
+  if (c.kind === "usd_off") return "$" + c.value + " off";
+  if (c.kind === "pct_off") return c.value + "% off";
+  return KIND_LABEL.free_squire;
+}
 type GradClaim = {
   challengeId: string;
   tier: string;
@@ -185,6 +195,9 @@ export function Admin() {
   const [label, setLabel] = useState("");
   const [count, setCount] = useState(1);
   const [maxUses, setMaxUses] = useState(1);
+  const [kind, setKind] = useState<CodeKind>("free_squire");
+  const [value, setValue] = useState(20);
+  const [expires, setExpires] = useState("");
   const [claims, setClaims] = useState<GradClaim[]>([]);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [airWallet, setAirWallet] = useState("");
@@ -212,7 +225,8 @@ export function Admin() {
   const generate = async () => {
     setErr(null);
     try {
-      await api.admin(token, "/admin/claim-codes", "POST", { count, maxUses, label: label || undefined });
+      const expiresAt = expires ? new Date(expires + "T23:59:59").getTime() : undefined;
+      await api.admin(token, "/admin/claim-codes", "POST", { count, maxUses, label: label || undefined, kind, ...(kind === "free_squire" ? {} : { value }), ...(expiresAt ? { expiresAt } : {}) });
       await load();
     } catch (e) {
       setErr(errorText(e));
@@ -355,23 +369,47 @@ export function Admin() {
           </div>
           {airMsg && <p data-testid="airdrop-ok">{airMsg}</p>}
 
-          <h2>Squire codes</h2>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
-            <input aria-label="How many" type="number" min={1} max={50} value={count} onChange={(e) => setCount(Number(e.target.value))} style={{ width: 80, padding: 8 }} />
-            <input aria-label="Max uses" type="number" min={1} max={1000} value={maxUses} onChange={(e) => setMaxUses(Number(e.target.value))} style={{ width: 80, padding: 8 }} />
-            <input aria-label="Label" value={label} placeholder="Label" onChange={(e) => setLabel(e.target.value)} style={{ padding: 8 }} />
+          <h2>Codes</h2>
+          <p className="mute">Free Squire codes open a $5,000 Squire. Discount codes take dollars or a percent off one checkout order on any paid tier.</p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0", alignItems: "flex-end" }}>
+            <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>Type
+              <select aria-label="Code type" value={kind} onChange={(e) => setKind(e.target.value as CodeKind)} style={{ padding: 8 }} data-testid="admin-kind">
+                <option value="free_squire">Free Squire</option>
+                <option value="usd_off">$ off</option>
+                <option value="pct_off">% off</option>
+              </select>
+            </label>
+            {kind !== "free_squire" && (
+              <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>{kind === "usd_off" ? "Dollars off" : "Percent off"}
+                <input aria-label="Discount value" type="number" min={kind === "usd_off" ? 0.01 : 1} max={kind === "usd_off" ? 10000 : 99} step={kind === "usd_off" ? 0.01 : 1} value={value} onChange={(e) => setValue(Number(e.target.value))} style={{ width: 100, padding: 8 }} data-testid="admin-value" />
+              </label>
+            )}
+            <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>How many
+              <input aria-label="How many" type="number" min={1} max={50} value={count} onChange={(e) => setCount(Number(e.target.value))} style={{ width: 80, padding: 8 }} />
+            </label>
+            <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>Max uses
+              <input aria-label="Max uses" type="number" min={1} max={1000} value={maxUses} onChange={(e) => setMaxUses(Number(e.target.value))} style={{ width: 80, padding: 8 }} data-testid="admin-maxuses" />
+            </label>
+            <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>Expires (optional)
+              <input aria-label="Expires" type="date" value={expires} onChange={(e) => setExpires(e.target.value)} style={{ padding: 8 }} data-testid="admin-expires" />
+            </label>
+            <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>Label
+              <input aria-label="Label" value={label} placeholder="Label" onChange={(e) => setLabel(e.target.value)} style={{ padding: 8 }} data-testid="admin-label" />
+            </label>
             <button className="btn btn-fire btn-sm" type="button" onClick={() => void generate()} data-testid="admin-generate">Generate</button>
             <button className="btn btn-ghost btn-sm" type="button" onClick={() => void downloadCsv(token)}>CSV</button>
           </div>
           {err && <p className="dn">{err}</p>}
           <table className="verify-table">
-            <thead><tr><th>Code</th><th>Status</th><th>Uses</th><th>Label</th><th></th></tr></thead>
+            <thead><tr><th>Code</th><th>Type</th><th>Status</th><th>Uses</th><th>Expires</th><th>Label</th><th></th></tr></thead>
             <tbody>
               {codes.map((c) => (
                 <tr key={c.code}>
-                  <td><a href={`/claim?code=${c.code}`}>{c.code}</a></td>
+                  <td>{c.kind && c.kind !== "free_squire" ? <span className="mono">{c.code}</span> : <a href={`/claim?code=${c.code}`}>{c.code}</a>}</td>
+                  <td data-testid="code-kind">{codeKindText(c)}</td>
                   <td>{c.status}</td>
                   <td>{c.uses}/{c.maxUses}</td>
+                  <td>{c.expiresAt ? new Date(c.expiresAt).toISOString().slice(0, 10) : ""}</td>
                   <td>{c.label ?? ""}</td>
                   <td>{c.status !== "revoked" && <button type="button" className="btn btn-ghost btn-sm" onClick={() => void revoke(c.code)}>Revoke</button>}</td>
                 </tr>

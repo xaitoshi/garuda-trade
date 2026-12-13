@@ -11,7 +11,7 @@ import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../lib/tierFacts
 import { pct, shortAddr, usd } from "../lib/format";
 import { squireLaunch } from "../lib/squire";
 import { MAX_PER_CHECKOUT, clampQuantity, maxQuantity, quantityLabel, totalUsd } from "../lib/quantity";
-import { checkoutQuantity, codeBoxFor, codeErrorText, normaliseCode, type CodeCheck } from "../lib/claimCode";
+import { checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, normaliseCode, type CodeCheck } from "../lib/claimCode";
 import { CONFIRMING_LABEL, checkoutExplorerUrl, checkoutNetworkLabel, knightMintLabel, showConfirmingSpinner, type KnightMintStatus } from "../lib/checkoutTransition";
 import type { Health, PaymentInstructions, PurchaseAllowance, Rules, TierId, TierSpec } from "../lib/types";
 import { Check, KnightImg, Lock, Logo, Spark } from "../components/Art";
@@ -91,7 +91,9 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const elig = chosen ? eligibilityFor(chosen.id) : undefined;
   const maxQty = maxQuantity({ saleLeft: chosen?.id === "squire" && sq && !sq.testSlot ? sq.left : undefined, walletLeft: allowance?.tier === chosen?.id ? allowance?.left : undefined });
   const codeBox = codeBoxFor(chosen?.id) && !minted;
-  const codeApplied = codeBox && appliedCode !== null;
+  // A free Squire code opens one account for $0. A discount code keeps the quantity and takes money off the whole order.
+  const codeApplied = codeBox && appliedCode !== null && !isDiscountCode(appliedCode);
+  const discountCode = codeBox && isDiscountCode(appliedCode) ? appliedCode : null;
   const quantity = checkoutQuantity(clampQuantity(qty, maxQty), codeApplied);
 
   async function startDemo() {
@@ -122,15 +124,30 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     try {
       const quoteBox: { current: PaymentInstructions | null } = { current: null };
       const order = await buy.run(async () => {
-        const q = await api.quoteChallenge(chosen.id, knightName, undefined, quantity);
+        const q = await api.quoteChallenge(chosen.id, knightName, undefined, quantity, discountCode?.code);
         quoteBox.current = q;
         return q;
       });
       const count = order.quantity ?? quoteBox.current?.quantity ?? 1;
-      setPaid({ amountUsd: order.amountUsd, signature: order.signature, cluster: quoteBox.current?.cluster, knightMint: order.knightMint, quantity: count });
+      setPaid({ amountUsd: order.amountUsd, signature: order.signature, cluster: quoteBox.current?.cluster, knightMint: order.knightMint, quantity: count, discountCode: quoteBox.current?.discountCode, discountUsd: quoteBox.current?.discountUsd });
       setMinted({ challengeId: order.challengeId ?? "", tier: chosen.id, name: knightName ?? "Sir Unnamed", count });
     } catch {
       /* buy.error shows it */
+    }
+  }
+
+  // The quantity changed while a discount code is applied: ask the server for the new price (the code may not fit any more).
+  async function recheckCode(q: number) {
+    if (!chosen || !discountCode) return;
+    setClaimBusy(true);
+    setClaimErr(null);
+    try {
+      setAppliedCode(await api.checkCode(discountCode.code, chosen.id, q));
+    } catch (e) {
+      setClaimErr(codeErrorText(e));
+      setAppliedCode(null);
+    } finally {
+      setClaimBusy(false);
     }
   }
 
@@ -317,7 +334,9 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
               onPay={() => void (codeApplied ? claimWithCode() : pay())}
               code={{
                 show: codeBox,
-                applied: codeApplied ? appliedCode : null,
+                applied: codeBox ? appliedCode : null,
+                tier: chosen?.id ?? "squire",
+                quantity,
                 onApply: (c) => setAppliedCode(c),
                 onRemove: () => { setAppliedCode(null); setClaimErr(null); },
                 busy: claimBusy,
@@ -335,7 +354,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
               knightName={minted?.name ?? name}
               quantity={quantity}
               maxQuantity={maxQty}
-              setQuantity={(n) => setQty(clampQuantity(n, maxQty))}
+              setQuantity={(n) => { const next = clampQuantity(n, maxQty); setQty(next); if (discountCode && next !== quantity) void recheckCode(next); }}
             />
             <Reveal tier={minted?.tier ?? chosen?.id} minted={minted} rules={rules} name={name} spec={chosen} />
           </div>
@@ -450,6 +469,9 @@ type PaidCheckout = {
   knightMint?: KnightMintStatus;
   /** Set when a claim code opened the account for $0. */
   code?: string;
+  /** Set when a discount code took money off. amountUsd is already net. */
+  discountCode?: string;
+  discountUsd?: number;
 };
 
 function chainCluster(chain: unknown): string | null {
@@ -485,6 +507,9 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
       </div>
       <div className="line"><span>Status</span><b><i className="pay-status-dot" aria-hidden />Confirmed</b></div>
       <div className="line"><span>Network</span><b>{checkoutNetworkLabel(paid.cluster)}</b></div>
+      {paid.discountCode && paid.discountUsd ? (
+        <div className="line" data-testid="receipt-discount"><span>Code <span className="mono">{paid.discountCode}</span></span><b className="up">-{usd(paid.discountUsd, 2)}</b></div>
+      ) : null}
       {paid.code ? (
         <div className="line" data-testid="receipt-code"><span>Claim code</span><b className="mono">{paid.code}</b></div>
       ) : (
@@ -504,14 +529,16 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
 type CodeProps = {
   show: boolean;
   applied: CodeCheck | null;
+  tier: TierId;
+  quantity: number;
   onApply: (c: CodeCheck) => void;
   onRemove: () => void;
   busy: boolean;
   error: string | null;
 };
 
-/** "Have a code?" on the Squire checkout. Apply validates with POST /claim/check and opens nothing. */
-function CodeBox({ applied, onApply, onRemove, busy, error, signedIn, disabled }: Omit<CodeProps, "show"> & { signedIn: boolean; disabled: boolean }) {
+/** "Have a code?" on every paid tier. Apply validates with POST /claim/check and opens nothing. */
+function CodeBox({ applied, tier, quantity, onApply, onRemove, busy, error, signedIn, disabled }: Omit<CodeProps, "show"> & { signedIn: boolean; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const [checking, setChecking] = useState(false);
@@ -530,7 +557,7 @@ function CodeBox({ applied, onApply, onRemove, busy, error, signedIn, disabled }
     setChecking(true);
     setErr(null);
     try {
-      const out = await api.checkCode(code, "squire");
+      const out = await api.checkCode(code, tier, quantity);
       onApply(out);
       setValue("");
     } catch (e) {
@@ -544,7 +571,10 @@ function CodeBox({ applied, onApply, onRemove, busy, error, signedIn, disabled }
     return (
       <div className="code-box applied" data-testid="code-box" data-state="applied">
         <div className="code-ok" data-testid="code-applied">
-          <Check /> <span>Code <b className="mono">{applied.code}</b> applied: your Squire challenge is free.</span>
+          <Check />{" "}
+          {isDiscountCode(applied)
+            ? <span data-testid="code-applied-text">Code <b className="mono">{applied.code}</b> applied: {discountSummary(applied)}.</span>
+            : <span data-testid="code-applied-text">Code <b className="mono">{applied.code}</b> applied: your Squire challenge is free.</span>}
         </div>
         <button type="button" className="code-link" onClick={() => { onRemove(); setOpen(false); }} disabled={busy || disabled} data-testid="code-remove">Remove</button>
       </div>
@@ -564,7 +594,7 @@ function CodeBox({ applied, onApply, onRemove, busy, error, signedIn, disabled }
           value={value}
           onChange={(e) => { setValue(e.target.value); setErr(null); }}
           placeholder="Enter code"
-          aria-label="Claim code"
+          aria-label="Code"
           autoCapitalize="characters"
           autoComplete="off"
           spellCheck={false}
@@ -595,8 +625,10 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
   }, [done]);
   // The server's quote wins, but only while it is for the quantity on screen (a failed try can leave an old quote).
   const quoted = buy.quote && (buy.quote.quantity ?? 1) === quantity ? buy.quote.amountUsd : undefined;
-  const codeApplied = Boolean(code.show && code.applied);
-  const fee = codeApplied ? 0 : quoted ?? (chosen ? totalUsd(chosen.fee, quantity) : 0);
+  const applied = code.show ? code.applied : null;
+  const codeApplied = Boolean(applied && !isDiscountCode(applied)); // free Squire code
+  const discount = isDiscountCode(applied) && applied.quantity === quantity ? applied : null;
+  const fee = codeApplied ? 0 : discount ? discount.totalUsd : quoted ?? (chosen ? totalUsd(chosen.fee, quantity) : 0);
   const lockQty = done || buy.busy || codeApplied || code.busy;
   const lockAll = done || buy.busy || code.busy;
   const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done && !code.busy;
@@ -634,15 +666,16 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
                 </span>
               </div>
               <div className="line"><span>{quantityLabel(`${chosen.name} Trial`, quantity)} · {usd(chosen.accountSize / 1000)}k</span><b data-testid="line-price">{codeApplied ? <><s className="mute" style={{ fontWeight: 400, marginRight: 6 }}>{usd(chosen.fee, 2)}</s>{usd(0, 2)}</> : usd(chosen.fee * quantity, 2)}</b></div>
+              {discount && <div className="line" data-testid="discount-line"><span>Code <span className="mono">{discount.code}</span></span><b className="up">-{usd(discount.discountUsd, 2)}</b></div>}
               <div className="line"><span>Network fee</span><b>{codeApplied ? "None" : "~$0.01 in SOL"}</b></div>
-              <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b data-testid="pay-total">{codeApplied && <s className="mute" style={{ fontSize: 14, fontWeight: 400, marginRight: 6 }}>{usd(chosen.fee, 2)}</s>}{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>{codeApplied ? "with code" : "USDC"}</span></b></div>
+              <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b data-testid="pay-total">{(codeApplied || discount) && <s className="mute" style={{ fontSize: 14, fontWeight: 400, marginRight: 6 }} data-testid="list-struck">{usd(discount ? discount.listUsd : chosen.fee, 2)}</s>}{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>{codeApplied ? "with code" : "USDC"}</span></b></div>
               <div className="line"><span>You receive</span><b>{quantity > 1 ? `${quantity} × ${usd(chosen.accountSize / 1000)}k challenge accounts` : `${usd(chosen.accountSize / 1000)}k challenge account`}</b></div>
             </>
           ) : (
             <p className="mute" style={{ margin: "6px 0 18px" }}>Pick a trial above. Fees are paid in USDC; your challenge account opens once the payment confirms.</p>
           )}
           {code.show && chosen && (
-            <CodeBox applied={code.applied} onApply={code.onApply} onRemove={code.onRemove} busy={code.busy} error={code.error} signedIn={signedIn} disabled={done || buy.busy} />
+            <CodeBox applied={applied} tier={code.tier} quantity={quantity} onApply={code.onApply} onRemove={code.onRemove} busy={code.busy} error={code.error} signedIn={signedIn} disabled={done || buy.busy} />
           )}
           <label className="cb">
             <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} data-testid="agree" />

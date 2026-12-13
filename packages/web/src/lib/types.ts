@@ -318,6 +318,9 @@ export interface PaymentInstructions {
   quantity?: number;
   /** Fee per account. */
   unitUsd?: number;
+  /** Discount code on this order. amountUsd is already net of discountUsd (taken once off the whole order). */
+  discountCode?: string;
+  discountUsd?: number;
 }
 
 export interface PaymentOrder {
