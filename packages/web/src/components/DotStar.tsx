@@ -1,10 +1,10 @@
 import { useEffect, useRef } from "react";
 
 /**
- * Garuda Points star: a dot-matrix star (lit gold dots on a dim dot grid) drawn on a canvas.
+ * Garuda Points mark: a dot-matrix tapered cross (lit gold dots on a dim dot grid) drawn on a canvas.
  * - assemble: on mount the lit dots fly in from a scatter and settle (about 0.8 s)
  * - shimmer: one soft diagonal pass every few seconds (rare, not a loop of noise)
- * - burst: dots radiate out from the star when points are earned; "big" (pass / funded bonus) is larger and longer
+ * - burst: dots radiate out from the mark when points are earned; "big" (pass / funded bonus) is larger and longer
  * - pulse: a short ripple when points are applied at checkout
  * Everything is a pure function of time since each event. prefers-reduced-motion draws one still frame and skips the rest.
  * The canvas pauses when the tab is hidden or the star is off screen.
@@ -35,38 +35,27 @@ function rng(seed: number) {
   };
 }
 
-/** Five-point star polygon in unit coords (centre 0,0, outer radius 1), point up. */
-function starPoly(inner = 0.45): [number, number][] {
-  const pts: [number, number][] = [];
-  for (let i = 0; i < 10; i++) {
-    const r = i % 2 ? inner : 1;
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;
-    pts.push([Math.cos(a) * r, Math.sin(a) * r]);
-  }
-  return pts;
-}
-function inside(x: number, y: number, poly: [number, number][]) {
-  let c = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i]!, [xj, yj] = poly[j]!;
-    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) c = !c;
-  }
-  return c;
+/**
+ * Tapered cross (option C): 4 equal arms, diamond-tapered, wider at the centre, a single dot at each tip.
+ * Normalised coords x, y in [-1, 1]: on = |x| <= 0.32*(1-|y|) + 0.06  or  |y| <= 0.32*(1-|x|) + 0.06.
+ */
+export function taperedCross(x: number, y: number): boolean {
+  return Math.abs(x) <= 0.32 * (1 - Math.abs(y)) + 0.06 || Math.abs(y) <= 0.32 * (1 - Math.abs(x)) + 0.06;
 }
 
 interface Dot { x: number; y: number; lit: boolean; d: number; sx: number; sy: number; delay: number }
 
 /** The grid, once per cols: which dots are lit, their distance from the centre, and a seeded scatter start. */
+/** Name kept from the star version. */
 export function starDots(cols: number): Dot[] {
-  const poly = starPoly();
   const r = rng(cols * 7919);
   const out: Dot[] = [];
   const half = (cols - 1) / 2;
   for (let j = 0; j < cols; j++) {
     for (let i = 0; i < cols; i++) {
       const ux = (i - half) / (half + 0.35);
-      const uy = (j - half) / (half + 0.35) + 0.06; // optical centre: the star sits a touch low
-      const lit = inside(ux, uy, poly);
+      const uy = (j - half) / (half + 0.35);
+      const lit = taperedCross(ux, uy);
       const a = r() * Math.PI * 2;
       const rad = 0.9 + r() * 0.9;
       out.push({ x: i, y: j, lit, d: Math.hypot(ux, uy), sx: Math.cos(a) * rad * half, sy: Math.sin(a) * rad * half, delay: r() * 0.25 });

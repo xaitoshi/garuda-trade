@@ -44,7 +44,7 @@ and held rows. Orders keep `pointsUsed` and `pointsUsd` in their JSON.
   `pointsUsed`, `pointsUsd`, and `amountUsd` net of both.
 
 ## UI
-- A **dotted star** (dot-matrix, canvas): dots assemble into a star on mount, a slow shimmer runs across the lit dots,
+- A **dotted tapered cross** (dot-matrix, canvas; option C: 4 equal diamond-tapered arms, one dot at each tip): dots assemble into it on mount, a slow shimmer runs across the lit dots,
   a burst when new points are earned (a bigger burst for pass/funded bonuses), and a short pulse when points are applied.
 - Header/account area: star + balance (opens the points history in the account menu).
 - Checkout: star + balance + "Use points" toggle with the cap note, and a "Points -$x.xx" line in the total.
