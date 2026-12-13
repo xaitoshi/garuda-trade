@@ -18,6 +18,8 @@ import { Check, KnightImg, Lock, Logo, Spark } from "../components/Art";
 import { CheckoutTransition, ConfirmDots } from "../components/CheckoutTransition";
 import { WalletButton } from "../components/TopBar";
 import { PageSkeleton } from "../components/Skeleton";
+import { DotStar } from "../components/DotStar";
+import { earnFor, formatPoints, pointsUsdText, previewPoints, usePoints } from "../lib/points";
 
 export { opensLabel, squireLaunch } from "../lib/squire";
 
@@ -64,6 +66,9 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const [claimBusy, setClaimBusy] = useState(false);
   const [claimErr, setClaimErr] = useState<string | null>(null);
   const payRef = useRef<HTMLDivElement>(null);
+  // Garuda Points (docs/prd/points.md): the balance and the "Use points" toggle. The server prices the order.
+  const pts = usePoints(address, signedIn);
+  const [usePts, setUsePts] = useState(false);
 
   const list = usePoll(() => api.challenges(), 15_000, "ch-list", signedIn);
   const wounded = (list.data ?? []).filter((c) => c.status === "wounded");
@@ -124,12 +129,14 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     try {
       const quoteBox: { current: PaymentInstructions | null } = { current: null };
       const order = await buy.run(async () => {
-        const q = await api.quoteChallenge(chosen.id, knightName, undefined, quantity, discountCode?.code);
+        const q = await api.quoteChallenge(chosen.id, knightName, undefined, quantity, discountCode?.code, usePts && (pts.view?.balance ?? 0) > 0);
         quoteBox.current = q;
         return q;
       });
       const count = order.quantity ?? quoteBox.current?.quantity ?? 1;
-      setPaid({ amountUsd: order.amountUsd, signature: order.signature, cluster: quoteBox.current?.cluster, knightMint: order.knightMint, quantity: count, discountCode: quoteBox.current?.discountCode, discountUsd: quoteBox.current?.discountUsd });
+      setPaid({ amountUsd: order.amountUsd, signature: order.signature, cluster: quoteBox.current?.cluster, knightMint: order.knightMint, quantity: count, discountCode: quoteBox.current?.discountCode, discountUsd: quoteBox.current?.discountUsd, pointsUsed: quoteBox.current?.pointsUsed, pointsUsd: quoteBox.current?.pointsUsd, pointsEarned: earnFor(order.amountUsd) });
+      setUsePts(false);
+      void pts.refresh();
       setMinted({ challengeId: order.challengeId ?? "", tier: chosen.id, name: knightName ?? "Sir Unnamed", count });
     } catch {
       /* buy.error shows it */
@@ -342,6 +349,12 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
                 busy: claimBusy,
                 error: claimErr,
               }}
+              points={{
+                show: Boolean(chosen) && !codeApplied && signedIn && pts.view !== null,
+                balance: pts.view?.balance ?? 0,
+                on: usePts,
+                setOn: setUsePts,
+              }}
               buy={buy}
               done={Boolean(minted)}
               walletName={walletLabel ?? undefined}
@@ -472,6 +485,10 @@ type PaidCheckout = {
   /** Set when a discount code took money off. amountUsd is already net. */
   discountCode?: string;
   discountUsd?: number;
+  /** Garuda Points used on this order, and earned by it. */
+  pointsUsed?: number;
+  pointsUsd?: number;
+  pointsEarned?: number;
 };
 
 function chainCluster(chain: unknown): string | null {
@@ -510,6 +527,12 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
       {paid.discountCode && paid.discountUsd ? (
         <div className="line" data-testid="receipt-discount"><span>Code <span className="mono">{paid.discountCode}</span></span><b className="up">-{usd(paid.discountUsd, 2)}</b></div>
       ) : null}
+      {paid.pointsUsed ? (
+        <div className="line pts-line" data-testid="receipt-points"><span>Points ({formatPoints(paid.pointsUsed)})</span><b>-{usd(paid.pointsUsd ?? paid.pointsUsed / 100, 2)}</b></div>
+      ) : null}
+      {paid.pointsEarned ? (
+        <div className="line pts-line" data-testid="receipt-earned"><span>Points earned</span><b>+{formatPoints(paid.pointsEarned)}</b></div>
+      ) : null}
       {paid.code ? (
         <div className="line" data-testid="receipt-code"><span>Claim code</span><b className="mono">{paid.code}</b></div>
       ) : (
@@ -522,6 +545,27 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
         </a>
       )}
       <PayNotes chain={chain} mainnet={mainnet} />
+    </div>
+  );
+}
+
+type PointsProps = { show: boolean; balance: number; on: boolean; setOn: (v: boolean) => void };
+
+/** Checkout points: the dotted star, the balance and a "Use points" switch. Points cover up to 50% after any code. */
+function PointsBox({ balance, on, used, pulse, disabled, onToggle, earn }: { balance: number; on: boolean; used: number; pulse: number; disabled: boolean; onToggle: (v: boolean) => void; earn: number }) {
+  const has = balance > 0;
+  return (
+    <div className={"pts-box" + (on && used > 0 ? " on" : "")} data-testid="points-box" data-state={on && used > 0 ? "applied" : has ? "available" : "empty"}>
+      <DotStar size={34} cols={11} pulse={pulse} dim={!has} />
+      <div className="pts-txt">
+        <b data-testid="points-box-balance">{formatPoints(balance)} pts <span className="mute" style={{ fontWeight: 400 }}>({pointsUsdText(balance)})</span></b>
+        <span data-testid="points-box-note">{on && used > 0 ? formatPoints(used) + " pts off this order" : has ? "Covers up to 50% of the order. Stacks with codes." : earn > 0 ? "This order earns " + formatPoints(earn) + " pts." : "Earn 10% back on every account."}</span>
+      </div>
+      <label className="pts-switch">
+        <input type="checkbox" role="switch" checked={on && has} disabled={disabled || !has} onChange={(e) => onToggle(e.target.checked)} data-testid="points-toggle" aria-label="Use points" />
+        <u />
+        <span>Use points</span>
+      </label>
     </div>
   );
 }
@@ -613,11 +657,12 @@ function CodeBox({ applied, tier, quantity, onApply, onRemove, busy, error, sign
   );
 }
 
-function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName, quantity, maxQuantity: maxQty, setQuantity, code }: {
+function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName, quantity, maxQuantity: maxQty, setQuantity, code, points }: {
   chosen: TierSpec | undefined; name: string; setName: (s: string) => void; agree: boolean; setAgree: (b: boolean) => void; onPay: () => void;
   buy: ReturnType<typeof usePurchase>; done: boolean; walletName?: string; address?: string; signedIn: boolean; chain: unknown; mainnet?: boolean;
   paid: PaidCheckout | null; tierName?: string; knightName: string; quantity: number; maxQuantity: number; setQuantity: (n: number) => void;
   code: CodeProps;
+  points: PointsProps;
 }) {
   const [revealed, setRevealed] = useState(false);
   useEffect(() => {
@@ -628,7 +673,12 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
   const applied = code.show ? code.applied : null;
   const codeApplied = Boolean(applied && !isDiscountCode(applied)); // free Squire code
   const discount = isDiscountCode(applied) && applied.quantity === quantity ? applied : null;
-  const fee = codeApplied ? 0 : discount ? discount.totalUsd : quoted ?? (chosen ? totalUsd(chosen.fee, quantity) : 0);
+  const afterCode = codeApplied ? 0 : discount ? discount.totalUsd : chosen ? totalUsd(chosen.fee, quantity) : 0;
+  // Points come off after the code, capped at 50% (the server clamps the same way and its quote wins).
+  const pp = previewPoints(afterCode, points.balance, points.show && points.on && !codeApplied && !done);
+  const quoteFits = buy.quote && Boolean(buy.quote.pointsUsed) === pp.pointsUsed > 0 ? quoted : undefined;
+  const fee = codeApplied ? 0 : quoteFits ?? pp.totalUsd;
+  const [pulse, setPulse] = useState(0);
   const lockQty = done || buy.busy || codeApplied || code.busy;
   const lockAll = done || buy.busy || code.busy;
   const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done && !code.busy;
@@ -666,16 +716,22 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
                 </span>
               </div>
               <div className="line"><span>{quantityLabel(`${chosen.name} Trial`, quantity)} · {usd(chosen.accountSize / 1000)}k</span><b data-testid="line-price">{codeApplied ? <><s className="mute" style={{ fontWeight: 400, marginRight: 6 }}>{usd(chosen.fee, 2)}</s>{usd(0, 2)}</> : usd(chosen.fee * quantity, 2)}</b></div>
+              {pp.pointsUsed > 0 && <div className="line pts-line" data-testid="points-line"><span>Points <span className="mute">({formatPoints(pp.pointsUsed)})</span></span><b>-{usd(pp.pointsUsd, 2)}</b></div>}
               {discount && <div className="line" data-testid="discount-line"><span>Code <span className="mono">{discount.code}</span></span><b className="up">-{usd(discount.discountUsd, 2)}</b></div>}
               <div className="line"><span>Network fee</span><b>{codeApplied ? "None" : "~$0.01 in SOL"}</b></div>
-              <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b data-testid="pay-total">{(codeApplied || discount) && <s className="mute" style={{ fontSize: 14, fontWeight: 400, marginRight: 6 }} data-testid="list-struck">{usd(discount ? discount.listUsd : chosen.fee, 2)}</s>}{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>{codeApplied ? "with code" : "USDC"}</span></b></div>
+              <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b data-testid="pay-total">{(codeApplied || discount || pp.pointsUsed > 0) && <s className="mute" style={{ fontSize: 14, fontWeight: 400, marginRight: 6 }} data-testid="list-struck">{usd(discount ? discount.listUsd : chosen.fee, 2)}</s>}{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>{codeApplied ? "with code" : "USDC"}</span></b></div>
               <div className="line"><span>You receive</span><b>{quantity > 1 ? `${quantity} × ${usd(chosen.accountSize / 1000)}k challenge accounts` : `${usd(chosen.accountSize / 1000)}k challenge account`}</b></div>
+              {points.show && !codeApplied && earnFor(fee) > 0 && <div className="line pts-line" data-testid="points-earn-line"><span>Points you earn</span><b>+{formatPoints(earnFor(fee))}</b></div>}
             </>
           ) : (
             <p className="mute" style={{ margin: "6px 0 18px" }}>Pick a trial above. Fees are paid in USDC; your challenge account opens once the payment confirms.</p>
           )}
           {code.show && chosen && (
             <CodeBox applied={applied} tier={code.tier} quantity={quantity} onApply={code.onApply} onRemove={code.onRemove} busy={code.busy} error={code.error} signedIn={signedIn} disabled={done || buy.busy} />
+          )}
+          {points.show && chosen && (
+            <PointsBox balance={points.balance} on={points.on} used={pp.pointsUsed} pulse={pulse} disabled={lockAll}
+              onToggle={(v) => { points.setOn(v); if (v) setPulse((n) => n + 1); }} earn={earnFor(fee)} />
           )}
           <label className="cb">
             <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} data-testid="agree" />

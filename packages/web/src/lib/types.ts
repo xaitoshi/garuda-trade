@@ -321,6 +321,9 @@ export interface PaymentInstructions {
   /** Discount code on this order. amountUsd is already net of discountUsd (taken once off the whole order). */
   discountCode?: string;
   discountUsd?: number;
+  /** Garuda Points taken off after the code. amountUsd is already net. */
+  pointsUsed?: number;
+  pointsUsd?: number;
 }
 
 export interface PaymentOrder {

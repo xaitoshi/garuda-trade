@@ -8,6 +8,7 @@ import { usePrivyState } from "../lib/privyState";
 import { shortAddr } from "../lib/format";
 import { Logo } from "./Art";
 import { AccountMenu } from "./AccountMenu";
+import { PointsChip } from "./PointsChip";
 
 const TABS = [
   ["/terminal", "Terminal"],
@@ -182,6 +183,7 @@ function HeaderAccount() {
   const label = embedded && privy.email ? privy.email : shortAddr(wallet ?? "");
   return (
     <>
+      <PointsChip />
       <button className="wallet" type="button" aria-haspopup="dialog" aria-expanded={open} data-testid="account-button" onClick={() => setOpen((v) => !v)}>
         <i className="chain" />
         <span className="wallet-id" data-testid="wallet-pill">{label}</span>

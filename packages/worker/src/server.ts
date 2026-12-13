@@ -79,6 +79,7 @@ import { payoutPolicyFromEnv } from "@garuda/risk-engine";
 import { CachedProvider, PhoenixSdkProvider, PollingFeed, ReplayProvider, loadRecordedMarkets, type MarketDataProvider } from "@garuda/market-data";
 import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
 import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
+import { InMemoryPointsStore, PgPointsStore, PointsService, type PointsStore } from "@garuda/api";
 import { RiskWorker } from "./worker.js";
 
 const env = process.env;
@@ -117,6 +118,7 @@ let chatStore: ChatStore = new MemoryChatStore();
 let slotStore: SlotStore = new InMemorySlotStore();
 let waitlistStore: WaitlistStore = new InMemoryWaitlistStore();
 let referralStore: ReferralStore = new MemoryReferralStore();
+let pointsStore: PointsStore = new InMemoryPointsStore();
 let traderStore: TraderStore = new InMemoryTraderStore();
 let notificationStore: NotificationStore = new InMemoryNotificationStore();
 let socialStore: SocialStore = new MemorySocialStore();
@@ -138,6 +140,7 @@ if (env.DATABASE_URL) {
   slotStore = new PgSlotStore(db);
   waitlistStore = new PgWaitlistStore(db);
   referralStore = new PgReferralStore(db);
+  pointsStore = new PgPointsStore(db);
   traderStore = new PgTraderStore(db);
   notificationStore = new PgNotificationStore(db);
   socialStore = new PgSocialStore(db);
@@ -299,7 +302,10 @@ if (adminToken && adminToken.length < MIN_ADMIN_TOKEN_LENGTH) {
 let router: PhoenixRouter | undefined;
 const liveHolder: { current?: FundedLiveRouter } = {};
 
+// Garuda Points (docs/prd/points.md): 10% back on paid challenge orders, a pass + funded bonus, spend at checkout.
+const points = new PointsService(pointsStore);
 const service = new ChallengeService({
+  onMilestone: (m) => points.creditMilestone(m).then(() => undefined),
   fundedLive: () => liveHolder.current,
   // A live funded fill is already the Phoenix order. Do not also copy it through the A-book router.
   onFills: (ev) => {
@@ -397,15 +403,26 @@ const onFulfilled = async (o: { id: string; wallet: string; kind: string; amount
   }
 };
 const purchases = usdc
-  ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled, claimCodes })
+  ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled, claimCodes, points })
   : mainnetUsdc
-    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled, claimCodes, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
+    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled, claimCodes, points, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
     : undefined;
 const sale0 = await squireSale.status().catch(() => undefined);
 console.log(
   `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} display ${saleConfig.displayCap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
 );
 const devnetFaucet = usdc ? { mint: usdc.mint, airdrop: (wallet: string, amountBaseUnits: bigint) => usdc!.airdropTest(wallet, amountBaseUnits) } : undefined;
+
+// Points bonuses a crash dropped between a pass (or an approved claim) and its credit. Idempotent per challenge and step.
+const reconcilePoints = () =>
+  service
+    .milestones()
+    .then((ms) => points.reconcileMilestones(ms))
+    .then((n) => { if (n) console.log("[garuda-points] reconcile credited " + n + " bonuses"); })
+    .catch((e) => console.error("[garuda-points] reconcile failed:", e instanceof Error ? e.message : e));
+void reconcilePoints();
+const pointsReconciler = setInterval(() => void reconcilePoints(), Number(env.GARUDA_POINTS_RECONCILE_MS ?? 600_000));
+pointsReconciler.unref?.();
 
 // Heal anything an RPC outage left half done: knights whose onchain state lags, paid orders not fulfilled, refunds owed.
 const reconcileEveryMs = Number(env.GARUDA_RECONCILE_MS ?? 30_000);
@@ -504,6 +521,7 @@ const app = buildApp({
   adminToken,
   adminWallets: (env.GARUDA_ADMIN_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   claimCodes,
+  points,
   fundedLive: liveHolder.current,
   reserve: {
     address: env.GARUDA_RESERVE_ADDRESS?.trim() || undefined,

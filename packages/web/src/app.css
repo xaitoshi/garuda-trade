@@ -321,3 +321,45 @@ button.wallet{cursor:pointer}
 .code-ok{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--bone)}
 .code-ok svg{flex:none;color:var(--fire)}
 .code-box .note{margin:0;font-size:13px}
+
+/* Garuda Points (docs/prd/points.md): dotted star, header chip, checkout box */
+.dot-star{position:relative;display:inline-block;flex:none;overflow:visible;pointer-events:none}
+.dot-star canvas{position:absolute;pointer-events:none}
+.pts-wrap{position:relative;display:inline-flex}
+.pts-chip{display:inline-flex;align-items:center;gap:7px;font-family:Inter,sans-serif;font-size:12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 11px 6px 8px;color:var(--bone);cursor:pointer;transition:border-color .3s cubic-bezier(.22,.7,.24,1)}
+.pts-chip:hover{border-color:rgba(255,194,74,.45)}
+.pts-chip b{font-weight:600;font-variant-numeric:tabular-nums}
+.pts-unit{color:var(--mute)}
+.pts-flash{position:absolute;right:6px;top:100%;margin-top:4px;font-size:12px;font-weight:600;color:var(--gold);white-space:nowrap;pointer-events:none;animation:pts-rise 1.6s cubic-bezier(.22,.7,.24,1) forwards}
+.pts-flash.big{font-size:14px;animation-duration:2.4s;text-shadow:0 0 12px rgba(255,194,74,.6)}
+@keyframes pts-rise{0%{opacity:0;transform:translateY(8px)}15%{opacity:1;transform:translateY(0)}75%{opacity:1}100%{opacity:0;transform:translateY(-6px)}}
+.pts-pop{position:absolute;right:0;top:calc(100% + 10px);width:300px;background:var(--ink2);border:1px solid #ffffff17;border-radius:18px;padding:16px;z-index:400;display:flex;flex-direction:column;gap:12px}
+.pts-hero{display:flex;align-items:center;gap:16px}
+.pts-big{font-size:26px;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.pts-big span{font-size:13px;font-weight:400;color:var(--mute);letter-spacing:0}
+.pts-how{list-style:none;display:flex;flex-direction:column;gap:6px;font-size:12px;color:#9a9ca6;border-top:1px dotted var(--line2);padding-top:10px}
+.pts-how li{display:flex;align-items:center;gap:8px}
+.pts-how i{width:4px;height:4px;border-radius:50%;background:var(--gold);box-shadow:0 0 6px rgba(255,194,74,.7);flex:none}
+.pts-hist{display:flex;flex-direction:column;gap:6px;border-top:1px dotted var(--line2);padding-top:10px}
+.pts-row{display:flex;justify-content:space-between;font-size:12px;color:var(--mute)}
+.pts-row b{color:var(--bone);font-weight:500;font-variant-numeric:tabular-nums}
+.pts-row b.up{color:var(--gold)}
+.pts-row.off{opacity:.5}
+.pts-box{display:flex;align-items:center;gap:14px;border:1px solid #ffffff17;border-radius:14px;padding:12px 14px;margin:4px 0 2px;transition:border-color .3s cubic-bezier(.22,.7,.24,1),background .3s cubic-bezier(.22,.7,.24,1)}
+.pts-box.on{border-color:rgba(255,194,74,.4);background:rgba(255,194,74,.05)}
+.pts-box .pts-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;font-size:13px}
+.pts-box .pts-txt b{font-weight:600;font-variant-numeric:tabular-nums}
+.pts-box .pts-txt span{font-size:12px;color:var(--mute)}
+.pts-switch{position:relative;display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--bone);cursor:pointer;flex:none}
+.pts-switch input{position:absolute;opacity:0;width:1px;height:1px}
+.pts-switch u{width:36px;height:20px;border-radius:10px;background:var(--panel2);border:1px solid var(--line2);position:relative;transition:background .25s,border-color .25s}
+.pts-switch u::after{content:"";position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:var(--mute);transition:transform .25s cubic-bezier(.22,1.4,.36,1),background .25s}
+.pts-switch input:checked+u{background:rgba(255,194,74,.2);border-color:rgba(255,194,74,.6)}
+.pts-switch input:checked+u::after{transform:translateX(16px);background:var(--gold)}
+.pts-switch input:focus-visible+u{outline:2px solid var(--gold);outline-offset:2px}
+.pts-switch input:disabled+u{opacity:.4}
+.line.pts-line b,.pts-line b{color:var(--gold)}
+.pts-earn{font-size:12px;color:var(--mute);display:flex;justify-content:space-between}
+.pts-earn b{color:var(--gold);font-weight:500}
+@media (prefers-reduced-motion: reduce){.pts-flash{animation:none}.pts-switch u::after,.pts-switch u,.pts-box,.pts-chip{transition:none}}
+@media (max-width:720px){.pts-unit{display:none}.pts-pop{position:fixed;right:12px;left:12px;width:auto;top:70px}}
