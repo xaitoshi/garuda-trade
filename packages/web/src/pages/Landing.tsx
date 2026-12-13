@@ -75,7 +75,7 @@ export function Landing() {
             </span>
           </h1>
           <div className="cta-row">
-            <Link className="btn btn-fire" to="/early" data-testid="cta-early">You Are Early</Link>
+            <Link className="btn btn-fire" to="/challenges" data-testid="cta-challenge">Start your challenge</Link>
             <XMarketsButton />
           </div>
         </div>
