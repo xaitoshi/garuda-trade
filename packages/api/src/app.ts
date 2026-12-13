@@ -315,7 +315,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("preHandler", async (req, reply) => {
     if (!auth) return;
     const path = req.url.split("?")[0]!;
-    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/account" || path.startsWith("/account/");
+    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/account" || path.startsWith("/account/");
     if (!isAccountRoute) return;
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
@@ -1059,14 +1059,29 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         throw e;
       }
     });
+    // Validate only, for the checkout "Have a code?" box. Same auth, rate limit and errors as redeem; writes nothing.
+    app.post("/claim/check", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
+      if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
+      limit(req, reply, claimLimiter, `claim:${wallet}`, "claim");
+      const body = z.object({ code: z.string().min(1).max(32), tier: z.string().max(32).optional() }).parse(req.body ?? {});
+      try {
+        return await opts.claimCodes.check(body.code, wallet, body.tier);
+      } catch (e) {
+        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        throw e;
+      }
+    });
+
     app.post("/claim/redeem", async (req, reply) => {
       if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
       const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
       if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
       limit(req, reply, claimLimiter, `claim:${wallet}`, "claim");
-      const body = z.object({ code: z.string().min(4).max(32), knight: z.string().max(32).optional() }).parse(req.body ?? {});
+      const body = z.object({ code: z.string().min(4).max(32), knight: z.string().max(32).optional(), tier: z.string().max(32).optional() }).parse(req.body ?? {});
       try {
-        const out = await opts.claimCodes.redeem(body.code, wallet, body.knight);
+        const out = await opts.claimCodes.redeem(body.code, wallet, body.knight, body.tier);
         return reply.status(201).send(out);
       } catch (e) {
         if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);

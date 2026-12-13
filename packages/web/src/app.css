@@ -305,3 +305,19 @@ button.wallet{cursor:pointer}
   .confirm-dots{animation:none}
   .confirm-dots i{opacity:.75}
 }
+
+/* Checkout "Have a code?" (Squire only). docs/prd/checkout-claim-code.md */
+.code-box{display:flex;flex-direction:column;gap:8px;margin:4px 0 2px}
+.code-box.applied{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;border:1px solid rgba(255,95,1,.35);background:rgba(255,95,1,.07);border-radius:12px;padding:10px 14px}
+.code-link{background:none;border:0;padding:0;color:var(--mute);font:inherit;font-size:14px;text-decoration:underline;text-underline-offset:3px;cursor:pointer;align-self:flex-start}
+.code-link:hover{color:var(--bone)}
+.code-link:disabled{opacity:.5;cursor:default}
+.code-box.applied .code-link{align-self:center;flex:none}
+.code-row{display:flex;gap:8px;align-items:stretch}
+.code-row input{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line2);border-radius:10px;padding:10px 14px;font-size:16px;letter-spacing:.08em;text-transform:uppercase;color:var(--bone)}
+.code-row input::placeholder{letter-spacing:0;text-transform:none}
+.code-row input[aria-invalid="true"]{border-color:var(--red,#ff5f6d)}
+.code-row .btn{flex:none}
+.code-ok{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--bone)}
+.code-ok svg{flex:none;color:var(--fire)}
+.code-box .note{margin:0;font-size:13px}

@@ -11,6 +11,7 @@ import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../lib/tierFacts
 import { pct, shortAddr, usd } from "../lib/format";
 import { squireLaunch } from "../lib/squire";
 import { MAX_PER_CHECKOUT, clampQuantity, maxQuantity, quantityLabel, totalUsd } from "../lib/quantity";
+import { checkoutQuantity, codeBoxFor, codeErrorText, normaliseCode, type CodeCheck } from "../lib/claimCode";
 import { CONFIRMING_LABEL, checkoutExplorerUrl, checkoutNetworkLabel, knightMintLabel, showConfirmingSpinner, type KnightMintStatus } from "../lib/checkoutTransition";
 import type { Health, PaymentInstructions, PurchaseAllowance, Rules, TierId, TierSpec } from "../lib/types";
 import { Check, KnightImg, Lock, Logo, Spark } from "../components/Art";
@@ -58,6 +59,10 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoErr, setDemoErr] = useState<string | null>(null);
   const buy = usePurchase();
+  // "Have a code?": a Squire claim code applied to this checkout (docs/prd/checkout-claim-code.md).
+  const [appliedCode, setAppliedCode] = useState<CodeCheck | null>(null);
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimErr, setClaimErr] = useState<string | null>(null);
   const payRef = useRef<HTMLDivElement>(null);
 
   const list = usePoll(() => api.challenges(), 15_000, "ch-list", signedIn);
@@ -85,7 +90,9 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const chosen = sel && sel !== "demo" && !wl.has(sel) && !saleBlocked ? tiers[sel] : undefined;
   const elig = chosen ? eligibilityFor(chosen.id) : undefined;
   const maxQty = maxQuantity({ saleLeft: chosen?.id === "squire" && sq && !sq.testSlot ? sq.left : undefined, walletLeft: allowance?.tier === chosen?.id ? allowance?.left : undefined });
-  const quantity = clampQuantity(qty, maxQty);
+  const codeBox = codeBoxFor(chosen?.id) && !minted;
+  const codeApplied = codeBox && appliedCode !== null;
+  const quantity = checkoutQuantity(clampQuantity(qty, maxQty), codeApplied);
 
   async function startDemo() {
     setDemoBusy(true);
@@ -104,6 +111,8 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     setPaid(null);
     buy.reset();
     setQty(1);
+    setAppliedCode(null);
+    setClaimErr(null);
     setSel(t);
   }
 
@@ -122,6 +131,23 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
       setMinted({ challengeId: order.challengeId ?? "", tier: chosen.id, name: knightName ?? "Sir Unnamed", count });
     } catch {
       /* buy.error shows it */
+    }
+  }
+
+  async function claimWithCode() {
+    if (!chosen || chosen.id !== "squire" || !appliedCode) return;
+    const knightName = name.trim().slice(0, 24) || undefined;
+    setClaimBusy(true);
+    setClaimErr(null);
+    try {
+      const out = await api.redeemCode(appliedCode.code, knightName, "squire");
+      setPaid({ amountUsd: 0, quantity: 1, code: appliedCode.code });
+      setMinted({ challengeId: out.state.id, tier: "squire", name: out.state.knight || knightName || "Squire", count: 1 });
+    } catch (e) {
+      setClaimErr(codeErrorText(e));
+      setAppliedCode(null);
+    } finally {
+      setClaimBusy(false);
     }
   }
 
@@ -288,7 +314,15 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
               setName={setName}
               agree={agree}
               setAgree={setAgree}
-              onPay={() => void pay()}
+              onPay={() => void (codeApplied ? claimWithCode() : pay())}
+              code={{
+                show: codeBox,
+                applied: codeApplied ? appliedCode : null,
+                onApply: (c) => setAppliedCode(c),
+                onRemove: () => { setAppliedCode(null); setClaimErr(null); },
+                busy: claimBusy,
+                error: claimErr,
+              }}
               buy={buy}
               done={Boolean(minted)}
               walletName={walletLabel ?? undefined}
@@ -414,6 +448,8 @@ type PaidCheckout = {
   signature?: string;
   cluster?: string;
   knightMint?: KnightMintStatus;
+  /** Set when a claim code opened the account for $0. */
+  code?: string;
 };
 
 function chainCluster(chain: unknown): string | null {
@@ -439,7 +475,7 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
       <div className="pay-ok">
         <span className="pay-tick" aria-hidden><Check /></span>
         <div>
-          <h3>Payment confirmed</h3>
+          <h3>{paid.code ? "Code redeemed" : "Payment confirmed"}</h3>
           <p className="mute" data-testid="receipt-what">{knightName ? `${knightName} · ` : ""}{quantityLabel(`${tierName} Trial`, paid.quantity ?? 1)}</p>
         </div>
       </div>
@@ -449,7 +485,11 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
       </div>
       <div className="line"><span>Status</span><b><i className="pay-status-dot" aria-hidden />Confirmed</b></div>
       <div className="line"><span>Network</span><b>{checkoutNetworkLabel(paid.cluster)}</b></div>
-      <div className="line"><span>Tx</span><b className="mono">{paid.signature ? shortAddr(paid.signature) : "—"}</b></div>
+      {paid.code ? (
+        <div className="line" data-testid="receipt-code"><span>Claim code</span><b className="mono">{paid.code}</b></div>
+      ) : (
+        <div className="line"><span>Tx</span><b className="mono">{paid.signature ? shortAddr(paid.signature) : "—"}</b></div>
+      )}
       {mint && <div className="line" data-testid="knight-mint"><span>Knight</span><b>{mint}</b></div>}
       {explorer && (
         <a className="btn btn-fire" style={{ width: "100%", marginTop: 18 }} href={explorer} target="_blank" rel="noreferrer" data-testid="view-explorer">
@@ -461,10 +501,93 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
   );
 }
 
-function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName, quantity, maxQuantity: maxQty, setQuantity }: {
+type CodeProps = {
+  show: boolean;
+  applied: CodeCheck | null;
+  onApply: (c: CodeCheck) => void;
+  onRemove: () => void;
+  busy: boolean;
+  error: string | null;
+};
+
+/** "Have a code?" on the Squire checkout. Apply validates with POST /claim/check and opens nothing. */
+function CodeBox({ applied, onApply, onRemove, busy, error, signedIn, disabled }: Omit<CodeProps, "show"> & { signedIn: boolean; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  // A redeem that failed after Apply (code ran out meanwhile) clears the applied code; reopen so the error shows.
+  useEffect(() => {
+    if (error) setOpen(true);
+  }, [error]);
+  async function apply(ev?: FormEvent) {
+    ev?.preventDefault();
+    const code = normaliseCode(value);
+    if (!code) {
+      setErr("Enter a code.");
+      return;
+    }
+    setChecking(true);
+    setErr(null);
+    try {
+      const out = await api.checkCode(code, "squire");
+      onApply(out);
+      setValue("");
+    } catch (e) {
+      setErr(codeErrorText(e));
+    } finally {
+      setChecking(false);
+    }
+  }
+  const shown = err ?? error;
+  if (applied) {
+    return (
+      <div className="code-box applied" data-testid="code-box" data-state="applied">
+        <div className="code-ok" data-testid="code-applied">
+          <Check /> <span>Code <b className="mono">{applied.code}</b> applied: your Squire challenge is free.</span>
+        </div>
+        <button type="button" className="code-link" onClick={() => { onRemove(); setOpen(false); }} disabled={busy || disabled} data-testid="code-remove">Remove</button>
+      </div>
+    );
+  }
+  if (!open && !shown) {
+    return (
+      <div className="code-box" data-testid="code-box" data-state="closed">
+        <button type="button" className="code-link" onClick={() => setOpen(true)} disabled={disabled} data-testid="code-open">Have a code?</button>
+      </div>
+    );
+  }
+  return (
+    <div className="code-box" data-testid="code-box" data-state={shown ? "error" : "open"}>
+      <form className="code-row" onSubmit={(e) => void apply(e)}>
+        <input
+          value={value}
+          onChange={(e) => { setValue(e.target.value); setErr(null); }}
+          placeholder="Enter code"
+          aria-label="Claim code"
+          autoCapitalize="characters"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={32}
+          disabled={checking || busy || disabled}
+          aria-invalid={shown ? true : undefined}
+          data-testid="code-input"
+        />
+        <button type="submit" className="btn btn-ghost btn-sm" disabled={checking || busy || disabled || !signedIn || !value.trim()} data-testid="code-apply">
+          {checking ? "Checking..." : "Apply"}
+        </button>
+      </form>
+      {!signedIn && <div className="mute note" data-testid="code-signin">Sign in to use a code.</div>}
+      {shown && <div className="dn note" role="alert" data-testid="code-error">{shown}</div>}
+    </div>
+  );
+}
+
+function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName, quantity, maxQuantity: maxQty, setQuantity, code }: {
   chosen: TierSpec | undefined; name: string; setName: (s: string) => void; agree: boolean; setAgree: (b: boolean) => void; onPay: () => void;
   buy: ReturnType<typeof usePurchase>; done: boolean; walletName?: string; address?: string; signedIn: boolean; chain: unknown; mainnet?: boolean;
   paid: PaidCheckout | null; tierName?: string; knightName: string; quantity: number; maxQuantity: number; setQuantity: (n: number) => void;
+  code: CodeProps;
 }) {
   const [revealed, setRevealed] = useState(false);
   useEffect(() => {
@@ -472,9 +595,11 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
   }, [done]);
   // The server's quote wins, but only while it is for the quantity on screen (a failed try can leave an old quote).
   const quoted = buy.quote && (buy.quote.quantity ?? 1) === quantity ? buy.quote.amountUsd : undefined;
-  const fee = quoted ?? (chosen ? totalUsd(chosen.fee, quantity) : 0);
-  const lockQty = done || buy.busy;
-  const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done;
+  const codeApplied = Boolean(code.show && code.applied);
+  const fee = codeApplied ? 0 : quoted ?? (chosen ? totalUsd(chosen.fee, quantity) : 0);
+  const lockQty = done || buy.busy || codeApplied || code.busy;
+  const lockAll = done || buy.busy || code.busy;
+  const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done && !code.busy;
   const confirming = showConfirmingSpinner(buy.step, done, revealed);
   return (
     <CheckoutTransition className="panel co" data-testid="pay-panel" confirmed={done} onReveal={() => setRevealed(true)}>
@@ -496,25 +621,28 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
               <label className="nm-field">
                 <span className="lbl">Name your knight</span>
                 <span className="nm-row">
-                  <input value={name} maxLength={24} onChange={(e) => setName(e.target.value)} disabled={done || buy.busy} data-testid="knight-name" />
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setName(randomKnightName())} disabled={done || buy.busy} aria-label="Random name">Roll</button>
+                  <input value={name} maxLength={24} onChange={(e) => setName(e.target.value)} disabled={lockAll} data-testid="knight-name" />
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setName(randomKnightName())} disabled={lockAll} aria-label="Random name">Roll</button>
                 </span>
               </label>
               <div className="line qty-line" data-testid="qty-line">
-                <span>Accounts <span className="mute" style={{ fontSize: 12 }}>(max {maxQty < MAX_PER_CHECKOUT ? `${maxQty} for you` : MAX_PER_CHECKOUT})</span></span>
+                <span>Accounts <span className="mute" style={{ fontSize: 12 }}>{codeApplied ? "(a code opens 1 account)" : `(max ${maxQty < MAX_PER_CHECKOUT ? `${maxQty} for you` : MAX_PER_CHECKOUT})`}</span></span>
                 <span className="qty-step" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
                   <button type="button" className="btn btn-ghost btn-sm" aria-label="One fewer account" onClick={() => setQuantity(quantity - 1)} disabled={lockQty || quantity <= 1} data-testid="qty-minus">−</button>
                   <b className="mono" data-testid="qty-value" aria-live="polite" style={{ minWidth: 20, textAlign: "center" }}>{quantity}</b>
                   <button type="button" className="btn btn-ghost btn-sm" aria-label="One more account" onClick={() => setQuantity(quantity + 1)} disabled={lockQty || quantity >= maxQty} data-testid="qty-plus">+</button>
                 </span>
               </div>
-              <div className="line"><span>{quantityLabel(`${chosen.name} Trial`, quantity)} · {usd(chosen.accountSize / 1000)}k</span><b>{usd(chosen.fee * quantity, 2)}</b></div>
-              <div className="line"><span>Network fee</span><b>~$0.01 in SOL</b></div>
-              <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b>{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>USDC</span></b></div>
+              <div className="line"><span>{quantityLabel(`${chosen.name} Trial`, quantity)} · {usd(chosen.accountSize / 1000)}k</span><b data-testid="line-price">{codeApplied ? <><s className="mute" style={{ fontWeight: 400, marginRight: 6 }}>{usd(chosen.fee, 2)}</s>{usd(0, 2)}</> : usd(chosen.fee * quantity, 2)}</b></div>
+              <div className="line"><span>Network fee</span><b>{codeApplied ? "None" : "~$0.01 in SOL"}</b></div>
+              <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b data-testid="pay-total">{codeApplied && <s className="mute" style={{ fontSize: 14, fontWeight: 400, marginRight: 6 }}>{usd(chosen.fee, 2)}</s>}{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>{codeApplied ? "with code" : "USDC"}</span></b></div>
               <div className="line"><span>You receive</span><b>{quantity > 1 ? `${quantity} × ${usd(chosen.accountSize / 1000)}k challenge accounts` : `${usd(chosen.accountSize / 1000)}k challenge account`}</b></div>
             </>
           ) : (
             <p className="mute" style={{ margin: "6px 0 18px" }}>Pick a trial above. Fees are paid in USDC; your challenge account opens once the payment confirms.</p>
+          )}
+          {code.show && chosen && (
+            <CodeBox applied={code.applied} onApply={code.onApply} onRemove={code.onRemove} busy={code.busy} error={code.error} signedIn={signedIn} disabled={done || buy.busy} />
           )}
           <label className="cb">
             <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} data-testid="agree" />
@@ -522,11 +650,11 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
             <span>I accept the Terms and understand this is a simulated account.</span>
           </label>
           <button className={`btn btn-fire${confirming ? " is-confirming" : ""}`} style={{ width: "100%" }} disabled={!can} onClick={onPay} data-testid="pay-btn" aria-busy={confirming || undefined}>
-            {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : buy.busy ? STEP_TEXT[buy.step] : done ? "Paid" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
+            {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : code.busy ? "Claiming..." : buy.busy ? STEP_TEXT[buy.step] : done ? (paid?.code ? "Claimed" : "Paid") : codeApplied ? "Claim free Squire" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
           </button>
-          <PayNotes chain={chain} mainnet={mainnet} />
-          {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in (email or wallet) to pay.</div>}
-          {buy.error && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{buy.error}</div>}
+          {!codeApplied && !(done && paid?.code) && <PayNotes chain={chain} mainnet={mainnet} />}
+          {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in (email or wallet) to {codeApplied ? "claim" : "pay"}.</div>}
+          {buy.error && !codeApplied && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{buy.error}</div>}
         </>
       )}
     </CheckoutTransition>

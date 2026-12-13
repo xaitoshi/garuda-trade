@@ -127,7 +127,9 @@ export const api = {
   markCeremony: (id: string, ceremonyId: string) => post<ChallengeState>(`/challenges/${id}/ceremonies/${ceremonyId}/seen`),
   setListing: (id: string, listed: boolean, showWallet: boolean) => call<ChallengeState>(`/challenges/${id}/listing`, { method: "PUT", body: { listed, showWallet } }),
   lookupCode: (code: string) => call<{ code: string; status: string; tier: string; accountSize: number }>(`/claim/lookup?code=${encodeURIComponent(code)}`, { auth: false }),
-  redeemCode: (code: string, knight?: string) => post<{ state: ChallengeState }>(`/claim/redeem`, { code, knight }),
+  redeemCode: (code: string, knight?: string, tier?: TierId) => post<{ state: ChallengeState }>(`/claim/redeem`, { code, knight, ...(tier ? { tier } : {}) }),
+  /** Validate only: same errors as redeem, writes nothing. Signed in. */
+  checkCode: (code: string, tier: TierId = "squire") => post<import("./claimCode").CodeCheck>(`/claim/check`, { code, tier }),
   admin: (token: string, path: string, method = "GET", body?: unknown) =>
     call<Record<string, unknown>>(path, { method, body, auth: false, headers: { authorization: `Bearer ${token}` } }),
 

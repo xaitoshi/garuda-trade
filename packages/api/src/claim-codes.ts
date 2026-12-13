@@ -183,16 +183,26 @@ export class ClaimCodeService {
     return { code: row.code, status, tier: "squire", accountSize: TIERS.squire.accountSize, ...(row.expiresAt !== undefined ? { expiresAt: row.expiresAt } : {}) };
   }
 
-  async redeem(code: string, wallet: string, knight?: string): Promise<{ state: Awaited<ReturnType<ChallengeService["create"]>>; replayed: boolean }> {
+  /**
+   * Validate only (checkout "Have a code?"). Same checks and errors as redeem, in the same order, and writes nothing.
+   * Codes are Squire only: any other tier is refused.
+   */
+  async check(code: string, wallet: string, tier?: string): Promise<{ code: string; valid: true; tier: "squire"; accountSize: number; priceUsd: 0; expiresAt?: number }> {
+    assertSquireTier(tier);
+    const key = normalise(code);
+    if (!key) throw new ClaimError(400, "code_required", "Enter a code");
+    const row = await this.store.get(key);
+    assertRedeemable(row, wallet, this.now());
+    return { code: row.code, valid: true, tier: "squire", accountSize: TIERS.squire.accountSize, priceUsd: 0, ...(row.expiresAt !== undefined ? { expiresAt: row.expiresAt } : {}) };
+  }
+
+  async redeem(code: string, wallet: string, knight?: string, tier?: string): Promise<{ state: Awaited<ReturnType<ChallengeService["create"]>>; replayed: boolean }> {
+    assertSquireTier(tier);
     const key = normalise(code);
     if (!key) throw new ClaimError(400, "code_required", "Enter a code");
     return this.store.withCode(key, async (row) => {
-      if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid");
       const now = this.now();
-      if (row.revokedAt) throw new ClaimError(410, "code_revoked", "This code has been revoked");
-      if (row.redemptions.some((r) => r.wallet === wallet)) throw new ClaimError(409, "code_already_redeemed", "This wallet already redeemed that code");
-      if (row.expiresAt !== undefined && row.expiresAt <= now) throw new ClaimError(410, "code_expired", "This code has expired");
-      if (row.uses >= row.maxUses) throw new ClaimError(409, "code_exhausted", "This code has already been used");
+      assertRedeemable(row, wallet, now);
       const id = challengeIdForClaim(row.code, wallet);
       const state = await this.challenges.create(
         { tier: "squire", stage: "evaluation", wallet, knight: knight?.trim() || "Squire" },
@@ -212,6 +222,20 @@ export class ClaimCodeService {
       return counts;
     });
   }
+}
+
+/** Claim codes open Squire evaluations only. An omitted tier means Squire (the /claim page sends none). */
+function assertSquireTier(tier: string | undefined): void {
+  if (tier !== undefined && tier !== "squire") throw new ClaimError(400, "code_squire_only", "Codes only work for the Squire challenge");
+}
+
+/** The redeem gates, shared by redeem and the validate-only check. Fails closed on revoked and expired codes. */
+function assertRedeemable(row: ClaimCode | undefined, wallet: string, now: number): asserts row is ClaimCode {
+  if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid");
+  if (row.revokedAt) throw new ClaimError(410, "code_revoked", "This code has been revoked");
+  if (row.redemptions.some((r) => r.wallet === wallet)) throw new ClaimError(409, "code_already_redeemed", "This wallet already redeemed that code");
+  if (row.expiresAt !== undefined && row.expiresAt <= now) throw new ClaimError(410, "code_expired", "This code has expired");
+  if (row.uses >= row.maxUses) throw new ClaimError(409, "code_exhausted", "This code has already been used");
 }
 
 export class ClaimError extends Error {
