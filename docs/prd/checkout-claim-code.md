@@ -2,6 +2,8 @@
 
 Version 1.0 · 2026-12-13 · Owner: Anthony (garuda.markets) · Status: built on `cursor/garuda-checkout-claim-code`, not deployed
 
+> Update 2026-12-15: with knights on (mainnet), a free Squire code now goes through a user-signed knight mint (the user pays the Solana network fee, $0 USDC). See docs/prd/claim-knight-mint.md. The "Network fee: None" line and the signature-free redeem below no longer apply there.
+
 ## 1. Goal
 
 A person who has a Squire claim code can use it right on the /challenges checkout instead of going to `/claim?code=`. A valid code brings the Squire price to **$0** and skips the USDC payment. It reuses the existing claim-code system (`packages/api/src/claim-codes.ts`, `POST /claim/redeem`, `/admin/claim-codes`, `docs/prd/verifiable-funded.md` §3.4 and §9). There is no new code system, table or migration.

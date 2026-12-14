@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { Db } from "@garuda/db";
-import { CHALLENGE_FEES_USD } from "@garuda/chain";
+import { CHALLENGE_FEES_USD, type KnightNft, type UserPaidKnightMint } from "@garuda/chain";
 import { TIERS } from "@garuda/risk-engine";
 import { ServiceError, type ChallengeService } from "./service.js";
 
@@ -135,12 +135,36 @@ export function challengeIdForClaim(code: string, wallet: string): string {
   return `clm_${createHash("sha256").update(`${code}:${wallet}`).digest("hex").slice(0, 20)}`;
 }
 
+/** Free Squire claims that mint the knight in a transaction the user signs (docs/prd/claim-knight-mint.md). */
+export interface ClaimMintOptions {
+  /** Knight chain with the buyer-paid mint. Set: a free code opens only through prepare + the user's signed mint + confirm. */
+  knights?: KnightNft & UserPaidKnightMint;
+  cluster?: "devnet" | "mainnet-beta";
+  /** How long a prepared claim holds its use of the code. Default 10 minutes. */
+  mintTtlMs?: number;
+}
+
+export const CLAIM_MINT_TTL_MS = 10 * 60_000;
+
+type ChallengeView = Awaited<ReturnType<ChallengeService["create"]>>;
+
+export type PrepareClaimResult =
+  | { status: "sign"; challengeId: string; asset: string; transaction: string; blockhash: string; lastValidBlockHeight: number; expiresAt: number; cluster: "devnet" | "mainnet-beta" }
+  | { status: "minted"; challengeId: string; asset: string }
+  | { status: "opened"; state: ChallengeView; replayed: boolean };
+
 export class ClaimCodeService {
   constructor(
     private readonly store: ClaimStore,
     private readonly challenges: ChallengeService,
     private readonly now: () => number = Date.now,
+    private readonly mint: ClaimMintOptions = {},
   ) {}
+
+  /** True when a free code must go through the user-signed knight mint (knights configured). */
+  get mintsKnight(): boolean {
+    return Boolean(this.mint.knights);
+  }
 
   async generate(input: { count?: number; maxUses?: number; expiresAt?: number; label?: string; note?: string; kind?: ClaimKind; value?: number; actor: string }): Promise<ClaimCodeView[]> {
     const kind = input.kind ?? "free_squire";
@@ -244,7 +268,94 @@ export class ClaimCodeService {
     return { code: row.code, valid: true, kind: "free_squire", tier: "squire", accountSize: TIERS.squire.accountSize, priceUsd: 0, ...(row.expiresAt !== undefined ? { expiresAt: row.expiresAt } : {}) };
   }
 
-  async redeem(code: string, wallet: string, knight?: string, tier?: string): Promise<{ state: Awaited<ReturnType<ChallengeService["create"]>>; replayed: boolean }> {
+  /**
+   * Direct redeem, no signature: only when knights are not configured (dev, stub). With knights every free claim goes through
+   * prepareMint / confirmMint so the account never opens without its knight.
+   */
+  async redeem(code: string, wallet: string, knight?: string, tier?: string): Promise<{ state: ChallengeView; replayed: boolean }> {
+    if (this.mint.knights) throw new ClaimError(409, "mint_required", "Claim from the checkout: your wallet signs the knight mint (you pay only the network fee).");
+    return this.redeemDirect(code, wallet, knight, tier);
+  }
+
+  /**
+   * Step 1 of a free claim with knights on: validate, check the account can open, build the knight mint the USER pays for
+   * (fee and rent), and hold one use of the code for this wallet. Without knights it opens the account directly ("opened").
+   * The asset address comes from the claim id, which comes from (code, wallet): one code and one wallet can only ever mint one knight.
+   */
+  async prepareMint(code: string, wallet: string, knight?: string, tier?: string): Promise<PrepareClaimResult> {
+    assertSquireTier(tier);
+    const knights = this.mint.knights;
+    if (!knights) return { status: "opened", ...(await this.redeemDirect(code, wallet, knight, tier)) };
+    const key = normalise(code);
+    if (!key) throw new ClaimError(400, "code_required", "Enter a code");
+    return this.store.withCode(key, async (row) => {
+      const now = this.now();
+      if (row && row.kind === "free_squire" && !row.redemptions.some((r) => r.wallet === wallet && isUsed(r))) {
+        const id = challengeIdForClaim(row.code, wallet);
+        const asset = knights.assetAddress(id);
+        // Signed and landed before, but confirm never ran (tab closed): go straight to confirm.
+        if (await knights.get(asset)) return { status: "minted" as const, challengeId: id, asset };
+      }
+      assertRedeemable(row, wallet, now);
+      await this.challenges.assertCanCreate({ tier: "squire", wallet, knight: knight?.trim() || "Squire" });
+      const id = challengeIdForClaim(row.code, wallet);
+      const name = ("Knight " + (knight?.trim().slice(0, 24) || "Squire")).slice(0, 32);
+      const tx = await knights.buildUserMint({
+        owner: wallet,
+        payer: wallet,
+        name,
+        orderId: id,
+        frozen: true,
+        attrs: { tier: "squire", level: 1, status: "active", challengeId: id, wins: 0, revives: 0 },
+      });
+      const expiresAt = now + (this.mint.mintTtlMs ?? CLAIM_MINT_TTL_MS);
+      row.redemptions = row.redemptions.filter((r) => !(r.status === "reserved" && (r.wallet === wallet || (r.expiresAt ?? 0) <= now)));
+      row.redemptions.push({ id: "rdm_" + id, wallet, challengeId: id, createdAt: now, status: "reserved", orderId: id, expiresAt });
+      await this.store.save(row);
+      return { status: "sign" as const, challengeId: id, asset: tx.asset, transaction: tx.transaction, blockhash: tx.blockhash, lastValidBlockHeight: tx.lastValidBlockHeight, expiresAt, cluster: this.mint.cluster ?? "devnet" };
+    });
+  }
+
+  /**
+   * Step 2: the user's transaction landed. Opens the Squire once this claim's knight exists onchain, is genuine and is owned by
+   * the wallet, links it, and turns the hold into a use. Idempotent. The knight is the proof the user paid, so a hold that
+   * lapsed (or a code revoked or used up meanwhile) does not stop it opening.
+   */
+  async confirmMint(code: string, wallet: string): Promise<{ state: ChallengeView; replayed: boolean; asset: string }> {
+    const knights = this.mint.knights;
+    if (!knights) throw new ClaimError(400, "mint_not_needed", "Knights are not minted here: redeem the code directly");
+    const key = normalise(code);
+    if (!key) throw new ClaimError(400, "code_required", "Enter a code");
+    return this.store.withCode(key, async (row) => {
+      if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid", "invalid");
+      if (row.kind !== "free_squire") throw new ClaimError(400, "code_not_free", "This is a discount code. Enter it at checkout.");
+      const id = challengeIdForClaim(row.code, wallet);
+      const asset = knights.assetAddress(id);
+      const used = row.redemptions.find((r) => r.wallet === wallet && isUsed(r));
+      if (used) return { state: await this.challenges.getState(used.challengeId, { refresh: false }), replayed: true, asset };
+      const info = await knights.get(asset);
+      if (!info) throw new ClaimError(409, "mint_not_found", "Your knight is not on chain yet. Keep this page open.");
+      if (!info.genuine || info.owner !== wallet) throw new ClaimError(409, "mint_mismatch", "That knight does not belong to this wallet");
+      const name = info.name.replace(/^Knight /, "").trim() || "Squire";
+      await this.challenges.create({ tier: "squire", stage: "evaluation", wallet, knight: name }, { id, claimCode: row.code });
+      await this.challenges.ensureKnightLinked(id, asset);
+      const now = this.now();
+      const mine = row.redemptions.find((r) => r.wallet === wallet);
+      if (mine) {
+        mine.status = "used";
+        mine.challengeId = id;
+        mine.orderId = id;
+        delete mine.expiresAt;
+      } else {
+        row.redemptions.push({ id: "rdm_" + id, wallet, challengeId: id, createdAt: now, status: "used", orderId: id });
+      }
+      row.uses = row.redemptions.filter(isUsed).length;
+      await this.store.save(row);
+      return { state: await this.challenges.getState(id, { refresh: false }), replayed: false, asset };
+    });
+  }
+
+  private async redeemDirect(code: string, wallet: string, knight?: string, tier?: string): Promise<{ state: ChallengeView; replayed: boolean }> {
     assertSquireTier(tier);
     const key = normalise(code);
     if (!key) throw new ClaimError(400, "code_required", "Enter a code");
@@ -346,9 +457,11 @@ function assertRedeemable(row: ClaimCode | undefined, wallet: string, now: numbe
   if (row && row.kind !== "free_squire") throw new ClaimError(400, "code_not_free", "This is a discount code. Enter it at checkout.");
   if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid", "invalid");
   if (row.revokedAt) throw new ClaimError(410, "code_revoked", "This code has been revoked", "revoked");
-  if (row.redemptions.some((r) => r.wallet === wallet)) throw new ClaimError(409, "code_already_redeemed", "This wallet already redeemed that code", "already_used_by_wallet");
+  if (row.redemptions.some((r) => r.wallet === wallet && isUsed(r))) throw new ClaimError(409, "code_already_redeemed", "This wallet already redeemed that code", "already_used_by_wallet");
   if (row.expiresAt !== undefined && row.expiresAt <= now) throw new ClaimError(410, "code_expired", "This code has expired", "expired");
-  if (row.uses >= row.maxUses) throw new ClaimError(409, "code_exhausted", "This code has already been used", exhaustedReason(row));
+  // Used plus other wallets' live claim holds (a prepared, unsigned knight mint). This wallet's own hold does not count.
+  const taken = row.redemptions.filter((r) => r.wallet !== wallet && (isUsed(r) || isLiveReservation(r, now))).length;
+  if (row.uses >= row.maxUses || taken >= row.maxUses) throw new ClaimError(409, "code_exhausted", "This code has already been used", exhaustedReason(row));
 }
 
 export interface DiscountQuote {

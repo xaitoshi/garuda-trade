@@ -1,7 +1,9 @@
 import type { FormEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, errorText } from "../lib/api";
+import { useConnection } from "@solana/wallet-adapter-react";
+import { api, ApiError, errorText } from "../lib/api";
+import { CLAIM_STEP_TEXT, claimWithKnight, type ClaimStep } from "../lib/claimMint";
 import { usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
@@ -30,7 +32,8 @@ const lvl = (t: TierId): KnightLevel => (LEVELS.findIndex((l) => l.tier === t) +
 
 export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } = {}) {
   const mini = surface === "mini";
-  const { rules, signedIn, health, connected, wallet: address, walletLabel } = useSession();
+  const { rules, signedIn, health, connected, wallet: address, walletLabel, paySigner } = useSession();
+  const { connection } = useConnection();
   const [params] = useSearchParams();
   const nav = useNavigate();
   // The free Demo card sits with the paid tiers on the Challenges tab (there is no separate Demo tab any more).
@@ -65,6 +68,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const [appliedCode, setAppliedCode] = useState<CodeCheck | null>(null);
   const [claimBusy, setClaimBusy] = useState(false);
   const [claimErr, setClaimErr] = useState<string | null>(null);
+  const [claimStep, setClaimStep] = useState<ClaimStep | null>(null);
   const payRef = useRef<HTMLDivElement>(null);
   // Garuda Points (docs/prd/points.md): the balance and the "Use points" toggle. The server prices the order.
   const pts = usePoints(address, signedIn);
@@ -164,14 +168,21 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     setClaimBusy(true);
     setClaimErr(null);
     try {
-      const out = await api.redeemCode(appliedCode.code, knightName, "squire");
-      setPaid({ amountUsd: 0, quantity: 1, code: appliedCode.code });
+      // The wallet signs the knight mint and pays only the Solana network fee and rent ($0 USDC): docs/prd/claim-knight-mint.md.
+      const out = await claimWithKnight(appliedCode.code, knightName, "squire", { signer: paySigner, connection }, setClaimStep);
+      setPaid({ amountUsd: 0, quantity: 1, code: appliedCode.code, cluster: out.cluster, signature: out.signature, ...(out.asset ? { knightMint: "minted" as const } : {}) });
       setMinted({ challengeId: out.state.id, tier: "squire", name: out.state.knight || knightName || "Squire", count: 1 });
     } catch (e) {
-      setClaimErr(codeErrorText(e));
-      setAppliedCode(null);
+      // A code problem clears the applied code; a wallet problem (declined, no SOL) keeps it so the user can retry.
+      if (e instanceof ApiError) {
+        setClaimErr(codeErrorText(e));
+        if (e.reason) setAppliedCode(null);
+      } else {
+        setClaimErr(errorText(e));
+      }
     } finally {
       setClaimBusy(false);
+      setClaimStep(null);
     }
   }
 
@@ -347,6 +358,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
                 onApply: (c) => setAppliedCode(c),
                 onRemove: () => { setAppliedCode(null); setClaimErr(null); },
                 busy: claimBusy,
+                busyText: claimStep ? CLAIM_STEP_TEXT[claimStep] : undefined,
                 error: claimErr,
               }}
               points={{
@@ -578,6 +590,8 @@ type CodeProps = {
   onApply: (c: CodeCheck) => void;
   onRemove: () => void;
   busy: boolean;
+  /** Claim step shown on the button while the knight mint runs. */
+  busyText?: string;
   error: string | null;
 };
 
@@ -718,7 +732,7 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
               <div className="line"><span>{quantityLabel(`${chosen.name} Trial`, quantity)} · {usd(chosen.accountSize / 1000)}k</span><b data-testid="line-price">{codeApplied ? <><s className="mute" style={{ fontWeight: 400, marginRight: 6 }}>{usd(chosen.fee, 2)}</s>{usd(0, 2)}</> : usd(chosen.fee * quantity, 2)}</b></div>
               {pp.pointsUsed > 0 && <div className="line pts-line" data-testid="points-line"><span>Points <span className="mute">({formatPoints(pp.pointsUsed)})</span></span><b>-{usd(pp.pointsUsd, 2)}</b></div>}
               {discount && <div className="line" data-testid="discount-line"><span>Code <span className="mono">{discount.code}</span></span><b className="up">-{usd(discount.discountUsd, 2)}</b></div>}
-              <div className="line"><span>Network fee</span><b>{codeApplied ? "None" : "~$0.01 in SOL"}</b></div>
+              <div className="line"><span>Network fee</span><b data-testid="network-fee">{codeApplied ? "Network fee + knight rent in SOL" : "~$0.01 in SOL"}</b></div>
               <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b data-testid="pay-total">{(codeApplied || discount || pp.pointsUsed > 0) && <s className="mute" style={{ fontSize: 14, fontWeight: 400, marginRight: 6 }} data-testid="list-struck">{usd(discount ? discount.listUsd : chosen.fee, 2)}</s>}{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>{codeApplied ? "with code" : "USDC"}</span></b></div>
               <div className="line"><span>You receive</span><b>{quantity > 1 ? `${quantity} × ${usd(chosen.accountSize / 1000)}k challenge accounts` : `${usd(chosen.accountSize / 1000)}k challenge account`}</b></div>
               {points.show && !codeApplied && earnFor(fee) > 0 && <div className="line pts-line" data-testid="points-earn-line"><span>Points you earn</span><b>+{formatPoints(earnFor(fee))}</b></div>}
@@ -739,7 +753,7 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
             <span>I accept the Terms and understand this is a simulated account.</span>
           </label>
           <button className={`btn btn-fire${confirming ? " is-confirming" : ""}`} style={{ width: "100%" }} disabled={!can} onClick={onPay} data-testid="pay-btn" aria-busy={confirming || undefined}>
-            {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : code.busy ? "Claiming..." : buy.busy ? STEP_TEXT[buy.step] : done ? (paid?.code ? "Claimed" : "Paid") : codeApplied ? "Claim free Squire" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
+            {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : code.busy ? code.busyText ?? "Claiming..." : buy.busy ? STEP_TEXT[buy.step] : done ? (paid?.code ? "Claimed" : "Paid") : codeApplied ? "Claim free Squire" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
           </button>
           {!codeApplied && !(done && paid?.code) && <PayNotes chain={chain} mainnet={mainnet} />}
           {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in (email or wallet) to {codeApplied ? "claim" : "pay"}.</div>}

@@ -278,6 +278,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const adminDigest = opts.adminToken ? createHash("sha256").update(opts.adminToken).digest() : undefined;
   const adminWallets = new Set((opts.adminWallets ?? []).map((w) => w.trim()).filter(Boolean));
   const claimLimiter = new RateLimiter({ limit: 8, windowMs: 60_000 }, now);
+  // /claim/confirm is polled while the user's knight mint lands: its own, looser limit.
+  const claimConfirmLimiter = new RateLimiter({ limit: 40, windowMs: 60_000 }, now);
   const trackLimiter = new RateLimiter(rl ? TRACK_LIMIT : { limit: Number.MAX_SAFE_INTEGER, windowMs: 60_000 }, now);
 
   const limit = (req: FastifyRequest, reply: { header(k: string, v: string | number): unknown }, l: RateLimiter | undefined, key: string, scope: string) => {
@@ -344,7 +346,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("preHandler", async (req, reply) => {
     if (!auth) return;
     const path = req.url.split("?")[0]!;
-    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/points" || path === "/account" || path.startsWith("/account/");
+    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/claim/prepare" || path === "/claim/confirm" || path === "/points" || path === "/account" || path.startsWith("/account/");
     if (!isAccountRoute) return;
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
@@ -1170,6 +1172,36 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       const body = z.object({ code: z.string().min(4).max(32), knight: z.string().max(32).optional(), tier: z.string().max(32).optional() }).parse(req.body ?? {});
       try {
         const out = await opts.claimCodes.redeem(body.code, wallet, body.knight, body.tier);
+        return reply.status(201).send(out);
+      } catch (e) {
+        if (e instanceof ClaimError) throw claimServiceError(e);
+        throw e;
+      }
+    });
+
+    // Free Squire with the knight (docs/prd/claim-knight-mint.md): prepare builds the mint the user signs and pays the fee for.
+    app.post("/claim/prepare", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
+      if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
+      limit(req, reply, claimLimiter, "claim:" + wallet, "claim");
+      const body = z.object({ code: z.string().min(4).max(32), knight: z.string().max(32).optional(), tier: z.string().max(32).optional() }).parse(req.body ?? {});
+      try {
+        const out = await opts.claimCodes.prepareMint(body.code, wallet, body.knight, body.tier);
+        return reply.status(out.status === "opened" ? 201 : 200).send(out);
+      } catch (e) {
+        if (e instanceof ClaimError) throw claimServiceError(e);
+        throw e;
+      }
+    });
+    app.post("/claim/confirm", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
+      if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
+      limit(req, reply, claimConfirmLimiter, "claimconfirm:" + wallet, "claim");
+      const body = z.object({ code: z.string().min(4).max(32), signature: z.string().max(120).optional() }).parse(req.body ?? {});
+      try {
+        const out = await opts.claimCodes.confirmMint(body.code, wallet);
         return reply.status(201).send(out);
       } catch (e) {
         if (e instanceof ClaimError) throw claimServiceError(e);
