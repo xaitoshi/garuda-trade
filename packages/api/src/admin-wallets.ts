@@ -27,6 +27,8 @@ export interface AdminWalletRow {
 
 export interface WalletQuery {
   q?: string;
+  /** Exact address match (what the account page uses). */
+  wallet?: string;
   affiliate?: "yes" | "no";
   sort?: WalletSortKey;
   dir?: "asc" | "desc";
@@ -99,6 +101,7 @@ const keyOf = (r: AdminWalletRow, k: WalletSortKey): number | null =>
 export function filterAndSort(rows: AdminWalletRow[], q: WalletQuery): AdminWalletRow[] {
   const needle = (q.q ?? "").trim().toLowerCase();
   const kept = rows.filter((r) => {
+    if (q.wallet !== undefined && r.wallet !== q.wallet) return false;
     if (q.affiliate === "yes" && r.rateBps === null) return false;
     if (q.affiliate === "no" && r.rateBps !== null) return false;
     return !needle || r.wallet.toLowerCase().includes(needle) || (r.code?.toLowerCase().includes(needle) ?? false);

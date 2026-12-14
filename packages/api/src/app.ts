@@ -135,6 +135,9 @@ const rateBody = z.object({ rateBps: z.number().int() }).strict();
 const makeAffiliateBody = z.object({ rateBps: z.number().int(), code: z.string().trim().max(32).optional() }).strict();
 const walletsQuery = z.object({
   q: z.string().trim().max(64).optional(),
+  wallet: z.string().trim().max(64).optional(),
+  /** An account id: the directory row of the wallet that owns it. */
+  account: z.string().trim().max(64).optional(),
   affiliate: z.enum(["yes", "no"]).optional(),
   sort: z.enum(WALLET_SORT_KEYS).optional(),
   dir: z.enum(["asc", "desc"]).optional(),
@@ -964,7 +967,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         ref.store.referredCounts(),
         ref.defaultRate(),
       ]);
-      return listWallets({ sessions, accounts, codes, rates, referred, standardRateBps }, walletsQuery.parse(req.query ?? {}));
+      const { account, ...query } = walletsQuery.parse(req.query ?? {});
+      if (account !== undefined) {
+        const owner = accounts.find((a) => a.id === account)?.wallet;
+        if (!owner) throw new ServiceError(404, "not_found", "No account with that id, or it has no wallet");
+        query.wallet = owner;
+      }
+      return listWallets({ sessions, accounts, codes, rates, referred, standardRateBps }, query);
     });
     app.post<{ Params: { wallet: string } }>("/admin/wallets/:wallet/affiliate", async (req) => {
       const body = makeAffiliateBody.parse(req.body);

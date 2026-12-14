@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { AffiliateDesk } from "../components/AffiliateDesk";
 import { AdminAccounts } from "../components/AdminAccounts";
+import { AdminWallets } from "../components/AdminWallets";
 import { API_URL } from "../lib/config";
 import { pct, usd } from "../lib/format";
 
@@ -321,6 +322,7 @@ export function Admin() {
           <p>Payouts paid {overview.payouts?.count ?? 0} · ${overview.payouts?.totalUsd ?? 0}.</p>
           <p data-testid="admin-routing">Funded live routing: {overview.fundedLive?.mode}{overview.fundedLive?.halted ? " (halted)" : ""}{overview.fundedLive?.reason ? ` — ${overview.fundedLive.reason}` : ""}.</p>
           <AdminAccounts token={token} onError={setErr} />
+          <AdminWallets token={token} onError={setErr} />
           <AffiliateDesk token={token} onError={setErr} />
           <div style={{ display: "flex", gap: 8, margin: "8px 0 16px", flexWrap: "wrap" }}>
             <button className="btn btn-ghost btn-sm" type="button" onClick={() => void halt("/admin/funded-live/halt")}>Halt new exposure</button>

@@ -2,6 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, errorText } from "../lib/api";
 import { num, pct, pctSigned, px, usd, usdSigned } from "../lib/format";
+import { AffiliateControl } from "../components/AffiliateControl";
+import { CopyButton } from "../components/AdminWallets";
+import type { WalletPage, WalletRow } from "../lib/adminWallets";
 import { ADMIN_TOKEN_KEY, dateTime, statusClass, used, viaText, type AccountRow } from "../lib/adminAccounts";
 
 type Position = { symbol: string; side: "long" | "short"; size: number; entryPrice: number; markPrice: number; notional: number; unrealizedPnl: number; leverage: number; leverageCap?: number };
@@ -34,6 +37,26 @@ export function AdminAccount() {
   const token = sessionStorage.getItem(ADMIN_TOKEN_KEY) ?? "";
   const [d, setD] = useState<Detail | null>(null);
   const [err, setErr] = useState<string | null>(null);
+  const [owner, setOwner] = useState<{ row: WalletRow | null; standardRateBps: number } | null>(null);
+  const [reload, setReload] = useState(0);
+  // The account page only carries a shortened wallet, so the owner's full address and affiliate state come from the wallet directory.
+  const hasAccount = !!d;
+  const ownerWallet = owner?.row?.wallet;
+
+  useEffect(() => {
+    if (!token || !hasAccount) return;
+    let live = true;
+    api
+      .admin(token, `/admin/wallets?${new URLSearchParams({ account: id })}`)
+      .then((out) => {
+        const page = out as unknown as WalletPage;
+        if (live) setOwner({ row: page.wallets[0] ?? null, standardRateBps: page.standardRateBps });
+      })
+      .catch((e) => live && setErr(errorText(e)));
+    return () => {
+      live = false;
+    };
+  }, [token, id, hasAccount, reload]);
 
   useEffect(() => {
     if (!token) return;
@@ -66,6 +89,16 @@ export function AdminAccount() {
             <Stat label="open positions" value={String(d.positions.length)} tid="detail-positions-count" />
             <Stat label="balance" value={usd(d.money.balance, 2)} />
           </div>
+          {ownerWallet && owner?.row && (
+            <>
+              <h2>Affiliate</h2>
+              <div className="panel acct-admin-card" data-testid="detail-affiliate">
+                <div><span className="mono wallet-full">{ownerWallet}</span> <CopyButton text={ownerWallet} /></div>
+                <div className="mute">Referral code: {owner.row?.code ?? "none yet"} · referred signups {owner.row?.referred ?? 0}</div>
+                <AffiliateControl token={token} wallet={ownerWallet} code={owner.row?.code ?? null} rateBps={owner.row?.rateBps ?? null} standardRateBps={owner.standardRateBps} onChanged={() => setReload((n) => n + 1)} onError={setErr} />
+              </div>
+            </>
+          )}
           <h2>Rules</h2>
           <table className="verify-table" data-testid="detail-rules">
             <tbody>

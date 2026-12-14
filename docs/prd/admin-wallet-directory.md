@@ -19,6 +19,7 @@ A wallet is "known" when it appears in any of: `sessions.wallet` (sign-ins), the
 ## API (admin auth only, same as other /admin routes; routes exist only when referrals are configured)
 - `GET /admin/wallets` query: `q` (case-insensitive substring of the wallet or the referral code), `affiliate` (`yes` | `no`), `sort` (`lastSeen` default | `firstSeen` | `sessions` | `accounts` | `referred`), `dir` (default `desc`), `page` (from 1), `pageSize` (default 25, max 100).
   - Returns `{ total, page, pageSize, standardRateBps, wallets[] }`.
+  - Extra query for the account page: `account` (an account id: returns only that account's owner row, 404 for an unknown id) and `wallet` (exact address). `GET /admin/accounts/:id` is unchanged and still shows only the shortened wallet.
   - Wallet row: `wallet` (full, admin only), `firstSeen`, `lastSeen`, `sessions`, `accounts`, `activeChallenges`, `accountIds` (newest first, max 20), `code` | null, `rateBps` | null (null = not an affiliate), `referred`.
   - Ties break on wallet so paging is stable. Wallets with no last seen sort last.
 - `POST /admin/wallets/:wallet/affiliate` body `{ rateBps, code? }`.
@@ -27,13 +28,12 @@ A wallet is "known" when it appears in any of: `sessions.wallet` (sign-ins), the
   - If the wallet already has a code and a different custom `code` is passed: 409 `wallet_has_code` (nothing is written).
   - Sets the rate with the existing `setAffiliateRate`. Returns `{ affiliate: { wallet, rateBps, code, codeCreated, updatedAt } }`.
   - Editing a rate: existing `POST /admin/affiliates/:wallet/rate`. Revoking: existing `POST /admin/affiliates/:wallet/revoke` (the code stays, the rate returns to standard).
-- `GET /admin/accounts/:id` also returns `ownerWallet` (full wallet, admin only) so the detail page can show the affiliate control.
 
 ## UI
 - /admin: "Wallets" section above Affiliates. Search box (debounced), "Affiliates only" filter, sortable headers, paging. Columns: wallet (full, mono, Copy button), first seen, last seen, sign-ins, accounts, active challenges, referral code, referred, affiliate.
 - Affiliate cell: "Make affiliate" opens an inline form (rate %, custom code input only when the wallet has no code) with Save/Cancel. If already an affiliate: rate shown with Edit (inline rate) and Revoke. Errors from the API show in the page error line.
 - Row click opens the newest account's detail page when the wallet has accounts. Buttons, inputs and Copy do not trigger it.
-- Account detail page: an "Affiliate" panel with the same control for the owner wallet.
+- Account detail page: an "Affiliate" panel with the full owner wallet, a Copy button and the same control. It reads the owner row with `GET /admin/wallets?account=<id>`.
 
 ## Tests
 - API: list (all sources, counts, active challenges, sort, paging), search (wallet substring, code substring, no match), make affiliate with no code (random and custom), with an existing code, wrong custom code on a wallet that has one, rate not above default, bad rate, bad code, code taken, invalid wallet, auth required (401, and 404 when no admin token), edit then revoke through the existing routes shows up in the list.
@@ -44,7 +44,7 @@ A wallet is "known" when it appears in any of: `sessions.wallet` (sign-ins), the
 - T1 PRD.
 - T2 `AuthStore.walletActivity()` (memory + Pg), `ReferralStore.listCodes()` and `referredCounts()` (memory + Pg).
 - T3 `ReferralService.makeAffiliate`, `admin-wallets.ts` list builder.
-- T4 Routes + `ownerWallet` on account detail.
+- T4 Routes (`/admin/wallets`, `/admin/wallets/:wallet/affiliate`).
 - T5 API tests.
 - T6 Web: lib helpers, `AffiliateControl`, `AdminWallets`, wiring in Admin and AdminAccount.
 - T7 Web tests, typecheck, tests, build, screenshots with fake data.

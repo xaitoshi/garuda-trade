@@ -181,8 +181,6 @@ export async function accountDetail(svc: ChallengeService, id: string, codeFromR
   const fills = state.recentFills;
   return {
     account: buildRow(state, ch, codeFromRedemption),
-    /** The full owner address. Admin-only: the account row only carries the shortened one. */
-    ownerWallet: state.wallet,
     knight: state.knight,
     reviveOf: state.reviveOf,
     revivedBy: state.revivedBy,

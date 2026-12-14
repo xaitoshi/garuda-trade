@@ -210,13 +210,17 @@ describe("admin wallet directory: make affiliate", () => {
   });
 });
 
-describe("admin wallet directory: account detail", () => {
-  it("returns the full owner wallet to the admin", async () => {
-    const { app, a, squire } = await seed();
-    const res = await app.inject({ method: "GET", url: `/admin/accounts/${squire.id}`, headers: admin });
-    expect(res.statusCode).toBe(200);
-    expect(res.json().ownerWallet).toBe(a.address);
-    expect(res.json().account.wallet).not.toBe(a.address);
+describe("admin wallet directory: account page lookup", () => {
+  it("finds the owner's row from an account id, and the account detail itself still shows only the short wallet", async () => {
+    const { app, a, squire, old, c } = await seed();
+    const mine = await list(app, `?account=${squire.id}`);
+    expect(mine.total).toBe(1);
+    expect(mine.wallets[0]).toMatchObject({ wallet: a.address, accounts: 2 });
+    expect((await list(app, `?account=${old.id}`)).wallets[0].wallet).toBe(c.address);
+    expect((await list(app, `?wallet=${a.address}`)).total).toBe(1);
+    expect((await app.inject({ method: "GET", url: "/admin/wallets?account=ch_nope", headers: admin })).statusCode).toBe(404);
+    const detail = await app.inject({ method: "GET", url: `/admin/accounts/${squire.id}`, headers: admin });
+    expect(detail.body).not.toContain(a.address);
   });
 });
 
