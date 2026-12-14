@@ -321,3 +321,5 @@ button.wallet{cursor:pointer}
 .code-ok{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--bone)}
 .code-ok svg{flex:none;color:var(--fire)}
 .code-box .note{margin:0;font-size:13px}
+/* Code refused: small red print under the input (docs/prd/used-code-notice.md) */
+.code-box .code-error{font-size:12px;line-height:1.4;color:var(--red,#ff4953)}

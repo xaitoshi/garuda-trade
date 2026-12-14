@@ -17,7 +17,7 @@ import {
   leverageCap,
 } from "@garuda/risk-engine";
 import { PHOENIX_FEES } from "@garuda/sim-engine";
-import { ClaimError, type ClaimCodeService } from "./claim-codes.js";
+import { ClaimError, claimServiceError, type ClaimCodeService } from "./claim-codes.js";
 import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
 import type { FundedLivePort } from "./funded-live-port.js";
 import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier, challengeCounts } from "./transparency.js";
@@ -360,6 +360,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof ServiceError) {
+      const d = err.detail as Record<string, unknown> | undefined;
+      // Code failures carry only { reason } (docs/prd/used-code-notice.md); it is lifted to the top level. Other details (e.g. payouts) are unchanged.
+      if (d && typeof d === "object" && Object.keys(d).length === 1 && typeof d.reason === "string" && err.code.startsWith("code_"))
+        return reply.status(err.status).send({ error: err.code, message: err.message, reason: d.reason });
       return reply.status(err.status).send({ error: err.code, message: err.message, detail: err.detail });
     }
     if (err instanceof z.ZodError) {
@@ -1061,7 +1065,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       try {
         return await opts.claimCodes.lookup(req.query.code ?? "");
       } catch (e) {
-        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        if (e instanceof ClaimError) throw claimServiceError(e);
         throw e;
       }
     });
@@ -1075,7 +1079,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       try {
         return await opts.claimCodes.check(body.code, wallet, body.tier, body.quantity);
       } catch (e) {
-        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        if (e instanceof ClaimError) throw claimServiceError(e);
         throw e;
       }
     });
@@ -1090,7 +1094,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         const out = await opts.claimCodes.redeem(body.code, wallet, body.knight, body.tier);
         return reply.status(201).send(out);
       } catch (e) {
-        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        if (e instanceof ClaimError) throw claimServiceError(e);
         throw e;
       }
     });
@@ -1147,7 +1151,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         const created = await codes().generate({ ...body, actor: actorOf(req) });
         return reply.status(201).send({ codes: created });
       } catch (e) {
-        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        if (e instanceof ClaimError) throw claimServiceError(e);
         throw e;
       }
     });
@@ -1160,7 +1164,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       try {
         return { code: await codes().revoke(req.params.code) };
       } catch (e) {
-        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        if (e instanceof ClaimError) throw claimServiceError(e);
         throw e;
       }
     });

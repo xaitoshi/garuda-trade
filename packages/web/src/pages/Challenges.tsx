@@ -608,7 +608,7 @@ function CodeBox({ applied, tier, quantity, onApply, onRemove, busy, error, sign
         </button>
       </form>
       {!signedIn && <div className="mute note" data-testid="code-signin">Sign in to use a code.</div>}
-      {shown && <div className="dn note" role="alert" data-testid="code-error">{shown}</div>}
+      {shown && <div className="dn note code-error" role="alert" data-testid="code-error">{shown}</div>}
     </div>
   );
 }

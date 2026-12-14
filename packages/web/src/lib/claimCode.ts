@@ -57,7 +57,7 @@ const MESSAGES: Record<string, string> = {
   code_not_found: "That code is not valid.",
   code_expired: "This code has expired.",
   code_revoked: "This code has been revoked.",
-  code_already_redeemed: "This wallet already redeemed that code.",
+  code_already_redeemed: "You've already used this code.",
   code_exhausted: "This code has already been used.",
   code_squire_only: "That is a free Squire code. It only works on the Squire challenge.",
   code_is_free_squire: "That is a free Squire code. It only works on the Squire challenge.",
@@ -67,9 +67,20 @@ const MESSAGES: Record<string, string> = {
   not_found: "Codes are not available right now.",
 };
 
+/** Why the API refused a code (docs/prd/used-code-notice.md). */
+const REASONS: Record<string, string> = {
+  used: "This code has already been used.",
+  exhausted: "This code has already been used.",
+  already_used_by_wallet: "You've already used this code.",
+  expired: "This code has expired.",
+  revoked: "This code has been revoked.",
+  invalid: "That code is not valid.",
+};
+
 /** A clear message for a failed check or redeem. */
 export function codeErrorText(e: unknown): string {
   if (e instanceof ApiError) {
+    if (e.reason && REASONS[e.reason]) return REASONS[e.reason]!;
     if (MESSAGES[e.code]) return MESSAGES[e.code]!;
     if (e.status === 429) return MESSAGES.rate_limited!;
     if (e.status === 401) return MESSAGES.unauthorized!;

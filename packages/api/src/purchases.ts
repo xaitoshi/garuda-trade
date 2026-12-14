@@ -6,7 +6,7 @@ import { base58Encode } from "./base58.js";
 import { ChallengeService, ServiceError, reviveChallengeId } from "./service.js";
 import type { PaymentProvider, PaymentReceipt, PaymentRequest } from "./payments.js";
 import type { SquireSale } from "./squire-sale.js";
-import { ClaimError, normaliseClaimCode, type ClaimCodeService, type DiscountQuote } from "./claim-codes.js";
+import { ClaimError, claimServiceError, normaliseClaimCode, type ClaimCodeService, type DiscountQuote } from "./claim-codes.js";
 
 export type OrderKind = "challenge" | "revive";
 /**
@@ -254,7 +254,7 @@ const newOrderId = () => `ord_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
 
 /** A code failure at quote time reads the same as any other checkout refusal. */
 function asServiceError(e: unknown): unknown {
-  return e instanceof ClaimError ? new ServiceError(e.status, e.code, e.message) : e;
+  return e instanceof ClaimError ? claimServiceError(e) : e;
 }
 
 export const orderChallengeId = (orderId: string) => reviveChallengeId(orderId);
