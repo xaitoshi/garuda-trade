@@ -534,7 +534,25 @@ describe("launch HTTP routes", () => {
     const k = await app.inject({ method: "POST", url: "/purchases/challenge", headers: bearer(tok), payload: { tier: "knight" } });
     expect(k.statusCode).toBe(409);
     expect((await app.inject({ method: "GET", url: "/purchases/blockhash", headers: bearer(tok) })).json()).toEqual({ blockhash: "bh", lastValidBlockHeight: 1 });
-    expect((await app.inject({ method: "GET", url: "/launch" })).json().squire).toMatchObject({ state: "open", left: 99 });
+    // Display-only override: the public counter reads 93 while one slot is held.
+    expect((await app.inject({ method: "GET", url: "/launch" })).json().squire).toMatchObject({ state: "open", left: 93 });
+  });
+
+  it("SQUIRE_DISPLAY_LEFT changes only the reported left, never the cap or the slot limits", async () => {
+    expect(saleConfigFromEnv({}).displayLeft).toBe(93);
+    expect(saleConfigFromEnv({ SQUIRE_DISPLAY_LEFT: "auto" }).displayLeft).toBeNull();
+    expect(saleConfigFromEnv({ SQUIRE_DISPLAY_LEFT: "90" }).displayLeft).toBe(90);
+    expect(() => saleConfigFromEnv({ SQUIRE_DISPLAY_LEFT: "lots" })).toThrow();
+    const base = saleConfigFromEnv({ SQUIRE_SALE_OPEN: "true" });
+    const slots = new InMemorySlotStore();
+    const shown = new SquireSale({ ...base, displayLeft: 93 }, slots, true);
+    const real = new SquireSale({ ...base, displayLeft: null }, slots, true);
+    expect(await shown.status()).toMatchObject({ state: "open", cap: 100, left: 93 });
+    expect(await real.status()).toMatchObject({ state: "open", cap: 100, left: 100 });
+    expect(shown.slotLimit("anyone")).toBe(real.slotLimit("anyone"));
+    for (let i = 0; i < 100; i++) expect(await shown.hold(`o${i}`, Date.now() + HOUR, "anyone")).toBe(true);
+    expect(await shown.hold("o100", Date.now() + HOUR, "anyone")).toBe(false);
+    expect(await shown.status()).toMatchObject({ state: "sold_out", left: 0 });
   });
 
   it("GET /launch sets testSlot only for the signed-in allowlisted wallet, and never lists wallets", async () => {

@@ -34,6 +34,12 @@ export interface SaleConfig {
   testWallets: Set<string>;
   /** Paid tiers shown with a waitlist instead of checkout. */
   waitlistTiers: TierId[];
+  /**
+   * Display-only override (SQUIRE_DISPLAY_LEFT): when set, GET /launch reports `left` as this number, so the public
+   * counter reads e.g. 93. It is fixed until the override is removed. Never used for slot limits, sold-out checks or
+   * holds.
+   */
+  displayLeft?: number | null;
 }
 
 const PAID: TierId[] = ["squire", "knight", "paladin", "ascended"];
@@ -42,6 +48,11 @@ const PAID: TierId[] = ["squire", "knight", "paladin", "ascended"];
 export const DEFAULT_SQUIRE_SALE_CAP = 101;
 /** Public cap shown in the UI when SQUIRE_DISPLAY_CAP is unset, capped by the enforced cap. */
 export const DEFAULT_SQUIRE_DISPLAY_CAP = 100;
+/**
+ * Temporary public counter override, used when SQUIRE_DISPLAY_LEFT is unset: the Squire pill reads 93 of 100 left
+ * (1 sold + 6 free-code claims out of 100). Set SQUIRE_DISPLAY_LEFT=auto to show the real remaining count again.
+ */
+export const DEFAULT_SQUIRE_DISPLAY_LEFT: number | null = 93;
 
 function wholeCap(raw: string, name: string): number {
   const n = Number(raw);
@@ -62,7 +73,9 @@ export function saleConfigFromEnv(env: Record<string, string | undefined>): Sale
   const override = ov === "true" ? "open" : ov === "false" ? "closed" : "auto";
   const testWallets = new Set((env.SQUIRE_SALE_TEST_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
   const wl = (env.WAITLIST_TIERS ?? "knight,paladin,ascended").split(",").map((s) => s.trim().toLowerCase()).filter((t): t is TierId => (PAID as string[]).includes(t) && t !== "squire");
-  return { sale: SQUIRE_SALE, tier: "squire", cap, displayCap, opensAt, override, testWallets, waitlistTiers: wl };
+  const dlRaw = (env.SQUIRE_DISPLAY_LEFT ?? "").trim().toLowerCase();
+  const displayLeft = dlRaw === "" ? DEFAULT_SQUIRE_DISPLAY_LEFT : dlRaw === "auto" || dlRaw === "off" ? null : wholeCap(dlRaw, "SQUIRE_DISPLAY_LEFT");
+  return { sale: SQUIRE_SALE, tier: "squire", cap, displayCap, opensAt, override, testWallets, waitlistTiers: wl, displayLeft };
 }
 
 export interface SlotStore {
@@ -252,7 +265,10 @@ export class SquireSale {
     else if (!this.checkoutOn) state = "closed";
     else if (left <= 0) state = "sold_out";
     else state = "open";
-    return { tier: this.config.tier, state, opensAt: this.config.opensAt, cap: this.config.displayCap, left, sold: Math.min(sold, this.config.displayCap), checkout: this.checkoutOn };
+    let shown = left;
+    const dl = this.config.displayLeft;
+    if (dl !== undefined && dl !== null && left > 0) shown = Math.min(this.config.displayCap, dl);
+    return { tier: this.config.tier, state, opensAt: this.config.opensAt, cap: this.config.displayCap, left: shown, sold: Math.min(sold, this.config.displayCap), checkout: this.checkoutOn };
   }
 
   async status(): Promise<SaleStatus> {
