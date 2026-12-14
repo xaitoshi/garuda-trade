@@ -19,6 +19,7 @@ import {
 import { PHOENIX_FEES } from "@garuda/sim-engine";
 import { ClaimError, claimServiceError, type ClaimCodeService } from "./claim-codes.js";
 import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
+import type { PointsService } from "./points.js";
 import type { FundedLivePort } from "./funded-live-port.js";
 import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier, challengeCounts } from "./transparency.js";
 import { CANDLE_TIMEFRAMES, type CandleTimeframe, type MarketSnapshot } from "@garuda/market-data";
@@ -68,6 +69,9 @@ const purchaseChallengeBody = z.object({
   quantity: z.number().int().min(1).max(MAX_ACCOUNTS_PER_CHECKOUT).optional(),
   /** Discount code (usd_off / pct_off). The price is always computed on the server; there is no client amount. */
   code: z.string().trim().min(1).max(32).optional(),
+  /** Garuda Points: take points off after the code. The server clamps to min(points, balance, 50% of the total). */
+  usePoints: z.boolean().optional(),
+  points: z.number().int().min(0).max(100_000_000).optional(),
 });
 const waitlistBody = z.object({ tier: z.string().min(1).max(20), email: z.string().min(3).max(320) });
 const purchaseReviveBody = z.object({ challengeId: z.string().min(1).max(64), wallet: z.string().min(1).max(64).optional() });
@@ -182,6 +186,8 @@ export interface AppOptions {
   adminWallets?: string[];
   /** Squire claim codes. Absent: /claim and /admin/claim-codes answer 404. */
   claimCodes?: ClaimCodeService;
+  /** Garuda Points (GET /points). Absent: 404. */
+  points?: PointsService;
   /** Funded live routing. Absent means disabled. */
   fundedLive?: FundedLivePort;
   /** Public reserve address. Empty means the verify panel shows an empty state. */
@@ -318,7 +324,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("preHandler", async (req, reply) => {
     if (!auth) return;
     const path = req.url.split("?")[0]!;
-    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/account" || path.startsWith("/account/");
+    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/points" || path === "/account" || path.startsWith("/account/");
     if (!isAccountRoute) return;
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
@@ -851,7 +857,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const wallet = buyer(req, body.wallet);
     // A code is a guessable secret: quotes that carry one share the claim-code rate limit with /claim/check.
     if (body.code) limit(req, reply, claimLimiter, "claim:" + wallet, "claim");
-    return reply.status(201).send(await purchases().quoteChallenge({ wallet, tier: body.tier as TierId, knightAsset: body.knightAsset, knightName: body.knightName, quantity: body.quantity, code: body.code }));
+    return reply.status(201).send(await purchases().quoteChallenge({ wallet, tier: body.tier as TierId, knightAsset: body.knightAsset, knightName: body.knightName, quantity: body.quantity, code: body.code, usePoints: body.usePoints, points: body.points }));
   });
 
   /** How many accounts of a tier this wallet may still buy: min(per checkout, per-wallet limit minus what it holds). */
@@ -865,6 +871,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.post("/purchases/revive", async (req, reply) => {
     const body = purchaseReviveBody.parse(req.body);
     return reply.status(201).send(await purchases().quoteRevive({ wallet: buyer(req, body.wallet), challengeId: body.challengeId }));
+  });
+
+  /** Garuda Points for the signed-in wallet: balance, holds, and the latest ledger rows. */
+  app.get("/points", async (req) => {
+    if (!opts.points) throw new ServiceError(404, "not_found", "Not found");
+    return opts.points.view(buyer(req, (req.query as { wallet?: string }).wallet));
   });
 
   app.get("/purchases", async (req) => ({ orders: await purchases().list(buyer(req, (req.query as { wallet?: string }).wallet)) }));

@@ -24,7 +24,9 @@ import {
   MemoryReferralStore,
   MemoryTradingStore,
   PayoutService,
+  InMemoryPointsStore,
   PaymentRequiredProvider,
+  PointsService,
   PurchaseService,
   ReferralService,
   SquireSale,
@@ -43,7 +45,9 @@ let skewMs = 0;
 const market = new ReplayProvider(loadRecordedMarkets());
 const knights = new FakeKnights();
 const usdc = new FakeUsdc();
+const points = new PointsService(new InMemoryPointsStore(), () => Date.now() + skewMs);
 const service = new ChallengeService({
+  onMilestone: (m) => points.creditMilestone(m).then(() => undefined),
   market,
   store: new InMemoryChallengeStore(),
   now: () => Date.now() + skewMs,
@@ -58,6 +62,7 @@ const referrals = new ReferralService({ store: new MemoryReferralStore() });
 const purchases = new PurchaseService({
   service,
   usdc,
+  points,
   onFulfilled: async (o) => {
     await referrals.recordPurchase({ orderId: o.id, wallet: o.wallet, kind: o.kind, amountUsd: o.amountUsd });
   },
@@ -90,6 +95,7 @@ const app = buildApp({
   referrals,
   launch,
   claimCodes,
+  points,
   logger: false,
   corsOrigins: process.env.GARUDA_CORS_ORIGIN ? process.env.GARUDA_CORS_ORIGIN.split(",") : undefined,
   // any origin: wallets (Phantom, Solflare) refuse a sign-in message whose domain is not the page's host, and the stub
@@ -195,6 +201,16 @@ app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>
     return reply.send({ ok: true });
   }
   if (!wallet) return reply.code(400).send({ error: "wallet required" });
+  if (scenario === "points") {
+    // Screens only: a points balance without buying (a stub adjustment row).
+    const pts = Number((req.body as { points?: number }).points ?? 1240);
+    await points.credit({ wallet, reason: "admin", points: pts, ref: "stub", key: "stub:" + wallet + ":" + Date.now() });
+    return reply.send({ ok: true, balance: (await points.balance(wallet)).balance });
+  }
+  if (scenario === "points-bonus") {
+    await points.credit({ wallet, reason: "pass", points: 975, ref: "stub", key: "stub-pass:" + wallet + ":" + Date.now() });
+    return reply.send({ ok: true });
+  }
   if (scenario === "wounded") {
     const c = await service.create({ tier: "squire", wallet, knight: "Sir Pudding" }, { paid: paid() });
     await openLong(c.id, 9000);
