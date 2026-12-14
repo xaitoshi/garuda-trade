@@ -23,6 +23,7 @@ import { Rev } from "./pages/Rev";
 import { PublicAccount } from "./pages/PublicAccount";
 import { Claim } from "./pages/Claim";
 import { Admin } from "./pages/Admin";
+import { AdminAccount } from "./pages/AdminAccount";
 import { LevelPreview } from "./pages/LevelPreview";
 import { Payouts } from "./pages/Payouts";
 import { CalledIt } from "./pages/CalledIt";
@@ -101,6 +102,7 @@ function Shell() {
         <Route path="/a/:id" element={<PublicAccount />} />
         <Route path="/claim" element={<Claim />} />
         <Route path="/admin" element={<Admin />} />
+        <Route path="/admin/accounts/:id" element={<AdminAccount />} />
         <Route path="/preview/level-up" element={<LevelPreview />} />
         <Route path="/payouts" element={<Payouts />} />
         <Route path="/calledit" element={<CalledIt />} />
