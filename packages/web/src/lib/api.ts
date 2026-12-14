@@ -7,6 +7,8 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly detail?: unknown,
+    /** Code failures: used, exhausted, already_used_by_wallet, expired, revoked, invalid (docs/prd/used-code-notice.md). */
+    readonly reason?: string,
   ) {
     super(message);
   }
@@ -50,9 +52,9 @@ async function call<T>(path: string, init: { method?: string; body?: unknown; he
     data = undefined;
   }
   if (res.ok || init.okStatuses?.includes(res.status)) return data as T;
-  const d = (data ?? {}) as { error?: string; message?: string; detail?: unknown };
+  const d = (data ?? {}) as { error?: string; message?: string; detail?: unknown; reason?: unknown };
   if (res.status === 401 && token) onUnauthorized?.();
-  throw new ApiError(res.status, d.error ?? `http_${res.status}`, d.message ?? d.error ?? `Request failed (${res.status})`, d.detail);
+  throw new ApiError(res.status, d.error ?? `http_${res.status}`, d.message ?? d.error ?? `Request failed (${res.status})`, d.detail, typeof d.reason === "string" ? d.reason : undefined);
 }
 
 const post = <T>(path: string, body?: unknown, headers?: Record<string, string>, okStatuses?: number[]) => call<T>(path, { method: "POST", body: body ?? {}, headers, okStatuses });

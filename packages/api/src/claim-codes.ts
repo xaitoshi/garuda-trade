@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Db } from "@garuda/db";
 import { CHALLENGE_FEES_USD } from "@garuda/chain";
 import { TIERS } from "@garuda/risk-engine";
-import type { ChallengeService } from "./service.js";
+import { ServiceError, type ChallengeService } from "./service.js";
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -214,7 +214,7 @@ export class ClaimCodeService {
   /** Public check. Does not say who redeemed it. */
   async lookup(code: string): Promise<{ code: string; status: ClaimCodeStatus; kind: ClaimKind; value?: number; tier?: "squire"; accountSize?: number; expiresAt?: number }> {
     const row = await this.store.get(normalise(code));
-    if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid");
+    if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid", "invalid");
     const status = claimCodeStatus(row, this.now());
     const free = row.kind === "free_squire";
     return {
@@ -285,7 +285,7 @@ export class ClaimCodeService {
     if (!key) throw new ClaimError(400, "code_required", "Enter a code");
     return this.store.withCode(key, async (row) => {
       const now = this.now();
-      if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid");
+      if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid", "invalid");
       if (row.kind === "free_squire") throw new ClaimError(400, "code_is_free_squire", "This code gives a free Squire. Use Claim free Squire instead of paying.");
       const q = this.discountQuote(row, i.wallet, now, i.tier, i.quantity);
       row.redemptions = row.redemptions.filter((r) => !(r.status === "reserved" && (r.wallet === i.wallet || (r.expiresAt ?? 0) <= now)));
@@ -344,11 +344,11 @@ function assertSquireTier(tier: string | undefined): void {
 /** The redeem gates, shared by redeem and the validate-only check. Fails closed on revoked and expired codes. */
 function assertRedeemable(row: ClaimCode | undefined, wallet: string, now: number): asserts row is ClaimCode {
   if (row && row.kind !== "free_squire") throw new ClaimError(400, "code_not_free", "This is a discount code. Enter it at checkout.");
-  if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid");
-  if (row.revokedAt) throw new ClaimError(410, "code_revoked", "This code has been revoked");
-  if (row.redemptions.some((r) => r.wallet === wallet)) throw new ClaimError(409, "code_already_redeemed", "This wallet already redeemed that code");
-  if (row.expiresAt !== undefined && row.expiresAt <= now) throw new ClaimError(410, "code_expired", "This code has expired");
-  if (row.uses >= row.maxUses) throw new ClaimError(409, "code_exhausted", "This code has already been used");
+  if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid", "invalid");
+  if (row.revokedAt) throw new ClaimError(410, "code_revoked", "This code has been revoked", "revoked");
+  if (row.redemptions.some((r) => r.wallet === wallet)) throw new ClaimError(409, "code_already_redeemed", "This wallet already redeemed that code", "already_used_by_wallet");
+  if (row.expiresAt !== undefined && row.expiresAt <= now) throw new ClaimError(410, "code_expired", "This code has expired", "expired");
+  if (row.uses >= row.maxUses) throw new ClaimError(409, "code_exhausted", "This code has already been used", exhaustedReason(row));
 }
 
 export interface DiscountQuote {
@@ -370,11 +370,11 @@ export type CheckResult =
 
 /** Revoked, expired, this wallet already used it, or every use taken (used plus other wallets' live reservations). Fails closed. */
 function assertDiscountUsable(row: ClaimCode, wallet: string, now: number): void {
-  if (row.revokedAt) throw new ClaimError(410, "code_revoked", "This code has been revoked");
-  if (row.redemptions.some((r) => r.wallet === wallet && isUsed(r))) throw new ClaimError(409, "code_already_redeemed", "This wallet already used that code");
-  if (row.expiresAt !== undefined && row.expiresAt <= now) throw new ClaimError(410, "code_expired", "This code has expired");
+  if (row.revokedAt) throw new ClaimError(410, "code_revoked", "This code has been revoked", "revoked");
+  if (row.redemptions.some((r) => r.wallet === wallet && isUsed(r))) throw new ClaimError(409, "code_already_redeemed", "This wallet already used that code", "already_used_by_wallet");
+  if (row.expiresAt !== undefined && row.expiresAt <= now) throw new ClaimError(410, "code_expired", "This code has expired", "expired");
   const taken = row.redemptions.filter((r) => r.wallet !== wallet && (isUsed(r) || isLiveReservation(r, now))).length;
-  if (taken >= row.maxUses) throw new ClaimError(409, "code_exhausted", "This code has already been used");
+  if (taken >= row.maxUses) throw new ClaimError(409, "code_exhausted", "This code has already been used", exhaustedReason(row));
 }
 
 /** The discount in whole cents. A discount at or above the total (or a total under one cent) is not allowed: no $0 order. */
@@ -388,15 +388,28 @@ export function priceWithDiscount(row: Pick<ClaimCode, "kind" | "value">, listUs
   return { discountUsd: off / 100, totalUsd: (listCents - off) / 100 };
 }
 
+/** Why a code cannot be used, for the checkout notice (docs/prd/used-code-notice.md). */
+export type CodeReason = "used" | "exhausted" | "already_used_by_wallet" | "expired" | "revoked" | "invalid";
+
 export class ClaimError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
     message: string,
+    /** Set on code failures the checkout explains (used, exhausted, already_used_by_wallet, expired, revoked, invalid). */
+    readonly reason?: CodeReason,
   ) {
     super(message);
   }
 }
+
+/** A ClaimError as the ServiceError the routes throw, keeping its reason for the response body. */
+export function claimServiceError(e: ClaimError): ServiceError {
+  return new ServiceError(e.status, e.code, e.message, e.reason ? { reason: e.reason } : undefined);
+}
+
+/** Single-use code already used: "used". Multi-use code out of uses: "exhausted". */
+const exhaustedReason = (row: ClaimCode): CodeReason => (row.maxUses <= 1 ? "used" : "exhausted");
 
 export function normaliseClaimCode(code: string): string {
   return normalise(code);

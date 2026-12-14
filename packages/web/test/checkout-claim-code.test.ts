@@ -22,7 +22,7 @@ describe("checkout claim code (web)", () => {
     expect(codeErrorText(new ApiError(404, "code_not_found", "x"))).toBe("That code is not valid.");
     expect(codeErrorText(new ApiError(410, "code_expired", "x"))).toBe("This code has expired.");
     expect(codeErrorText(new ApiError(410, "code_revoked", "x"))).toBe("This code has been revoked.");
-    expect(codeErrorText(new ApiError(409, "code_already_redeemed", "x"))).toBe("This wallet already redeemed that code.");
+    expect(codeErrorText(new ApiError(409, "code_already_redeemed", "x"))).toBe("You've already used this code.");
     expect(codeErrorText(new ApiError(409, "code_exhausted", "x"))).toBe("This code has already been used.");
     expect(codeErrorText(new ApiError(400, "code_squire_only", "x"))).toBe("That is a free Squire code. It only works on the Squire challenge.");
     expect(codeErrorText(new ApiError(400, "discount_exceeds_price", "This code takes $50.00 off, which is not less than the Knight order total of $39.00."))).toContain("not less than");
@@ -41,5 +41,17 @@ describe("checkout claim code (web)", () => {
     expect(isDiscountCode(null)).toBe(false);
     expect(discountSummary(usd)).toBe("$20.00 off");
     expect(discountSummary(pct)).toBe("15% off ($14.85)");
+  });
+
+  it("uses the API reason for the used-code notice (docs/prd/used-code-notice.md)", () => {
+    const err = (status: number, code: string, reason: string) => new ApiError(status, code, "x", undefined, reason);
+    expect(codeErrorText(err(409, "code_exhausted", "used"))).toBe("This code has already been used.");
+    expect(codeErrorText(err(409, "code_exhausted", "exhausted"))).toBe("This code has already been used.");
+    expect(codeErrorText(err(409, "code_already_redeemed", "already_used_by_wallet"))).toBe("You've already used this code.");
+    expect(codeErrorText(err(410, "code_expired", "expired"))).toBe("This code has expired.");
+    expect(codeErrorText(err(410, "code_revoked", "revoked"))).toBe("This code has been revoked.");
+    expect(codeErrorText(err(404, "code_not_found", "invalid"))).toBe("That code is not valid.");
+    // an unknown reason falls back to the error code
+    expect(codeErrorText(err(409, "code_exhausted", "something_new"))).toBe("This code has already been used.");
   });
 });
