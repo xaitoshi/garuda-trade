@@ -91,6 +91,25 @@ export interface KnightNft {
   assetAddress(orderId: string): string;
 }
 
+/** Buyer-paid knight mint (free Squire claims, docs/prd/claim-knight-mint.md): the user's wallet pays the fee and the rent. */
+export interface UserMintInput extends MintKnightInput {
+  /** Fee payer and rent payer. Adds the last signature in the wallet. */
+  payer: string;
+}
+
+export interface UserMintTx {
+  /** Legacy transaction, base64 wire format, pre-signed by the asset key and the collection authority. The payer slot is empty. */
+  transaction: string;
+  asset: string;
+  blockhash: string;
+  lastValidBlockHeight: number;
+}
+
+export interface UserPaidKnightMint {
+  /** Build (never send) one transaction that creates the order's knight with the user as fee and rent payer. */
+  buildUserMint(input: UserMintInput): Promise<UserMintTx>;
+}
+
 /** Fee schedule in USDC (rulebook section 3). */
 export const CHALLENGE_FEES_USD: Record<Exclude<TierId, "demo">, number> = { squire: TIERS.squire.fee, knight: TIERS.knight.fee, paladin: TIERS.paladin.fee, ascended: TIERS.ascended.fee };
 

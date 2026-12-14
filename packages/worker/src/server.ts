@@ -395,7 +395,9 @@ if (liveHolder.current?.mode === "live") {
     }, ms);
   }
 }
-const claimCodes = new ClaimCodeService(claimStore, service);
+// Free Squire codes mint the knight in a transaction the user signs and pays the fee for (docs/prd/claim-knight-mint.md).
+const claimKnights = mainnetKnights ?? knights;
+const claimCodes = new ClaimCodeService(claimStore, service, Date.now, claimKnights ? { knights: claimKnights, cluster: mainnetKnights ? "mainnet-beta" : "devnet" } : {});
 const payouts = payoutExecutor ? new PayoutService({ service, executor: payoutExecutor, store: payoutStore }) : undefined;
 const referrals = new ReferralService({ store: referralStore });
 const onFulfilled = async (o: { id: string; wallet: string; kind: string; amountUsd: number }) => {

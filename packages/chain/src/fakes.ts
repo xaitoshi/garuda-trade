@@ -1,10 +1,10 @@
 import { tierMetadataUri, sameAttrs } from "./metadata.js";
 import { PayoutChainError, type PayoutExecutor, type PayoutLookup, type PayoutRequest, type PayoutSubmitResult } from "./payouts.js";
 import type { RefundInput, UsdcChain, VerifyPaymentInput, VerifyPaymentResult } from "./usdc.js";
-import type { KnightInfo, KnightNft, MintKnightInput, MintKnightResult, UpdateKnightInput } from "./types.js";
+import type { KnightInfo, KnightNft, MintKnightInput, MintKnightResult, UpdateKnightInput, UserMintInput, UserMintTx, UserPaidKnightMint } from "./types.js";
 
 /** In-memory knight chain for service tests: same rules the real one enforces (frozen assets cannot move, mint is idempotent per order). */
-export class FakeKnights implements KnightNft {
+export class FakeKnights implements KnightNft, UserPaidKnightMint {
   readonly collection = "FakeCollection1111111111111111111111111111111";
   readonly assets = new Map<string, KnightInfo>();
   readonly mintedByOrder = new Map<string, string>();
@@ -37,6 +37,28 @@ export class FakeKnights implements KnightNft {
     this.mintedByOrder.set(i.orderId, asset);
     this.log.push(`mint ${asset} -> ${i.owner}`);
     return { asset, signature: `mintsig_${asset}`, alreadyMinted: false };
+  }
+
+  /** Built (unsent) buyer-paid mints by asset. `landUserMint` plays the wallet sending one. */
+  readonly userMints = new Map<string, UserMintInput>();
+  userMintCalls = 0;
+
+  async buildUserMint(i: UserMintInput): Promise<UserMintTx> {
+    const asset = this.assetAddress(i.orderId);
+    this.userMintCalls++;
+    this.userMints.set(asset, { ...i, attrs: { ...i.attrs } });
+    const transaction = Buffer.from(JSON.stringify({ fake: "user-mint", asset, payer: i.payer, owner: i.owner })).toString("base64");
+    return { transaction, asset, blockhash: "FakeBlockhash111111111111111111111111111111", lastValidBlockHeight: 1 };
+  }
+
+  /** The user's signed transaction landed: the asset now exists, owned by the claim's wallet. Idempotent. */
+  landUserMint(asset: string): void {
+    const i = this.userMints.get(asset);
+    if (!i) throw new Error("no user mint built for " + asset);
+    if (this.assets.has(asset)) return;
+    this.assets.set(asset, { ...i.attrs, asset, owner: i.owner, frozen: i.frozen, name: i.name, uri: tierMetadataUri("http://fake", i.attrs.tier), genuine: true });
+    this.mintedByOrder.set(i.orderId, asset);
+    this.log.push("usermint " + asset + " -> " + i.owner + " paid by " + i.payer);
   }
 
   async update(i: UpdateKnightInput): Promise<string | undefined> {

@@ -132,6 +132,10 @@ export const api = {
   setListing: (id: string, listed: boolean, showWallet: boolean) => call<ChallengeState>(`/challenges/${id}/listing`, { method: "PUT", body: { listed, showWallet } }),
   lookupCode: (code: string) => call<{ code: string; status: string; tier: string; accountSize: number }>(`/claim/lookup?code=${encodeURIComponent(code)}`, { auth: false }),
   redeemCode: (code: string, knight?: string, tier?: TierId) => post<{ state: ChallengeState }>(`/claim/redeem`, { code, knight, ...(tier ? { tier } : {}) }),
+  /** Free Squire with the knight: build the mint the wallet signs (or open directly when knights are off). */
+  prepareClaim: (code: string, knight?: string, tier?: TierId) => post<import("./claimMint").ClaimPrepare>("/claim/prepare", { code, knight, ...(tier ? { tier } : {}) }),
+  /** Opens the account once the claim's knight is onchain. 409 mint_not_found until then. */
+  confirmClaim: (code: string) => post<import("./claimMint").ClaimConfirm>("/claim/confirm", { code }),
   /** Validate only: same errors as redeem, writes nothing. Signed in. */
   checkCode: (code: string, tier: TierId = "squire", quantity?: number) => post<import("./claimCode").CodeCheck>(`/claim/check`, { code, tier, ...(quantity && quantity > 1 ? { quantity } : {}) }),
   admin: (token: string, path: string, method = "GET", body?: unknown) =>

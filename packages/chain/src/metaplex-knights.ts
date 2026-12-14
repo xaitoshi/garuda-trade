@@ -14,6 +14,7 @@ import {
 } from "@metaplex-foundation/mpl-core";
 import { mplToolbox } from "@metaplex-foundation/mpl-toolbox";
 import {
+  createNoopSigner,
   createSignerFromKeypair,
   generateSigner,
   keypairIdentity,
@@ -29,7 +30,7 @@ import { createUmi } from "@metaplex-foundation/umi-bundle-defaults";
 import { base58 } from "@metaplex-foundation/umi/serializers";
 import { assertDevnetUrl } from "./cluster.js";
 import { COLLECTION_NAME, collectionMetadataUri, fromAttributeList, tierMetadataUri, sameAttrs, toAttributeList } from "./metadata.js";
-import type { KnightInfo, KnightNft, MintKnightInput, MintKnightResult, UpdateKnightInput } from "./types.js";
+import type { KnightInfo, KnightNft, MintKnightInput, MintKnightResult, UpdateKnightInput, UserMintInput, UserMintTx, UserPaidKnightMint } from "./types.js";
 
 export interface MetaplexKnightsOptions {
   /**
@@ -76,7 +77,7 @@ export function knightAssetAddress(authority: Keypair, orderId: string): string 
 const FREEZE = "permanentFreezeDelegate" as const;
 
 /** Metaplex Core implementation of the knight NFT seam. Devnet, unless `allowMainnet` (the knight-mint config) is set. */
-export class MetaplexCoreKnights implements KnightNft {
+export class MetaplexCoreKnights implements KnightNft, UserPaidKnightMint {
   readonly umi: Umi;
   readonly authority: KeypairSigner;
   private collectionKey?: PublicKey;
@@ -207,6 +208,37 @@ export class MetaplexCoreKnights implements KnightNft {
       ],
     }).sendAndConfirm(this.umi);
     return { asset: signer.publicKey, signature: base58.deserialize(res.signature)[0], alreadyMinted: false };
+  }
+
+  /**
+   * Buyer-paid mint for a free Squire claim: the same Core create as `mint` (same asset address, plugins and URI), but the
+   * user's wallet is the fee payer and rent payer. The server signs only as the asset key and the collection authority, and
+   * never sends: the wallet adds its signature and sends it. Nothing here costs the mint key any SOL.
+   */
+  async buildUserMint(input: UserMintInput): Promise<UserMintTx> {
+    const asset = createSignerFromKeypair(this.umi, knightAssetKeypair(this.umi, this.opts.authority.secretKey, input.orderId));
+    const payer = createNoopSigner(publicKey(input.payer));
+    const ix = create(this.umi, {
+      asset,
+      collection: { publicKey: publicKey(this.collection), oracles: [], lifecycleHooks: [] },
+      name: input.name,
+      uri: tierMetadataUri(this.baseUrl, input.attrs.tier),
+      owner: publicKey(input.owner),
+      payer,
+      authority: this.authority,
+      plugins: [
+        { type: "Attributes", attributeList: toAttributeList(input.attrs), authority: { type: "UpdateAuthority" } },
+        { type: "PermanentFreezeDelegate", frozen: input.frozen, authority: { type: "UpdateAuthority" } },
+      ],
+    });
+    const bh = await this.umi.rpc.getLatestBlockhash({ commitment: "confirmed" });
+    const tx = await ix.setFeePayer(payer).useLegacyVersion().setBlockhash(bh).buildAndSign(this.umi);
+    return {
+      transaction: Buffer.from(this.umi.transactions.serialize(tx)).toString("base64"),
+      asset: asset.publicKey,
+      blockhash: bh.blockhash,
+      lastValidBlockHeight: bh.lastValidBlockHeight,
+    };
   }
 
   async update(input: UpdateKnightInput): Promise<string | undefined> {
