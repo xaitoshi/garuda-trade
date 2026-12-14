@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { AffiliateDesk } from "../components/AffiliateDesk";
+import { AdminAccounts } from "../components/AdminAccounts";
 import { API_URL } from "../lib/config";
 import { pct, usd } from "../lib/format";
 
@@ -230,6 +231,11 @@ export function Admin() {
     }
   };
 
+  // Coming back from an account page: the token is still in this tab, so reopen the desk without asking again.
+  useEffect(() => {
+    if (token) void load();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const generate = async () => {
     setErr(null);
     try {
@@ -314,6 +320,7 @@ export function Admin() {
           <p>Codes issued {overview.codes?.issued ?? 0}, claimed {overview.codes?.claimed ?? 0}, unused {overview.codes?.unused ?? 0}.</p>
           <p>Payouts paid {overview.payouts?.count ?? 0} · ${overview.payouts?.totalUsd ?? 0}.</p>
           <p data-testid="admin-routing">Funded live routing: {overview.fundedLive?.mode}{overview.fundedLive?.halted ? " (halted)" : ""}{overview.fundedLive?.reason ? ` — ${overview.fundedLive.reason}` : ""}.</p>
+          <AdminAccounts token={token} onError={setErr} />
           <AffiliateDesk token={token} onError={setErr} />
           <div style={{ display: "flex", gap: 8, margin: "8px 0 16px", flexWrap: "wrap" }}>
             <button className="btn btn-ghost btn-sm" type="button" onClick={() => void halt("/admin/funded-live/halt")}>Halt new exposure</button>

@@ -30,3 +30,8 @@
 .admin-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
 @media(max-width:800px){.admin-stats{grid-template-columns:1fr 1fr}}
 .admin-stats b{display:block;font-size:22px}
+.admin-accounts tr.row-link{cursor:pointer}
+.admin-accounts tr.row-link:hover,.admin-accounts tr.row-link:focus-visible{background:#ffffff0a;outline:none}
+.admin-accounts th,.admin-accounts td{white-space:nowrap}
+.admin-accounts .sort-btn{all:unset;cursor:pointer}
+.admin-accounts .sort-btn:hover{text-decoration:underline}

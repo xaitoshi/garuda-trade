@@ -18,6 +18,7 @@ import {
 } from "@garuda/risk-engine";
 import { PHOENIX_FEES } from "@garuda/sim-engine";
 import { ClaimError, type ClaimCodeService } from "./claim-codes.js";
+import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
 import type { FundedLivePort } from "./funded-live-port.js";
 import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier, challengeCounts } from "./transparency.js";
 import { CANDLE_TIMEFRAMES, type CandleTimeframe, type MarketSnapshot } from "@garuda/market-data";
@@ -1106,6 +1107,29 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         payouts: { count: paid.length, totalUsd: Math.round(paid.reduce((s, p) => s + p.amountUsd, 0) * 100) / 100 },
         fundedLive: opts.fundedLive ? await opts.fundedLive.status() : { mode: "disabled", halted: false, markets: [], dailyPnlUsd: 0, exposureUsd: 0 },
       };
+    });
+    // Read-only account desk: which accounts are live, their rule usage, positions and trades. Admin auth only (the preHandler hook above).
+    const claimCodeByChallenge = async (): Promise<Map<string, string>> => {
+      const out = new Map<string, string>();
+      if (!opts.claimCodes) return out;
+      for (const c of await opts.claimCodes.list()) for (const k of c.claimers) out.set(k.challengeId, c.code);
+      return out;
+    };
+    const accountsQuery = z.object({
+      scope: z.enum(["live", "all"]).optional(),
+      stage: z.enum(["evaluation", "funded"]).optional(),
+      status: z.enum(["active", "passed", "wounded"]).optional(),
+      tier: z.enum(["demo", "squire", "knight", "paladin", "ascended"]).optional(),
+      sort: z.enum(SORT_KEYS).optional(),
+      dir: z.enum(["asc", "desc"]).optional(),
+      page: z.coerce.number().int().min(1).max(10_000).optional(),
+      pageSize: z.coerce.number().int().min(1).max(100).optional(),
+    });
+    app.get("/admin/accounts", async (req) => listAccounts(svc, accountsQuery.parse(req.query ?? {}), await claimCodeByChallenge()));
+    app.get<{ Params: { id: string } }>("/admin/accounts/:id", async (req) => {
+      const detail = await accountDetail(svc, req.params.id, (await claimCodeByChallenge()).get(req.params.id));
+      if (!detail) throw new ServiceError(404, "not_found", "No account with that id");
+      return detail;
     });
     app.post("/admin/claim-codes", async (req, reply) => {
       const body = z
