@@ -20,6 +20,7 @@ import { PHOENIX_FEES } from "@garuda/sim-engine";
 import { ClaimError, claimServiceError, type ClaimCodeService } from "./claim-codes.js";
 import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
 import { WALLET_SORT_KEYS, listWallets } from "./admin-wallets.js";
+import { TRACK_LIMIT, TRAFFIC_RANGES, clientIp, type TrafficService } from "./traffic.js";
 import { SGT_OFFSET_MS, buildAdminStats, dailySince } from "./admin-stats.js";
 import type { PointsService } from "./points.js";
 import type { FundedLivePort } from "./funded-live-port.js";
@@ -234,6 +235,8 @@ export interface AppOptions {
   chat?: ChatService;
   /** Referral codes, affiliate rates, and the commission ledger. Absent = those routes do not exist. */
   referrals?: ReferralService;
+  /** First-party visit tracking (docs/prd/admin-traffic.md). Absent: POST /track/pageview and GET /admin/traffic do not exist. */
+  traffic?: TrafficService;
   /** Farcaster mini app. Handles default to memory. Origin defaults to https://garuda.markets. */
   traders?: FarcasterRouteOpts["traders"];
   /**
@@ -275,6 +278,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const adminDigest = opts.adminToken ? createHash("sha256").update(opts.adminToken).digest() : undefined;
   const adminWallets = new Set((opts.adminWallets ?? []).map((w) => w.trim()).filter(Boolean));
   const claimLimiter = new RateLimiter({ limit: 8, windowMs: 60_000 }, now);
+  const trackLimiter = new RateLimiter(rl ? TRACK_LIMIT : { limit: Number.MAX_SAFE_INTEGER, windowMs: 60_000 }, now);
 
   const limit = (req: FastifyRequest, reply: { header(k: string, v: string | number): unknown }, l: RateLimiter | undefined, key: string, scope: string) => {
     if (!l) return;
@@ -308,6 +312,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("onRequest", async (req, reply) => {
     const path = req.url.split("?")[0]!;
     if (path === "/health" || req.method === "OPTIONS") return;
+    // Visit beacons have their own per-IP limit (and never fail loudly): they must not eat a visitor's API budget.
+    if (path === "/track/pageview") return;
     limit(req, reply, limiters?.ip, req.ip, "ip");
     if (path.startsWith("/auth/")) limit(req, reply, limiters?.auth, req.ip, "auth");
     if (path.startsWith("/admin/")) limit(req, reply, limiters?.auth, `admin:${req.ip}`, "admin");
@@ -944,6 +950,30 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (!w) throw new ServiceError(401, "unauthorized", "Sign in first");
     return w;
   };
+
+  if (opts.traffic) {
+    const traffic = opts.traffic;
+    // The beacon sends JSON as text/plain (no CORS preflight), so a string body is expected; an object body is accepted too.
+    app.post("/track/pageview", { bodyLimit: 4096 }, async (req, reply) => {
+      try {
+        const ip = clientIp(req.headers, req.ip);
+        if (trackLimiter.check(ip).allowed) {
+          const ua = req.headers["user-agent"];
+          await traffic.record(req.body, ip, typeof ua === "string" ? ua : undefined);
+        }
+      } catch {
+        /* tracking never fails a page */
+      }
+      return reply.status(204).send();
+    });
+    // Aggregates only: no wallets, no emails, no raw visitor ids. Admin auth comes from the /admin preHandler hook.
+    const trafficQuery = z.object({ range: z.enum(Object.keys(TRAFFIC_RANGES) as [keyof typeof TRAFFIC_RANGES, ...(keyof typeof TRAFFIC_RANGES)[]]).default("7d") });
+    app.get("/admin/traffic", async (req) => {
+      const { range } = trafficQuery.parse(req.query ?? {});
+      const sessions = auth ? await auth.store.walletActivity() : null;
+      return traffic.report(range, sessions ? sessions.map((s) => s.firstSeen) : null);
+    });
+  }
 
   if (opts.referrals) {
     const ref = opts.referrals;

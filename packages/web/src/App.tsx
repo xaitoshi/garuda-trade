@@ -36,6 +36,7 @@ import { SocialFeed, SocialNotifications, SocialPost, SocialProfile, SocialSearc
 import { Footer } from "./components/Footer";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
+import { PageviewTracker } from "./components/PageviewTracker";
 
 function WalletRoot({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
@@ -79,6 +80,7 @@ function Shell() {
   useRevealAll();
   return (
     <>
+      <PageviewTracker />
       {!bare && !mini && <ReferralCapture />}
       {!bare && !mini && <TopBar landing={landing} />}
       <Routes>

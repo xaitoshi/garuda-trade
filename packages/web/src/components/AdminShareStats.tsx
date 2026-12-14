@@ -78,7 +78,7 @@ export function AdminShareStats({ token }: { token: string }) {
         style={{ display: stats ? "block" : "none", width: "100%", maxWidth: ratio === "16:9" ? 1000 : 640, aspectRatio: `${w} / ${h}`, borderRadius: 12 }}
       />
       <p className="mute" style={{ marginTop: 10, marginBottom: 0 }}>
-        Simulated (paper) notional, not onchain volume. Counts only: no wallets, emails or payouts on the card. Wallets counted are sign-ins. Visitor traffic is not tracked.
+        Simulated (paper) notional, not onchain volume. Counts only: no wallets, emails or payouts on the card. Wallets counted are sign-ins. Visitor traffic is in the Traffic section below.
       </p>
     </section>
   );

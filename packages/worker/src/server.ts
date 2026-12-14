@@ -80,6 +80,7 @@ import { CachedProvider, PhoenixSdkProvider, PollingFeed, ReplayProvider, loadRe
 import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
 import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
 import { InMemoryPointsStore, PgPointsStore, PointsService, type PointsStore } from "@garuda/api";
+import { InMemoryTrafficStore, PgTrafficStore, TrafficService, type TrafficStore } from "@garuda/api";
 import { RiskWorker } from "./worker.js";
 
 const env = process.env;
@@ -119,6 +120,7 @@ let slotStore: SlotStore = new InMemorySlotStore();
 let waitlistStore: WaitlistStore = new InMemoryWaitlistStore();
 let referralStore: ReferralStore = new MemoryReferralStore();
 let pointsStore: PointsStore = new InMemoryPointsStore();
+let trafficStore: TrafficStore = new InMemoryTrafficStore();
 let traderStore: TraderStore = new InMemoryTraderStore();
 let notificationStore: NotificationStore = new InMemoryNotificationStore();
 let socialStore: SocialStore = new MemorySocialStore();
@@ -141,6 +143,7 @@ if (env.DATABASE_URL) {
   waitlistStore = new PgWaitlistStore(db);
   referralStore = new PgReferralStore(db);
   pointsStore = new PgPointsStore(db);
+  trafficStore = new PgTrafficStore(db);
   traderStore = new PgTraderStore(db);
   notificationStore = new PgNotificationStore(db);
   socialStore = new PgSocialStore(db);
@@ -508,6 +511,7 @@ const app = buildApp({
   trading,
   chat,
   referrals,
+  traffic: new TrafficService({ store: trafficStore, secret: env.GARUDA_TRAFFIC_SECRET }),
   traders: traderStore,
   notifications: notificationStore,
   social: { store: socialStore },
