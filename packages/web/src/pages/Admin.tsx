@@ -58,6 +58,14 @@ type FundedAccount = {
 };
 type Overview = {
   accountsByTier?: Record<string, number>;
+  challenges?: {
+    active: number;
+    activeByTier?: Record<string, number>;
+    passed: number;
+    failed: number;
+    fundedActive: number;
+    demoActive: number;
+  };
   codes?: { issued: number; unused: number; claimed: number; expired: number; revoked: number };
   payouts?: { count: number; totalUsd: number };
   fundedLive?: {
@@ -290,10 +298,19 @@ export function Admin() {
       {overview && (
         <>
           <div className="admin-stats">
+            {overview.challenges && (
+              <div className="panel" style={{ padding: 12 }} data-testid="admin-active-challenges"><b>{overview.challenges.active}</b><span className="mute">active challenges</span></div>
+            )}
             {Object.entries(overview.accountsByTier ?? {}).map(([tier, n]) => (
               <div key={tier} className="panel" style={{ padding: 12 }}><b>{n}</b><span className="mute">{tier}</span></div>
             ))}
           </div>
+          {overview.challenges && (
+            <p className="mute" data-testid="admin-challenge-breakdown">
+              Active challenges by tier: {Object.entries(overview.challenges.activeByTier ?? {}).map(([t, n]) => `${t} ${n}`).join(", ") || "—"}.
+              {` Passed ${overview.challenges.passed} · Failed ${overview.challenges.failed} · Funded active ${overview.challenges.fundedActive} · Demo active ${overview.challenges.demoActive}.`}
+            </p>
+          )}
           <p>Codes issued {overview.codes?.issued ?? 0}, claimed {overview.codes?.claimed ?? 0}, unused {overview.codes?.unused ?? 0}.</p>
           <p>Payouts paid {overview.payouts?.count ?? 0} · ${overview.payouts?.totalUsd ?? 0}.</p>
           <p data-testid="admin-routing">Funded live routing: {overview.fundedLive?.mode}{overview.fundedLive?.halted ? " (halted)" : ""}{overview.fundedLive?.reason ? ` — ${overview.fundedLive.reason}` : ""}.</p>

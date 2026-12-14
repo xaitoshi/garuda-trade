@@ -19,7 +19,7 @@ import {
 import { PHOENIX_FEES } from "@garuda/sim-engine";
 import { ClaimError, type ClaimCodeService } from "./claim-codes.js";
 import type { FundedLivePort } from "./funded-live-port.js";
-import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier } from "./transparency.js";
+import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier, challengeCounts } from "./transparency.js";
 import { CANDLE_TIMEFRAMES, type CandleTimeframe, type MarketSnapshot } from "@garuda/market-data";
 import type { AuthService } from "./auth.js";
 import { DEFAULT_RATE_LIMITS, RateLimiter, type RateLimitConfig } from "./rate-limit.js";
@@ -1101,6 +1101,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       const paid = payouts.filter((p) => p.status === "paid");
       return {
         accountsByTier: accountsByTier(summaries),
+        challenges: challengeCounts(summaries),
         codes: opts.claimCodes ? await opts.claimCodes.counts(now()) : { issued: 0, unused: 0, claimed: 0, expired: 0, revoked: 0 },
         payouts: { count: paid.length, totalUsd: Math.round(paid.reduce((s, p) => s + p.amountUsd, 0) * 100) / 100 },
         fundedLive: opts.fundedLive ? await opts.fundedLive.status() : { mode: "disabled", halted: false, markets: [], dailyPnlUsd: 0, exposureUsd: 0 },

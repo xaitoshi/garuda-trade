@@ -65,6 +65,54 @@ export function accountsByTier(rows: { tier: TierId }[]): Record<TierId, number>
   return out;
 }
 
+export type PaidTierId = Exclude<TierId, "demo">;
+
+export interface ChallengeCounts {
+  /** Evaluation, non-demo, status active, not archived. */
+  active: number;
+  activeByTier: Record<PaidTierId, number>;
+  /** Evaluation, non-demo, status passed. */
+  passed: number;
+  /** Evaluation, non-demo, status wounded (breached). */
+  failed: number;
+  /** Funded stage, non-demo, status active, not archived (same rule as public /stats). */
+  fundedActive: number;
+  /** Demo tier, status active, not archived. */
+  demoActive: number;
+}
+
+/** Admin dashboard counts of challenge accounts by where they are. Counts only. */
+export function challengeCounts(
+  rows: { tier: TierId; stage: string; status: string; lifecycle: string }[],
+): ChallengeCounts {
+  const out: ChallengeCounts = {
+    active: 0,
+    activeByTier: { squire: 0, knight: 0, paladin: 0, ascended: 0 },
+    passed: 0,
+    failed: 0,
+    fundedActive: 0,
+    demoActive: 0,
+  };
+  for (const r of rows) {
+    const open = r.status === "active" && r.lifecycle !== "archived";
+    if (r.tier === "demo") {
+      if (open) out.demoActive += 1;
+      continue;
+    }
+    if (r.stage === "funded") {
+      if (open) out.fundedActive += 1;
+      continue;
+    }
+    if (r.stage !== "evaluation") continue;
+    if (open) {
+      out.active += 1;
+      out.activeByTier[r.tier] += 1;
+    } else if (r.status === "passed") out.passed += 1;
+    else if (r.status === "wounded") out.failed += 1;
+  }
+  return out;
+}
+
 export interface LeaderRow {
   id: string;
   knight: string;
