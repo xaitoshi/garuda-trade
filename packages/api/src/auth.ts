@@ -64,6 +64,15 @@ export interface AuthStore {
   /** Unrevoked, unexpired session by token hash. */
   getSession(tokenHash: string, now: number): Promise<SessionRecord | undefined>;
   revokeSession(tokenHash: string, now: number): Promise<void>;
+  /** Admin directory: one row per wallet that ever signed in, from every session row (expired and revoked too). */
+  walletActivity(): Promise<WalletActivity[]>;
+}
+
+export interface WalletActivity {
+  wallet: string;
+  firstSeen: number;
+  lastSeen: number;
+  sessions: number;
 }
 
 export class InMemoryAuthStore implements AuthStore {
@@ -88,6 +97,19 @@ export class InMemoryAuthStore implements AuthStore {
   async revokeSession(tokenHash: string, now: number) {
     const s = this.sessions.get(tokenHash);
     if (s) s.revokedAt = now;
+  }
+  async walletActivity() {
+    const out = new Map<string, WalletActivity>();
+    for (const s of this.sessions.values()) {
+      const a = out.get(s.wallet);
+      if (!a) out.set(s.wallet, { wallet: s.wallet, firstSeen: s.createdAt, lastSeen: s.createdAt, sessions: 1 });
+      else {
+        a.firstSeen = Math.min(a.firstSeen, s.createdAt);
+        a.lastSeen = Math.max(a.lastSeen, s.createdAt);
+        a.sessions += 1;
+      }
+    }
+    return [...out.values()];
   }
 }
 
@@ -116,6 +138,12 @@ export class PgAuthStore implements AuthStore {
   }
   async revokeSession(tokenHash: string, now: number) {
     await this.db.query("UPDATE sessions SET revoked_at = $1 WHERE token_hash = $2", [now, tokenHash]);
+  }
+  async walletActivity() {
+    const r = await this.db.query<Record<string, unknown>>(
+      "SELECT wallet, MIN(created_at) AS first_seen, MAX(created_at) AS last_seen, COUNT(*) AS sessions FROM sessions GROUP BY wallet",
+    );
+    return r.rows.map((row) => ({ wallet: String(row.wallet), firstSeen: Number(row.first_seen), lastSeen: Number(row.last_seen), sessions: Number(row.sessions) }));
   }
 }
 

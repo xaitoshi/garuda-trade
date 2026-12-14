@@ -61,6 +61,9 @@ export interface ReferralStore {
   /** False when this wallet is already attributed. */
   insertAttribution(row: Attribution): Promise<boolean>;
   countSignups(code: string): Promise<number>;
+  /** Admin directory: every referral code, and the signups bound to each referrer wallet. */
+  listCodes(): Promise<ReferralCode[]>;
+  referredCounts(): Promise<Map<string, number>>;
   getRate(wallet: string): Promise<number | undefined>;
   setRate(wallet: string, rateBps: number, at: number): Promise<void>;
   deleteRate(wallet: string): Promise<void>;
@@ -151,6 +154,14 @@ export class MemoryReferralStore implements ReferralStore {
   }
   async countSignups(code: string) {
     return this.signups.get(code) ?? 0;
+  }
+  async listCodes() {
+    return [...this.codes.values()].map((r) => ({ ...r }));
+  }
+  async referredCounts() {
+    const out = new Map<string, number>();
+    for (const a of this.attributions.values()) out.set(a.referrerWallet, (out.get(a.referrerWallet) ?? 0) + 1);
+    return out;
   }
   async getRate(wallet: string) {
     return this.rates.get(wallet)?.rateBps;
@@ -279,6 +290,14 @@ export class PgReferralStore implements ReferralStore {
   async countSignups(code: string) {
     const r = await this.db.query<{ n: number | string }>("SELECT COUNT(*) AS n FROM referral_attributions WHERE code = $1", [code]);
     return num(r.rows[0]?.n ?? 0);
+  }
+  async listCodes() {
+    const r = await this.db.query<Record<string, unknown>>("SELECT code, wallet, created_at FROM referral_codes");
+    return r.rows.map((row) => ({ code: String(row.code), wallet: String(row.wallet), createdAt: num(row.created_at) }));
+  }
+  async referredCounts() {
+    const r = await this.db.query<Record<string, unknown>>("SELECT referrer_wallet, COUNT(*) AS n FROM referral_attributions GROUP BY referrer_wallet");
+    return new Map(r.rows.map((row) => [String(row.referrer_wallet), num(row.n)] as const));
   }
   async getRate(wallet: string) {
     const r = await this.db.query<{ rate_bps: number }>("SELECT rate_bps FROM affiliate_rates WHERE wallet = $1", [wallet]);
@@ -489,6 +508,24 @@ export class ReferralService {
     const found = await this.resolveAffiliate(query);
     const rate = await this.setAffiliateRate(found.wallet, rateBps);
     return { ...rate, code: found.code };
+  }
+
+  /**
+   * One-click affiliate for a wallet the admin picked from the directory. Everything is validated before anything is written:
+   * the wallet, the rate (above the standard rate) and the custom code. A wallet that has no code gets one (random, or the admin's
+   * custom code through claimCode's rules). A wallet that already has a code keeps it, and a different custom code is refused.
+   */
+  async makeAffiliate(wallet: string, rateBps: number, requestedCode?: string): Promise<AffiliateRate & { code: string; codeCreated: boolean }> {
+    if (!parseWallet(wallet)) throw new ServiceError(400, "invalid_wallet", "Not a Solana address");
+    await this.higherRate(rateBps);
+    const wanted = requestedCode === undefined || requestedCode.trim() === "" ? undefined : requestedCode;
+    const existing = await this.store.getCodeByWallet(wallet);
+    if (existing && wanted !== undefined && normalizeCode(wanted) !== existing.code) {
+      throw new ServiceError(409, "wallet_has_code", `That wallet already has the code ${existing.code}`);
+    }
+    const row = existing ?? (await this.claimCode(wallet, wanted));
+    const rate = await this.setAffiliateRate(wallet, rateBps);
+    return { ...rate, code: row.code, codeCreated: !existing };
   }
 
   async revokeAffiliate(wallet: string): Promise<{ wallet: string; revoked: true }> {

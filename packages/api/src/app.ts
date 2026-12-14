@@ -19,6 +19,7 @@ import {
 import { PHOENIX_FEES } from "@garuda/sim-engine";
 import { ClaimError, claimServiceError, type ClaimCodeService } from "./claim-codes.js";
 import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
+import { WALLET_SORT_KEYS, listWallets } from "./admin-wallets.js";
 import type { FundedLivePort } from "./funded-live-port.js";
 import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier, challengeCounts } from "./transparency.js";
 import { CANDLE_TIMEFRAMES, type CandleTimeframe, type MarketSnapshot } from "@garuda/market-data";
@@ -131,6 +132,15 @@ const referralCodeBody = z.object({ code: z.string().trim().max(32).optional() }
 const referralBindBody = z.object({ code: z.string().trim().min(1).max(32), capturedAt: z.number().int().optional() }).strict();
 const referralClickBody = z.object({ code: z.string().trim().min(1).max(32), visitorId: z.string().trim().min(8).max(64) }).strict();
 const rateBody = z.object({ rateBps: z.number().int() }).strict();
+const makeAffiliateBody = z.object({ rateBps: z.number().int(), code: z.string().trim().max(32).optional() }).strict();
+const walletsQuery = z.object({
+  q: z.string().trim().max(64).optional(),
+  affiliate: z.enum(["yes", "no"]).optional(),
+  sort: z.enum(WALLET_SORT_KEYS).optional(),
+  dir: z.enum(["asc", "desc"]).optional(),
+  page: z.coerce.number().int().min(1).max(10_000).optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+});
 const grantBody = z.object({ query: z.string().trim().min(1).max(64), rateBps: z.number().int() }).strict();
 const defaultRateBody = z.object({ defaultRateBps: z.number().int() }).strict();
 const paidBody = z.object({ signature: z.string().trim().min(32).max(128) }).strict();
@@ -943,6 +953,22 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     app.post("/admin/affiliates", async (req) => {
       const body = grantBody.parse(req.body);
       return { affiliate: await ref.grantAffiliate(body.query, body.rateBps) };
+    });
+    // Wallet directory: every wallet that signed in, opened an account or holds a referral code, with a one-click affiliate action.
+    app.get("/admin/wallets", async (req) => {
+      const [sessions, accounts, codes, rates, referred, standardRateBps] = await Promise.all([
+        auth ? auth.store.walletActivity() : [],
+        svc.store.summaries(),
+        ref.store.listCodes(),
+        ref.store.listRates(),
+        ref.store.referredCounts(),
+        ref.defaultRate(),
+      ]);
+      return listWallets({ sessions, accounts, codes, rates, referred, standardRateBps }, walletsQuery.parse(req.query ?? {}));
+    });
+    app.post<{ Params: { wallet: string } }>("/admin/wallets/:wallet/affiliate", async (req) => {
+      const body = makeAffiliateBody.parse(req.body);
+      return { affiliate: await ref.makeAffiliate(decodeURIComponent(req.params.wallet), body.rateBps, body.code) };
     });
     app.post<{ Params: { wallet: string } }>("/admin/affiliates/:wallet/revoke", async (req) => ref.revokeAffiliate(decodeURIComponent(req.params.wallet)));
     app.post<{ Params: { wallet: string } }>("/admin/affiliates/:wallet/rate", async (req) => {
