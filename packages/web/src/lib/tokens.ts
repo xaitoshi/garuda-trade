@@ -46,4 +46,7 @@ export const TOKEN_ICONS: Record<string, string> = {
   SILVER: "SILVER.svg",
   WTIOIL: "WTIOIL.svg",
   COPPER: "COPPER.svg",
+  EURUSD: "EURUSD.svg",
+  GBPUSD: "GBPUSD.svg",
+  USDJPY: "USDJPY.svg",
 };

@@ -107,9 +107,9 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                     </td>
                     <td data-label="Side" className={p.side === "long" ? "up" : "dn"}>{p.side === "long" ? "Long" : "Short"}</td>
                     <td data-label="Size">{num(p.size, 4)}</td>
-                    <td data-label="Entry">{px(p.entryPrice)}</td>
-                    <td data-label="Mark">{px(p.markPrice)}</td>
-                    <td data-label="Breach">{px(breach)}</td>
+                    <td data-label="Entry">{px(p.entryPrice, p.symbol)}</td>
+                    <td data-label="Mark">{px(p.markPrice, p.symbol)}</td>
+                    <td data-label="Breach">{px(breach, p.symbol)}</td>
                     <td data-label="uPnL" className={p.unrealizedPnl >= 0 ? "up" : "dn"}>
                       <b>{usdSigned(p.unrealizedPnl, 2)}</b>
                       {p.entryPrice * p.size > 0 && <small className="upnl-pct">{pctSigned(p.unrealizedPnl / (p.entryPrice * p.size), 2)}</small>}
@@ -120,7 +120,7 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                           const pr = protectionOf(c, p);
                           return (
                             <button className={`chip prot-chip${pr.tp || pr.sl ? " set" : ""}`} disabled={!live} onClick={() => setProtecting(p.symbol)} data-testid={`tpsl-${p.symbol}`} title="Take profit / stop loss">
-                              {pr.tp || pr.sl ? <>{pr.tp ? <span className="up">{px(pr.tp.limitPrice!)}</span> : "–"} / {pr.sl ? <span className="dn">{px(pr.sl.triggerPrice!)}</span> : "–"}</> : "TP/SL"}
+                              {pr.tp || pr.sl ? <>{pr.tp ? <span className="up">{px(pr.tp.limitPrice!, p.symbol)}</span> : "–"} / {pr.sl ? <span className="dn">{px(pr.sl.triggerPrice!, p.symbol)}</span> : "–"}</> : "TP/SL"}
                             </button>
                           );
                         })()}
@@ -138,7 +138,7 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                   </td>
                   <td data-label="Side">{o.side === "buy" ? "Buy" : "Sell"}</td>
                   <td data-label="Size">{num(o.remaining, 4)}</td>
-                  <td data-label={o.type === "stop" ? "Trigger" : "Price"}>{o.limitPrice ? px(o.limitPrice) : o.triggerPrice ? `at ${px(o.triggerPrice)}` : "-"}</td>
+                  <td data-label={o.type === "stop" ? "Trigger" : "Price"}>{o.limitPrice ? px(o.limitPrice, o.symbol) : o.triggerPrice ? `at ${px(o.triggerPrice, o.symbol)}` : "-"}</td>
                   <td colSpan={3} className="c-type">{o.reduceOnly ? "Reduce-only" : o.type === "stop" ? "Stop" : "Limit"}</td>
                   <td className="c-cancel" style={{ textAlign: "right" }}>
                     <button className="linkbtn" disabled={busy === o.id} onClick={() => void cancel(o)}>
@@ -175,7 +175,7 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                   <td>{o.side === "buy" ? "Buy" : "Sell"}</td>
                   <td>{o.type}</td>
                   <td>{num(o.remaining, 4)}</td>
-                  <td>{o.limitPrice ? px(o.limitPrice) : "market"}</td>
+                  <td>{o.limitPrice ? px(o.limitPrice, o.symbol) : "market"}</td>
                   <td>
                     <span className="tag">{tag(o)}</span>
                   </td>
@@ -215,7 +215,7 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                   <td><span className="pos-mkt"><TokenIcon symbol={f.symbol} size={20} />{f.symbol}-PERP {f.forced && <span className="tag dn">Forced</span>}</span></td>
                   <td className={f.side === "buy" ? "up" : "dn"}>{f.side === "buy" ? "Buy" : "Sell"}</td>
                   <td>{num(f.size, 4)}</td>
-                  <td>{px(f.price)}</td>
+                  <td>{px(f.price, f.symbol)}</td>
                   <td>{usd(f.fee, 2)}</td>
                   <td className={`${f.realizedPnl >= 0 ? "up" : "dn"}${desk ? "" : " pos-realised"}`}>
                     {f.realizedPnl === 0 ? "-" : usdSigned(f.realizedPnl, 2)}

@@ -5,8 +5,31 @@ export const usdSigned = (n: number, d = 0): string => `${n < 0 ? "-" : "+"}$${M
 
 export const num = (n: number, d = 2): string => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 
-/** Price with precision that fits its magnitude (BTC 2dp, SOL 2dp, small caps more). */
-export const px = (n: number): string => (n >= 1000 ? num(n, 2) : n >= 1 ? num(n, 2) : n >= 0.01 ? num(n, 4) : num(n, 6));
+/**
+ * Decimals Phoenix quotes its FX perps in (read from the live books: EURUSD 1.07706, USDJPY 161.871).
+ * Every other market keeps the magnitude rule in px().
+ */
+const FX_DECIMALS: Record<string, number> = { EURUSD: 5, GBPUSD: 5, USDJPY: 3 };
+
+/** Fixed price decimals for a market that has them (the FX pairs), else undefined. "EURUSD-PERP" works too. */
+export const priceDecimals = (symbol?: string): number | undefined => (symbol ? FX_DECIMALS[symbol.trim().toUpperCase().replace(/-?PERP$/, "")] : undefined);
+
+/** Price with precision that fits its magnitude (BTC 2dp, SOL 2dp, small caps more). Pass the symbol for FX: EURUSD 5dp, USDJPY 3dp. */
+export const px = (n: number, symbol?: string): string => {
+  const d = priceDecimals(symbol);
+  if (d !== undefined) return num(n, d);
+  return n >= 1000 ? num(n, 2) : n >= 1 ? num(n, 2) : n >= 0.01 ? num(n, 4) : num(n, 6);
+};
+
+/** Plain words for why a market cannot take new orders. Phoenix reasons: market_paused, session_closed, after_hours, unknown_market. */
+export function closedText(reason?: string): string {
+  const r = (reason ?? "").replace(/^market_closed:/, "");
+  if (r === "after_hours") return "Closed: outside trading hours. FX and commodities pause on weekends and between sessions.";
+  if (r.startsWith("session_")) return "Closed: the trading session is not open. FX and commodities pause on weekends and between sessions.";
+  if (r === "market_paused") return "Paused: Phoenix has paused this market.";
+  if (r === "unknown_market") return "Closed: Phoenix does not list this market right now.";
+  return r ? `Closed: ${r.replace(/_/g, " ")}` : "Market closed";
+}
 
 export const pct = (n: number, d = 1): string => `${(n * 100).toFixed(d)}%`;
 export const pctSigned = (n: number, d = 1): string => `${n < 0 ? "-" : "+"}${Math.abs(n * 100).toFixed(d)}%`;

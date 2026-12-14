@@ -40,7 +40,7 @@ export function ProtectPosition({ c, p, onClose, onDone }: { c: ChallengeState; 
   const setByPct = (which: "tp" | "sl", pct: number) => {
     const move = ((which === "tp" ? 1 : -1) * pct) / 100;
     const price = p.entryPrice * (1 + (long ? move : -move));
-    (which === "tp" ? setTpStr : setSlStr)(px(price).replace(/,/g, ""));
+    (which === "tp" ? setTpStr : setSlStr)(px(price, p.symbol).replace(/,/g, ""));
   };
   const changed = (tp || 0) !== (cur.tp?.limitPrice ?? 0) || (sl || 0) !== (cur.sl?.triggerPrice ?? 0);
 
@@ -109,7 +109,7 @@ export function ProtectPosition({ c, p, onClose, onDone }: { c: ChallengeState; 
       <fieldset className="close-body" disabled={busy}>
         <dl className="close-sum">
           <div><dt>Position</dt><dd className={long ? "up" : "dn"}>{long ? "Long" : "Short"} {p.size} {p.symbol}</dd></div>
-          <div><dt>Entry / mark</dt><dd>{px(p.entryPrice)} / {px(p.markPrice)}</dd></div>
+          <div><dt>Entry / mark</dt><dd>{px(p.entryPrice, p.symbol)} / {px(p.markPrice, p.symbol)}</dd></div>
         </dl>
         {row("tp")}
         {row("sl")}

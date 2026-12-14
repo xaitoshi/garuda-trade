@@ -35,9 +35,9 @@ export function MarketStats({ m }: { m: MarketView | undefined }) {
   const f = m?.fundingRateHourly;
   return (
     <dl className="mkt-stats">
-      <div><dt>Mark</dt><dd>{m ? px(m.mark) : "—"}</dd></div>
-      <div><dt>Bid</dt><dd>{m?.bestBid !== undefined ? px(m.bestBid) : "—"}</dd></div>
-      <div><dt>Ask</dt><dd>{m?.bestAsk !== undefined ? px(m.bestAsk) : "—"}</dd></div>
+      <div><dt>Mark</dt><dd>{m ? px(m.mark, m.symbol) : "—"}</dd></div>
+      <div><dt>Bid</dt><dd>{m?.bestBid !== undefined ? px(m.bestBid, m.symbol) : "—"}</dd></div>
+      <div><dt>Ask</dt><dd>{m?.bestAsk !== undefined ? px(m.bestAsk, m.symbol) : "—"}</dd></div>
       <div><dt>Funding 1h</dt><dd className={f === undefined ? "" : f >= 0 ? "up" : "dn"}>{f === undefined ? "—" : `${(f * 100).toFixed(4)}%`}</dd></div>
     </dl>
   );

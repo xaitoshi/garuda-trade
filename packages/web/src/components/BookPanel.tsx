@@ -1,7 +1,7 @@
 import { api } from "../lib/api";
 import { POLL } from "../lib/config";
 import { usePoll } from "../lib/hooks";
-import { px } from "../lib/format";
+import { priceDecimals, px } from "../lib/format";
 import type { MarketView } from "../lib/types";
 
 export type BookView = "book" | "trades";
@@ -23,7 +23,7 @@ export function BookPanel({ m, symbol, view, onView, onPrice }: { m: MarketView 
   const spread = m?.bestAsk !== undefined && m?.bestBid !== undefined ? m.bestAsk - m.bestBid : undefined;
   const row = (side: "ask" | "bid") => ([p, q, t]: readonly [number, number, number]) => (
     <div key={`${side}${p}`} className={`bk-row ${side}${onPrice ? " pick" : ""}`} style={{ ["--d" as string]: `${(t / max) * 100}%` }} onClick={onPrice ? () => onPrice(p) : undefined} title={onPrice ? "Use this price for a limit order" : undefined}>
-      <span>{px(p)}</span><span>{qty(q)}</span><span>{qty(t)}</span>
+      <span>{px(p, symbol)}</span><span>{qty(q)}</span><span>{qty(t)}</span>
     </div>
   );
   return (
@@ -37,8 +37,8 @@ export function BookPanel({ m, symbol, view, onView, onPrice }: { m: MarketView 
           <div className="bk-hd"><span>Price</span><span>Size</span><span>Total</span></div>
           <div className="bk-side asks">{[...a].reverse().map(row("ask"))}</div>
           <div className="bk-mid">
-            <b>{m ? px(m.mid) : "—"}</b>
-            <span>Spread {spread !== undefined ? `${spread < 1 ? spread.toFixed(4) : px(spread)} · ${((spread / m!.mid) * 100).toFixed(3)}%` : "—"}</span>
+            <b>{m ? px(m.mid, symbol) : "—"}</b>
+            <span>Spread {spread !== undefined ? `${spread < 1 ? spread.toFixed(Math.max(4, priceDecimals(symbol) ?? 0)) : px(spread, symbol)} · ${((spread / m!.mid) * 100).toFixed(3)}%` : "—"}</span>
           </div>
           <div className="bk-side bids">{b.map(row("bid"))}</div>
         </div>
@@ -47,7 +47,7 @@ export function BookPanel({ m, symbol, view, onView, onPrice }: { m: MarketView 
           <div className="bk-hd"><span>Price</span><span>Size</span><span>Time</span></div>
           <div className="bk-tape">
             {(tape.data?.trades ?? []).map((t, i) => (
-              <div key={`${t.time}-${i}`} className={`bk-tr ${t.side}`}><span>{px(t.price)}</span><span>{qty(t.size)}</span><span>{clock(t.time)}</span></div>
+              <div key={`${t.time}-${i}`} className={`bk-tr ${t.side}`}><span>{px(t.price, symbol)}</span><span>{qty(t.size)}</span><span>{clock(t.time)}</span></div>
             ))}
             {tape.data && !tape.data.trades.length && <div className="bk-empty">No recent trades</div>}
             {!tape.data && <div className="bk-empty">Loading trades...</div>}
