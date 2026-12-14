@@ -17,7 +17,24 @@ export type AdminTraffic = {
   devices: { device: string; sessions: number; sharePct: number }[];
   conversion: { anonVisitors: number; connectedVisitors: number; ratePct: number | null; alreadySignedInSessions: number };
   newWallets: number | null;
+  /** Estimated daily traffic from the server logs before tracking went live. Absent on an older API. */
+  history?: TrafficHistory;
 };
+
+export type TrafficLogEstimate = { day: string; appVisitors: number; pageLoads: number; pageLoadIps: number; source: string; note: string | null };
+export type TrafficHistory = { days: TrafficLogEstimate[]; from: string | null; to: string | null; source: string };
+
+export interface HistoryBar { day: string; label: string; appVisitors: number; x: number; w: number; h: number }
+
+/** Bar geometry for the estimated-history chart (app visitors per day). */
+export function historyBars(days: TrafficLogEstimate[], width: number, height: number, gap = 4): { bars: HistoryBar[]; max: number } {
+  const max = Math.max(1, ...days.map((d) => d.appVisitors));
+  const w = days.length ? Math.max(1, (width - gap * (days.length - 1)) / days.length) : 0;
+  return {
+    max,
+    bars: days.map((d, i) => ({ day: d.day, label: shortDate(d.day), appVisitors: d.appVisitors, x: i * (w + gap), w, h: (d.appVisitors / max) * height })),
+  };
+}
 
 export const pctText = (n: number | null | undefined): string => (n === null || n === undefined ? "n/a" : `${Number.isInteger(n) ? n : n.toFixed(1)}%`);
 

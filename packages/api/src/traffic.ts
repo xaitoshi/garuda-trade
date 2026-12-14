@@ -35,6 +35,35 @@ export interface TrafficStore {
   since(sinceMs: number): Promise<PageView[]>;
   /** Delete rows older than beforeMs. Returns how many went. */
   prune(beforeMs: number): Promise<number>;
+  /** Pre-tracking daily estimates from the server logs (migration 027), oldest first. Optional: absent means no history. */
+  history?(): Promise<TrafficLogEstimate[]>;
+}
+
+/** One day of estimated traffic from the nginx logs, before first-party tracking went live. Aggregates only. */
+export interface TrafficLogEstimate {
+  /** SGT day, YYYY-MM-DD. */
+  day: string;
+  appVisitors: number;
+  pageLoads: number;
+  pageLoadIps: number;
+  source: string;
+  note: string | null;
+}
+
+/** A Postgres date as YYYY-MM-DD (pg returns a Date at local midnight; pg-mem may return a string). */
+export function dayString(v: unknown): string {
+  if (v instanceof Date) {
+    const p = (n: number) => String(n).padStart(2, "0");
+    return v.getFullYear() + "-" + p(v.getMonth() + 1) + "-" + p(v.getDate());
+  }
+  return String(v).slice(0, 10);
+}
+
+export interface TrafficHistory {
+  days: TrafficLogEstimate[];
+  from: string | null;
+  to: string | null;
+  source: string;
 }
 
 export class InMemoryTrafficStore implements TrafficStore {
@@ -52,6 +81,11 @@ export class InMemoryTrafficStore implements TrafficStore {
     this.rows.push(...keep);
     return gone;
   }
+  async history() {
+    return this.estimates.map((e) => ({ ...e }));
+  }
+  /** Test/demo seed for the log estimates. */
+  readonly estimates: TrafficLogEstimate[] = [];
 }
 
 export class PgTrafficStore implements TrafficStore {
@@ -83,6 +117,19 @@ export class PgTrafficStore implements TrafficStore {
   async prune(beforeMs: number) {
     const r = await this.db.query("DELETE FROM page_views WHERE ts < $1", [beforeMs]);
     return r.rowCount ?? 0;
+  }
+  async history() {
+    const r = await this.db.query<Record<string, unknown>>(
+      "SELECT day, app_visitors, page_loads, page_load_ips, source, note FROM traffic_log_estimates ORDER BY day ASC",
+    );
+    return r.rows.map((row) => ({
+      day: dayString(row.day),
+      appVisitors: Number(row.app_visitors),
+      pageLoads: Number(row.page_loads),
+      pageLoadIps: Number(row.page_load_ips),
+      source: String(row.source ?? "nginx-log"),
+      note: row.note === null || row.note === undefined ? null : String(row.note),
+    }));
   }
 }
 
@@ -255,7 +302,16 @@ export class TrafficService {
   async report(range: TrafficRange, newWalletFirstSeen: number[] | null): Promise<TrafficReport> {
     const t = this.now();
     const start = trafficSince(t, range);
-    return buildTraffic({ now: t, range, rows: await this.store.since(start), newWalletFirstSeen });
+    const report = buildTraffic({ now: t, range, rows: await this.store.since(start), newWalletFirstSeen });
+    let days: TrafficLogEstimate[] = [];
+    try {
+      days = this.store.history ? await this.store.history() : [];
+    } catch (e) {
+      days = []; // table missing (migration 027 not applied yet): the live report still works
+    }
+    days = [...days].sort((a, b) => a.day.localeCompare(b.day));
+    report.history = { days, from: days[0]?.day ?? null, to: days[days.length - 1]?.day ?? null, source: days[0]?.source ?? "nginx-log" };
+    return report;
   }
 }
 
@@ -285,6 +341,8 @@ export interface TrafficReport {
   };
   /** Wallets whose first sign-in falls inside the range. Null when sign-ins are not recorded. */
   newWallets: number | null;
+  /** Estimated daily traffic from the server logs before tracking went live (migration 027). Empty when unavailable. */
+  history: TrafficHistory;
 }
 
 /** First ms of the first SGT day in the window (today and the days-1 before it). */
@@ -297,7 +355,7 @@ const pct = (n: number, d: number) => (d ? Math.round((n / d) * 1000) / 10 : 0);
 const dateOf = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
 const top = <T>(m: Map<string, T>, score: (v: T) => number, n = TOP) => [...m.entries()].sort((a, b) => score(b[1]) - score(a[1]) || a[0].localeCompare(b[0])).slice(0, n);
 
-export function buildTraffic(i: { now: number; range: TrafficRange; rows: PageView[]; newWalletFirstSeen: number[] | null }): TrafficReport {
+export function buildTraffic(i: { now: number; range: TrafficRange; rows: PageView[]; newWalletFirstSeen: number[] | null }): TrafficReport & { history: TrafficHistory } {
   const days = TRAFFIC_RANGES[i.range];
   const start = trafficSince(i.now, i.range);
   const rows = i.rows.filter((r) => r.ts >= start && r.ts <= i.now);
@@ -370,5 +428,6 @@ export function buildTraffic(i: { now: number; range: TrafficRange; rows: PageVi
       alreadySignedInSessions: signedInAtStart,
     },
     newWallets: i.newWalletFirstSeen ? i.newWalletFirstSeen.filter((t) => t >= start && t <= i.now).length : null,
+    history: { days: [], from: null, to: null, source: "nginx-log" },
   };
 }

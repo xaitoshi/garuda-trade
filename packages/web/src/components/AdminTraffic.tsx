@@ -1,7 +1,76 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
-import { count } from "../lib/adminStats";
-import { chartBars, deviceLabel, pctText, trafficTiles, type AdminTraffic as Traffic, type TrafficRange } from "../lib/adminTraffic";
+import { count, shortDate } from "../lib/adminStats";
+import { chartBars, deviceLabel, historyBars, pctText, trafficTiles, type AdminTraffic as Traffic, type TrafficRange } from "../lib/adminTraffic";
+
+/** Estimated traffic from the server logs before the first-party counter went live. Kept separate from the exact counts. */
+function TrafficHistoryBlock({ history }: { history: Traffic["history"] }) {
+  const days = history?.days ?? [];
+  if (days.length === 0) return null;
+  const H = 110;
+  const { bars, max } = historyBars(days, CHART_W, H);
+  return (
+    <div data-testid="traffic-history" style={{ marginTop: 18, paddingTop: 14, borderTop: "1px dashed var(--line2)" }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline", marginBottom: 8 }}>
+        <b>Before tracking (estimated from server logs)</b>
+        <span className="mute" style={{ fontSize: 12 }}>
+          {shortDate(days[0]!.day)} to {shortDate(days[days.length - 1]!.day)} · estimated, not exact
+        </span>
+      </div>
+      <svg viewBox={"0 0 " + CHART_W + " " + (H + 22)} role="img" aria-label="Estimated daily app visitors from server logs" data-testid="traffic-history-chart" style={{ width: "100%", display: "block" }}>
+        <defs>
+          <pattern id="traffic-history-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="6" height="6" style={{ fill: "var(--line2)" }} opacity={0.35} />
+            <line x1="0" y1="0" x2="0" y2="6" style={{ stroke: "var(--fire)" }} strokeWidth={2} opacity={0.55} />
+          </pattern>
+        </defs>
+        {bars.map((b, i) => (
+          <g key={b.day}>
+            <title>{b.label + ": ~" + count(b.appVisitors) + " app visitors (estimated)"}</title>
+            <rect x={b.x} y={H - b.h} width={b.w} height={b.h} rx={2} fill="url(#traffic-history-hatch)" style={{ stroke: "var(--line2)" }} strokeWidth={1} />
+            <text x={b.x + b.w / 2} y={H - b.h - 4} textAnchor="middle" fontSize={11} style={{ fill: "var(--mute)" }}>{count(b.appVisitors)}</text>
+            {(i % 2 === 0 || i === bars.length - 1) && (
+              <text x={b.x + b.w / 2} y={H + 16} textAnchor="middle" fontSize={11} style={{ fill: "var(--mute)" }}>{b.label}</text>
+            )}
+          </g>
+        ))}
+      </svg>
+      <p className="mute" style={{ margin: "4px 0 10px", fontSize: 12 }}>
+        Hatched bars: estimated app visitors per Singapore day (peak {count(max)}). Numbers above the bars are estimates.
+      </p>
+      <div style={{ overflowX: "auto" }}>
+        <table className="verify-table" data-testid="traffic-history-table" style={{ marginTop: 4 }}>
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th style={{ textAlign: "right" }}>App visitors (est.)</th>
+              <th style={{ textAlign: "right" }}>Page loads (est.)</th>
+              <th style={{ textAlign: "right" }}>Page-load visitors (est.)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {days.map((d) => (
+              <tr key={d.day} title={d.note ?? undefined}>
+                <td style={{ whiteSpace: "nowrap" }}>{shortDate(d.day)}{d.note ? " *" : ""}</td>
+                <td style={{ textAlign: "right" }}>{count(d.appVisitors)}</td>
+                <td style={{ textAlign: "right" }}>{count(d.pageLoads)}</td>
+                <td style={{ textAlign: "right" }}>{count(d.pageLoadIps)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {days.some((d) => d.note) && (
+        <p className="mute" style={{ margin: "6px 0 0", fontSize: 11 }}>
+          * {days.filter((d) => d.note).map((d) => shortDate(d.day) + ": " + d.note).join(" · ")}
+        </p>
+      )}
+      <p className="mute" data-testid="traffic-history-caveat" style={{ margin: "8px 0 0", fontSize: 12 }}>
+        Rough estimates: the server logs are shared with other sites, moving around inside the app is not counted, and the 13–14 Dec spike may include scrapers.
+      </p>
+    </div>
+  );
+}
 
 const seg = (on: boolean) => (on ? "btn btn-fire btn-sm" : "btn btn-ghost btn-sm");
 const CHART_W = 1000;
@@ -102,6 +171,7 @@ export function AdminTraffic({ token }: { token: string }) {
             <Table testId="traffic-utm" title="UTM sources" head={["Source", "Sessions"]} empty="No tagged links used yet." rows={data.topUtmSources.map((u) => [u.source, count(u.sessions)])} />
             <Table testId="traffic-devices" title="Devices" head={["Device", "Sessions"]} empty="No sessions yet." rows={data.devices.map((d) => [deviceLabel(d.device), `${count(d.sessions)} · ${pctText(d.sharePct)}`])} />
           </div>
+          <TrafficHistoryBlock history={data.history} />
         </>
       )}
       <p className="mute" style={{ marginTop: 14, marginBottom: 0, fontSize: 12 }}>

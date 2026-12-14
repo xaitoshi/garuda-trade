@@ -41,3 +41,17 @@ Conversion = of visitors with a session that started signed-out, the share whose
 
 ## Rollout
 Merge with admin-share-stats, run migration 026, deploy API and web. Optional env: `GARUDA_TRAFFIC_SECRET`. nginx must pass `X-Real-IP`. Visits only count from deploy time.
+
+## Before tracking: estimated history from server logs (migration 027)
+Anthony asked (14 Dec 2026) to save the pre-tracking log estimates and show them in the admin dashboard.
+
+- Before first-party tracking went live (about 23:30 SGT, 14 Dec 2026), the only traffic record is the VPS nginx access logs. They are shared across several sites, keep 14 days, and have no host field, so the numbers are rough.
+- A snapshot of the raw logs was taken on 14 Dec 2026 at 23:54 SGT and kept privately off git. Daily aggregates were re-computed with the earlier method: SGT days, bot user agents excluded.
+  - `app_visitors`: unique IPs per day whose browser called `/api/*` with a garuda.markets referer.
+  - `page_loads`: document loads of Garuda-only routes (not `/`) with status 200/304. `page_load_ips`: unique IPs on those loads.
+  - 30 Nov is partial (logs start 08:32 SGT). 14 Dec runs up to go-live (23:30:41 SGT).
+- Migration 027 creates `traffic_log_estimates (day date PK, app_visitors int, page_loads int, page_load_ips int, source text default 'nginx-log', note text)` and seeds the 15 daily rows. The seed uses `ON CONFLICT (day) DO UPDATE`, and the table uses `IF NOT EXISTS`, so re-running is harmless.
+- `GET /admin/traffic` gains `history`: `{ days: [{ day, appVisitors, pageLoads, pageLoadIps, source, note }], from, to, source }`, oldest first. Counts only. If the table is missing or unreadable, `history.days` is `[]` and the rest of the report is unchanged. Same admin auth as before.
+- Admin Traffic section: a new block, **Before tracking (estimated from server logs)**, under the live chart. It has a daily bar chart of app visitors, a small table (date, app visitors, page loads, page-load visitors) and a one-line caveat: rough estimates from shared server logs; moving around inside the app is not counted; the 13–14 Dec spike may include scrapers.
+- The estimates are kept visually separate from the exact beacon counts (their own block, dim/hatched bars, labelled "estimated"). They are never added into the live totals.
+- Non-goals: no change to nginx config or log retention; no raw logs or IPs in the database or repo.

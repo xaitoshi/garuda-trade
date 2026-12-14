@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
-import { createTestDb, stopEmbeddedPostgres } from "@garuda/db";
+import { createTestDb, loadMigrations, stopEmbeddedPostgres } from "@garuda/db";
 import {
   AuthService,
   InMemoryAuthStore,
@@ -378,5 +378,75 @@ describe("Postgres store", () => {
     expect(await traffic.record(beacon(), IP, UA)).toBe(true);
     await new Promise((r) => setTimeout(r, 10));
     expect(store.rows).toHaveLength(2);
+  });
+});
+
+describe("GET /admin/traffic history (estimated server-log traffic, migration 027)", () => {
+  it("returns the seeded daily estimates from Postgres, oldest first, counts only", async () => {
+    const t = await createTestDb();
+    try {
+      const store = new PgTrafficStore(t.db);
+      const app = buildApp({ service: makeRig().svc, adminToken: ADMIN, traffic: new TrafficService({ store, now: () => NOW }), now: () => NOW, rateLimits: false });
+      expect((await app.inject({ method: "GET", url: "/admin/traffic" })).statusCode).toBe(401);
+      expect((await app.inject({ method: "GET", url: "/admin/traffic", headers: bearer("wrong-token-wrong-token-1") })).statusCode).toBe(401);
+      const res = await app.inject({ method: "GET", url: "/admin/traffic?range=30d", headers: bearer(ADMIN) });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.history.from).toBe("2026-11-30");
+      expect(body.history.to).toBe("2026-12-14");
+      expect(body.history.source).toBe("nginx-log");
+      expect(body.history.days).toHaveLength(15);
+      const days = body.history.days.map((d: { day: string }) => d.day);
+      expect(days).toEqual([...days].sort());
+      expect(body.history.days[0]).toEqual({ day: "2026-11-30", appVisitors: 38, pageLoads: 426, pageLoadIps: 26, source: "nginx-log", note: "partial day: logs start 08:32 SGT 30 Nov" });
+      expect(body.history.days.find((d: { day: string }) => d.day === "2026-12-13")).toMatchObject({ appVisitors: 827, pageLoads: 817 });
+      expect(body.history.days[14]).toMatchObject({ day: "2026-12-14", appVisitors: 555, pageLoads: 670, pageLoadIps: 226 });
+      for (const d of body.history.days) expect(Object.keys(d).sort()).toEqual(["appVisitors", "day", "note", "pageLoadIps", "pageLoads", "source"]);
+      expect(res.body).not.toMatch(/[1-9A-HJ-NP-Za-km-z]{32,44}/);
+      // live totals are untouched by the estimates
+      expect(body.totals.views).toBe(0);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("migration 027 seed is idempotent and updates existing rows", async () => {
+    const t = await createTestDb();
+    try {
+      const full = loadMigrations().find((m) => m.id === "027_traffic_log_estimates")!.sql;
+      const sql = full.slice(full.indexOf("INSERT INTO")); // the seed part; the table itself is created once by the migration runner
+      await t.db.query("UPDATE traffic_log_estimates SET app_visitors = 1 WHERE day = '2026-12-13'");
+      await t.db.query(sql);
+      await t.db.query(sql);
+      const rows = (await t.db.query<{ n: string; v: number }>("SELECT count(*) AS n, max(app_visitors) AS v FROM traffic_log_estimates")).rows[0]!;
+      expect(Number(rows.n)).toBe(15);
+      expect(Number(rows.v)).toBe(827);
+    } finally {
+      await t.close();
+    }
+  });
+
+  it("returns an empty history when the estimates table cannot be read, and keeps the live report", async () => {
+    const store = new InMemoryTrafficStore();
+    store.history = async () => {
+      throw new Error("relation traffic_log_estimates does not exist");
+    };
+    const app = buildApp({ service: makeRig().svc, adminToken: ADMIN, traffic: new TrafficService({ store, now: () => NOW }), now: () => NOW, rateLimits: false });
+    const res = await app.inject({ method: "GET", url: "/admin/traffic", headers: bearer(ADMIN) });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().history).toEqual({ days: [], from: null, to: null, source: "nginx-log" });
+    expect(res.json().daily).toHaveLength(7);
+  });
+
+  it("serves in-memory estimates sorted by day", async () => {
+    const store = new InMemoryTrafficStore();
+    store.estimates.push(
+      { day: "2026-12-02", appVisitors: 32, pageLoads: 533, pageLoadIps: 63, source: "nginx-log", note: null },
+      { day: "2026-12-01", appVisitors: 24, pageLoads: 651, pageLoadIps: 33, source: "nginx-log", note: null },
+    );
+    const app = buildApp({ service: makeRig().svc, adminToken: ADMIN, traffic: new TrafficService({ store, now: () => NOW }), now: () => NOW, rateLimits: false });
+    const body = (await app.inject({ method: "GET", url: "/admin/traffic", headers: bearer(ADMIN) })).json();
+    expect(body.history.days.map((d: { day: string }) => d.day)).toEqual(["2026-12-01", "2026-12-02"]);
+    expect(body.history.from).toBe("2026-12-01");
   });
 });
