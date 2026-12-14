@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { errorText } from "../lib/api";
 import { useTerminalHost } from "../lib/terminalHost";
 import { estSlippagePct, roundSize, sizeForPct, walkBook } from "../lib/trade";
-import { num, px, usd } from "../lib/format";
+import { closedText, num, px, usd } from "../lib/format";
 import type { ChallengeState, MarketView, Rules } from "../lib/types";
 
 type Tab = "market" | "limit" | "stop";
@@ -112,9 +112,9 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
       if (!res.accepted) {
         setMsg({ ok: false, text: reasonText(res.reason) });
       } else {
-        let text = res.fills.length ? `Filled ${num(res.fills.reduce((a, f) => a + f.size, 0), 4)} ${symbol} @ ${px(res.avgPrice ?? mark)}` : tab === "stop" ? `Stop set: triggers at ${px(trigger)}` : "Limit order resting on the book";
+        let text = res.fills.length ? `Filled ${num(res.fills.reduce((a, f) => a + f.size, 0), 4)} ${symbol} @ ${px(res.avgPrice ?? mark, symbol)}` : tab === "stop" ? `Stop set: triggers at ${px(trigger, symbol)}` : "Limit order resting on the book";
         // the server places the TP (reduce-only limit) and SL (reduce-only stop) for whatever fills, now or later
-        const prot = [withTp && `TP ${px(tp)}`, withSl && `SL ${px(sl)}`].filter(Boolean).join(", ");
+        const prot = [withTp && `TP ${px(tp, symbol)}`, withSl && `SL ${px(sl, symbol)}`].filter(Boolean).join(", ");
         if (prot) text += res.fills.length ? ` · ${prot} set` : ` · ${prot} placed when it fills`;
         setMsg({ ok: true, text });
         setTpStr("");
@@ -277,7 +277,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
         <button type="button" className="btn btn-fire tk-submit" disabled={!canSubmit} onClick={() => void submit()} data-testid="submit-order">
           {busy ? "Placing..." : dead ? "Challenge is not live" : untradable ? "Market closed" : `${label} ${symbol}`}
         </button>
-        {untradable && m?.tradableReason && <div className="mute note">{m.tradableReason}</div>}
+        {untradable && m?.tradableReason && <div className="mute note">{closedText(m.tradableReason)}</div>}
         {msg && (
           <div className={`note ${msg.ok ? "up" : "dn"}`} role="status" data-testid="order-msg">
             {msg.text}
@@ -286,7 +286,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
         <div className="est">
           <div title="Mark price where this position alone would end the challenge (equity reaches the breach floor)">
             <span>Breach price ≈</span>
-            <b>{breach ? px(breach) : "—"}</b>
+            <b>{breach ? px(breach, symbol) : "—"}</b>
           </div>
           <div>
             <span>Order value</span>

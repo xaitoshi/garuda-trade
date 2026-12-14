@@ -319,3 +319,32 @@
 :root main.pg-terminal .cc .px b{font-family:Inter,sans-serif;font-weight:600;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
 @media (min-width:821px){:root main.pg-terminal .cc .ph-l{display:flex;flex-wrap:nowrap;align-items:center;min-width:0;flex:1 1 auto}:root main.pg-terminal .cc .ph-l .mkt-stats{min-width:0}:root main.pg-terminal .cc .ph .tf-d{flex:none}}
 :root main.pg-terminal .cc .ph-l .mkt-btn{flex:none}:root main.pg-terminal .cc .ph-l .mkt-name{white-space:nowrap}
+
+/* Desktop: the stats strip (Mark, Bid, Ask, Funding 1h) sits on its own line under the market button and price, across
+   the whole header, so all four values are fully visible for every market. Phones (<=820px) keep the single scrolling row. */
+@media (min-width: 821px) {
+  :root main.pg-terminal:not(.is-desk) .cc .ph {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 18px;
+    row-gap: 12px;
+  }
+  :root main.pg-terminal:not(.is-desk) .cc .ph-l { display: contents; }
+  :root main.pg-terminal:not(.is-desk) .cc .ph-l .mkt-btn { grid-column: 1; grid-row: 1; justify-self: start; }
+  :root main.pg-terminal:not(.is-desk) .cc .ph-l .px { grid-column: 2; grid-row: 1; }
+  :root main.pg-terminal:not(.is-desk) .cc .ph .tf-d { grid-column: 4; grid-row: 1; justify-self: end; }
+  :root main.pg-terminal:not(.is-desk) .cc .ph-l .mkt-stats {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    min-width: 0;
+    overflow: visible;
+    padding: 10px 0 0;
+    border-left: 0;
+    border-top: 1px solid #ffffff12;
+    -webkit-mask-image: none;
+    mask-image: none;
+    gap: 32px;
+  }
+}

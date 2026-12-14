@@ -7,7 +7,7 @@ import { POLL } from "../lib/config";
 import { useMedia, usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { applyTick, breachPrice, changePct } from "../lib/trade";
-import { num, px, pctSigned, usd } from "../lib/format";
+import { closedText, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
 import { knightView } from "../lib/knight";
 import { CANDLE_TF, TF_MS, TF_BARS } from "../lib/timeframes";
 import type { ChallengeState } from "../lib/types";
@@ -268,7 +268,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   const [preset, setPreset] = useState<{ price: number; n: number } | undefined>(undefined);
   const pickPrice = (p: number) => {
     // the price as the book shows it (the feed can carry more decimals than the market trades in)
-    const shownPx = Number(px(p).replace(/,/g, ""));
+    const shownPx = Number(px(p, symbol).replace(/,/g, ""));
     setPreset((x) => ({ price: shownPx, n: (x?.n ?? 0) + 1 }));
     if (mobile) setSheet(true);
   };
@@ -322,7 +322,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                 <MarketButton symbol={symbol} maxLeverage={m?.maxLeverage ?? rules?.markets.find((x) => x.symbol === symbol)?.maxLeverage} onOpen={() => setPicking(true)} />
                 {picking && <MarketPicker markets={rules?.markets ?? []} current={symbol} onPick={setSymbol} onClose={() => setPicking(false)} />}
                 <div className="px">
-                  <b data-testid="mark">{m ? px(m.mark) : "..."}</b>
+                  <b data-testid="mark">{m ? px(m.mark, symbol) : "..."}</b>
                   {chg !== undefined && <span className={`${chg >= 0 ? "up" : "dn"} mono`} style={{ fontSize: 12 }}>{pctSigned(chg, 2)}</span>}
                 </div>
                 <MarketStats m={m} />
@@ -358,10 +358,10 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                 <div className="ohlc">
                   {last && (
                     <>
-                      <span>O {px(last.open)}</span>
-                      <span>H {px(last.high)}</span>
-                      <span>L {px(last.low)}</span>
-                      <span>C {px(last.close)}</span>
+                      <span>O {px(last.open, symbol)}</span>
+                      <span>H {px(last.high, symbol)}</span>
+                      <span>L {px(last.low, symbol)}</span>
+                      <span>C {px(last.close, symbol)}</span>
                     </>
                   )}
                 </div>
@@ -370,12 +370,12 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                   {candleFailed && <div className="chart-empty" role="alert" data-testid="chart-error">Candles did not load.</div>}
                   {got && live.length === 0 && !candleFailed && <div className="chart-empty" data-testid="chart-empty">No candles for this market.</div>}
                   {!got && !candleFailed && <ChartLoader loading />}
-                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={px} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
+                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={(n) => px(n, symbol)} precision={priceDecimals(symbol)} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
                 </div>
               </>
             )}
           </div>
-          {m && !m.tradable && <div className="banner" style={{ margin: 12 }}>{m.tradableReason ?? "Market closed"}</div>}
+          {m && !m.tradable && <div className="banner" style={{ margin: 12 }}>{closedText(m.tradableReason)}</div>}
         </div>
         {!mobile && <BookPanel m={m} symbol={symbol} view={bookView} onView={setBookView} onPrice={pickPrice} />}
         <div className={`tk-wrap${sheet ? " open" : ""}`}>

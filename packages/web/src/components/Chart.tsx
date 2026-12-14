@@ -26,7 +26,7 @@ const t = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
  * `onNeedMore` is called when the user scrolls close to the oldest bar; when the parent then supplies a longer history
  * (older bars prepended) the view stays where it was instead of jumping.
  */
-export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], onCancelOrder, onMoveOrder, fmt = (p: number) => p.toFixed(2), fontFamily = "Inter, system-ui, sans-serif", fontSize = 11 }: {
+export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], onCancelOrder, onMoveOrder, fmt = (p: number) => p.toFixed(2), precision, fontFamily = "Inter, system-ui, sans-serif", fontSize = 11 }: {
   candles: Candle[];
   marks: PriceMark[];
   resetKey: string;
@@ -36,6 +36,8 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   onCancelOrder?: (id: string) => void;
   onMoveOrder?: (id: string, price: number) => void;
   fmt?: (p: number) => string;
+  /** Fixed price decimals for the axis and crosshair (the FX pairs). Other markets keep the library default. */
+  precision?: number;
   /** Desk passes the pixel face. The main terminal keeps Inter. */
   fontFamily?: string;
   fontSize?: number;
@@ -172,6 +174,12 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       first.current = null;
     };
   }, [height, fontFamily, fontSize]);
+
+  // FX pairs quote 5 (JPY pair 3) decimals; the library's default would round EURUSD to 1.08
+  useEffect(() => {
+    if (!cs.current) return;
+    cs.current.applyOptions({ priceFormat: precision === undefined ? { type: "price", precision: 2, minMove: 0.01 } : { type: "price", precision, minMove: 10 ** -precision } });
+  }, [precision, chartEpoch]);
 
   useEffect(() => {
     if (!cs.current || !vol.current || !ma.current || candles.length === 0) return;
