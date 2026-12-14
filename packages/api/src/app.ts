@@ -20,6 +20,7 @@ import { PHOENIX_FEES } from "@garuda/sim-engine";
 import { ClaimError, claimServiceError, type ClaimCodeService } from "./claim-codes.js";
 import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
 import { WALLET_SORT_KEYS, listWallets } from "./admin-wallets.js";
+import { SGT_OFFSET_MS, buildAdminStats, dailySince } from "./admin-stats.js";
 import type { PointsService } from "./points.js";
 import type { FundedLivePort } from "./funded-live-port.js";
 import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier, challengeCounts } from "./transparency.js";
@@ -1158,6 +1159,25 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         payouts: { count: paid.length, totalUsd: Math.round(paid.reduce((s, p) => s + p.amountUsd, 0) * 100) / 100 },
         fundedLive: opts.fundedLive ? await opts.fundedLive.status() : { mode: "disabled", halted: false, markets: [], dailyPnlUsd: 0, exposureUsd: 0 },
       };
+    });
+    // Share stats: all-time simulated volume, trades and user counts for the /admin card. Counts only: no wallets, no emails.
+    app.get("/admin/stats", async () => {
+      const t = now();
+      const [rollup, summaries, sessions, sale, claimRows] = await Promise.all([
+        svc.store.tradeRollup({ sinceMs: dailySince(t), tzOffsetMs: SGT_OFFSET_MS }),
+        svc.store.summaries(),
+        auth ? auth.store.walletActivity() : null,
+        opts.launch ? opts.launch.sale.status() : null,
+        opts.claimCodes ? opts.claimCodes.list() : null,
+      ]);
+      return buildAdminStats({
+        now: t,
+        rollup,
+        summaries,
+        sessions,
+        squiresSold: sale ? sale.sold : null,
+        squiresClaimed: claimRows ? claimRows.filter((c) => c.kind === "free_squire").reduce((n, c) => n + c.claimers.length, 0) : null,
+      });
     });
     // Read-only account desk: which accounts are live, their rule usage, positions and trades. Admin auth only (the preHandler hook above).
     const claimCodeByChallenge = async (): Promise<Map<string, string>> => {

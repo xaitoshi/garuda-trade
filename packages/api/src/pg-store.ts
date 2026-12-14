@@ -11,7 +11,7 @@ import {
   type ChallengeStatus,
 } from "@garuda/risk-engine";
 import { SimAccount, type BalanceAdjustment, type Fill, type FundingPayment, type Order } from "@garuda/sim-engine";
-import { defaultListing, defaultScaling, type Challenge, type ChallengeStore, type ChallengeSummary, type ReviveRequestRecord, type SummaryFilter } from "./store.js";
+import { defaultListing, defaultScaling, type Challenge, type ChallengeStore, type ChallengeSummary, type ReviveRequestRecord, type SummaryFilter, type TradeRollup, type TradeRollupQuery } from "./store.js";
 
 type Row = Record<string, any>;
 const num = (v: unknown): number => Number(v);
@@ -107,6 +107,33 @@ export class PgChallengeStore implements ChallengeStore {
       reviveOf: optStr(r.revive_of),
       revivedBy: optStr(r.revived_by),
     }));
+  }
+
+  async tradeRollup(q: TradeRollupQuery): Promise<TradeRollup> {
+    const [markets, orders, daily] = await Promise.all([
+      this.db.query<Row>(
+        `SELECT c.tier AS tier, c.stage AS stage, f.symbol AS symbol, COUNT(*) AS fills, COALESCE(SUM(f.notional), 0) AS notional,
+                SUM(CASE WHEN f.position_after - (CASE WHEN f.side = 'buy' THEN f.size ELSE -f.size END) < 0.000000001 AND f.position_after - (CASE WHEN f.side = 'buy' THEN f.size ELSE -f.size END) > -0.000000001 THEN 1 ELSE 0 END) AS opened
+         FROM fills f JOIN challenges c ON c.id = f.challenge_id
+         GROUP BY c.tier, c.stage, f.symbol`,
+      ),
+      this.db.query<Row>(
+        `SELECT c.tier AS tier, c.stage AS stage, COUNT(*) AS filled
+         FROM orders o JOIN challenges c ON c.id = o.challenge_id
+         WHERE o.status = 'filled' GROUP BY c.tier, c.stage`,
+      ),
+      this.db.query<Row>(
+        `SELECT c.tier AS tier, c.stage AS stage, ((f.ts + $2) / 86400000) AS day, COUNT(*) AS fills, COALESCE(SUM(f.notional), 0) AS notional
+         FROM fills f JOIN challenges c ON c.id = f.challenge_id
+         WHERE f.ts >= $1 GROUP BY c.tier, c.stage, ((f.ts + $2) / 86400000)`,
+        [q.sinceMs, q.tzOffsetMs],
+      ),
+    ]);
+    return {
+      markets: markets.rows.map((r) => ({ tier: r.tier as TierId, stage: r.stage as Stage, symbol: String(r.symbol), fills: num(r.fills), notional: num(r.notional), positionsOpened: num(r.opened) })),
+      orders: orders.rows.map((r) => ({ tier: r.tier as TierId, stage: r.stage as Stage, filled: num(r.filled) })),
+      daily: daily.rows.map((r) => ({ tier: r.tier as TierId, stage: r.stage as Stage, day: Math.floor(num(r.day)), fills: num(r.fills), notional: num(r.notional) })),
+    };
   }
 
   async findReviveRequest(key: string): Promise<ReviveRequestRecord | undefined> {
