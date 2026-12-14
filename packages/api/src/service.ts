@@ -107,7 +107,21 @@ export class ServiceError extends Error {
   }
 }
 
+/** A pass or funded step on an evaluation (Garuda Points bonus, docs/prd/points.md). */
+export interface ChallengeMilestone {
+  kind: "pass" | "funded";
+  /** The evaluation that passed (the funded step is keyed on the evaluation too). */
+  challengeId: string;
+  wallet?: string;
+  tier: string;
+}
+
 export interface ServiceDeps {
+  /**
+   * Called when an evaluation passes and when its funded account opens. Fire and forget: it must not throw into the
+   * risk path. Listeners must be idempotent; reconcile via milestones() heals anything a crash dropped.
+   */
+  onMilestone?: (m: ChallengeMilestone) => void | Promise<void>;
   market: MarketDataProvider;
   store?: ChallengeStore;
   /** Challenge clock (ms). Injectable so demos/tests can simulate days. */
@@ -391,9 +405,11 @@ export class ChallengeService {
   private createChains = new Map<string, Promise<unknown>>();
   readonly fundedReview: "auto" | "manual";
   private readonly onFills?: (ev: FillsEvent) => void;
+  private readonly onMilestone?: (m: ChallengeMilestone) => void | Promise<void>;
   private readonly fundedLive?: () => FundedLivePort | undefined;
 
   constructor(deps: ServiceDeps) {
+    this.onMilestone = deps.onMilestone;
     this.onFills = deps.onFills;
     this.fundedLive = deps.fundedLive;
     this.market = deps.market;
@@ -408,6 +424,30 @@ export class ChallengeService {
     this.requirePayment = deps.requirePayment ?? false;
     this.payoutPolicy = deps.payoutPolicy ?? DEFAULT_PAYOUT_POLICY;
     this.fundedReview = deps.fundedReview ?? "auto";
+  }
+
+  /** Notify the milestone listener without ever failing the caller. */
+  private emitMilestone(m: ChallengeMilestone): void {
+    if (!this.onMilestone) return;
+    const log = (e: unknown) => console.error("[garuda-points] milestone " + m.kind + " " + m.challengeId + ": " + (e instanceof Error ? e.message : e));
+    try {
+      void Promise.resolve(this.onMilestone(m)).catch(log);
+    } catch (e) {
+      log(e);
+    }
+  }
+
+  /** Every pass and funded step so far (passed evaluations; funded when the claim was approved). For the points reconcile. */
+  async milestones(): Promise<ChallengeMilestone[]> {
+    const out: ChallengeMilestone[] = [];
+    const rows = (await this.store.summaries({ status: "passed" })).filter((r) => r.stage === "evaluation" && r.tier !== "demo");
+    for (const r of rows) {
+      const ch = await this.store.get(r.id);
+      if (!ch) continue;
+      out.push({ kind: "pass", challengeId: ch.id, wallet: ch.wallet, tier: ch.tier });
+      if (ch.claim?.status === "approved") out.push({ kind: "funded", challengeId: ch.id, wallet: ch.claim.wallet ?? ch.wallet, tier: ch.tier });
+    }
+    return out;
   }
 
   /** True when funded accounts may only open through an approved claim (the risk review is a manual step). */
@@ -1034,6 +1074,7 @@ export class ChallengeService {
     ch.riskEvents.push(...events);
     if (events.some((e) => e.type === "breach")) ch.breachAt = t;
     if (events.some((e) => e.type === "pass")) {
+      if (ch.stage === "evaluation" && ch.tier !== "demo") this.emitMilestone({ kind: "pass", challengeId: ch.id, wallet: ch.wallet, tier: ch.tier });
       combat.push({ ts: t, kind: "dawn", text: `${ch.knight} may now claim a funded account. A risk review of about one business day follows the claim` });
       ch.combatLog.push(combat[combat.length - 1]!);
       // the challenge is over: resting orders can never fill now, so they are cancelled rather than left hanging
@@ -1481,6 +1522,7 @@ export class ChallengeService {
       ch.combatLog.push({ ts: t, kind: "dawn", text: `${ch.knight}'s funded account is live: ${usd(funded.account.startingBalance)}, 80% profit split` });
       await this.store.save(ch);
     });
+    this.emitMilestone({ kind: "funded", challengeId: ch.id, wallet: c.wallet ?? ch.wallet, tier: ch.tier });
     await this.fundedLive?.()?.assign?.({ challengeId: funded.id, accountSizeUsd: funded.account.startingBalance }).catch(() => undefined);
     return this.view(ch);
   }

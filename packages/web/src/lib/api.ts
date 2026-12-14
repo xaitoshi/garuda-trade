@@ -106,8 +106,10 @@ export const api = {
   requestPayout: (id: string, idempotencyKey: string) => post<PayoutView>(`/challenges/${id}/payouts`, undefined, { "idempotency-key": idempotencyKey }),
   payouts: () => call<{ payouts: PayoutView[] }>("/payouts").then((r) => r.payouts),
 
-  quoteChallenge: (tier: TierId, knightName?: string, knightAsset?: string, quantity?: number, code?: string) =>
-    post<PaymentInstructions>("/purchases/challenge", { tier, knightName, knightAsset, ...(quantity && quantity > 1 ? { quantity } : {}), ...(code ? { code } : {}) }),
+  quoteChallenge: (tier: TierId, knightName?: string, knightAsset?: string, quantity?: number, code?: string, usePoints?: boolean) =>
+    post<PaymentInstructions>("/purchases/challenge", { tier, knightName, knightAsset, ...(quantity && quantity > 1 ? { quantity } : {}), ...(code ? { code } : {}), ...(usePoints ? { usePoints: true } : {}) }),
+  /** Garuda Points for the signed-in wallet (docs/prd/points.md). */
+  points: () => call<import("./points").PointsView>("/points"),
   /** How many accounts of a tier the signed-in wallet may still buy. */
   purchaseAllowance: (tier: TierId) => call<PurchaseAllowance>(`/purchases/allowance?tier=${encodeURIComponent(tier)}`),
   quoteRevive: (challengeId: string) => post<PaymentInstructions>("/purchases/revive", { challengeId }),
