@@ -13,7 +13,11 @@ import type { TierId } from "@garuda/risk-engine";
  * SQUIRE_SALE_CAP is the enforced sold limit (default 101). SQUIRE_DISPLAY_CAP is what GET /launch reports as `cap`
  * (default 100). The public page shows "X of {display} left" and switches to sold out once sold+held reaches the
  * display cap; one extra slot past that is reserved for wallets on SQUIRE_SALE_TEST_WALLETS so a launch test buy
- * can still complete. GET /launch stays the public view. A signed-in test wallet also receives `testSlot` when
+ * can still complete. GET /launch stays the public view.
+ *
+ * The public count is one number, with nothing hard-coded: left = max(0, displayCap - paid sold - held checkout slots
+ * - free-code accounts opened - free-code claims currently held (a prepared knight mint)). Paid checkout, free claims
+ * and the sold_out state all use it, so they close together when it reaches 0. A signed-in test wallet also receives `testSlot` when
  * quoteChallenge would still accept them (see PurchaseService.testSlotFor). The allowlist is never in the response.
  */
 export const SQUIRE_SALE = "squire-launch";
@@ -34,12 +38,6 @@ export interface SaleConfig {
   testWallets: Set<string>;
   /** Paid tiers shown with a waitlist instead of checkout. */
   waitlistTiers: TierId[];
-  /**
-   * Display-only override (SQUIRE_DISPLAY_LEFT): when set, GET /launch reports `left` as this number, so the public
-   * counter reads e.g. 93. It is fixed until the override is removed. Never used for slot limits, sold-out checks or
-   * holds.
-   */
-  displayLeft?: number | null;
 }
 
 const PAID: TierId[] = ["squire", "knight", "paladin", "ascended"];
@@ -48,11 +46,6 @@ const PAID: TierId[] = ["squire", "knight", "paladin", "ascended"];
 export const DEFAULT_SQUIRE_SALE_CAP = 101;
 /** Public cap shown in the UI when SQUIRE_DISPLAY_CAP is unset, capped by the enforced cap. */
 export const DEFAULT_SQUIRE_DISPLAY_CAP = 100;
-/**
- * Temporary public counter override, used when SQUIRE_DISPLAY_LEFT is unset: the Squire pill reads 93 of 100 left
- * (1 sold + 6 free-code claims out of 100). Set SQUIRE_DISPLAY_LEFT=auto to show the real remaining count again.
- */
-export const DEFAULT_SQUIRE_DISPLAY_LEFT: number | null = 93;
 
 function wholeCap(raw: string, name: string): number {
   const n = Number(raw);
@@ -73,14 +66,16 @@ export function saleConfigFromEnv(env: Record<string, string | undefined>): Sale
   const override = ov === "true" ? "open" : ov === "false" ? "closed" : "auto";
   const testWallets = new Set((env.SQUIRE_SALE_TEST_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
   const wl = (env.WAITLIST_TIERS ?? "knight,paladin,ascended").split(",").map((s) => s.trim().toLowerCase()).filter((t): t is TierId => (PAID as string[]).includes(t) && t !== "squire");
-  const dlRaw = (env.SQUIRE_DISPLAY_LEFT ?? "").trim().toLowerCase();
-  const displayLeft = dlRaw === "" ? DEFAULT_SQUIRE_DISPLAY_LEFT : dlRaw === "auto" || dlRaw === "off" ? null : wholeCap(dlRaw, "SQUIRE_DISPLAY_LEFT");
-  return { sale: SQUIRE_SALE, tier: "squire", cap, displayCap, opensAt, override, testWallets, waitlistTiers: wl, displayLeft };
+  return { sale: SQUIRE_SALE, tier: "squire", cap, displayCap, opensAt, override, testWallets, waitlistTiers: wl };
 }
 
 export interface SlotStore {
-  /** Reserve one slot for the order. True when the order holds (or already held) a slot, false when sold out. */
-  hold(sale: string, cap: number, orderId: string, now: number, expiresAt: number | null): Promise<boolean>;
+  /**
+   * Reserve one slot for the order. True when the order holds (or already held) a slot, false when sold out.
+   * `outside` is how many of the 1..cap slots are taken by something that owns no row here (free-code accounts and
+   * claim holds): a new slot is only given while free slots exceed it. An order that already holds a slot is unaffected.
+   */
+  hold(sale: string, cap: number, orderId: string, now: number, expiresAt: number | null, outside?: number): Promise<boolean>;
   /** Turn the order's slot into a sale. When it no longer holds one (expired and released), try to take a free one. */
   sell(sale: string, cap: number, orderId: string, now: number): Promise<boolean>;
   /** Give back a slot that was only held (never a sold one). Idempotent. */
@@ -100,7 +95,10 @@ export class InMemorySlotStore implements SlotStore {
     for (const r of this.rows.values()) if (r.orderId === orderId) return r;
     return undefined;
   }
-  private take(sale: string, cap: number, orderId: string, status: Slot["status"], now: number, expiresAt: number | null): boolean {
+  private take(sale: string, cap: number, orderId: string, status: Slot["status"], now: number, expiresAt: number | null, outside = 0): boolean {
+    let used = 0;
+    for (let s = 1; s <= cap; s++) if (this.rows.has(`${sale}:${s}`)) used++;
+    if (used + outside >= cap) return false;
     for (let s = 1; s <= cap; s++) {
       const k = `${sale}:${s}`;
       if (!this.rows.has(k)) {
@@ -110,10 +108,10 @@ export class InMemorySlotStore implements SlotStore {
     }
     return false;
   }
-  async hold(sale: string, cap: number, orderId: string, now: number, expiresAt: number | null) {
+  async hold(sale: string, cap: number, orderId: string, now: number, expiresAt: number | null, outside = 0) {
     if (this.byOrder(orderId)) return true;
     await this.releaseExpired(sale, now);
-    return this.take(sale, cap, orderId, "held", now, expiresAt);
+    return this.take(sale, cap, orderId, "held", now, expiresAt, outside);
   }
   async sell(sale: string, cap: number, orderId: string, now: number) {
     const mine = this.byOrder(orderId);
@@ -161,12 +159,12 @@ export class PgSlotStore implements SlotStore {
   }
 
   /** Insert a row into the lowest free slot. The (sale, slot) primary key is the oversell guard; a lost race retries. */
-  private async take(sale: string, cap: number, orderId: string, status: "held" | "sold", now: number, expiresAt: number | null): Promise<boolean> {
+  private async take(sale: string, cap: number, orderId: string, status: "held" | "sold", now: number, expiresAt: number | null, outside = 0): Promise<boolean> {
     for (let attempt = 0; attempt < cap * 2 + 20; attempt++) {
       const used = new Set((await this.db.query<{ slot: number }>("SELECT slot FROM sale_slots WHERE sale = $1", [sale])).rows.map((r) => Number(r.slot)));
       const open: number[] = [];
       for (let s = 1; s <= cap; s++) if (!used.has(s)) open.push(s);
-      if (!open.length) return false;
+      if (open.length <= outside) return false;
       // A random free slot, so buyers arriving together rarely collide on the same row (a collision just retries).
       const free = open[Math.floor(Math.random() * open.length)]!;
       try {
@@ -185,10 +183,10 @@ export class PgSlotStore implements SlotStore {
     throw new Error("sale_slots: too much contention, try again");
   }
 
-  async hold(sale: string, cap: number, orderId: string, now: number, expiresAt: number | null) {
+  async hold(sale: string, cap: number, orderId: string, now: number, expiresAt: number | null, outside = 0) {
     if (await this.heldBy(orderId)) return true;
     await this.releaseExpired(sale, now);
-    return this.take(sale, cap, orderId, "held", now, expiresAt);
+    return this.take(sale, cap, orderId, "held", now, expiresAt, outside);
   }
 
   async sell(sale: string, cap: number, orderId: string, now: number) {
@@ -232,11 +230,19 @@ export interface SaleStatus {
   cap: number;
   left: number;
   sold: number;
+  /** Free-code Squires that took a slot: accounts opened plus claims being minted right now. Not part of `sold`. */
+  claimed: number;
   /** Mainnet USDC checkout is configured on this server. */
   checkout: boolean;
 }
 
+/** Free-code Squires: accounts opened (`used`) and claims whose knight mint is prepared but not confirmed (`held`). */
+export interface FreeClaimUsage {
+  freeSquireUsage(now: number): Promise<{ used: number; held: number }>;
+}
+
 export class SquireSale {
+  private claims: FreeClaimUsage | undefined;
   constructor(
     readonly config: SaleConfig,
     readonly slots: SlotStore,
@@ -244,6 +250,16 @@ export class SquireSale {
     readonly checkoutOn: boolean,
     private readonly now: () => number = Date.now,
   ) {}
+
+  /** Count free-code Squires against the cap. Set once at startup, after the claim service exists. */
+  useClaims(claims: FreeClaimUsage): void {
+    this.claims = claims;
+  }
+
+  /** Slots taken by free-code Squires right now (0 when claims are not wired). */
+  private async claimTaken(t: number): Promise<{ used: number; held: number }> {
+    return this.claims ? this.claims.freeSquireUsage(t) : { used: 0, held: 0 };
+  }
 
   /** The clock and the override say the sale is open (ignores the cap). */
   windowOpen(t = this.now()): boolean {
@@ -258,23 +274,21 @@ export class SquireSale {
   }
 
   /** Public sale state from one slot count. `cap` and `left` are the display figures; `sold` never exceeds them. */
-  private view(t: number, sold: number, held: number): SaleStatus {
-    const left = Math.max(0, this.config.displayCap - sold - held);
+  private view(t: number, sold: number, held: number, claimed: number): SaleStatus {
+    const left = Math.max(0, this.config.displayCap - sold - held - claimed);
     let state: SaleState;
     if (!this.windowOpen(t)) state = this.config.override === "closed" && t >= this.config.opensAt ? "closed" : "prelaunch";
     else if (!this.checkoutOn) state = "closed";
     else if (left <= 0) state = "sold_out";
     else state = "open";
-    let shown = left;
-    const dl = this.config.displayLeft;
-    if (dl !== undefined && dl !== null && left > 0) shown = Math.min(this.config.displayCap, dl);
-    return { tier: this.config.tier, state, opensAt: this.config.opensAt, cap: this.config.displayCap, left: shown, sold: Math.min(sold, this.config.displayCap), checkout: this.checkoutOn };
+    return { tier: this.config.tier, state, opensAt: this.config.opensAt, cap: this.config.displayCap, left, sold: Math.min(sold, this.config.displayCap), claimed, checkout: this.checkoutOn };
   }
 
   async status(): Promise<SaleStatus> {
     const t = this.now();
     const { sold, held } = await this.slots.counts(this.config.sale, t);
-    return this.view(t, sold, held);
+    const c = await this.claimTaken(t);
+    return this.view(t, sold, held, c.used + c.held);
   }
 
   /**
@@ -288,8 +302,10 @@ export class SquireSale {
     if (!this.gate(wallet).ok) return false;
     const t = this.now();
     const { sold, held } = await this.slots.counts(this.config.sale, t);
-    if (this.view(t, sold, held).state === "open") return false;
-    return sold + held < this.slotLimit(wallet) || hasLiveQuote;
+    const c = await this.claimTaken(t);
+    const claimed = c.used + c.held;
+    if (this.view(t, sold, held, claimed).state === "open") return false;
+    return sold + held + claimed < this.slotLimit(wallet) || hasLiveQuote;
   }
 
   /** May this wallet start a checkout right now? Returns the reason it may not. */
@@ -299,8 +315,10 @@ export class SquireSale {
     return { ok: false, reason: this.config.override === "closed" && t >= this.config.opensAt ? "sale_closed" : "sale_not_open" };
   }
 
-  hold(orderId: string, expiresAt: number, wallet: string) {
-    return this.slots.hold(this.config.sale, this.slotLimit(wallet), orderId, this.now(), expiresAt);
+  async hold(orderId: string, expiresAt: number, wallet: string) {
+    const t = this.now();
+    const c = await this.claimTaken(t);
+    return this.slots.hold(this.config.sale, this.slotLimit(wallet), orderId, t, expiresAt, c.used + c.held);
   }
   sell(orderId: string, wallet: string) {
     return this.slots.sell(this.config.sale, this.slotLimit(wallet), orderId, this.now());

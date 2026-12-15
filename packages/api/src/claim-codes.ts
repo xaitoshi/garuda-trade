@@ -98,6 +98,8 @@ export interface ClaimStore {
   /** Serialise work for one code. The function sees the current row and may mutate it. */
   withCode<T>(code: string, fn: (row: ClaimCode | undefined) => Promise<T>): Promise<T>;
   save(row: ClaimCode): Promise<void>;
+  /** Free-code Squires counted against the sale cap: opened accounts (used) and live knight-mint holds (held). */
+  freeSquireUsage(now: number): Promise<{ used: number; held: number }>;
 }
 
 export class InMemoryClaimStore implements ClaimStore {
@@ -116,6 +118,18 @@ export class InMemoryClaimStore implements ClaimStore {
   }
   async save(row: ClaimCode) {
     this.rows.set(row.code, structuredClone(row));
+  }
+  async freeSquireUsage(now: number) {
+    let used = 0;
+    let held = 0;
+    for (const row of this.rows.values()) {
+      if (row.kind !== "free_squire") continue;
+      for (const r of row.redemptions) {
+        if (isUsed(r)) used++;
+        else if (isLiveReservation(r, now)) held++;
+      }
+    }
+    return { used, held };
   }
   withCode<T>(code: string, fn: (row: ClaimCode | undefined) => Promise<T>): Promise<T> {
     const prev = this.chains.get(code) ?? Promise.resolve();
@@ -153,13 +167,36 @@ export type PrepareClaimResult =
   | { status: "minted"; challengeId: string; asset: string }
   | { status: "opened"; state: ChallengeView; replayed: boolean };
 
+/** How many Squires the sale can still give out. Free claims stop at 0, the same number checkout stops at. */
+export interface SquireCapacity {
+  squireLeft(): Promise<number>;
+}
+
 export class ClaimCodeService {
+  private capacity: SquireCapacity | undefined;
   constructor(
     private readonly store: ClaimStore,
     private readonly challenges: ChallengeService,
     private readonly now: () => number = Date.now,
     private readonly mint: ClaimMintOptions = {},
   ) {}
+
+  /** Free claims share the Squire cap with paid checkout: once it reads 0, new claims get sold_out. Set once at startup. */
+  useCapacity(capacity: SquireCapacity): void {
+    this.capacity = capacity;
+  }
+
+  /** Free-code Squires that count against the cap (accounts opened, claims being minted). */
+  freeSquireUsage(now = this.now()): Promise<{ used: number; held: number }> {
+    return this.store.freeSquireUsage(now);
+  }
+
+  /** Throws sold_out when no Squire is left for a new free claim. `ownHold`: this wallet's live hold already counts in the number, so renewing it needs no extra slot. */
+  private async assertSquireLeft(ownHold = false): Promise<void> {
+    if (!this.capacity) return;
+    const left = (await this.capacity.squireLeft()) + (ownHold ? 1 : 0);
+    if (left <= 0) throw new ClaimError(409, "sold_out", "Squire is sold out: every account is taken, so this code cannot open a new one.");
+  }
 
   /** True when a free code must go through the user-signed knight mint (knights configured). */
   get mintsKnight(): boolean {
@@ -297,6 +334,7 @@ export class ClaimCodeService {
         if (await knights.get(asset)) return { status: "minted" as const, challengeId: id, asset };
       }
       assertRedeemable(row, wallet, now);
+      await this.assertSquireLeft(row.redemptions.some((r) => r.wallet === wallet && isLiveReservation(r, now)));
       await this.challenges.assertCanCreate({ tier: "squire", wallet, knight: knight?.trim() || "Squire" });
       const id = challengeIdForClaim(row.code, wallet);
       const name = ("Knight " + (knight?.trim().slice(0, 24) || "Squire")).slice(0, 32);
@@ -362,6 +400,7 @@ export class ClaimCodeService {
     return this.store.withCode(key, async (row) => {
       const now = this.now();
       assertRedeemable(row, wallet, now);
+      await this.assertSquireLeft();
       const id = challengeIdForClaim(row.code, wallet);
       const state = await this.challenges.create(
         { tier: "squire", stage: "evaluation", wallet, knight: knight?.trim() || "Squire" },
@@ -566,6 +605,18 @@ export class PgClaimStore implements ClaimStore {
     if (!row) return undefined;
     const redemptions = (await this.db.query<Row>("SELECT * FROM claim_redemptions WHERE code = $1 ORDER BY created_at", [code])).rows;
     return this.hydrate(row, redemptions);
+  }
+
+  async freeSquireUsage(now: number) {
+    const rows = (
+      await this.db.query<{ status: string; n: string | number }>(
+        `SELECT r.status AS status, count(*) AS n FROM claim_redemptions r JOIN claim_codes c ON c.code = r.code
+         WHERE c.kind = 'free_squire' AND (r.status = 'used' OR (r.status = 'reserved' AND r.expires_at > $1)) GROUP BY r.status`,
+        [now],
+      )
+    ).rows;
+    const n = (s: string) => Number(rows.find((r) => r.status === s)?.n ?? 0);
+    return { used: n("used"), held: n("reserved") };
   }
 
   async save(row: ClaimCode) {

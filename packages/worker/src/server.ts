@@ -412,6 +412,9 @@ const purchases = usdc
   : mainnetUsdc
     ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled, claimCodes, points, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
     : undefined;
+// One shared Squire count: free claims take slots from the same cap as paid checkout, and close with it.
+squireSale.useClaims(claimCodes);
+claimCodes.useCapacity({ squireLeft: async () => (await squireSale.status()).left });
 const sale0 = await squireSale.status().catch(() => undefined);
 console.log(
   `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} display ${saleConfig.displayCap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
