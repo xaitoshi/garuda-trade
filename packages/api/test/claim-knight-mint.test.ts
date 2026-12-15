@@ -144,7 +144,8 @@ describe("free Squire claim mints the knight in a user-signed transaction", () =
     const p = await prepare(a!.code, WALLET, { knight: "Pip" });
     expect(p.statusCode).toBe(201);
     expect(p.json()).toMatchObject({ status: "opened", state: { tier: "squire", knight: "Pip" } });
-    expect((await redeem(b!.code)).statusCode).toBe(201);
+    // one free claim per wallet (GAR-52): the second code is claimed by a different wallet
+    expect((await redeem(b!.code, OTHER)).statusCode).toBe(201);
   });
 });
 

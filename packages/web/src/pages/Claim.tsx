@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useConnection } from "@solana/wallet-adapter-react";
 import { api, errorText } from "../lib/api";
+import { isWalletAlreadyClaimed, WALLET_ALREADY_CLAIMED_TEXT } from "../lib/claimCode";
 import { CLAIM_STEP_TEXT, claimWithKnight, type ClaimStep } from "../lib/claimMint";
 import { useSession } from "../lib/session";
 import { Gate } from "../components/Gate";
@@ -36,7 +37,7 @@ function ClaimForm() {
       const first = out.state.ceremonies?.find((c) => !c.seenAt) ?? out.state.ceremonies?.[0];
       if (first) setCeremony(first as Ceremony);
     } catch (e) {
-      setErr(errorText(e));
+      setErr(isWalletAlreadyClaimed(e) ? WALLET_ALREADY_CLAIMED_TEXT : errorText(e));
     } finally {
       setBusy(false);
       setStep(null);
