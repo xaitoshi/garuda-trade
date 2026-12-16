@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
-import { formatBracketUsd, tagPnl, type ChartBracket } from "../lib/bracketPnl";
+import { formatBracketUsd, tagPnl, type BracketSide, type ChartBracket } from "../lib/bracketPnl";
+import { bracketDragPreview, bracketRejectMessage, entryBracketSideOk, positionBracketPriceOk, type BracketKind } from "../lib/dragBracket";
 import type { Candle } from "../lib/types";
 import { sma } from "../lib/trade";
+
+const POSITION_TAG = "chart-pos";
+const PREVIEW_TAG = "drag-preview";
 
 export interface PriceMark {
   price: number;
@@ -19,6 +23,20 @@ export interface ChartOrder {
   kind: "buy" | "sell" | "tp" | "sl" | "stop";
   /** Set on a TP or SL tag so the label can show the estimated PnL, including while the tag is dragged. */
   bracket?: ChartBracket;
+  /** Resting entry. The TP and SL buttons drag a bracket onto this order, stored until it fills. */
+  entry?: { orderId: string; entry: number; side: BracketSide; size: number };
+  /** Stored on a resting entry. Drawn now, and placed as a working order when that entry fills. */
+  pending?: boolean;
+}
+
+/** The open position line. TP and SL drag off this chip. The entry price line itself stays a chart price line. */
+export interface ChartPosition {
+  entry: number;
+  mark: number;
+  side: BracketSide;
+  size: number;
+  /** Unrealized PnL, shown as Net PnL. */
+  pnl: number;
 }
 
 /**
@@ -43,7 +61,7 @@ const t = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
  * `onNeedMore` is called when the user scrolls close to the oldest bar; when the parent then supplies a longer history
  * (older bars prepended) the view stays where it was instead of jumping.
  */
-export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], guides = [], onCancelOrder, onMoveOrder, fmt = (p: number) => p.toFixed(2), precision, fontFamily = "Inter, system-ui, sans-serif", fontSize = 11 }: {
+export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], guides = [], position, onCancelOrder, onMoveOrder, onPlacePositionBracket, onSetEntryBracket, onBracketReject, fmt = (p: number) => p.toFixed(2), precision, fontFamily = "Inter, system-ui, sans-serif", fontSize = 11 }: {
   candles: Candle[];
   marks: PriceMark[];
   resetKey: string;
@@ -52,8 +70,16 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   orders?: ChartOrder[];
   /** Non-interactive levels (the evaluation profit target). Drawn under the order tags. */
   guides?: ChartGuide[];
+  /** Open position on this symbol. Hosts the TP and SL drag handles. */
+  position?: ChartPosition;
   onCancelOrder?: (id: string) => void;
   onMoveOrder?: (id: string, price: number) => void;
+  /** Release of a drag that started on the position line. The parent places the working order. */
+  onPlacePositionBracket?: (kind: BracketKind, price: number) => void;
+  /** Release of a drag that started on a resting entry's TP or SL button. */
+  onSetEntryBracket?: (orderId: string, kind: BracketKind, price: number) => void;
+  /** A release that was on the wrong side, or otherwise not placed. */
+  onBracketReject?: (message: string) => void;
   fmt?: (p: number) => string;
   /** Fixed price decimals for the axis and crosshair (the FX pairs). Other markets keep the library default. */
   precision?: number;
@@ -77,8 +103,13 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   ordersRef.current = orders;
   const guidesRef = useRef(guides);
   guidesRef.current = guides;
-  const drag = useRef<{ id: string; pointer: number; startY: number; price: number; moved: boolean } | null>(null);
+  const positionRef = useRef(position);
+  positionRef.current = position;
+  type MoveDrag = { kind: "move"; id: string; pointer: number; startY: number; price: number; moved: boolean };
+  type ArmDrag = { kind: "arm"; pointer: number; startY: number; price: number; moved: boolean; bracket: BracketKind; where: "position" | "order"; orderId?: string; entry: number; side: BracketSide; size: number };
+  const drag = useRef<MoveDrag | ArmDrag | null>(null);
   const [dragging, setDragging] = useState<{ id: string; price: number } | null>(null);
+  const [arming, setArming] = useState<ArmDrag | null>(null);
   useEffect(() => {
     let raf = 0;
     const loop = () => {
@@ -91,8 +122,13 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
           el.style.visibility = y === null ? "hidden" : "visible";
           if (y !== null) el.style.transform = `translateY(${Math.round(y)}px)`;
         };
-        for (const o of ordersRef.current) place(o.id, drag.current?.id === o.id ? drag.current.price : o.price);
+        const moving = drag.current?.kind === "move" ? drag.current : null;
+        for (const o of ordersRef.current) place(o.id, moving?.id === o.id ? moving.price : o.price);
         for (const g of guidesRef.current) place(g.id, g.price);
+        const pos = positionRef.current;
+        if (pos) place(POSITION_TAG, pos.entry);
+        const arm = drag.current?.kind === "arm" ? drag.current : null;
+        if (arm?.moved) place(PREVIEW_TAG, arm.price);
       }
       raf = requestAnimationFrame(loop);
     };
@@ -106,12 +142,21 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     const p = s.coordinateToPrice(clientY - r.top);
     return p === null ? null : Number(Number(p).toPrecision(6));
   };
+  const lockChart = () => chart.current?.applyOptions({ handleScroll: false, handleScale: false });
+  const unlockChart = () => chart.current?.applyOptions({ handleScroll: true, handleScale: { mouseWheel: true } });
   const startDrag = (e: React.PointerEvent, o: ChartOrder) => {
     if (!onMoveOrder || (e.target as HTMLElement).closest("button")) return;
     e.preventDefault();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag.current = { id: o.id, pointer: e.pointerId, startY: e.clientY, price: o.price, moved: false };
-    chart.current?.applyOptions({ handleScroll: false, handleScale: false });
+    drag.current = { kind: "move", id: o.id, pointer: e.pointerId, startY: e.clientY, price: o.price, moved: false };
+    lockChart();
+  };
+  const startArm = (e: React.PointerEvent, spec: Omit<ArmDrag, "kind" | "pointer" | "startY" | "price" | "moved">) => {
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    drag.current = { kind: "arm", pointer: e.pointerId, startY: e.clientY, price: pointerPrice(e.clientY) ?? spec.entry, moved: false, ...spec };
+    lockChart();
   };
   const moveDrag = (e: React.PointerEvent) => {
     const d = drag.current;
@@ -121,17 +166,40 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     if (p === null || !(p > 0)) return;
     d.moved = true;
     d.price = p;
-    setDragging({ id: d.id, price: p });
+    if (d.kind === "move") setDragging({ id: d.id, price: p });
+    else setArming({ ...d });
   };
   const endDrag = (e: React.PointerEvent) => {
     const d = drag.current;
     if (!d || d.pointer !== e.pointerId) return;
     drag.current = null;
-    chart.current?.applyOptions({ handleScroll: true, handleScale: { mouseWheel: true } });
+    unlockChart();
     setDragging(null);
+    setArming(null);
+    if (d.kind === "arm") {
+      if (!d.moved || !(d.price > 0)) return;
+      const pos = positionRef.current;
+      const side = d.where === "position" && pos ? pos.side : d.side;
+      const ok = d.where === "position"
+        ? Boolean(pos && positionBracketPriceOk(pos.side, d.bracket, pos.entry, pos.mark, d.price))
+        : entryBracketSideOk(d.side, d.bracket, d.entry, d.price);
+      if (!ok) {
+        onBracketReject?.(bracketRejectMessage(d.where, side, d.bracket));
+        return;
+      }
+      if (d.where === "position") onPlacePositionBracket?.(d.bracket, d.price);
+      else if (d.orderId) onSetEntryBracket?.(d.orderId, d.bracket, d.price);
+      return;
+    }
     const o = ordersRef.current.find((x) => x.id === d.id);
     if (d.moved && o && d.price !== o.price) onMoveOrder?.(d.id, d.price);
   };
+  const armPreview = arming ? bracketDragPreview(arming.side, arming.bracket, arming.entry, arming.price, arming.size) : undefined;
+  const armValid = arming
+    ? arming.where === "position"
+      ? Boolean(position && positionBracketPriceOk(position.side, arming.bracket, position.entry, position.mark, arming.price))
+      : entryBracketSideOk(arming.side, arming.bracket, arming.entry, arming.price)
+    : false;
 
   const [chartEpoch, setChartEpoch] = useState(0);
   useEffect(() => {
@@ -241,10 +309,26 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       .map((m) => s.createPriceLine({ price: m.price, color: m.color, lineWidth: 1, lineStyle: m.dashed === false ? LineStyle.Solid : LineStyle.Dashed, axisLabelVisible: true, title: m.title }));
   }, [marks, candles.length, chartEpoch]);
 
+  const armButton = (spec: Omit<ArmDrag, "kind" | "pointer" | "startY" | "price" | "moved">, testId: string) => (
+    <button
+      type="button"
+      className={`co-arm ${spec.bracket}`}
+      data-hint={spec.bracket === "tp" ? "Drag to set a Take Profit" : "Drag to set a Stop Loss"}
+      aria-label={spec.bracket === "tp" ? "Drag to set a Take Profit" : "Drag to set a Stop Loss"}
+      data-testid={testId}
+      onPointerDown={(e) => startArm(e, spec)}
+      onPointerMove={moveDrag}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+    >
+      {spec.bracket === "tp" ? "TP" : "SL"}
+    </button>
+  );
+
   return (
     <div className="chart-wrap" style={{ position: "relative", height }}>
       <div ref={host} className="chart-host" style={{ height }} data-testid="price-chart" />
-      {(orders.length > 0 || guides.length > 0) && (
+      {(orders.length > 0 || guides.length > 0 || position || arming) && (
         <div className="chart-orders">
           {guides.map((g) => (
             <div key={g.id} ref={(el) => void (el ? tags.current.set(g.id, el) : tags.current.delete(g.id))} className="co target" title={g.title} role="img" aria-label={g.title} data-testid="chart-eval-target">
@@ -255,6 +339,22 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
               </span>
             </div>
           ))}
+          {position && (
+            <div
+              key={POSITION_TAG}
+              ref={(el) => void (el ? tags.current.set(POSITION_TAG, el) : tags.current.delete(POSITION_TAG))}
+              className="co pos"
+              data-testid="chart-position"
+              title={`${position.side === "long" ? "Long" : "Short"} ${position.size} at ${fmt(position.entry)}`}
+            >
+              <span className="co-tag">
+                <span>{position.side === "long" ? "Long" : "Short"}</span>
+                <span className={`co-pnl ${position.pnl < 0 ? "dn" : "up"}`} data-testid="chart-position-pnl">Net {formatBracketUsd(position.pnl)}</span>
+                {armButton({ bracket: "tp", where: "position", entry: position.entry, side: position.side, size: position.size }, "drag-tp")}
+                {armButton({ bracket: "sl", where: "position", entry: position.entry, side: position.side, size: position.size }, "drag-sl")}
+              </span>
+            </div>
+          )}
           {orders.map((o) => {
             const shown = dragging?.id === o.id ? dragging.price : o.price;
             const pnl = tagPnl(o.bracket, shown);
@@ -262,19 +362,27 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
               <div
                 key={o.id}
                 ref={(el) => void (el ? tags.current.set(o.id, el) : tags.current.delete(o.id))}
-                className={`co ${o.kind}${dragging?.id === o.id ? " dragging" : ""}${onMoveOrder ? " movable" : ""}`}
+                className={`co ${o.kind}${o.pending ? " pending" : ""}${dragging?.id === o.id ? " dragging" : ""}${onMoveOrder ? " movable" : ""}`}
                 onPointerDown={(e) => startDrag(e, o)}
                 onPointerMove={moveDrag}
                 onPointerUp={endDrag}
                 onPointerCancel={endDrag}
-                title={onMoveOrder ? "Drag to move the order" : undefined}
+                title={o.pending ? "Drag to move. Placed when the order fills." : onMoveOrder ? "Drag to move the order" : undefined}
                 data-testid="chart-order"
+                data-pending={o.pending ? "true" : undefined}
               >
                 <span className="co-tag">
                   {onMoveOrder && <i className="co-grip" aria-hidden />}
                   <span>{o.label}</span>
+                  {o.pending && <span className="co-when">on fill</span>}
                   {pnl !== undefined && <span className={`co-pnl ${pnl < 0 ? "dn" : "up"}`} data-testid="chart-order-pnl">{formatBracketUsd(pnl)}</span>}
                   <b>{fmt(shown)}</b>
+                  {o.entry && (
+                    <>
+                      {armButton({ bracket: "tp", where: "order", orderId: o.entry.orderId, entry: o.entry.entry, side: o.entry.side, size: o.entry.size }, "drag-entry-tp")}
+                      {armButton({ bracket: "sl", where: "order", orderId: o.entry.orderId, entry: o.entry.entry, side: o.entry.side, size: o.entry.size }, "drag-entry-sl")}
+                    </>
+                  )}
                   {onCancelOrder && (
                     <button type="button" aria-label={`Cancel ${o.label}`} onClick={() => onCancelOrder(o.id)}>
                       <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
@@ -284,6 +392,19 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
               </div>
             );
           })}
+          {arming && armPreview && (
+            <div
+              ref={(el) => void (el ? tags.current.set(PREVIEW_TAG, el) : tags.current.delete(PREVIEW_TAG))}
+              className={`co preview ${arming.bracket}${armValid ? " dragging" : " bad"}`}
+              data-testid="chart-bracket-preview"
+              data-valid={armValid ? "true" : "false"}
+            >
+              <span className="co-tag">
+                <span>{armPreview.text}</span>
+                <b>{fmt(arming.price)}</b>
+              </span>
+            </div>
+          )}
         </div>
       )}
     </div>

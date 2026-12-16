@@ -402,3 +402,23 @@
 :root main .chart-orders .co.target::before{border-top-style:solid;opacity:.95}
 :root main .chart-orders .co.target .co-tag{left:auto;right:8px;cursor:default}
 :root main .chart-orders .co:not(.target){z-index:2}
+/* Position chip sits on the entry line. TP and SL drag off it. The price line underneath stays the axis label. */
+:root main .chart-orders .co.pos{z-index:4;--c:#eeeef3}
+:root main .chart-orders .co.pos::before{display:none}
+:root main .chart-orders .co-tag button.co-arm{width:auto;min-width:22px;height:18px;padding:0 5px;border:1px solid currentColor;border-radius:4px;background:transparent;font-size:10px;font-weight:700;letter-spacing:.02em;cursor:ns-resize;touch-action:none}
+:root main .chart-orders .co-tag button.co-arm.tp{color:#f69f45}
+:root main .chart-orders .co-tag button.co-arm.sl{color:#ff5f6d}
+:root main .chart-orders .co-tag button.co-arm:hover{background:#ffffff18}
+:root main .chart-orders .co-when{opacity:.8;font-weight:600}
+:root main .chart-orders .co.preview{z-index:5}
+:root main .chart-orders .co.preview .co-tag{pointer-events:none}
+:root main .chart-orders .co.preview.bad{--c:#ff5f6d}
+:root main .chart-orders .co.preview.bad::before{opacity:1}
+@media (hover:hover){
+  :root main .chart-orders .co-tag button.co-arm{position:relative}
+  :root main .chart-orders .co-tag button.co-arm:hover::after{content:attr(data-hint);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);padding:4px 8px;border:1px solid #ffffff22;border-radius:6px;background:#1a1c20;color:#f4f4f5;font-size:11px;font-weight:600;letter-spacing:0;white-space:nowrap;pointer-events:none;z-index:6}
+}
+@media (pointer:coarse){
+  :root main .chart-orders .co-tag button.co-arm{min-width:36px;height:32px;font-size:12px}
+  :root main .chart-orders .co.pos .co-tag{height:32px}
+}

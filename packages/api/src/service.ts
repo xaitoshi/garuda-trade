@@ -1233,12 +1233,8 @@ export class ChallengeService {
       postOnly: input.postOnly,
     };
     const entryRef = input.type === "limit" ? input.limitPrice! : input.type === "stop" ? input.triggerPrice! : snap.markPrice;
-    if (input.takeProfit !== undefined && !reduceOnly) {
-      if (input.side === "buy" ? input.takeProfit <= entryRef : input.takeProfit >= entryRef) return this.reject(ch, "take_profit_wrong_side");
-    }
-    if (input.stopLoss !== undefined && !reduceOnly) {
-      if (input.side === "buy" ? input.stopLoss >= entryRef : input.stopLoss <= entryRef) return this.reject(ch, "stop_loss_wrong_side");
-    }
+    if (input.takeProfit !== undefined && !reduceOnly && bracketOnWrongSide(input.side, entryRef, "tp", input.takeProfit)) return this.reject(ch, "take_profit_wrong_side");
+    if (input.stopLoss !== undefined && !reduceOnly && bracketOnWrongSide(input.side, entryRef, "sl", input.stopLoss)) return this.reject(ch, "stop_loss_wrong_side");
     const liveNow = this.fundedLive?.();
     if (liveNow?.mode === "live" && ch.stage === "funded" && ch.tier !== "demo" && (input.takeProfit !== undefined || input.stopLoss !== undefined)) {
       return this.reject(ch, "live_routing_bracket_unsupported");
@@ -1275,6 +1271,37 @@ export class ChallengeService {
       if (!o) throw new ServiceError(404, "order_not_found");
       return this.engine.cancel(ch.account, orderId, this.now())!;
     });
+  }
+
+  /**
+   * Write a take-profit and/or stop-loss onto a resting entry without replacing it.
+   * The prices stay on the order and `attachTakeProfits` places the reduce-only children as each fill arrives.
+   * A missing field is left alone. `null` clears that side. The order's price, size, and id do not change.
+   */
+  async setOrderBracket(id: string, orderId: string, input: { takeProfit?: number | null; stopLoss?: number | null }): Promise<PlaceOrderResult> {
+    const ch = await this.get(id);
+    return this.mutate(ch, async () => this.setOrderBracketInner(ch, orderId, input));
+  }
+
+  private async setOrderBracketInner(ch: Challenge, orderId: string, input: { takeProfit?: number | null; stopLoss?: number | null }): Promise<PlaceOrderResult> {
+    if (input.takeProfit === undefined && input.stopLoss === undefined) return this.reject(ch, "bracket_empty");
+    const order = ch.account.orders.get(orderId);
+    if (!order) throw new ServiceError(404, "order_not_found");
+    if (!ch.account.openOrders().some((o) => o.id === orderId)) return this.reject(ch, "order_not_open");
+    if (order.reduceOnly) return this.reject(ch, "bracket_reduce_only");
+    const entryRef = order.type === "limit" ? order.limitPrice : order.type === "stop" ? order.triggerPrice : undefined;
+    if (entryRef === undefined || !(entryRef > 0)) return this.reject(ch, "bracket_no_entry");
+    if (typeof input.takeProfit === "number" && bracketOnWrongSide(order.side, entryRef, "tp", input.takeProfit)) return this.reject(ch, "take_profit_wrong_side");
+    if (typeof input.stopLoss === "number" && bracketOnWrongSide(order.side, entryRef, "sl", input.stopLoss)) return this.reject(ch, "stop_loss_wrong_side");
+    const setting = typeof input.takeProfit === "number" || typeof input.stopLoss === "number";
+    const liveNow = this.fundedLive?.();
+    if (setting && liveNow?.mode === "live" && ch.stage === "funded" && ch.tier !== "demo") return this.reject(ch, "live_routing_bracket_unsupported");
+    if (input.takeProfit === null) delete order.takeProfit;
+    else if (typeof input.takeProfit === "number") order.takeProfit = input.takeProfit;
+    if (input.stopLoss === null) delete order.stopLoss;
+    else if (typeof input.stopLoss === "number") order.stopLoss = input.stopLoss;
+    order.updatedAt = this.now();
+    return { accepted: true, order, fills: [], events: [], combat: [], state: this.view(ch) };
   }
 
   // --------------------------------------------------------------- lifecycle
@@ -1958,3 +1985,10 @@ export class ChallengeService {
 }
 
 const toHeld = (s: ChallengeSummary): HeldAccount => ({ tier: s.tier, stage: s.stage, size: s.size, status: s.status, lifecycle: s.lifecycle });
+
+/** Buy take-profit sits above the entry; buy stop-loss sits below. Sell is the mirror. A bad price is the wrong side. */
+function bracketOnWrongSide(side: "buy" | "sell", entry: number, kind: "tp" | "sl", price: number): boolean {
+  if (!(entry > 0) || !(price > 0) || !Number.isFinite(price)) return true;
+  if (kind === "tp") return side === "buy" ? price <= entry : price >= entry;
+  return side === "buy" ? price >= entry : price <= entry;
+}

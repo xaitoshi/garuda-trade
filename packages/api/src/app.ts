@@ -80,6 +80,14 @@ const waitlistBody = z.object({ tier: z.string().min(1).max(20), email: z.string
 const purchaseReviveBody = z.object({ challengeId: z.string().min(1).max(64), wallet: z.string().min(1).max(64).optional() });
 const confirmBody = z.object({ signature: z.string().min(64).max(100) });
 
+const bracketBody = z
+  .object({
+    /** A positive price sets that side. Null clears it. Omit the field to leave it. */
+    takeProfit: z.number().positive().finite().nullable().optional(),
+    stopLoss: z.number().positive().finite().nullable().optional(),
+  })
+  .refine((b) => b.takeProfit !== undefined || b.stopLoss !== undefined, { message: "takeProfit or stopLoss is required" });
+
 const orderBody = z
   .object({
     symbol: z.string().min(1).max(20),
@@ -682,6 +690,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.delete<{ Params: { id: string; orderId: string } }>("/challenges/:id/orders/:orderId", async (req) => {
     await authorize(req, req.params.id);
     return { order: await svc.cancelOrder(req.params.id, req.params.orderId) };
+  });
+
+  // Bracket prices on a resting entry. The order itself is not replaced. Children appear when it fills.
+  app.patch<{ Params: { id: string; orderId: string } }>("/challenges/:id/orders/:orderId/bracket", async (req, reply) => {
+    await authorize(req, req.params.id);
+    limit(req, reply, limiters?.orders, walletOf.get(req) ?? req.ip, "orders");
+    const body = bracketBody.parse(req.body);
+    const res = await svc.setOrderBracket(req.params.id, req.params.orderId, { takeProfit: body.takeProfit, stopLoss: body.stopLoss });
+    return reply.status(res.accepted ? 200 : 422).send(res);
   });
 
   app.post<{ Params: { id: string } }>("/challenges/:id/tick", async (req) => {

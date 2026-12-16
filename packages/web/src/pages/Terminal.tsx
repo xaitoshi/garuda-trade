@@ -7,6 +7,7 @@ import { POLL } from "../lib/config";
 import { useMedia, usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { chartBracket } from "../lib/bracketPnl";
+import { bracketRejectMessage, entryAnchor, entryBracketSideOk, parsePendingId, pendingLines, positionBracketPriceOk } from "../lib/dragBracket";
 import { EVAL_TARGET_LABEL, EVAL_TARGET_TITLE, evalPassTargetForAccount, evalTargetAccountFromChallenge } from "../lib/evalPassTarget";
 import { applyTick, breachPrice, changePct } from "../lib/trade";
 import { closedText, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
@@ -18,7 +19,8 @@ import { HudTiles } from "../components/Hud";
 import { DeskStatusBar } from "../components/DeskStatusBar";
 import { BattleSlot } from "../components/Battle";
 import { LevelUpCelebration } from "../components/LevelUp";
-import { PriceChart, type ChartGuide, type ChartOrder, type PriceMark } from "../components/Chart";
+import { PriceChart, type ChartGuide, type ChartOrder, type ChartPosition, type PriceMark } from "../components/Chart";
+import { protectionOf } from "../components/ProtectPosition";
 import { ChartLoader } from "../components/ChartLoader";
 import { OrderTicket } from "../components/OrderTicket";
 import { MarketButton, MarketPicker } from "../components/MarketPicker";
@@ -222,23 +224,35 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     return out;
   }, [pos, c.risk, symbol]);
 
-  // resting orders as draggable tags on the chart (PilotBot style): drag to re-price, x to cancel
-  const chartOrders = useMemo<ChartOrder[]>(
-    () =>
-      c.openOrders
-        .filter((o) => o.symbol === symbol && (o.limitPrice || o.triggerPrice))
-        .map((o): ChartOrder => {
-          if (o.type === "stop") {
-            const sl = o.reduceOnly;
-            const kind = sl ? "sl" : "stop";
-            return { id: o.id, price: o.triggerPrice!, kind, label: `${sl ? "SL" : o.side === "buy" ? "Buy stop" : "Sell stop"} ${num(o.remaining, 4)}`, bracket: chartBracket(kind, pos, o.remaining) };
-          }
-          const tp = Boolean(pos && o.reduceOnly && (pos.side === "long" ? o.limitPrice! > pos.markPrice : o.limitPrice! < pos.markPrice));
-          const kind = tp ? "tp" : o.side;
-          return { id: o.id, price: o.limitPrice!, kind, label: `${tp ? "TP" : o.side === "buy" ? "Buy" : "Sell"} ${num(o.remaining, 4)}`, bracket: chartBracket(kind, pos, o.remaining) };
-        }),
-    [c.openOrders, pos, symbol],
-  );
+  // resting orders as draggable tags on the chart (PilotBot style): drag to re-price, x to cancel.
+  // A resting entry also carries TP/SL buttons. Prices stored on it draw as pending lines until the entry fills.
+  const chartOrders = useMemo<ChartOrder[]>(() => {
+    const live = c.openOrders
+      .filter((o) => o.symbol === symbol && (o.limitPrice || o.triggerPrice))
+      .map((o): ChartOrder => {
+        const entry = entryAnchor(o, symbol);
+        if (o.type === "stop") {
+          const sl = o.reduceOnly;
+          const kind = sl ? "sl" : "stop";
+          return { id: o.id, price: o.triggerPrice!, kind, label: `${sl ? "SL" : o.side === "buy" ? "Buy stop" : "Sell stop"} ${num(o.remaining, 4)}`, bracket: chartBracket(kind, pos, o.remaining), entry };
+        }
+        const tp = Boolean(pos && o.reduceOnly && (pos.side === "long" ? o.limitPrice! > pos.markPrice : o.limitPrice! < pos.markPrice));
+        const kind = tp ? "tp" : o.side;
+        return { id: o.id, price: o.limitPrice!, kind, label: `${tp ? "TP" : o.side === "buy" ? "Buy" : "Sell"} ${num(o.remaining, 4)}`, bracket: chartBracket(kind, pos, o.remaining), entry };
+      });
+    const pending = pendingLines(c.openOrders, symbol).map((line): ChartOrder => ({
+      id: line.id,
+      price: line.price,
+      kind: line.kind,
+      label: `${line.kind === "tp" ? "TP" : "SL"} ${num(line.size, 4)}`,
+      bracket: { side: line.side, entry: line.entry, size: line.size },
+      pending: true,
+    }));
+    return [...live, ...pending];
+  }, [c.openOrders, pos, symbol]);
+  const chartPosition: ChartPosition | undefined = pos && pos.entryPrice > 0 && pos.size > 0
+    ? { entry: pos.entryPrice, mark: pos.markPrice, side: pos.side, size: pos.size, pnl: pos.unrealizedPnl }
+    : undefined;
   // Closing the whole position on this market at this price reaches the profit target. Not an order.
   const evalGuides = useMemo<ChartGuide[]>(() => {
     const q = evalPassTargetForAccount(evalTargetAccountFromChallenge(c), symbol, m?.mark ?? pos?.markPrice);
@@ -246,7 +260,79 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     return [{ id: "eval-target", price: q.price, label: EVAL_TARGET_LABEL, title: EVAL_TARGET_TITLE, pnl: q.gap }];
   }, [c, symbol, m?.mark, pos?.markPrice]);
   const [orderErr, setOrderErr] = useState<string | null>(null);
+  const bracketServerText = (reason?: string) => {
+    if (reason === "take_profit_wrong_side") return "Take profit is on the wrong side of the order price.";
+    if (reason === "stop_loss_wrong_side") return "Stop loss is on the wrong side of the order price.";
+    if (reason === "stop_would_trigger") return "That stop would trigger immediately.";
+    if (reason === "live_routing_bracket_unsupported") return "Take profit and stop loss are not available on live funded routing.";
+    if (reason === "live_routing_stop_unsupported") return "Stop orders are not available on live funded routing.";
+    if (reason === "bracket_reduce_only") return "A reduce-only order cannot carry a take profit or stop loss.";
+    if (reason === "order_not_open") return "That order is no longer open.";
+    if (reason === "bracket_no_entry") return "That order has no price to attach a take profit or stop loss to.";
+    return `Could not set it: ${(reason ?? "rejected").replace(/[_:]/g, " ")}`;
+  };
+  const setEntryBracket = async (orderId: string, kind: "tp" | "sl", price: number | null) => {
+    setOrderErr(null);
+    try {
+      const res = await api.setOrderBracket(c.id, orderId, kind === "tp" ? { takeProfit: price } : { stopLoss: price });
+      if (!res.accepted) {
+        setOrderErr(bracketServerText(res.reason));
+        return;
+      }
+      onState(res.state);
+    } catch (e) {
+      setOrderErr(errorText(e));
+    }
+  };
+  const placePositionBracket = async (kind: "tp" | "sl", price: number) => {
+    if (!pos) return;
+    if (!positionBracketPriceOk(pos.side, kind, pos.entryPrice, pos.markPrice, price)) {
+      setOrderErr(bracketRejectMessage("position", pos.side, kind));
+      return;
+    }
+    const cur = protectionOf(c, pos);
+    const prev = kind === "tp" ? cur.tp : cur.sl;
+    const prevPrice = kind === "tp" ? prev?.limitPrice : prev?.triggerPrice;
+    if (prevPrice !== undefined && prevPrice === price) return;
+    setOrderErr(null);
+    const exit = pos.side === "long" ? "sell" : "buy";
+    try {
+      const res = await placeOrder(c.id, {
+        symbol: pos.symbol,
+        side: exit,
+        size: pos.size,
+        type: kind === "tp" ? "limit" : "stop",
+        limitPrice: kind === "tp" ? price : undefined,
+        triggerPrice: kind === "sl" ? price : undefined,
+        reduceOnly: true,
+      });
+      if (!res.accepted) {
+        setOrderErr(bracketServerText(res.reason));
+        return;
+      }
+      if (prev) await api.cancelOrder(c.id, prev.id);
+      onState(res.state);
+      await reload();
+    } catch (e) {
+      setOrderErr(errorText(e));
+      await reload();
+    }
+  };
+  const attachEntryBracket = async (orderId: string, kind: "tp" | "sl", price: number) => {
+    const o = c.openOrders.find((x) => x.id === orderId);
+    const anchor = o ? entryAnchor(o, symbol) : undefined;
+    if (!anchor || !entryBracketSideOk(anchor.side, kind, anchor.entry, price)) {
+      setOrderErr(bracketRejectMessage("order", anchor?.side ?? "long", kind));
+      return;
+    }
+    await setEntryBracket(orderId, kind, price);
+  };
   const cancelOrder = async (id: string) => {
+    const pending = parsePendingId(id);
+    if (pending) {
+      await setEntryBracket(pending.orderId, pending.kind, null);
+      return;
+    }
     setOrderErr(null);
     try {
       await api.cancelOrder(c.id, id);
@@ -257,6 +343,11 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   };
   // re-price = place the same order at the new price, then cancel the old one (so a rejected move keeps the order)
   const moveOrder = async (id: string, price: number) => {
+    const pending = parsePendingId(id);
+    if (pending) {
+      await attachEntryBracket(pending.orderId, pending.kind, price);
+      return;
+    }
     const o = c.openOrders.find((x) => x.id === id);
     if (!o) return;
     setOrderErr(null);
@@ -401,7 +492,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                   {candleFailed && <div className="chart-empty" role="alert" data-testid="chart-error">Candles did not load.</div>}
                   {got && live.length === 0 && !candleFailed && <div className="chart-empty" data-testid="chart-empty">No candles for this market.</div>}
                   {!got && !candleFailed && <ChartLoader loading />}
-                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} guides={evalGuides} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={(n) => px(n, symbol)} precision={priceDecimals(symbol)} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
+                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} guides={evalGuides} position={chartPosition} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} onPlacePositionBracket={(kind, price) => void placePositionBracket(kind, price)} onSetEntryBracket={(orderId, kind, price) => void attachEntryBracket(orderId, kind, price)} onBracketReject={setOrderErr} fmt={(n) => px(n, symbol)} precision={priceDecimals(symbol)} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
                 </div>
               </>
             )}

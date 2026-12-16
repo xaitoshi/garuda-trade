@@ -98,6 +98,12 @@ export const api = {
     post<PlaceOrderResult>(`/challenges/${id}/orders`, { ...o, source: "miniapp" }, { "idempotency-key": globalThis.crypto.randomUUID() }, [422]),
   reactivate: (id: string) => post<ChallengeState>(`/challenges/${id}/reactivate`),
   cancelOrder: (id: string, orderId: string) => call<unknown>(`/challenges/${id}/orders/${orderId}`, { method: "DELETE" }),
+  /**
+   * Store a take-profit and/or stop-loss on a resting entry. Null clears that side.
+   * The order is not replaced. The prices become working orders when the entry fills.
+   */
+  setOrderBracket: (id: string, orderId: string, body: { takeProfit?: number | null; stopLoss?: number | null }) =>
+    call<PlaceOrderResult>(`/challenges/${id}/orders/${orderId}/bracket`, { method: "PATCH", body, okStatuses: [422] }),
   revive: (id: string) => post<{ state: ChallengeState }>(`/challenges/${id}/revive`, {}, { "idempotency-key": `web-revive-${id}` }),
   knights: () => call<{ knights: KnightInfo[] }>("/knights").then((r) => r.knights, () => null),
   reviveInfo: (id: string) => call<ReviveInfo>(`/challenges/${id}/revive`),
