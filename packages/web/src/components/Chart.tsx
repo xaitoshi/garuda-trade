@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
+import { formatBracketUsd, tagPnl, type ChartBracket } from "../lib/bracketPnl";
 import type { Candle } from "../lib/types";
 import { sma } from "../lib/trade";
 
@@ -16,6 +17,8 @@ export interface ChartOrder {
   price: number;
   label: string;
   kind: "buy" | "sell" | "tp" | "sl" | "stop";
+  /** Set on a TP or SL tag so the label can show the estimated PnL, including while the tag is dragged. */
+  bracket?: ChartBracket;
 }
 
 const GREEN = "#3ce362";
@@ -224,30 +227,35 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       <div ref={host} className="chart-host" style={{ height }} data-testid="price-chart" />
       {orders.length > 0 && (
         <div className="chart-orders">
-          {orders.map((o) => (
-            <div
-              key={o.id}
-              ref={(el) => void (el ? tags.current.set(o.id, el) : tags.current.delete(o.id))}
-              className={`co ${o.kind}${dragging?.id === o.id ? " dragging" : ""}${onMoveOrder ? " movable" : ""}`}
-              onPointerDown={(e) => startDrag(e, o)}
-              onPointerMove={moveDrag}
-              onPointerUp={endDrag}
-              onPointerCancel={endDrag}
-              title={onMoveOrder ? "Drag to move the order" : undefined}
-              data-testid="chart-order"
-            >
-              <span className="co-tag">
-                {onMoveOrder && <i className="co-grip" aria-hidden />}
-                <span>{o.label}</span>
-                <b>{fmt(dragging?.id === o.id ? dragging.price : o.price)}</b>
-                {onCancelOrder && (
-                  <button type="button" aria-label={`Cancel ${o.label}`} onClick={() => onCancelOrder(o.id)}>
-                    <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
-                  </button>
-                )}
-              </span>
-            </div>
-          ))}
+          {orders.map((o) => {
+            const shown = dragging?.id === o.id ? dragging.price : o.price;
+            const pnl = tagPnl(o.bracket, shown);
+            return (
+              <div
+                key={o.id}
+                ref={(el) => void (el ? tags.current.set(o.id, el) : tags.current.delete(o.id))}
+                className={`co ${o.kind}${dragging?.id === o.id ? " dragging" : ""}${onMoveOrder ? " movable" : ""}`}
+                onPointerDown={(e) => startDrag(e, o)}
+                onPointerMove={moveDrag}
+                onPointerUp={endDrag}
+                onPointerCancel={endDrag}
+                title={onMoveOrder ? "Drag to move the order" : undefined}
+                data-testid="chart-order"
+              >
+                <span className="co-tag">
+                  {onMoveOrder && <i className="co-grip" aria-hidden />}
+                  <span>{o.label}</span>
+                  {pnl !== undefined && <span className={`co-pnl ${pnl < 0 ? "dn" : "up"}`} data-testid="chart-order-pnl">{formatBracketUsd(pnl)}</span>}
+                  <b>{fmt(shown)}</b>
+                  {onCancelOrder && (
+                    <button type="button" aria-label={`Cancel ${o.label}`} onClick={() => onCancelOrder(o.id)}>
+                      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" /></svg>
+                    </button>
+                  )}
+                </span>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

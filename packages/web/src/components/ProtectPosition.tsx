@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { useTerminalHost } from "../lib/terminalHost";
-import { px, usd } from "../lib/format";
+import { bracketPnl, bracketPnlPct, formatBracketPct, formatBracketUsd } from "../lib/bracketPnl";
+import { px } from "../lib/format";
 import type { ChallengeState, Order, Position } from "../lib/types";
 import { TokenIcon } from "./MarketPicker";
 
@@ -31,12 +32,13 @@ export function ProtectPosition({ c, p, onClose, onDone }: { c: ChallengeState; 
   useEffect(() => void ref.current?.showModal(), []);
 
   const long = p.side === "long";
+  const side = long ? "long" : "short";
   const tp = Number(tpStr) || 0;
   const sl = Number(slStr) || 0;
   const tpBad = tp > 0 && (long ? tp <= p.markPrice : tp >= p.markPrice);
   const slBad = sl > 0 && (long ? sl >= p.markPrice : sl <= p.markPrice);
-  const pnlAt = (x: number) => (long ? x - p.entryPrice : p.entryPrice - x) * p.size;
-  const pctAt = (x: number) => ((long ? x - p.entryPrice : p.entryPrice - x) / p.entryPrice) * 100;
+  const pnlAt = (x: number) => bracketPnl(side, p.entryPrice, x, p.size);
+  const pctAt = (x: number) => bracketPnlPct(side, p.entryPrice, x);
   const setByPct = (which: "tp" | "sl", pct: number) => {
     const move = ((which === "tp" ? 1 : -1) * pct) / 100;
     const price = p.entryPrice * (1 + (long ? move : -move));
@@ -81,7 +83,7 @@ export function ProtectPosition({ c, p, onClose, onDone }: { c: ChallengeState; 
       <div className="prot-row">
         <div className="prot-hd">
           <span>{which === "tp" ? "Take profit" : "Stop loss"}</span>
-          {v > 0 && !bad && <b className={pnlAt(v) >= 0 ? "up" : "dn"}>{pnlAt(v) >= 0 ? "+" : "-"}{usd(Math.abs(pnlAt(v)), 2)} · {pctAt(v) >= 0 ? "+" : ""}{pctAt(v).toFixed(2)}%</b>}
+          {v > 0 && !bad && pnlAt(v) !== undefined && pctAt(v) !== undefined && <b className={pnlAt(v)! < 0 ? "dn" : "up"}>{formatBracketUsd(pnlAt(v)!)} · {formatBracketPct(pctAt(v)!)}</b>}
         </div>
         <div className="close-in">
           <input inputMode="decimal" placeholder={which === "tp" ? (long ? "Price above mark" : "Price below mark") : long ? "Trigger below mark" : "Trigger above mark"} value={which === "tp" ? tpStr : slStr}

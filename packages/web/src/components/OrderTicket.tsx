@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { errorText } from "../lib/api";
 import { useTerminalHost } from "../lib/terminalHost";
+import { formatBracketPct, formatBracketUsd, ticketBracketEstimate, ticketEntryPrice } from "../lib/bracketPnl";
 import { estSlippagePct, roundSize, sizeForPct, walkBook } from "../lib/trade";
 import { closedText, num, px, usd } from "../lib/format";
 import type { ChallengeState, MarketView, Rules } from "../lib/types";
@@ -89,6 +90,13 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   const limitBad = tab === "limit" && !(limit > 0);
   // a stop waits for the price to come to it: a buy stop above the mark, a sell stop below
   const stopBad = tab === "stop" && (!(trigger > 0) || (long ? trigger <= mark : trigger >= mark));
+  // Base size submit sends. A size typed in another unit is converted to this before the estimate.
+  const orderedSize = roundSize(size, mark);
+  const quote = ticketEntryPrice(tab, mark, limit, trigger);
+  const bracketSide = long ? "long" : "short";
+  const stopBlocked = tab === "stop" && stopBad;
+  const tpEst = ticketBracketEstimate({ side: bracketSide, entry: quote, exit: tp, size: orderedSize, wrongSide: tpBad, reduceOnly, blocked: stopBlocked });
+  const slEst = ticketBracketEstimate({ side: bracketSide, entry: quote, exit: sl, size: orderedSize, wrongSide: slBad, reduceOnly, blocked: stopBlocked });
   const sizeBad = !(size > 0);
   const canSubmit = !busy && !dead && !untradable && !sizeBad && !limitBad && !stopBad && !tpBad && !slBad && Boolean(m);
 
@@ -259,15 +267,9 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
               <span>Take profit / Stop loss</span>
             </label>
             {tpOn && (
-              <div className="two">
-                <label className="inp">
-                  <input inputMode="decimal" value={tpStr} placeholder="TP price" onChange={(e) => setTpStr(e.target.value.replace(/[^0-9.]/g, ""))} data-testid="tp" aria-label="Take profit price" />
-                  <span>$</span>
-                </label>
-                <label className="inp">
-                  <input inputMode="decimal" value={slStr} placeholder="SL price" onChange={(e) => setSlStr(e.target.value.replace(/[^0-9.]/g, ""))} data-testid="sl" aria-label="Stop loss price" />
-                  <span>$</span>
-                </label>
+              <div className="two brackets">
+                <BracketField testId="tp-pnl" placeholder="TP price" ariaLabel="Take profit price" value={tpStr} onChange={setTpStr} inputTestId="tp" estimate={tpEst} />
+                <BracketField testId="sl-pnl" placeholder="SL price" ariaLabel="Stop loss price" value={slStr} onChange={setSlStr} inputTestId="sl" estimate={slEst} />
               </div>
             )}
             {tpBad && <div className="dn note">Take profit must be {long ? "above" : "below"} your entry.</div>}
@@ -312,6 +314,23 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function BracketField({ testId, placeholder, ariaLabel, value, onChange, inputTestId, estimate }: { testId: string; placeholder: string; ariaLabel: string; value: string; onChange: (v: string) => void; inputTestId: string; estimate?: { pnl: number; pct: number } }) {
+  return (
+    <div className="bracket">
+      <label className="inp">
+        <input inputMode="decimal" value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value.replace(/[^0-9.]/g, ""))} data-testid={inputTestId} aria-label={ariaLabel} />
+        <span>$</span>
+      </label>
+      {estimate && (
+        <div className={`bracket-pnl ${estimate.pnl < 0 ? "dn" : "up"}`} data-testid={testId} title="Estimated price PnL if this fills, before fees">
+          <span>{formatBracketUsd(estimate.pnl)}</span>
+          <span className="pct"> · {formatBracketPct(estimate.pct)}</span>
+        </div>
+      )}
     </div>
   );
 }
