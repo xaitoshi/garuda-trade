@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { PhoenixSdkProvider, type RecordedMarket } from "@garuda/market-data";
 
-const SYMBOLS = ["SOL", "BTC", "ETH", "HYPE", "SPY", "NVDA", "GOLD", "EURUSD", "GBPUSD", "USDJPY"];
+const SYMBOLS = ["SOL", "BTC", "ETH", "HYPE", "SPY", "NVDA", "GOLD", "EURUSD", "GBPUSD", "USDJPY", "USDKRW", "USDCHF", "USDCAD", "AUDUSD"];
 /** FIXTURE_ONLY=EURUSD,GBPUSD re-records just those and keeps every other recording as it is. */
 const only = (process.env.FIXTURE_ONLY ?? "").split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
 const out = fileURLToPath(new URL("../packages/market-data/fixtures/phoenix-books.json", import.meta.url));

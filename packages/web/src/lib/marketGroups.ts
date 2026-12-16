@@ -1,4 +1,4 @@
-/** The market picker's tabs. A market belongs to the first group whose test accepts its asset class. FX is the Phoenix EURUSD, GBPUSD and USDJPY perps. */
+/** The market picker's tabs. A market belongs to the first group whose test accepts its asset class. FX is the Phoenix FX perps (EURUSD, GBPUSD, USDJPY, USDKRW, USDCHF, USDCAD, AUDUSD). */
 export const GROUPS: { id: string; label: string; test: (c: string) => boolean }[] = [
   { id: "crypto", label: "Crypto", test: (c) => c.endsWith("crypto") },
   { id: "stocks", label: "Stocks", test: (c) => c === "equity" || c.startsWith("index") },

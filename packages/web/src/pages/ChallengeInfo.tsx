@@ -15,7 +15,7 @@ const CLASS_LABEL: Record<string, string> = {
   index_other: "Other index and ETF",
   commodity_major: "Gold, silver and WTI oil",
   commodity_other: "Other commodities",
-  fx: "EURUSD, GBPUSD and USDJPY",
+  fx: "EURUSD, GBPUSD, USDJPY, USDKRW, USDCHF, USDCAD and AUDUSD",
 };
 
 const FALLBACK_TIERS = TIERS;

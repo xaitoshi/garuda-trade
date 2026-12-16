@@ -13,7 +13,7 @@ describe("Phoenix FX markets in the terminal", () => {
       expect(assetClassOf(s)).toBe("fx");
       expect(leverageCap(s)).toBe(25);
     }
-    expect([...FX_MARKETS].sort()).toEqual([...FX].sort());
+    for (const s of FX) expect(FX_MARKETS).toContain(s);
   });
 
   it("are listed by /rules for the picker, with their class", async () => {

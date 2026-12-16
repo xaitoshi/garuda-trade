@@ -287,7 +287,8 @@ Leverage is applied automatically and cannot be changed by the trader. Using max
 | Other index / ETF perpetuals | TLT | 5x |
 | Gold, Silver, WTI crude (CL) | GOLD, SILVER, WTIOIL | 8x |
 | Other commodities perpetuals | COPPER | 5x |
-| FX perpetuals | Not listed on Phoenix; 25x reserved if added | 25x |
+| FX perpetuals | EURUSD, GBPUSD, USDJPY, USDCHF, USDCAD, AUDUSD | 25x |
+| FX perpetual, wide book | USDKRW | 5x |
 
 The Brent row in Propr has no Phoenix equivalent. **(Garuda-specific mapping)**
 
