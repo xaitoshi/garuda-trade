@@ -52,7 +52,7 @@ describe("USDC checkout with an embedded (Privy) wallet signer", () => {
 
   it("refuses with a readable message when the embedded wallet has too little USDC", async () => {
     const signer: PaySigner = { publicKey: k(), send: vi.fn() };
-    await expect(payQuote(quote(), { signer, connection: connection("1000"), stub: false })).rejects.toThrow(/Not enough USDC: this needs \$25\.00 on devnet/);
+    await expect(payQuote(quote(), { signer, connection: connection("1000"), stub: false })).rejects.toThrow(/Not enough USDC: this needs \$25\.00 on Solana/);
     expect(signer.send).not.toHaveBeenCalled();
   });
 

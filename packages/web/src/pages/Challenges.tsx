@@ -466,14 +466,14 @@ function DevnetNote({ chain }: { chain: Health["chain"] }) {
   const sol = chain.solFaucet ?? "https://faucet.solana.com";
   return (
     <aside className="devnet-note" data-testid="devnet-note">
-      <b>Solana devnet · test USDC</b>
-      <p>Fees are test USDC on Solana devnet, paid from Phantom, Solflare, or Backpack. Set the wallet to Devnet before you sign. No real dollars move.</p>
+      <b>Solana · USDC</b>
+      <p>Fees are paid in USDC on Solana from Phantom, Solflare, or Backpack.</p>
       {chain.usdcFaucet ? (
-        <p>Get test USDC from the <a href={chain.usdcFaucet} target="_blank" rel="noreferrer">Circle devnet faucet</a>. Mint {short}.</p>
+        <p>Get USDC from the <a href={chain.usdcFaucet} target="_blank" rel="noreferrer">Circle faucet</a>. Mint {short}.</p>
       ) : (
-        <p>This server uses its own test mint ({short}), not Circle USDC. An admin can airdrop it from the admin desk. The Circle faucet will not credit this mint.</p>
+        <p>This server uses its own mint ({short}), not Circle USDC. An admin can airdrop it from the admin desk. The Circle faucet will not credit this mint.</p>
       )}
-      <p>You also need a little devnet SOL for the network fee. <a href={sol} target="_blank" rel="noreferrer">Solana devnet faucet</a>.</p>
+      <p>You also need a little SOL for the network fee. <a href={sol} target="_blank" rel="noreferrer">Solana faucet</a>.</p>
     </aside>
   );
 }
@@ -512,7 +512,7 @@ function PayNotes({ chain, mainnet }: { chain: unknown; mainnet?: boolean }) {
   return (
     <>
       {net === "stub" && <div className="dim note mono" style={{ marginTop: 10 }}>Stub server: the payment is simulated, no wallet transfer happens.</div>}
-      {net && net !== "stub" && <p className="devnet-note" data-testid="devnet-pay-note" style={{ marginTop: 12 }}>Solana {net}. Test USDC only. Set your wallet to Devnet before you pay.</p>}
+      {net && net !== "stub" && <p className="devnet-note" data-testid="devnet-pay-note" style={{ marginTop: 12 }}>Paid in USDC on Solana.</p>}
     </>
   );
 }

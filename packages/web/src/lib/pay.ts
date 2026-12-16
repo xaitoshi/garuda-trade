@@ -60,7 +60,7 @@ export async function payQuote(q: PaymentInstructions, ctx: PayContext, onStep?:
   const conn = main ? mainnetConnection() : ctx.connection;
   try {
     const bal = await withTimeout(conn.getTokenAccountBalance(from, "confirmed"), BALANCE_CHECK_TIMEOUT_MS);
-    if (BigInt(bal.value.amount) < need) throw new Error(`Not enough USDC: this needs $${q.amountUsd.toFixed(2)} on ${q.cluster}`);
+    if (BigInt(bal.value.amount) < need) throw new Error(`Not enough USDC: this needs $${q.amountUsd.toFixed(2)} on Solana`);
   } catch (e) {
     if (e instanceof Error && e.message.startsWith("Not enough")) throw e;
     // A hung RPC must not block a buyer who may have the USDC. The wallet and the server still check.
@@ -68,7 +68,7 @@ export async function payQuote(q: PaymentInstructions, ctx: PayContext, onStep?:
       /* skipped, not fatal */
     } else if (!main) {
       // Mainnet: a busy RPC must not block a buyer who has the USDC. The wallet and the server still check.
-      throw new Error(`Your wallet ${payer.toBase58()} has no ${q.cluster} USDC yet. Send USDC (mint ${q.mint.slice(0, 6)}...) and a little SOL for fees to that address, then pay again.`);
+      throw new Error(`Your wallet ${payer.toBase58()} has no Solana USDC yet. Send USDC (mint ${q.mint.slice(0, 6)}...) and a little SOL for fees to that address, then pay again.`);
     }
   }
   const tx = buildPaymentTx(q, payer);
