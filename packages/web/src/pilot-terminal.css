@@ -27,6 +27,13 @@
 :root main .tk-submit{width:100%;min-height:47px;border-radius:var(--r-control);font-size:13px;font-weight:600}
 :root main .tk .est{grid-template-columns:1fr;gap:10px;margin-top:2px;padding-top:16px;border-top:1px solid #ffffff09}
 :root main .tk .est small{font-size:11px;color:#8b8e98}
+:root main .tk .two.brackets{align-items:start}
+:root main .tk .bracket{display:flex;flex-direction:column;gap:4px;min-width:0;container-type:inline-size}
+:root main .tk .bracket-pnl{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25;padding-left:2px}
+:root main .tk .bracket-pnl .pct{display:none}
+@container (min-width: 148px) {
+  :root main .tk .bracket-pnl .pct{display:inline}
+}
 
 /* ---------- market strip button (token, symbol, leverage, chevron) ---------- */
 :root main .mkt-btn{display:inline-flex;align-items:center;gap:10px;height:44px;padding:0 10px 0 6px;border-radius:12px;color:#f1f1f4}
@@ -266,6 +273,10 @@
 :root main .chart-orders .co-tag{position:absolute;left:8px;top:0;transform:translateY(-50%);display:inline-flex;align-items:center;gap:7px;height:22px;padding:0 4px 0 8px;border-radius:6px;
   background:#0d0e10;border:1px solid var(--c);color:var(--c);font-size:11px;font-weight:600;white-space:nowrap;pointer-events:auto;box-shadow:0 4px 14px #000a;user-select:none;touch-action:none}
 :root main .chart-orders .co-tag b{color:#f4f4f5;font-weight:600;font-variant-numeric:tabular-nums}
+:root main .chart-orders .co-pnl{font-variant-numeric:tabular-nums;font-weight:600}
+:root main .chart-orders .co-pnl.up{color:#3ddc97}
+:root main .chart-orders .co-pnl.dn{color:#ff5f6d}
+:root main .chart-orders .co.dragging .co-pnl{color:#0b0b0c}
 :root main .chart-orders .co.movable .co-tag{cursor:ns-resize}
 :root main .chart-orders .co.dragging .co-tag{background:var(--c);color:#0b0b0c}
 :root main .chart-orders .co.dragging .co-tag b{color:#0b0b0c}

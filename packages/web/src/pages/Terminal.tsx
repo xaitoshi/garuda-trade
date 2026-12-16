@@ -6,6 +6,7 @@ import { useTerminalHost } from "../lib/terminalHost";
 import { POLL } from "../lib/config";
 import { useMedia, usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
+import { chartBracket } from "../lib/bracketPnl";
 import { applyTick, breachPrice, changePct } from "../lib/trade";
 import { closedText, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
 import { knightView } from "../lib/knight";
@@ -228,10 +229,12 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         .map((o): ChartOrder => {
           if (o.type === "stop") {
             const sl = o.reduceOnly;
-            return { id: o.id, price: o.triggerPrice!, kind: sl ? "sl" : "stop", label: `${sl ? "SL" : o.side === "buy" ? "Buy stop" : "Sell stop"} ${num(o.remaining, 4)}` };
+            const kind = sl ? "sl" : "stop";
+            return { id: o.id, price: o.triggerPrice!, kind, label: `${sl ? "SL" : o.side === "buy" ? "Buy stop" : "Sell stop"} ${num(o.remaining, 4)}`, bracket: chartBracket(kind, pos, o.remaining) };
           }
           const tp = Boolean(pos && o.reduceOnly && (pos.side === "long" ? o.limitPrice! > pos.markPrice : o.limitPrice! < pos.markPrice));
-          return { id: o.id, price: o.limitPrice!, kind: tp ? "tp" : o.side, label: `${tp ? "TP" : o.side === "buy" ? "Buy" : "Sell"} ${num(o.remaining, 4)}` };
+          const kind = tp ? "tp" : o.side;
+          return { id: o.id, price: o.limitPrice!, kind, label: `${tp ? "TP" : o.side === "buy" ? "Buy" : "Sell"} ${num(o.remaining, 4)}`, bracket: chartBracket(kind, pos, o.remaining) };
         }),
     [c.openOrders, pos, symbol],
   );
