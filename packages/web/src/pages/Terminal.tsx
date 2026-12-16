@@ -7,6 +7,7 @@ import { POLL } from "../lib/config";
 import { useMedia, usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { chartBracket } from "../lib/bracketPnl";
+import { EVAL_TARGET_LABEL, EVAL_TARGET_TITLE, evalPassTargetForAccount, evalTargetAccountFromChallenge } from "../lib/evalPassTarget";
 import { applyTick, breachPrice, changePct } from "../lib/trade";
 import { closedText, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
 import { knightView } from "../lib/knight";
@@ -17,7 +18,7 @@ import { HudTiles } from "../components/Hud";
 import { DeskStatusBar } from "../components/DeskStatusBar";
 import { BattleSlot } from "../components/Battle";
 import { LevelUpCelebration } from "../components/LevelUp";
-import { PriceChart, type ChartOrder, type PriceMark } from "../components/Chart";
+import { PriceChart, type ChartGuide, type ChartOrder, type PriceMark } from "../components/Chart";
 import { ChartLoader } from "../components/ChartLoader";
 import { OrderTicket } from "../components/OrderTicket";
 import { MarketButton, MarketPicker } from "../components/MarketPicker";
@@ -238,6 +239,12 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         }),
     [c.openOrders, pos, symbol],
   );
+  // Closing the whole position on this market at this price reaches the profit target. Not an order.
+  const evalGuides = useMemo<ChartGuide[]>(() => {
+    const q = evalPassTargetForAccount(evalTargetAccountFromChallenge(c), symbol, m?.mark ?? pos?.markPrice);
+    if (!q) return [];
+    return [{ id: "eval-target", price: q.price, label: EVAL_TARGET_LABEL, title: EVAL_TARGET_TITLE, pnl: q.gap }];
+  }, [c, symbol, m?.mark, pos?.markPrice]);
   const [orderErr, setOrderErr] = useState<string | null>(null);
   const cancelOrder = async (id: string) => {
     setOrderErr(null);
@@ -394,7 +401,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                   {candleFailed && <div className="chart-empty" role="alert" data-testid="chart-error">Candles did not load.</div>}
                   {got && live.length === 0 && !candleFailed && <div className="chart-empty" data-testid="chart-empty">No candles for this market.</div>}
                   {!got && !candleFailed && <ChartLoader loading />}
-                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={(n) => px(n, symbol)} precision={priceDecimals(symbol)} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
+                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} guides={evalGuides} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={(n) => px(n, symbol)} precision={priceDecimals(symbol)} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
                 </div>
               </>
             )}

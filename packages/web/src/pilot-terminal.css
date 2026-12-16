@@ -395,3 +395,10 @@
 :root main .tk .size-unit button:hover{color:#fff}
 :root main .tk .size-unit button:focus-visible{outline:2px solid #fff;outline-offset:1px}
 :root main .tk .size-equiv{margin:-6px 2px 0;font-variant-numeric:tabular-nums}
+
+/* Evaluation profit target. Solid gold, tag on the right, not an order: no grip, no cancel, no drag.
+   Order tags stay on the left and paint above this line so a TP or SL can still be dragged. */
+:root main .chart-orders .co.target{z-index:1;--c:#e7c36a}
+:root main .chart-orders .co.target::before{border-top-style:solid;opacity:.95}
+:root main .chart-orders .co.target .co-tag{left:auto;right:8px;cursor:default}
+:root main .chart-orders .co:not(.target){z-index:2}

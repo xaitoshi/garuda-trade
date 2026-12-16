@@ -21,6 +21,20 @@ export interface ChartOrder {
   bracket?: ChartBracket;
 }
 
+/**
+ * A horizontal level that is not an order. No grip, no cancel, and it does not drag.
+ * The evaluation profit target uses this so it cannot be mistaken for a TP or SL tag.
+ */
+export interface ChartGuide {
+  id: string;
+  price: number;
+  label: string;
+  /** Tooltip and accessible name. */
+  title: string;
+  /** Fee-free dollars at this price, shown in the same green chip as a profitable TP tag. */
+  pnl?: number;
+}
+
 const GREEN = "#3ce362";
 const RED = "#ff4953";
 const t = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
@@ -29,13 +43,15 @@ const t = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
  * `onNeedMore` is called when the user scrolls close to the oldest bar; when the parent then supplies a longer history
  * (older bars prepended) the view stays where it was instead of jumping.
  */
-export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], onCancelOrder, onMoveOrder, fmt = (p: number) => p.toFixed(2), precision, fontFamily = "Inter, system-ui, sans-serif", fontSize = 11 }: {
+export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], guides = [], onCancelOrder, onMoveOrder, fmt = (p: number) => p.toFixed(2), precision, fontFamily = "Inter, system-ui, sans-serif", fontSize = 11 }: {
   candles: Candle[];
   marks: PriceMark[];
   resetKey: string;
   height?: number;
   onNeedMore?: () => void;
   orders?: ChartOrder[];
+  /** Non-interactive levels (the evaluation profit target). Drawn under the order tags. */
+  guides?: ChartGuide[];
   onCancelOrder?: (id: string) => void;
   onMoveOrder?: (id: string, price: number) => void;
   fmt?: (p: number) => string;
@@ -59,6 +75,8 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   const tags = useRef(new Map<string, HTMLDivElement>());
   const ordersRef = useRef(orders);
   ordersRef.current = orders;
+  const guidesRef = useRef(guides);
+  guidesRef.current = guides;
   const drag = useRef<{ id: string; pointer: number; startY: number; price: number; moved: boolean } | null>(null);
   const [dragging, setDragging] = useState<{ id: string; price: number } | null>(null);
   useEffect(() => {
@@ -66,14 +84,15 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     const loop = () => {
       const s = cs.current;
       if (s) {
-        for (const o of ordersRef.current) {
-          const el = tags.current.get(o.id);
-          if (!el) continue;
-          const p = drag.current?.id === o.id ? drag.current.price : o.price;
-          const y = s.priceToCoordinate(p);
+        const place = (id: string, price: number) => {
+          const el = tags.current.get(id);
+          if (!el) return;
+          const y = s.priceToCoordinate(price);
           el.style.visibility = y === null ? "hidden" : "visible";
           if (y !== null) el.style.transform = `translateY(${Math.round(y)}px)`;
-        }
+        };
+        for (const o of ordersRef.current) place(o.id, drag.current?.id === o.id ? drag.current.price : o.price);
+        for (const g of guidesRef.current) place(g.id, g.price);
       }
       raf = requestAnimationFrame(loop);
     };
@@ -137,7 +156,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
         // keep resting orders (TP, SL, stops, limits) in view: the price scale stretches to include them
         autoscaleInfoProvider: (base: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
           const r = base();
-          const ps = ordersRef.current.map((o) => o.price).filter((x) => x > 0);
+          const ps = [...ordersRef.current, ...guidesRef.current].map((o) => o.price).filter((x) => x > 0);
           if (!r || !ps.length) return r;
           return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...ps), maxValue: Math.max(r.priceRange.maxValue, ...ps) } };
         },
@@ -225,8 +244,17 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   return (
     <div className="chart-wrap" style={{ position: "relative", height }}>
       <div ref={host} className="chart-host" style={{ height }} data-testid="price-chart" />
-      {orders.length > 0 && (
+      {(orders.length > 0 || guides.length > 0) && (
         <div className="chart-orders">
+          {guides.map((g) => (
+            <div key={g.id} ref={(el) => void (el ? tags.current.set(g.id, el) : tags.current.delete(g.id))} className="co target" title={g.title} role="img" aria-label={g.title} data-testid="chart-eval-target">
+              <span className="co-tag">
+                <span>{g.label}</span>
+                {g.pnl !== undefined && Number.isFinite(g.pnl) && <span className="co-pnl up" data-testid="chart-eval-target-pnl">{formatBracketUsd(g.pnl)}</span>}
+                <b>{fmt(g.price)}</b>
+              </span>
+            </div>
+          ))}
           {orders.map((o) => {
             const shown = dragging?.id === o.id ? dragging.price : o.price;
             const pnl = tagPnl(o.bracket, shown);
