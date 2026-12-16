@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { errorText } from "../lib/api";
 import { useTerminalHost } from "../lib/terminalHost";
 import { estSlippagePct, roundSize, sizeForPct, sizeStep, walkBook } from "../lib/trade";
 import { baseFromUsd, baseUnitLabel, formatSizeInput, readSizeUnit, sizePrice, stepDecimals, usdPerBase, writeSizeUnit, type SizeUnit } from "../lib/sizeUnit";
+import { clearLeverageLock, normSymbol, readLeverageLock, resolveTicketLeverage, sizeLeverageReadout, writeLeverageLock } from "../lib/leverageLock";
 import { formatBracketPct, formatBracketUsd, ticketBracketEstimate, ticketEntryPrice } from "../lib/bracketPnl";
 import { closedText, num, px, usd } from "../lib/format";
 import type { ChallengeState, MarketView, Rules } from "../lib/types";
+import { Lock } from "./Art";
 
 type Tab = "market" | "limit" | "stop";
 
@@ -19,6 +21,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   const [unit, setUnit] = useState<SizeUnit>(() => readSizeUnit());
   const [pct, setPct] = useState<number | null>(null);
   const [lev, setLev] = useState(5);
+  const [lockEpoch, setLockEpoch] = useState(0);
   const [limitStr, setLimitStr] = useState("");
   const [tpStr, setTpStr] = useState("");
   const [slStr, setSlStr] = useState("");
@@ -45,7 +48,10 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
 
   const { placeOrder } = useTerminalHost();
   const cap = m?.maxLeverage ?? 10;
-  const leverage = Math.min(lev, cap);
+  const pair = normSymbol(symbol);
+  const storedLock = useMemo(() => readLeverageLock(symbol), [symbol, lockEpoch]);
+  const locked = storedLock != null;
+  const leverage = resolveTicketLeverage(lev, storedLock, cap);
   const mark = m?.mark ?? 0;
   const typed = Number(sizeStr) || 0;
   const limit = Number(limitStr) || 0;
@@ -89,8 +95,19 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
     showBase(sizeForPct(p, c.account.equity, leverage, mark), unit);
   };
   const setLeverage = (l: number) => {
-    setLev(l);
-    if (pct !== null) showBase(sizeForPct(pct, c.account.equity, Math.min(l, cap), mark), unit);
+    if (readLeverageLock(symbol) != null) return;
+    const next = resolveTicketLeverage(l, undefined, cap);
+    setLev(next);
+    if (pct !== null) showBase(sizeForPct(pct, c.account.equity, next, mark), unit);
+  };
+  const toggleLock = () => {
+    if (locked) {
+      setLev(leverage);
+      clearLeverageLock(symbol);
+    } else {
+      writeLeverageLock(symbol, leverage);
+    }
+    setLockEpoch((n) => n + 1);
   };
   const switchUnit = (next: SizeUnit) => {
     if (next === unit) return;
@@ -100,6 +117,18 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
     setUnit(next);
     writeSizeUnit(next);
   };
+
+  // The rail is a share of this pair's leverage. Recompute when the pair or that leverage changes, once this
+  // market's price is in. Mark ticks do not rewrite the field.
+  const sizedAt = useRef({ leverage, pair });
+  useEffect(() => {
+    const view = m?.symbol ? normSymbol(m.symbol) : "";
+    if (!view || view !== pair) return;
+    if (sizedAt.current.leverage === leverage && sizedAt.current.pair === pair) return;
+    sizedAt.current = { leverage, pair };
+    if (pct === null) return;
+    showBase(sizeForPct(pct, c.account.equity, leverage, mark), unit);
+  }, [leverage, pair, m?.symbol, mark, pct, unit, c.account.equity]);
 
   const tp = Number(tpStr) || 0;
   const sl = Number(slStr) || 0;
@@ -183,14 +212,28 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
               <i className="tk-info" title="One margin pool per challenge account: every position shares the account's buffers.">i</i>
             </span>
             <span className="lev-wrap">
-              <button type="button" className="lev-btn" aria-expanded={levOpen} onClick={() => setLevOpen((o) => !o)} data-testid="leverage">
+              <button
+                type="button"
+                className={`lev-btn${locked ? " is-locked" : ""}`}
+                aria-expanded={levOpen}
+                aria-label={locked ? `Leverage ${leverage} times, locked for ${pair}` : `Leverage ${leverage} times`}
+                title={locked ? `Locked for ${pair}` : undefined}
+                onClick={() => setLevOpen((o) => !o)}
+                data-testid="leverage"
+                data-locked={locked ? "true" : "false"}
+              >
                 {leverage}×
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {locked && (
+                  <span className="lev-lock-ic" data-testid="leverage-locked" aria-hidden="true">
+                    <Lock />
+                  </span>
+                )}
+                <svg className="lev-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="m9 6 6 6-6 6" />
                 </svg>
               </button>
               {levOpen && (
-                <div className="lev-pop" role="dialog" aria-label="Leverage">
+                <div className={`lev-pop${locked ? " is-locked" : ""}`} role="dialog" aria-label="Leverage" data-testid="leverage-popover">
                   <div className="tk-row">
                     <span>Leverage</span>
                     <b className="rail-val">
@@ -202,12 +245,21 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
                     <div className="rail-dots" aria-hidden="true">
                       <span />
                     </div>
-                    <input className="range" type="range" min={1} max={cap} step={1} value={leverage} onChange={(e) => setLeverage(Number(e.target.value))} aria-label="Leverage" />
+                    <input className="range" type="range" min={1} max={Math.max(cap, 1)} step={1} value={leverage} disabled={locked} onChange={(e) => setLeverage(Number(e.target.value))} aria-label="Leverage" data-testid="leverage-slider" />
                   </div>
                   <div className="ticks">
                     <span>1×</span>
                     <span>{cap}×</span>
                   </div>
+                  <button type="button" className={`lev-lock${locked ? " on" : ""}`} aria-pressed={locked} onClick={toggleLock} data-testid="leverage-lock">
+                    <Lock />
+                    {locked ? `Unlock ${pair}` : `Lock ${leverage}× for ${pair}`}
+                  </button>
+                  {locked && (
+                    <p className="lev-lock-note" id="lev-lock-note">
+                      {pair} stays {leverage}×. Unlock to change it.
+                    </p>
+                  )}
                 </div>
               )}
             </span>
@@ -286,6 +338,9 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
                 <small>%</small>
               </b>
             </div>
+            <p className="note lev-readout" data-testid="leverage-readout" title="What this size is as a multiple of equity. 100% of the slider uses the leverage on the button.">
+              {sizeLeverageReadout({ pct, notional, equity: c.account.equity, ticketLeverage: leverage, sized: size > 0 })}
+            </p>
             <label className="check">
               <input type="checkbox" checked={reduceOnly} onChange={(e) => setReduceOnly(e.target.checked)} />
               <span>Reduce only</span>
