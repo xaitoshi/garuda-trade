@@ -1,17 +1,20 @@
 import { useState } from "react";
 import { api, errorText } from "../lib/api";
-import { bpsToPct, codeProblem, pctLabel, pctToBps, rateProblem, suggestedRatePct } from "../lib/adminWallets";
+import { bpsToPct, codeProblem, pctLabel, pctToBps, rateProblem, renameProblem, suggestedRatePct } from "../lib/adminWallets";
 
-type Mode = "idle" | "make" | "edit" | "revoke";
+type Mode = "idle" | "make" | "edit" | "revoke" | "rename";
 
 /**
- * Make a wallet an affiliate, change its rate, or revoke it. Used on the wallet directory rows and on the account page.
+ * Make a wallet an affiliate, change its rate, revoke it, or rename its referral code.
+ * Used on the wallet directory rows and on the account page.
  * Make: sets the rate and creates a referral code if the wallet has none (the optional custom code is only offered then).
+ * Rename: replaces a code that already exists. The old code stops working.
  */
-export function AffiliateControl({ token, wallet, code, rateBps, standardRateBps, onChanged, onError }: {
+export function AffiliateControl({ token, wallet, code, retiredCodes = [], rateBps, standardRateBps, onChanged, onError }: {
   token: string;
   wallet: string;
   code: string | null;
+  retiredCodes?: string[];
   rateBps: number | null;
   standardRateBps: number;
   onChanged: () => void;
@@ -44,7 +47,7 @@ export function AffiliateControl({ token, wallet, code, rateBps, standardRateBps
     }
   };
 
-  const problem = mode === "make" || mode === "edit" ? rateProblem(rate, standardRateBps) ?? (mode === "make" && !code ? codeProblem(custom) : undefined) : undefined;
+  const problem = mode === "make" || mode === "edit" ? rateProblem(rate, standardRateBps) ?? (mode === "make" && !code ? codeProblem(custom) : undefined) : mode === "rename" ? renameProblem(custom, code) : undefined;
   const save = () => {
     const bps = pctToBps(rate);
     if (problem || bps === undefined) return setNote(problem ?? "Enter a rate");
@@ -55,6 +58,10 @@ export function AffiliateControl({ token, wallet, code, rateBps, standardRateBps
     );
   };
   const revoke = () => run(() => api.admin(token, `/admin/affiliates/${encodeURIComponent(wallet)}/revoke`, "POST", {}));
+  const rename = () => {
+    if (problem || !custom.trim()) return setNote(problem ?? "Enter a code");
+    return run(() => api.admin(token, `/admin/wallets/${encodeURIComponent(wallet)}/referral-code`, "POST", { code: custom.trim() }));
+  };
 
   return (
     <div className="aff-ctl" data-testid={tid("aff-ctl")} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
@@ -67,6 +74,9 @@ export function AffiliateControl({ token, wallet, code, rateBps, standardRateBps
           <button className="btn btn-ghost btn-sm" type="button" data-testid={tid("aff-edit")} onClick={() => open("edit")}>Edit</button>
           <button className="btn btn-ghost btn-sm" type="button" data-testid={tid("aff-revoke")} onClick={() => open("revoke")}>Revoke</button>
         </>
+      )}
+      {mode === "idle" && code && (
+        <button className="btn btn-ghost btn-sm" type="button" data-testid={tid("aff-rename")} onClick={() => open("rename")}>Rename code</button>
       )}
       {(mode === "make" || mode === "edit") && (
         <div className="aff-form">
@@ -84,6 +94,20 @@ export function AffiliateControl({ token, wallet, code, rateBps, standardRateBps
             <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => setMode("idle")}>Cancel</button>
           </div>
           {(note ?? problem) && rate.trim() !== "" && <span className="dn" data-testid={tid("aff-problem")}>{note ?? problem}</span>}
+        </div>
+      )}
+      {mode === "rename" && code && (
+        <div className="aff-form">
+          <span className="mute">Current code {code}. The old code stops working and cannot be reused. Past referrals stay with this wallet.</span>
+          {retiredCodes.length > 0 && <span className="mute" data-testid={tid("aff-retired")}>Retired: {retiredCodes.join(", ")}</span>}
+          <label>New code
+            <input aria-label={`New referral code for ${wallet}`} value={custom} placeholder="GARUDA" maxLength={16} onChange={(e) => { setCustom(e.target.value); setNote(null); }} data-testid={tid("aff-rename-input")} />
+          </label>
+          <div className="aff-btns">
+            <button className="btn btn-fire btn-sm" type="button" disabled={busy || !!problem} data-testid={tid("aff-rename-save")} onClick={() => void rename()}>Rename</button>
+            <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => setMode("idle")}>Cancel</button>
+          </div>
+          {(note ?? (custom.trim() ? problem : undefined)) && <span className="dn" data-testid={tid("aff-problem")}>{note ?? problem}</span>}
         </div>
       )}
       {mode === "revoke" && (

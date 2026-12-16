@@ -117,10 +117,13 @@ export function AdminWallets({ token }: { token: string; onError?: (m: string) =
                   <td>{w.sessions}</td>
                   <td>{w.accounts}{w.accountIds.length > 0 && <span className="mute"> · view</span>}</td>
                   <td>{w.activeChallenges}</td>
-                  <td>{w.code ? <span className="mono">{w.code}</span> : <span className="mute">—</span>}</td>
+                  <td>
+                    {w.code ? <span className="mono">{w.code}</span> : <span className="mute">—</span>}
+                    {(w.retiredCodes ?? []).length > 0 && <div className="mute" data-testid={`wallet-retired-${w.wallet}`}>Retired {(w.retiredCodes ?? []).join(", ")}</div>}
+                  </td>
                   <td>{w.referred}</td>
                   <td className="aff-cell">
-                    <AffiliateControl token={token} wallet={w.wallet} code={w.code} rateBps={w.rateBps} standardRateBps={data?.standardRateBps ?? 1000} onChanged={() => setReload((n) => n + 1)} onError={onError} />
+                    <AffiliateControl token={token} wallet={w.wallet} code={w.code} retiredCodes={w.retiredCodes ?? []} rateBps={w.rateBps} standardRateBps={data?.standardRateBps ?? 1000} onChanged={() => setReload((n) => n + 1)} onError={onError} />
                   </td>
                 </tr>
               );

@@ -54,14 +54,19 @@ describe("admin wallet directory: list", () => {
     expect((await app.inject({ method: "GET", url: "/admin/wallets", headers: { authorization: "Bearer nope" } })).statusCode).toBe(401);
     const post = { method: "POST" as const, url: `/admin/wallets/${a.address}/affiliate`, payload: { rateBps: 2000 } };
     expect((await app.inject(post)).statusCode).toBe(401);
+    const rename = { method: "POST" as const, url: `/admin/wallets/${a.address}/referral-code`, payload: { code: "RENAME1" } };
+    expect((await app.inject(rename)).statusCode).toBe(401);
+    expect((await app.inject({ ...rename, headers: { authorization: "Bearer nope" } })).statusCode).toBe(401);
     // A signed-in trader's own session is not an admin session.
     const trader = await signIn(app, a);
     expect((await app.inject({ method: "GET", url: "/admin/wallets", headers: bearer(trader) })).statusCode).toBe(401);
     expect((await app.inject({ ...post, headers: bearer(trader) })).statusCode).toBe(401);
+    expect((await app.inject({ ...rename, headers: bearer(trader) })).statusCode).toBe(401);
     // No admin token configured: the routes do not exist.
     const rig = makeRig();
     const open = buildApp({ service: rig.svc, referrals: new ReferralService(), rateLimits: false });
     expect((await open.inject({ method: "GET", url: "/admin/wallets" })).statusCode).toBe(404);
+    expect((await open.inject(rename)).statusCode).toBe(404);
   });
 
   it("lists every wallet from sign-ins, accounts and referral codes with counts, newest sign-in first", async () => {
@@ -156,6 +161,24 @@ describe("admin wallet directory: make affiliate", () => {
     expect(res.json().error).toBe("code_taken");
     expect(await referrals.store.getCodeByWallet(a.address)).toBeUndefined();
     expect(await referrals.store.getRate(a.address)).toBeUndefined();
+  });
+
+  it("renames an existing code, keeps the signup on that wallet, and search still finds the retired code", async () => {
+    const { app, b } = await seed();
+    const res = await app.inject({ method: "POST", url: `/admin/wallets/${b.address}/referral-code`, headers: admin, payload: { code: "beta99" } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().code).toMatchObject({ code: "BETA99", wallet: b.address, previousCode: "ALPHA1" });
+    const row = (await list(app, `?q=${b.address}`)).wallets[0];
+    expect(row).toMatchObject({ code: "BETA99", retiredCodes: ["ALPHA1"], referred: 1 });
+    expect((await list(app, "?q=alpha1")).wallets.map((w: { wallet: string }) => w.wallet)).toEqual([b.address]);
+    expect((await list(app, "?q=beta99")).total).toBe(1);
+    // The old string no longer resolves, and it cannot be issued to someone else.
+    const other = newWallet();
+    expect((await app.inject({ method: "POST", url: "/admin/affiliates", headers: admin, payload: { query: "ALPHA1", rateBps: 2000 } })).statusCode).toBe(404);
+    const taken = await app.inject({ method: "POST", url: `/admin/wallets/${other.address}/affiliate`, headers: admin, payload: { rateBps: 2000, code: "alpha1" } });
+    expect(taken.statusCode).toBe(409);
+    expect(taken.json().error).toBe("code_retired");
+    expect((await list(app, `?q=${b.address}`)).wallets[0]).toMatchObject({ code: "BETA99", referred: 1 });
   });
 
   it("keeps the existing code when the wallet already has one", async () => {

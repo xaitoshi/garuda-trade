@@ -230,6 +230,7 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
           <p className="mute">You earn {pct(dash?.rateBps ?? 1000)} of a referred trader's checkout. Standard rate is {pct(dash?.standardRateBps ?? 1000)}{dash?.affiliate ? " · affiliate rate" : ""}.</p>
           {dash?.code ? (
             <>
+              <p data-testid="referral-code">Your code <b>{dash.code}</b></p>
               <code className="acct-link" data-testid="referral-link">{link}</code>
               <div className="acct-actions">
                 <button className="btn btn-ghost btn-sm" type="button" data-testid="referral-copy" onClick={() => void copy(link)}>{copied ? "Copied" : "Copy"}</button>

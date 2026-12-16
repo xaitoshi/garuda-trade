@@ -1,6 +1,6 @@
 import type { ChallengeSummary } from "./store.js";
 import type { WalletActivity } from "./auth.js";
-import type { ReferralCode } from "./referrals.js";
+import type { ReferralCode, RetiredCode } from "./referrals.js";
 
 export const WALLET_SORT_KEYS = ["lastSeen", "firstSeen", "sessions", "accounts", "referred"] as const;
 export type WalletSortKey = (typeof WALLET_SORT_KEYS)[number];
@@ -19,6 +19,8 @@ export interface AdminWalletRow {
   /** Newest first, capped, so a row can open its account page. */
   accountIds: string[];
   code: string | null;
+  /** Codes this wallet used to have. They do not resolve and cannot be claimed. */
+  retiredCodes: string[];
   /** The affiliate rate in basis points; null when the wallet is not an affiliate. */
   rateBps: number | null;
   /** Signups bound to this wallet's referral code. */
@@ -48,6 +50,7 @@ export interface WalletSources {
   sessions: WalletActivity[];
   accounts: Pick<ChallengeSummary, "id" | "wallet" | "tier" | "stage" | "status" | "lifecycle" | "createdAt">[];
   codes: ReferralCode[];
+  retired?: RetiredCode[];
   rates: { wallet: string; rateBps: number }[];
   referred: Map<string, number>;
   standardRateBps: number;
@@ -64,7 +67,7 @@ export function buildWalletRows(src: WalletSources): AdminWalletRow[] {
   const row = (wallet: string) => {
     let r = rows.get(wallet);
     if (!r) {
-      r = { wallet, firstSeen: null, lastSeen: null, sessions: 0, accounts: 0, activeChallenges: 0, accountIds: [], code: null, rateBps: null, referred: 0, accountTimes: [] };
+      r = { wallet, firstSeen: null, lastSeen: null, sessions: 0, accounts: 0, activeChallenges: 0, accountIds: [], code: null, retiredCodes: [], rateBps: null, referred: 0, accountTimes: [] };
       rows.set(wallet, r);
     }
     return r;
@@ -87,6 +90,7 @@ export function buildWalletRows(src: WalletSources): AdminWalletRow[] {
     seen(r, a.createdAt, a.createdAt);
   }
   for (const c of src.codes) row(c.wallet).code = c.code;
+  for (const c of src.retired ?? []) row(c.wallet).retiredCodes.push(c.code);
   for (const a of src.rates) row(a.wallet).rateBps = a.rateBps;
   for (const [wallet, n] of src.referred) row(wallet).referred = n;
   return [...rows.values()].map(({ accountTimes, ...r }) => ({
@@ -104,7 +108,7 @@ export function filterAndSort(rows: AdminWalletRow[], q: WalletQuery): AdminWall
     if (q.wallet !== undefined && r.wallet !== q.wallet) return false;
     if (q.affiliate === "yes" && r.rateBps === null) return false;
     if (q.affiliate === "no" && r.rateBps !== null) return false;
-    return !needle || r.wallet.toLowerCase().includes(needle) || (r.code?.toLowerCase().includes(needle) ?? false);
+    return !needle || r.wallet.toLowerCase().includes(needle) || (r.code?.toLowerCase().includes(needle) ?? false) || r.retiredCodes.some((c) => c.toLowerCase().includes(needle));
   });
   const key = q.sort ?? "lastSeen";
   const sign = (q.dir ?? "desc") === "asc" ? 1 : -1;

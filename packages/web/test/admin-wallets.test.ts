@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_WALLET_FILTERS, bpsToPct, codeProblem, pctLabel, pctToBps, rateProblem, suggestedRatePct, walletsQuery } from "../src/lib/adminWallets";
+import { DEFAULT_WALLET_FILTERS, bpsToPct, codeProblem, pctLabel, pctToBps, rateProblem, renameProblem, suggestedRatePct, walletsQuery } from "../src/lib/adminWallets";
 
 describe("admin wallet directory helpers", () => {
   it("builds the query: trimmed search, optional filter, sort and paging", () => {
@@ -43,6 +43,16 @@ describe("admin wallet directory helpers", () => {
     expect(codeProblem("abc")).toMatch(/4 to 16/);
     expect(codeProblem("no spaces")).toMatch(/4 to 16/);
     expect(codeProblem("x".repeat(17))).toMatch(/4 to 16/);
+  });
+
+  it("checks a rename: 4 to 16 letters or numbers, and not the code they already have", () => {
+    expect(renameProblem("", "ALPHA1")).toMatch(/Enter a code/);
+    expect(renameProblem("  ", "ALPHA1")).toMatch(/Enter a code/);
+    expect(renameProblem("ab", "ALPHA1")).toMatch(/4 to 16/);
+    expect(renameProblem("no spaces", "ALPHA1")).toMatch(/4 to 16/);
+    expect(renameProblem("x".repeat(17), "ALPHA1")).toMatch(/4 to 16/);
+    expect(renameProblem("alpha1", "ALPHA1")).toMatch(/already their code/);
+    expect(renameProblem("  Phoenix  ", "ALPHA1")).toBeUndefined();
   });
 
   it("suggests five points above the standard rate, capped at 50%", () => {

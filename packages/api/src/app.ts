@@ -139,6 +139,7 @@ const referralBindBody = z.object({ code: z.string().trim().min(1).max(32), capt
 const referralClickBody = z.object({ code: z.string().trim().min(1).max(32), visitorId: z.string().trim().min(8).max(64) }).strict();
 const rateBody = z.object({ rateBps: z.number().int() }).strict();
 const makeAffiliateBody = z.object({ rateBps: z.number().int(), code: z.string().trim().max(32).optional() }).strict();
+const renameCodeBody = z.object({ code: z.string().trim().min(1).max(32) }).strict();
 const walletsQuery = z.object({
   q: z.string().trim().max(64).optional(),
   wallet: z.string().trim().max(64).optional(),
@@ -1004,10 +1005,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     });
     // Wallet directory: every wallet that signed in, opened an account or holds a referral code, with a one-click affiliate action.
     app.get("/admin/wallets", async (req) => {
-      const [sessions, accounts, codes, rates, referred, standardRateBps] = await Promise.all([
+      const [sessions, accounts, codes, retired, rates, referred, standardRateBps] = await Promise.all([
         auth ? auth.store.walletActivity() : [],
         svc.store.summaries(),
         ref.store.listCodes(),
+        ref.store.listRetired(),
         ref.store.listRates(),
         ref.store.referredCounts(),
         ref.defaultRate(),
@@ -1018,11 +1020,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         if (!owner) throw new ServiceError(404, "not_found", "No account with that id, or it has no wallet");
         query.wallet = owner;
       }
-      return listWallets({ sessions, accounts, codes, rates, referred, standardRateBps }, query);
+      return listWallets({ sessions, accounts, codes, retired, rates, referred, standardRateBps }, query);
     });
     app.post<{ Params: { wallet: string } }>("/admin/wallets/:wallet/affiliate", async (req) => {
       const body = makeAffiliateBody.parse(req.body);
       return { affiliate: await ref.makeAffiliate(decodeURIComponent(req.params.wallet), body.rateBps, body.code) };
+    });
+    app.post<{ Params: { wallet: string } }>("/admin/wallets/:wallet/referral-code", async (req) => {
+      const body = renameCodeBody.parse(req.body);
+      return { code: await ref.renameCode(decodeURIComponent(req.params.wallet), body.code) };
     });
     app.post<{ Params: { wallet: string } }>("/admin/affiliates/:wallet/revoke", async (req) => ref.revokeAffiliate(decodeURIComponent(req.params.wallet)));
     app.post<{ Params: { wallet: string } }>("/admin/affiliates/:wallet/rate", async (req) => {
