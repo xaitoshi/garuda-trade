@@ -9,6 +9,7 @@ export type WalletRow = {
   activeChallenges: number;
   accountIds: string[];
   code: string | null;
+  retiredCodes: string[];
   rateBps: number | null;
   referred: number;
 };
@@ -56,6 +57,16 @@ export function codeProblem(raw: string): string | undefined {
   const s = raw.trim();
   if (!s) return undefined;
   return /^[A-Za-z0-9]{4,16}$/.test(s) ? undefined : "A code is 4 to 16 letters or numbers";
+}
+
+/** A rename needs a new code: 4 to 16 letters or numbers, and not the code they already have. */
+export function renameProblem(raw: string, current: string | null): string | undefined {
+  const s = raw.trim();
+  if (!s) return "Enter a code";
+  const format = codeProblem(s);
+  if (format) return format;
+  if (current && s.toUpperCase() === current.toUpperCase()) return "That is already their code";
+  return undefined;
 }
 
 /** A suggested starting rate: five points above the standard rate. */

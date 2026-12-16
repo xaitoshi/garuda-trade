@@ -17,6 +17,14 @@ export interface ReferralCode {
   createdAt: number;
 }
 
+/** A code an admin renamed away from. It does not resolve, and it cannot be claimed again. */
+export interface RetiredCode {
+  code: string;
+  wallet: string;
+  retiredAt: number;
+  replacedBy: string;
+}
+
 export interface Attribution {
   wallet: string;
   code: string;
@@ -52,8 +60,19 @@ export interface ReferralStore {
   setSetting(key: string, value: string): Promise<void>;
   getCode(code: string): Promise<ReferralCode | undefined>;
   getCodeByWallet(wallet: string): Promise<ReferralCode | undefined>;
-  /** False when the code or the wallet is already taken. */
+  /** False when the code, the wallet, or a retired code is already taken. */
   insertCode(row: ReferralCode): Promise<boolean>;
+  isRetired(code: string): Promise<boolean>;
+  listRetired(): Promise<RetiredCode[]>;
+  /**
+   * Replace this wallet's live code with `to` and retire `from` in the same step.
+   * `from` must still be the live code. Nothing is written when the result is not `ok`.
+   */
+  renameCode(wallet: string, from: string, to: string, at: number): Promise<"ok" | "missing" | "taken" | "retired">;
+  /** Clicks on the live code and on every code retired for this wallet. */
+  countClicksForWallet(wallet: string): Promise<number>;
+  /** Signups whose referrer is this wallet, whichever code they used. */
+  countSignupsForWallet(wallet: string): Promise<number>;
   /** False when this visitor already clicked this code. */
   insertClick(id: string, code: string, visitorId: string, at: number): Promise<boolean>;
   countClicks(code: string): Promise<number>;
@@ -103,6 +122,7 @@ export class MemoryReferralStore implements ReferralStore {
   settings = new Map<string, string>([[RATE_KEY, String(DEFAULT_RATE_BPS)]]);
   codes = new Map<string, ReferralCode>();
   byWallet = new Map<string, string>();
+  retired = new Map<string, RetiredCode>();
   clicks = new Set<string>();
   clickCounts = new Map<string, number>();
   attributions = new Map<string, Attribution>();
@@ -126,10 +146,43 @@ export class MemoryReferralStore implements ReferralStore {
     return code ? this.getCode(code) : undefined;
   }
   async insertCode(row: ReferralCode) {
-    if (this.codes.has(row.code) || this.byWallet.has(row.wallet)) return false;
+    if (this.codes.has(row.code) || this.byWallet.has(row.wallet) || this.retired.has(row.code)) return false;
     this.codes.set(row.code, { ...row });
     this.byWallet.set(row.wallet, row.code);
     return true;
+  }
+  async isRetired(code: string) {
+    return this.retired.has(code);
+  }
+  async listRetired() {
+    return [...this.retired.values()].sort((a, b) => b.retiredAt - a.retiredAt || a.code.localeCompare(b.code)).map((r) => ({ ...r }));
+  }
+  async renameCode(wallet: string, from: string, to: string, at: number) {
+    const current = this.byWallet.get(wallet);
+    if (current !== from || !this.codes.has(from)) return "missing" as const;
+    if (this.codes.has(to)) return "taken" as const;
+    if (this.retired.has(to)) return "retired" as const;
+    const row = this.codes.get(from)!;
+    this.codes.delete(from);
+    const next = { ...row, code: to };
+    this.codes.set(to, next);
+    this.byWallet.set(wallet, to);
+    this.retired.set(from, { code: from, wallet, retiredAt: at, replacedBy: to });
+    return "ok" as const;
+  }
+  async countClicksForWallet(wallet: string) {
+    const codes = new Set<string>();
+    const live = this.byWallet.get(wallet);
+    if (live) codes.add(live);
+    for (const r of this.retired.values()) if (r.wallet === wallet) codes.add(r.code);
+    let n = 0;
+    for (const code of codes) n += this.clickCounts.get(code) ?? 0;
+    return n;
+  }
+  async countSignupsForWallet(wallet: string) {
+    let n = 0;
+    for (const a of this.attributions.values()) if (a.referrerWallet === wallet) n += 1;
+    return n;
   }
   async insertClick(id: string, code: string, visitorId: string) {
     const key = `${code}:${visitorId}`;
@@ -247,6 +300,7 @@ export class PgReferralStore implements ReferralStore {
     return row ? { code: String(row.code), wallet: String(row.wallet), createdAt: num(row.created_at) } : undefined;
   }
   async insertCode(row: ReferralCode) {
+    if (await this.isRetired(row.code)) return false;
     try {
       await this.db.query("INSERT INTO referral_codes (code, wallet, created_at) VALUES ($1, $2, $3)", [row.code, row.wallet, row.createdAt]);
       return true;
@@ -254,6 +308,53 @@ export class PgReferralStore implements ReferralStore {
       if (dup(e)) return false;
       throw e;
     }
+  }
+  async isRetired(code: string) {
+    const r = await this.db.query("SELECT 1 FROM retired_referral_codes WHERE code = $1", [code]);
+    return r.rows.length > 0;
+  }
+  async listRetired() {
+    const r = await this.db.query<Record<string, unknown>>("SELECT code, wallet, retired_at, replaced_by FROM retired_referral_codes ORDER BY retired_at DESC, code");
+    return r.rows.map((row) => ({ code: String(row.code), wallet: String(row.wallet), retiredAt: num(row.retired_at), replacedBy: String(row.replaced_by) }));
+  }
+  async renameCode(wallet: string, from: string, to: string, at: number) {
+    const fail = (reason: "missing" | "taken" | "retired") => Object.assign(new Error(reason), { reason });
+    try {
+      return await this.db.tx(async (q) => {
+        const cur = await q.query<Record<string, unknown>>("SELECT code FROM referral_codes WHERE wallet = $1", [wallet]);
+        const row = cur.rows[0];
+        if (!row || String(row.code) !== from) throw fail("missing");
+        const live = await q.query("SELECT 1 FROM referral_codes WHERE code = $1", [to]);
+        if (live.rows.length > 0) throw fail("taken");
+        const dead = await q.query("SELECT 1 FROM retired_referral_codes WHERE code = $1", [to]);
+        if (dead.rows.length > 0) throw fail("retired");
+        await q.query(
+          "INSERT INTO retired_referral_codes (code, wallet, retired_at, replaced_by) VALUES ($1, $2, $3, $4)",
+          [from, wallet, at, to],
+        );
+        const updated = await q.query("UPDATE referral_codes SET code = $1 WHERE wallet = $2 AND code = $3", [to, wallet, from]);
+        if (updated.rowCount === 0) throw fail("missing");
+        return "ok" as const;
+      });
+    } catch (e) {
+      const reason = (e as { reason?: string }).reason;
+      if (reason === "missing" || reason === "taken" || reason === "retired") return reason;
+      if (dup(e)) return "taken";
+      throw e;
+    }
+  }
+  async countClicksForWallet(wallet: string) {
+    const r = await this.db.query<{ n: number | string }>(
+      `SELECT COUNT(*) AS n FROM referral_clicks
+       WHERE code IN (SELECT code FROM referral_codes WHERE wallet = $1)
+          OR code IN (SELECT code FROM retired_referral_codes WHERE wallet = $1)`,
+      [wallet],
+    );
+    return num(r.rows[0]?.n ?? 0);
+  }
+  async countSignupsForWallet(wallet: string) {
+    const r = await this.db.query<{ n: number | string }>("SELECT COUNT(*) AS n FROM referral_attributions WHERE referrer_wallet = $1", [wallet]);
+    return num(r.rows[0]?.n ?? 0);
   }
   async insertClick(id: string, code: string, visitorId: string, at: number) {
     try {
@@ -411,10 +512,12 @@ export class ReferralService {
     if (requested !== undefined && requested.trim() !== "") {
       const code = normalizeCode(requested);
       if (!code) throw new ServiceError(400, "bad_code", "A code is 4 to 16 letters or numbers");
+      if (await this.store.isRetired(code)) throw new ServiceError(409, "code_retired", "That code was retired and cannot be used again");
       const row = { code, wallet, createdAt: this.now() };
       if (!(await this.store.insertCode(row))) {
         const mine = await this.store.getCodeByWallet(wallet);
         if (mine) return mine;
+        if (await this.store.isRetired(code)) throw new ServiceError(409, "code_retired", "That code was retired and cannot be used again");
         throw new ServiceError(409, "code_taken", "That code is already claimed");
       }
       return row;
@@ -479,8 +582,8 @@ export class ReferralService {
       standardRateBps: standard,
       affiliate: custom !== undefined,
       stats: {
-        clicks: await this.store.countClicks(code.code),
-        signups: await this.store.countSignups(code.code),
+        clicks: await this.store.countClicksForWallet(wallet),
+        signups: await this.store.countSignupsForWallet(wallet),
         purchases: rows.length,
         earnedUsd: round2(sum()),
         pendingUsd: round2(sum("pending")),
@@ -526,6 +629,27 @@ export class ReferralService {
     const row = existing ?? (await this.claimCode(wallet, wanted));
     const rate = await this.setAffiliateRate(wallet, rateBps);
     return { ...rate, code: row.code, codeCreated: !existing };
+  }
+
+  /**
+   * Change the wallet's live referral code. The previous code is retired in the same write: it stops resolving,
+   * and nobody can claim it. Clicks, attributions and commissions already stored are left as they are.
+   */
+  async renameCode(wallet: string, requested: string): Promise<ReferralCode & { previousCode: string }> {
+    if (!parseWallet(wallet)) throw new ServiceError(400, "invalid_wallet", "Not a Solana address");
+    const code = normalizeCode(requested);
+    if (!code) throw new ServiceError(400, "bad_code", "A code is 4 to 16 letters or numbers");
+    const existing = await this.store.getCodeByWallet(wallet);
+    if (!existing) throw new ServiceError(404, "no_code", "That wallet has no referral code to rename");
+    if (existing.code === code) throw new ServiceError(409, "same_code", "That is already their code");
+    if (await this.store.isRetired(code)) throw new ServiceError(409, "code_retired", "That code was retired and cannot be used again");
+    const taken = await this.store.getCode(code);
+    if (taken) throw new ServiceError(409, "code_taken", "That code is already claimed");
+    const result = await this.store.renameCode(wallet, existing.code, code, this.now());
+    if (result === "retired") throw new ServiceError(409, "code_retired", "That code was retired and cannot be used again");
+    if (result === "taken") throw new ServiceError(409, "code_taken", "That code is already claimed");
+    if (result === "missing") throw new ServiceError(404, "no_code", "That wallet has no referral code to rename");
+    return { code, wallet, createdAt: existing.createdAt, previousCode: existing.code };
   }
 
   async revokeAffiliate(wallet: string): Promise<{ wallet: string; revoked: true }> {

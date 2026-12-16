@@ -94,8 +94,8 @@ export function AdminAccount() {
               <h2>Affiliate</h2>
               <div className="panel acct-admin-card" data-testid="detail-affiliate">
                 <div><span className="mono wallet-full">{ownerWallet}</span> <CopyButton text={ownerWallet} /></div>
-                <div className="mute">Referral code: {owner.row?.code ?? "none yet"} · referred signups {owner.row?.referred ?? 0}</div>
-                <AffiliateControl token={token} wallet={ownerWallet} code={owner.row?.code ?? null} rateBps={owner.row?.rateBps ?? null} standardRateBps={owner.standardRateBps} onChanged={() => setReload((n) => n + 1)} onError={setErr} />
+                <div className="mute">Referral code: {owner.row?.code ?? "none yet"}{(owner.row?.retiredCodes ?? []).length > 0 ? ` · retired ${(owner.row?.retiredCodes ?? []).join(", ")}` : ""} · referred signups {owner.row?.referred ?? 0}</div>
+                <AffiliateControl token={token} wallet={ownerWallet} code={owner.row?.code ?? null} retiredCodes={owner.row?.retiredCodes ?? []} rateBps={owner.row?.rateBps ?? null} standardRateBps={owner.standardRateBps} onChanged={() => setReload((n) => n + 1)} onError={setErr} />
               </div>
             </>
           )}
