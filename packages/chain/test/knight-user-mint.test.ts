@@ -276,6 +276,108 @@ describe("MetaplexCoreKnights buyer-paid mint: the user signs first (docs/prd/cl
     expect(m.sent).toHaveLength(5);
   });
 
+  it("accepts Lighthouse assertions around the mint and still rejects a signer, a transfer, and a memory write", async () => {
+    const { k, m, authority } = rig();
+    const userKp = eddsa.generateKeypair();
+    const other = eddsa.generateKeypair();
+    const a = await k.buildUserMint({ owner: userKp.publicKey, payer: userKp.publicKey, name: "Knight Pip", orderId: "clm_abc", frozen: true, attrs });
+    const ixs = decompile(decode(a.transaction));
+    const submit = (transaction: string) => k.submitUserMint({ transaction, orderId: "clm_abc", payer: userKp.publicKey, ticket: a.ticket });
+    const LH = publicKey("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95");
+    const payerKey = { pubkey: userKp.publicKey, isSigner: true, isWritable: true };
+    // Discriminant 5 is AssertAccountInfo, 6 is AssertAccountInfoMulti. Both only read.
+    const assertPayer = (disc: number): Instruction => ({ programId: LH, keys: [payerKey], data: Uint8Array.from([disc, 0]) });
+    const around = [assertPayer(5), assertPayer(6), ...ixs, assertPayer(5)];
+    const signed = signTx(compile(userKp.publicKey, around, a.blockhash), userKp);
+    const res = await submit(signed);
+    expect(res.changes).toBe("lighthouse=3 L2TE..3S95");
+    expect(res.changes).not.toContain(String(LH));
+    expect(m.sent).toHaveLength(1);
+    const sent = m.sent[0]!;
+    expect(Buffer.from(sent.serializedMessage).equals(Buffer.from(decode(signed).serializedMessage))).toBe(true);
+    const sentPrograms = sent.message.instructions.map((ix) => String(sent.message.accounts[ix.programIndex]));
+    expect(sentPrograms).toEqual([String(LH), String(LH), MPL_CORE_PROGRAM_ID, String(LH)]);
+    expect(sent.message.header.numRequiredSignatures).toBe(3);
+    for (const signer of [userKp.publicKey, a.asset, authority.publicKey]) {
+      const sig = sent.signatures[sent.message.accounts.map(String).indexOf(String(signer))]!;
+      expect(eddsa.verify(sent.serializedMessage, sig, signer as never)).toBe(true);
+    }
+
+    const limit = { programId: BUDGET_PROGRAM, keys: [], data: Uint8Array.from([2, 0x80, 0x1a, 0x06, 0x00]) };
+    const price = { programId: BUDGET_PROGRAM, keys: [], data: Uint8Array.from([3, 0x50, 0xc3, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00]) };
+    const clock = { programId: LH, keys: [], data: Uint8Array.from([15, 0]) };
+    const mixed = signTx(compile(userKp.publicKey, [limit, price, assertPayer(5), ...ixs, clock], BH[1]!), userKp);
+    const mixedRes = await submit(mixed);
+    expect(mixedRes.changes).toBe("budget=2 lighthouse=2 L2TE..3S95");
+    expect(m.sent[1]!.message.blockhash).toBe(BH[1]);
+    expect(eddsa.verify(m.sent[1]!.serializedMessage, m.sent[1]!.signatures[0]!, userKp.publicKey)).toBe(true);
+    const mixedPrograms = m.sent[1]!.message.instructions.map((ix) => String(m.sent[1]!.message.accounts[ix.programIndex]));
+    expect(mixedPrograms.filter((id) => id === String(LH))).toHaveLength(2);
+    expect(mixedPrograms.filter((id) => id === String(BUDGET_PROGRAM))).toHaveLength(2);
+
+    // A new writable account that only an assertion names. The assertion cannot debit it, and the mint never sees it.
+    const extra = eddsa.generateKeypair().publicKey;
+    const withExtra = [
+      { programId: LH, keys: [{ pubkey: extra, isSigner: false, isWritable: true }], data: Uint8Array.from([9, 0]) },
+      ...ixs,
+      assertPayer(5),
+    ];
+    const extraRes = await submit(signTx(compile(userKp.publicKey, withExtra, a.blockhash), userKp));
+    expect(extraRes.changes).toBe("lighthouse=2 L2TE..3S95");
+    expect(m.sent[2]!.message.accounts.map(String)).toContain(String(extra));
+    expect(m.sent[2]!.message.header.numRequiredSignatures).toBe(3);
+
+    const refuse = async (tx: Transaction) => {
+      const err = await submit(signTx(tx, userKp)).catch((e) => e);
+      expect(err).toBeInstanceOf(UserMintError);
+      expect(err.code).toBe("message_mismatch");
+      expect(String(err.detail.diff)).not.toContain(String(LH));
+      expect(String(err.detail.diff)).not.toContain(String(userKp.publicKey));
+      expect(String(err.detail.diff)).not.toContain(String(other.publicKey));
+      expect(String(err.detail.diff)).not.toContain(String(a.asset));
+      return err.detail.diff as string;
+    };
+    const addedSigner = [{ programId: LH, keys: [{ pubkey: other.publicKey, isSigner: true, isWritable: false }], data: Uint8Array.from([5, 0]) }, ...ixs];
+    expect(await refuse(compile(userKp.publicKey, addedSigner, a.blockhash))).toMatch(/signers=4/);
+    expect(await refuse(compile(userKp.publicKey, addedSigner, a.blockhash))).toMatch(/note=extra-signer/);
+    expect(await refuse(compile(userKp.publicKey, addedSigner, a.blockhash))).toContain("L2TE..3S95");
+
+    const transferData = new Uint8Array(12);
+    transferData[0] = 2;
+    transferData[4] = 1;
+    const transfer = [
+      assertPayer(5),
+      ...ixs,
+      {
+        programId: publicKey("11111111111111111111111111111111"),
+        data: transferData,
+        keys: [
+          { pubkey: userKp.publicKey, isSigner: true, isWritable: true },
+          { pubkey: other.publicKey, isSigner: false, isWritable: true },
+        ],
+      },
+    ];
+    expect(await refuse(compile(userKp.publicKey, transfer, a.blockhash))).toMatch(/1111\.\.1111/);
+
+    // MemoryWrite (0) and MemoryClose (1) move lamports. An unknown discriminant does too, as far as we know.
+    const memoryWrite = [{ programId: LH, keys: [payerKey, { pubkey: other.publicKey, isSigner: false, isWritable: true }], data: Uint8Array.from([0, 1, 2]) }, ...ixs];
+    expect(await refuse(compile(userKp.publicKey, memoryWrite, a.blockhash))).toMatch(/badLighthouse=1/);
+    const memoryClose = [{ programId: LH, keys: [payerKey], data: Uint8Array.from([1, 0]) }, ...ixs];
+    expect(await refuse(compile(userKp.publicKey, memoryClose, a.blockhash))).toMatch(/badLighthouse=1/);
+    const unknown = [{ programId: LH, keys: [], data: Uint8Array.from([18]) }, ...ixs];
+    expect(await refuse(compile(userKp.publicKey, unknown, a.blockhash))).toMatch(/badLighthouse=1/);
+    const empty = [{ programId: LH, keys: [], data: new Uint8Array() }, ...ixs];
+    expect(await refuse(compile(userKp.publicKey, empty, a.blockhash))).toMatch(/badLighthouse=1/);
+
+    // Promoting a mint account from readonly to writable changes the mint's own flags, so the ticket fails.
+    const readonly = ixs[0]!.keys.find((key) => !key.isWritable);
+    expect(readonly).toBeTruthy();
+    const promoted = [{ programId: LH, keys: [{ pubkey: readonly!.pubkey, isSigner: readonly!.isSigner, isWritable: true }], data: Uint8Array.from([5, 0]) }, ...ixs];
+    expect(await refuse(compile(userKp.publicKey, promoted, a.blockhash))).toMatch(/lighthouse=1/);
+
+    expect(m.sent).toHaveLength(3);
+  });
+
   it("stale blockhash on send is blockhash_expired; a knight that already exists is not sent again", async () => {
     const stale = rig({ sendError: "failed to send transaction: Transaction simulation failed: Blockhash not found" });
     const userKp = eddsa.generateKeypair();
@@ -318,13 +420,14 @@ describe("FakeKnights buyer-paid mint", () => {
     const r = await f.submitUserMint({ transaction: fakeSignUserMint(out.transaction, "W1"), orderId: "clm_x", payer: "W1", ticket: out.ticket });
     expect(r.asset).toBe(out.asset);
     const edited = JSON.parse(Buffer.from(out.transaction, "base64").toString()) as { message: string; signatures: Record<string, string> };
-    const body = JSON.parse(edited.message) as { blockhash: string; budget?: string[]; extra?: unknown };
+    const body = JSON.parse(edited.message) as { blockhash: string; budget?: string[]; lighthouse?: string[]; extra?: unknown };
     body.blockhash = "refreshed";
     body.budget = ["limit", "price"];
+    body.lighthouse = ["before", "before", "after"];
     edited.message = JSON.stringify(body);
     const resigned = fakeSignUserMint(Buffer.from(JSON.stringify({ message: edited.message, signatures: {} })).toString("base64"), "W1");
     const again = await f.submitUserMint({ transaction: resigned, orderId: "clm_x", payer: "W1", ticket: out.ticket });
-    expect(again.changes).toBe("budget=2");
+    expect(again.changes).toBe("budget=2 lighthouse=3 L2TE..3S95");
     body.extra = { transfer: 1 };
     const stolen = fakeSignUserMint(Buffer.from(JSON.stringify({ message: JSON.stringify(body), signatures: {} })).toString("base64"), "W1");
     await expect(f.submitUserMint({ transaction: stolen, orderId: "clm_x", payer: "W1", ticket: out.ticket })).rejects.toMatchObject({ code: "message_mismatch" });

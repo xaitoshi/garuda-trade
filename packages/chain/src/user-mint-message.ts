@@ -3,8 +3,8 @@ import { COMPUTE_BUDGET_PROGRAM_ID, type Transaction, type TransactionMessage } 
 
 /**
  * The prepared knight mint, with wallet edits that do not change it removed.
- * docs/prd/claim-mismatch-fix.md. The ticket is an HMAC of these bytes.
- * Blockhash, message version, and ComputeBudget instructions are not part of it.
+ * docs/prd/claim-mismatch-fix.md and docs/prd/claim-lighthouse-fix.md. The ticket is an HMAC of these bytes.
+ * Blockhash, message version, ComputeBudget instructions, and Lighthouse assertions are not part of it.
  */
 export interface UserMintView {
   ok: true;
@@ -21,6 +21,13 @@ export interface UserMintReject {
 }
 
 const BUDGET = String(COMPUTE_BUDGET_PROGRAM_ID);
+
+/**
+ * Phantom's Lighthouse program. The deployed program is immutable (upgrade authority removed), so this
+ * discriminator table cannot change underneath us. docs/prd/claim-lighthouse-fix.md.
+ */
+export const LIGHTHOUSE_PROGRAM_ID = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
+const LIGHTHOUSE = LIGHTHOUSE_PROGRAM_ID;
 
 /** First 4 and last 4 characters. Long enough to tell programs apart, short enough that a key is not the key. */
 export function shortKey(value: string): string {
@@ -62,6 +69,21 @@ export function isHarmlessBudgetInstruction(program: string, data: Uint8Array, a
   return false;
 }
 
+/**
+ * Lighthouse assertions (Borsh discriminants 2 through 17) only read accounts and abort when the check fails.
+ * 0 MemoryWrite and 1 MemoryClose are not assertions: MemoryWrite's payer is a writable signer and the program
+ * moves rent from that signer into a memory account through the System program. The mint authority is one of
+ * the three signers we co-sign, so accepting MemoryWrite would let a claim spend the authority's SOL.
+ * MemoryClose moves the memory account's lamports to a signer. Empty data and any other discriminant stay in
+ * the mint and fail the ticket. AssertMerkleTreeAccount (16) does CPI, but only to verify a leaf, and every
+ * account in that CPI is readonly and not a signer, so it cannot move lamports either.
+ */
+export function isHarmlessLighthouseInstruction(program: string, data: Uint8Array): boolean {
+  if (program !== LIGHTHOUSE || data.length === 0) return false;
+  const op = data[0]!;
+  return op >= 2 && op <= 17;
+}
+
 function flags(role: Role): number {
   return (role.isSigner ? 1 : 0) | (role.isWritable ? 2 : 0);
 }
@@ -90,22 +112,30 @@ export function readUserMint(tx: Transaction): UserMintView | UserMintReject {
 
   let budget = 0;
   let badBudget = 0;
+  let lighthouse = 0;
+  let badLighthouse = 0;
   const kept: { program: string; data: Uint8Array; keys: Role[] }[] = [];
+  /** Pubkeys that appear only because a stripped Lighthouse assertion mentioned them. */
+  const lighthouseOnly = new Set<string>();
   for (const ix of message.instructions) {
     if (ix.programIndex >= roles.length || ix.accountIndexes.some((i) => i >= roles.length)) {
       return { ok: false, summary: `version=${version} signers=${signers} note=lookup-index` };
     }
     const program = roles[ix.programIndex]!.pubkey;
+    const keys = ix.accountIndexes.map((i) => roles[i]!);
     if (isHarmlessBudgetInstruction(program, ix.data, ix.accountIndexes.length)) {
       budget++;
       continue;
     }
     if (program === BUDGET) badBudget++;
-    kept.push({
-      program,
-      data: ix.data,
-      keys: ix.accountIndexes.map((i) => roles[i]!),
-    });
+    if (isHarmlessLighthouseInstruction(program, ix.data)) {
+      lighthouse++;
+      lighthouseOnly.add(program);
+      for (const k of keys) lighthouseOnly.add(k.pubkey);
+      continue;
+    }
+    if (program === LIGHTHOUSE) badLighthouse++;
+    kept.push({ program, data: ix.data, keys });
   }
 
   const used = new Set<string>();
@@ -113,18 +143,34 @@ export function readUserMint(tx: Transaction): UserMintView | UserMintReject {
     used.add(ix.program);
     for (const k of ix.keys) used.add(k.pubkey);
   }
-  const accounts = roles.filter((r) => r.pubkey !== BUDGET || used.has(BUDGET));
+  // Drop the budget program, the Lighthouse program, and accounts that only an assertion named.
+  // An account the mint itself uses stays, with the writable/signer flags from this message.
+  const accounts = roles.filter((r) => {
+    if (used.has(r.pubkey)) return true;
+    if (r.pubkey === BUDGET) return false;
+    if (lighthouseOnly.has(r.pubkey)) return false;
+    return true;
+  });
+  const sawLighthouse = lighthouse > 0 || badLighthouse > 0;
   const summary = [
     `version=${version}`,
     `signers=${signers}`,
     `budget=${budget}`,
     badBudget ? `badBudget=${badBudget}` : "",
+    `lighthouse=${lighthouse}`,
+    badLighthouse ? `badLighthouse=${badLighthouse}` : "",
+    sawLighthouse ? shortKey(LIGHTHOUSE) : "",
     `alts=0`,
     `ixs=${kept.length}`,
     `programs=${kept.map((ix) => shortKey(ix.program)).join(",") || "-"}`,
   ]
     .filter(Boolean)
     .join(" ");
+  // A required signer has to be one the mint already requires. An assertion cannot introduce another,
+  // and it cannot be the only reason the payer, the asset, or the authority signs.
+  for (let i = 0; i < signers; i++) {
+    if (!used.has(roles[i]!.pubkey)) return { ok: false, summary: summary + " note=extra-signer" };
+  }
 
   const out: number[] = [2];
   for (const b of pkBytes(roles[0]!.pubkey)) out.push(b);
@@ -146,6 +192,12 @@ export function readUserMint(tx: Transaction): UserMintView | UserMintReject {
     out.push(flags(k));
   }
 
-  const changes = [version !== "legacy" ? `version=${version}` : "", budget ? `budget=${budget}` : ""].filter(Boolean).join(" ");
+  const changes = [
+    version !== "legacy" ? `version=${version}` : "",
+    budget ? `budget=${budget}` : "",
+    lighthouse ? `lighthouse=${lighthouse} ${shortKey(LIGHTHOUSE)}` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return { ok: true, canonical: Uint8Array.from(out), changes, summary };
 }

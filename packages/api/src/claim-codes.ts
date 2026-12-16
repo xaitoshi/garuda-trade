@@ -384,9 +384,9 @@ export class ClaimCodeService {
 
   /**
    * Step 2 (user signs first): the wallet signed the unsigned mint from prepareMint. The server checks the canonical mint
-   * matches the ticket (a priority fee or a new blockhash is allowed), adds the asset and authority signatures, sends
-   * that transaction, then opens the account like confirmMint. Idempotent under the per-code lock: a used claim replays,
-   * a knight that already landed is not sent again. docs/prd/claim-mismatch-fix.md.
+   * matches the ticket (a priority fee, a Lighthouse assertion, or a new blockhash is allowed), adds the asset and
+   * authority signatures, sends that transaction, then opens the account like confirmMint. Idempotent under the per-code
+   * lock: a used claim replays, a knight that already landed is not sent again. docs/prd/claim-lighthouse-fix.md.
    */
   async submitMint(code: string, wallet: string, transaction: string, ticket: string): Promise<{ state: ChallengeView; replayed: boolean; asset: string; signature?: string }> {
     const knights = this.mint.knights;

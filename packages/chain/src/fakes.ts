@@ -23,11 +23,13 @@ interface FakeMintMessage {
   signers: string[];
   /** Harmless, like a priority-fee instruction. Not part of the ticket. */
   budget?: string[];
+  /** Harmless Lighthouse assertions. Not part of the ticket. A longer signers list is not. */
+  lighthouse?: string[];
   /** Anything else a wallet added. Part of the ticket, so it fails closed. */
   extra?: unknown;
 }
 
-/** The mint the ticket binds. Blockhash and budget are wallet-owned; extra is not. No signatures. */
+/** The mint the ticket binds. Blockhash, budget, and Lighthouse assertions are wallet-owned; extra is not. No signatures. */
 function fakeMintCanonical(message: string): string {
   const m = JSON.parse(message) as FakeMintMessage;
   return JSON.stringify({ asset: m.asset, payer: m.payer, owner: m.owner, name: m.name, signers: m.signers, extra: m.extra ?? null });
@@ -37,9 +39,10 @@ function fakeMintTicket(orderId: string, payer: string, canon: string): string {
   return `tkt_${createHash("sha256").update(`${orderId}:${payer}:${canon}`).digest("hex").slice(0, 32)}`;
 }
 
-/** Log line for a fake mismatch. Counts only: a wallet address never appears. */
+/** Log line for a fake mismatch. Counts and a truncated program id only: a wallet address never appears. */
 function fakeMintDiff(m: Partial<FakeMintMessage>): string {
-  return `version=fake signers=${m.signers?.length ?? 0} budget=${m.budget?.length ?? 0}${m.extra !== undefined ? " extra=1" : ""}`;
+  const lh = m.lighthouse?.length ? ` lighthouse=${m.lighthouse.length} L2TE..3S95` : "";
+  return `version=fake signers=${m.signers?.length ?? 0} budget=${m.budget?.length ?? 0}${lh}${m.extra !== undefined ? " extra=1" : ""}`;
 }
 
 /** In-memory knight chain for service tests: same rules the real one enforces (frozen assets cannot move, mint is idempotent per order). */
@@ -101,7 +104,7 @@ export class FakeKnights implements KnightNft, UserPaidKnightMint {
     this.userMints.set(asset, { ...i, attrs: { ...i.attrs } });
     const blockhash = `FakeBlockhash${++this.builds}`;
     // The "message": everything the real transaction commits to. Signatures live outside it (fakeSignUserMint).
-    // `budget` is a harmless wallet edit (a priority fee). `extra` is not. The blockhash is not part of the ticket.
+    // `budget` and `lighthouse` are harmless wallet edits. `extra` is not. The blockhash is not part of the ticket.
     const message = JSON.stringify({ fake: "user-mint", asset, payer: i.payer, owner: i.owner, name: i.name, blockhash, signers: [i.payer, asset, "FakeAuthority"] });
     const canon = fakeMintCanonical(message);
     const ticket = fakeMintTicket(i.orderId, i.payer, canon);
@@ -110,7 +113,7 @@ export class FakeKnights implements KnightNft, UserPaidKnightMint {
     return { transaction, asset, blockhash, lastValidBlockHeight: 1, ticket };
   }
 
-  /** Same checks, in the same order, as MetaplexCoreKnights.submitUserMint. A priority fee or a new blockhash does not fail the ticket. */
+  /** Same checks, in the same order, as MetaplexCoreKnights.submitUserMint. A priority fee, a Lighthouse assertion, or a new blockhash does not fail the ticket. */
   async submitUserMint(i: SubmitUserMintInput): Promise<SubmitUserMintResult> {
     let parsed: { message: string; signatures: Record<string, string> };
     try {
@@ -134,7 +137,12 @@ export class FakeKnights implements KnightNft, UserPaidKnightMint {
     if (msg.asset !== this.assetAddress(i.orderId) || msg.signers.length !== 3) throw new UserMintError("bad_signers", "Unexpected signers on the claim transaction.");
     const sig = parsed.signatures[i.payer];
     if (sig !== fakeUserSignature(parsed.message, i.payer)) throw new UserMintError("bad_signature", "Your wallet's signature is missing or invalid.");
-    const changes = msg.budget?.length ? `budget=${msg.budget.length}` : undefined;
+    const changes = [
+      msg.budget?.length ? `budget=${msg.budget.length}` : "",
+      msg.lighthouse?.length ? `lighthouse=${msg.lighthouse.length} L2TE..3S95` : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
     if (this.assets.has(msg.asset)) return { asset: msg.asset, signature: sig, ...(changes ? { changes } : {}) };
     if (this.staleBlockhashes.has(msg.blockhash)) throw new UserMintError("blockhash_expired", "That took a little long and the transaction expired. Approve once more in your wallet.");
     if (this.failSubmits > 0) {

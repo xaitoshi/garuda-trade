@@ -256,7 +256,8 @@ export class MetaplexCoreKnights implements KnightNft, UserPaidKnightMint {
 
   /**
    * HMAC over the claim id, the payer and the canonical mint, keyed off the mint key.
-   * Binds the instructions and account roles, not a priority fee or a refreshed blockhash (docs/prd/claim-mismatch-fix.md).
+   * Binds the instructions and account roles, not a priority fee, a Lighthouse assertion, or a refreshed blockhash
+   * (docs/prd/claim-mismatch-fix.md, docs/prd/claim-lighthouse-fix.md).
    */
   private userMintTicket(orderId: string, payer: string, tx: Transaction): string {
     const view = readUserMint(tx);
@@ -294,10 +295,11 @@ export class MetaplexCoreKnights implements KnightNft, UserPaidKnightMint {
   }
 
   /**
-   * The wallet signed the unsigned mint from `buildUserMint`. The ticket binds the canonical mint, so a priority fee or a
-   * refreshed blockhash is allowed (docs/prd/claim-mismatch-fix.md). The payer must still pay and have signed the submitted
-   * message, and the signers must be exactly payer, asset and authority. Then sign as the asset key and the authority,
-   * send that same transaction, and wait for confirmation, resending while waiting. Already minted: returns without sending.
+   * The wallet signed the unsigned mint from `buildUserMint`. The ticket binds the canonical mint, so a priority fee, a
+   * Lighthouse assertion, or a refreshed blockhash is allowed (docs/prd/claim-lighthouse-fix.md). The assertions stay in the
+   * transaction: the payer signed them. The payer must still pay and have signed the submitted message, and the signers
+   * must be exactly payer, asset and authority. Then sign as the asset key and the authority, send that same transaction,
+   * and wait for confirmation, resending while waiting. Already minted: returns without sending.
    */
   async submitUserMint(input: SubmitUserMintInput): Promise<SubmitUserMintResult> {
     let tx: Transaction;

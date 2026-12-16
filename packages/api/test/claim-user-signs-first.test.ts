@@ -56,6 +56,28 @@ describe("free claim: the wallet signs first, the server co-signs and sends", ()
     expect((await codes.list())[0]!.uses).toBe(1);
   });
 
+  it("logs an accepted Lighthouse guard with the truncated program id", async () => {
+    const { codes, prepare, submit } = setup();
+    const [code] = await codes.generate({ actor: "ops" });
+    const p = (await prepare(code!.code)).json();
+    const edited = JSON.parse(Buffer.from(p.transaction, "base64").toString()) as { message: string; signatures: Record<string, string> };
+    const body = JSON.parse(edited.message) as { blockhash: string; lighthouse?: string[]; budget?: string[] };
+    body.lighthouse = ["before", "before", "after"];
+    body.budget = ["limit", "price"];
+    body.blockhash = "refreshed";
+    const tx = fakeSignUserMint(Buffer.from(JSON.stringify({ message: JSON.stringify(body), signatures: {} })).toString("base64"), WALLET);
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
+    const s = await submit(code!.code, tx, p.ticket);
+    const logged = info.mock.calls.map((c) => String(c[0])).join("\n");
+    info.mockRestore();
+    expect(s.statusCode).toBe(201);
+    expect(logged).toMatch(/\[claim-submit\] accepted payer=/);
+    expect(logged).toContain("lighthouse=3 L2TE..3S95");
+    expect(logged).toContain("budget=2");
+    expect(logged).not.toContain(WALLET);
+    expect(logged).not.toContain("L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95");
+  });
+
   it("refuses a changed message, another wallet's transaction and bad signatures; nothing opens and the hold stays", async () => {
     const { knights, codes, prepare, submit } = setup();
     const [code] = await codes.generate({ actor: "ops", maxUses: 2 });

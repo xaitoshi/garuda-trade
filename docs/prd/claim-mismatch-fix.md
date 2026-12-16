@@ -2,6 +2,8 @@
 
 Version 1.0 · 2026-12-16 · Status: spec, then build on `cursor/claim-mismatch-fix-f093` off `8bfab95`.
 
+Lighthouse assertions are no longer a mismatch. See docs/prd/claim-lighthouse-fix.md. MemoryWrite and MemoryClose still are.
+
 Follows docs/prd/claim-user-signs-first.md. Not a deploy. No env flags, no mainnet sends.
 
 ## 1. Cause
@@ -42,7 +44,7 @@ Logs (API, no secrets): on every `UserMintError`, the code and a truncated payer
 - Required signers stay exactly the payer, the asset, and the authority. No new signer.
 - Account roles (signer, writable) for every mint account stay the ones in the prepared transaction. Reordering keys is allowed. Changing a role is not.
 - Address lookup tables are rejected. An index that would load an account from a table is rejected.
-- Extra instructions (a transfer, a different program, Lighthouse, an unrecognised ComputeBudget op, a ComputeBudget instruction that carries accounts) fail `message_mismatch`.
+- Extra instructions (a transfer, a different program, a Lighthouse MemoryWrite or MemoryClose, an unrecognised ComputeBudget op, a ComputeBudget instruction that carries accounts) fail `message_mismatch`. A Lighthouse assertion does not; see docs/prd/claim-lighthouse-fix.md.
 - A different asset, owner, collection, or instruction data fails `message_mismatch`.
 - The fee payer is the signed-in wallet. The mint authority is never account 0, so a reorder cannot make Garuda pay.
 
