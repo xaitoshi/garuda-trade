@@ -33,6 +33,7 @@ import { base58 } from "@metaplex-foundation/umi/serializers";
 import { assertDevnetUrl } from "./cluster.js";
 import { COLLECTION_NAME, collectionMetadataUri, fromAttributeList, tierMetadataUri, sameAttrs, toAttributeList } from "./metadata.js";
 import { USER_MINT_MIN_LAMPORTS, UserMintError, type KnightInfo, type KnightNft, type MintKnightInput, type MintKnightResult, type SubmitUserMintInput, type SubmitUserMintResult, type UpdateKnightInput, type UserMintInput, type UserMintTx, type UserPaidKnightMint } from "./types.js";
+import { readUserMint } from "./user-mint-message.js";
 
 const solText = (lamports: number) => (lamports / 1e9).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
 
@@ -249,15 +250,20 @@ export class MetaplexCoreKnights implements KnightNft, UserPaidKnightMint {
       asset: asset.publicKey,
       blockhash: bh.blockhash,
       lastValidBlockHeight: bh.lastValidBlockHeight,
-      ticket: this.userMintTicket(input.orderId, input.payer, tx.serializedMessage),
+      ticket: this.userMintTicket(input.orderId, input.payer, tx),
     };
   }
 
-  /** HMAC over the claim id, the payer and the message hash, keyed off the mint key. Proves the server built exactly this message for this claim. */
-  private userMintTicket(orderId: string, payer: string, message: Uint8Array): string {
-    const key = createHmac("sha256", Buffer.from(this.opts.authority.secretKey)).update("garuda-claim-ticket:v1").digest();
-    const digest = createHash("sha256").update(message).digest("hex");
-    return createHmac("sha256", key).update(`v1:${orderId}:${payer}:${digest}`).digest("base64url");
+  /**
+   * HMAC over the claim id, the payer and the canonical mint, keyed off the mint key.
+   * Binds the instructions and account roles, not a priority fee or a refreshed blockhash (docs/prd/claim-mismatch-fix.md).
+   */
+  private userMintTicket(orderId: string, payer: string, tx: Transaction): string {
+    const view = readUserMint(tx);
+    if (!view.ok) throw new Error("Knight mint transaction is not a plain legacy mint");
+    const key = createHmac("sha256", Buffer.from(this.opts.authority.secretKey)).update("garuda-claim-ticket:v2").digest();
+    const digest = createHash("sha256").update(view.canonical).digest("hex");
+    return createHmac("sha256", key).update(`v2:${orderId}:${payer}:${digest}`).digest("base64url");
   }
 
   /** Simulate the unsigned mint (no signature check, its own blockhash). A wallet short of SOL gets a clear error before it is asked to sign. */
@@ -288,34 +294,43 @@ export class MetaplexCoreKnights implements KnightNft, UserPaidKnightMint {
   }
 
   /**
-   * The wallet signed the unsigned mint from `buildUserMint`. Check it is byte for byte that message (ticket), that the payer
-   * pays and signed, and that the signers are exactly payer, asset and authority. Then sign as the asset key and the authority,
-   * send, and wait for confirmation, resending while waiting. Already minted: returns without sending.
+   * The wallet signed the unsigned mint from `buildUserMint`. The ticket binds the canonical mint, so a priority fee or a
+   * refreshed blockhash is allowed (docs/prd/claim-mismatch-fix.md). The payer must still pay and have signed the submitted
+   * message, and the signers must be exactly payer, asset and authority. Then sign as the asset key and the authority,
+   * send that same transaction, and wait for confirmation, resending while waiting. Already minted: returns without sending.
    */
   async submitUserMint(input: SubmitUserMintInput): Promise<SubmitUserMintResult> {
     let tx: Transaction;
     try {
       tx = this.umi.transactions.deserialize(new Uint8Array(Buffer.from(input.transaction, "base64")));
     } catch {
-      throw new UserMintError("message_mismatch", "That is not the claim transaction we prepared. Start the claim again.");
+      throw new UserMintError("message_mismatch", "That is not the claim transaction we prepared. Start the claim again.", { diff: "note=unparseable" });
     }
-    const expected = Buffer.from(this.userMintTicket(input.orderId, input.payer, tx.serializedMessage));
+    const view = readUserMint(tx);
+    if (!view.ok) {
+      throw new UserMintError("message_mismatch", "Your wallet returned a different transaction than the one we prepared. Start the claim again, or try another wallet.", { diff: view.summary });
+    }
+    const expected = Buffer.from(this.userMintTicket(input.orderId, input.payer, tx));
     const got = Buffer.from(String(input.ticket));
     if (expected.length !== got.length || !timingSafeEqual(expected, got)) {
-      throw new UserMintError("message_mismatch", "Your wallet returned a different transaction than the one we prepared. Start the claim again, or try another wallet.");
+      throw new UserMintError("message_mismatch", "Your wallet returned a different transaction than the one we prepared. Start the claim again, or try another wallet.", { diff: view.summary });
     }
     const keys = tx.message.accounts.map(String);
-    if (keys[0] !== input.payer) throw new UserMintError("wrong_payer", "The claim must be paid by the signed-in wallet.");
+    const nSig = tx.message.header.numRequiredSignatures;
+    const writableSigners = nSig - tx.message.header.numReadonlySignedAccounts;
+    if (keys[0] !== input.payer || writableSigners < 1) throw new UserMintError("wrong_payer", "The claim must be paid by the signed-in wallet.");
     const kp = knightAssetKeypair(this.umi, this.opts.authority.secretKey, input.orderId);
-    const signers = keys.slice(0, tx.message.header.numRequiredSignatures);
+    const signers = keys.slice(0, nSig);
     const want = [input.payer, String(kp.publicKey), String(this.authority.publicKey)];
     if (signers.length !== 3 || !want.every((k) => signers.includes(k))) throw new UserMintError("bad_signers", "Unexpected signers on the claim transaction.");
+    // Slot 0 is the fee payer. A signature in another slot does not pay, and is not accepted.
     const userSig = tx.signatures[0];
     if (!userSig || userSig.length !== 64 || !this.umi.eddsa.verify(tx.serializedMessage, userSig, publicKey(input.payer))) {
       throw new UserMintError("bad_signature", "Your wallet's signature is missing or invalid. Approve the claim in your wallet again.");
     }
     const signature = base58.deserialize(userSig)[0];
-    if (await this.umi.rpc.accountExists(kp.publicKey)) return { asset: String(kp.publicKey), signature };
+    const done = (): SubmitUserMintResult => ({ asset: String(kp.publicKey), signature, ...(view.changes ? { changes: view.changes } : {}) });
+    if (await this.umi.rpc.accountExists(kp.publicKey)) return done();
     const signed = await signTransaction(tx, [createSignerFromKeypair(this.umi, kp), this.authority]);
     try {
       await this.umi.rpc.sendTransaction(signed, { skipPreflight: false, preflightCommitment: "confirmed" });
@@ -334,12 +349,12 @@ export class MetaplexCoreKnights implements KnightNft, UserPaidKnightMint {
     for (let i = 0; i < tries; i++) {
       const [st] = await this.umi.rpc.getSignatureStatuses([userSig]).catch(() => [null]);
       if (st?.error) throw new UserMintError("send_failed", "The claim transaction failed onchain: " + JSON.stringify(st.error).slice(0, 200));
-      if (st && (st.commitment === "confirmed" || st.commitment === "finalized")) return { asset: String(kp.publicKey), signature };
+      if (st && (st.commitment === "confirmed" || st.commitment === "finalized")) return done();
       await new Promise((r) => setTimeout(r, waitMs));
       // Same bytes, same signature: resending cannot double-mint (and the asset address can only be created once).
       await this.umi.rpc.sendTransaction(signed, { skipPreflight: true }).catch(() => undefined);
     }
-    if (await this.umi.rpc.accountExists(kp.publicKey).catch(() => false)) return { asset: String(kp.publicKey), signature };
+    if (await this.umi.rpc.accountExists(kp.publicKey).catch(() => false)) return done();
     throw new UserMintError("not_confirmed", "The claim was sent but is not confirmed yet. Keep this page open; it is safe to try again.");
   }
 

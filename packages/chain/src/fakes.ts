@@ -14,6 +14,34 @@ export function fakeSignUserMint(transaction: string, wallet: string): string {
   return Buffer.from(JSON.stringify(t)).toString("base64");
 }
 
+interface FakeMintMessage {
+  asset: string;
+  payer: string;
+  owner: string;
+  name: string;
+  blockhash: string;
+  signers: string[];
+  /** Harmless, like a priority-fee instruction. Not part of the ticket. */
+  budget?: string[];
+  /** Anything else a wallet added. Part of the ticket, so it fails closed. */
+  extra?: unknown;
+}
+
+/** The mint the ticket binds. Blockhash and budget are wallet-owned; extra is not. No signatures. */
+function fakeMintCanonical(message: string): string {
+  const m = JSON.parse(message) as FakeMintMessage;
+  return JSON.stringify({ asset: m.asset, payer: m.payer, owner: m.owner, name: m.name, signers: m.signers, extra: m.extra ?? null });
+}
+
+function fakeMintTicket(orderId: string, payer: string, canon: string): string {
+  return `tkt_${createHash("sha256").update(`${orderId}:${payer}:${canon}`).digest("hex").slice(0, 32)}`;
+}
+
+/** Log line for a fake mismatch. Counts only: a wallet address never appears. */
+function fakeMintDiff(m: Partial<FakeMintMessage>): string {
+  return `version=fake signers=${m.signers?.length ?? 0} budget=${m.budget?.length ?? 0}${m.extra !== undefined ? " extra=1" : ""}`;
+}
+
 /** In-memory knight chain for service tests: same rules the real one enforces (frozen assets cannot move, mint is idempotent per order). */
 export class FakeKnights implements KnightNft, UserPaidKnightMint {
   readonly collection = "FakeCollection1111111111111111111111111111111";
@@ -73,29 +101,41 @@ export class FakeKnights implements KnightNft, UserPaidKnightMint {
     this.userMints.set(asset, { ...i, attrs: { ...i.attrs } });
     const blockhash = `FakeBlockhash${++this.builds}`;
     // The "message": everything the real transaction commits to. Signatures live outside it (fakeSignUserMint).
+    // `budget` is a harmless wallet edit (a priority fee). `extra` is not. The blockhash is not part of the ticket.
     const message = JSON.stringify({ fake: "user-mint", asset, payer: i.payer, owner: i.owner, name: i.name, blockhash, signers: [i.payer, asset, "FakeAuthority"] });
-    const ticket = `tkt_${createHash("sha256").update(`${i.orderId}:${i.payer}:${message}`).digest("hex").slice(0, 32)}`;
-    this.tickets.set(ticket, message);
+    const canon = fakeMintCanonical(message);
+    const ticket = fakeMintTicket(i.orderId, i.payer, canon);
+    this.tickets.set(ticket, canon);
     const transaction = Buffer.from(JSON.stringify({ message, signatures: {} })).toString("base64");
     return { transaction, asset, blockhash, lastValidBlockHeight: 1, ticket };
   }
 
-  /** Same checks, in the same order, as MetaplexCoreKnights.submitUserMint. */
+  /** Same checks, in the same order, as MetaplexCoreKnights.submitUserMint. A priority fee or a new blockhash does not fail the ticket. */
   async submitUserMint(i: SubmitUserMintInput): Promise<SubmitUserMintResult> {
     let parsed: { message: string; signatures: Record<string, string> };
     try {
       parsed = JSON.parse(Buffer.from(i.transaction, "base64").toString("utf8"));
     } catch {
-      throw new UserMintError("message_mismatch", "That is not the claim transaction we prepared. Start the claim again.");
+      throw new UserMintError("message_mismatch", "That is not the claim transaction we prepared. Start the claim again.", { diff: "note=unparseable" });
     }
-    const expectedTicket = `tkt_${createHash("sha256").update(`${i.orderId}:${i.payer}:${parsed.message}`).digest("hex").slice(0, 32)}`;
-    if (i.ticket !== expectedTicket || this.tickets.get(i.ticket) !== parsed.message) throw new UserMintError("message_mismatch", "Your wallet returned a different transaction than the one we prepared.");
-    const msg = JSON.parse(parsed.message) as { asset: string; payer: string; blockhash: string; signers: string[] };
+    let msg: FakeMintMessage;
+    let canon: string;
+    try {
+      msg = JSON.parse(parsed.message) as FakeMintMessage;
+      canon = fakeMintCanonical(parsed.message);
+    } catch {
+      throw new UserMintError("message_mismatch", "That is not the claim transaction we prepared. Start the claim again.", { diff: "note=unparseable" });
+    }
+    const expectedTicket = fakeMintTicket(i.orderId, i.payer, canon);
+    if (i.ticket !== expectedTicket || this.tickets.get(i.ticket) !== canon) {
+      throw new UserMintError("message_mismatch", "Your wallet returned a different transaction than the one we prepared.", { diff: fakeMintDiff(msg) });
+    }
     if (msg.payer !== i.payer) throw new UserMintError("wrong_payer", "The claim must be paid by the signed-in wallet.");
     if (msg.asset !== this.assetAddress(i.orderId) || msg.signers.length !== 3) throw new UserMintError("bad_signers", "Unexpected signers on the claim transaction.");
     const sig = parsed.signatures[i.payer];
     if (sig !== fakeUserSignature(parsed.message, i.payer)) throw new UserMintError("bad_signature", "Your wallet's signature is missing or invalid.");
-    if (this.assets.has(msg.asset)) return { asset: msg.asset, signature: sig };
+    const changes = msg.budget?.length ? `budget=${msg.budget.length}` : undefined;
+    if (this.assets.has(msg.asset)) return { asset: msg.asset, signature: sig, ...(changes ? { changes } : {}) };
     if (this.staleBlockhashes.has(msg.blockhash)) throw new UserMintError("blockhash_expired", "That took a little long and the transaction expired. Approve once more in your wallet.");
     if (this.failSubmits > 0) {
       this.failSubmits--;
@@ -103,7 +143,7 @@ export class FakeKnights implements KnightNft, UserPaidKnightMint {
     }
     this.submitSends++;
     this.landUserMint(msg.asset);
-    return { asset: msg.asset, signature: sig };
+    return { asset: msg.asset, signature: sig, ...(changes ? { changes } : {}) };
   }
 
   /** The user's signed transaction landed: the asset now exists, owned by the claim's wallet. Idempotent. */

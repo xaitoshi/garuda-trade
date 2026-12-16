@@ -1,4 +1,4 @@
-import { Transaction, type Connection } from "@solana/web3.js";
+import { ComputeBudgetProgram, Transaction, type Connection } from "@solana/web3.js";
 import { api, ApiError, errorText } from "./api";
 import type { PaySigner } from "./session";
 import type { ChallengeState, TierId } from "./types";
@@ -71,6 +71,23 @@ export function claimSendError(e: unknown): string {
 /** Times a stale transaction (the user took longer than about a minute in the wallet) is rebuilt and signed again. */
 export const CLAIM_SIGN_RETRIES = 2;
 
+/**
+ * Core create fits well under this. The price is what the user pays per compute unit (microlamports), a small priority fee
+ * so the mint still lands when the network is busy. Wallets that add a fee only when the transaction has none then leave
+ * it alone; a wallet that replaces the price is still accepted (docs/prd/claim-mismatch-fix.md).
+ */
+const CLAIM_COMPUTE_UNIT_LIMIT = 400_000;
+const CLAIM_COMPUTE_UNIT_PRICE = 50_000;
+
+function ensureClaimBudget(tx: Transaction): void {
+  const budget = ComputeBudgetProgram.programId;
+  const ops = new Set(tx.instructions.filter((ix) => ix.programId.equals(budget) && ix.data.length > 0).map((ix) => ix.data[0]));
+  const add = [];
+  if (!ops.has(2)) add.push(ComputeBudgetProgram.setComputeUnitLimit({ units: CLAIM_COMPUTE_UNIT_LIMIT }));
+  if (!ops.has(3)) add.push(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: CLAIM_COMPUTE_UNIT_PRICE }));
+  if (add.length) tx.instructions = [...add, ...tx.instructions];
+}
+
 export async function claimWithKnight(code: string, knight: string | undefined, tier: TierId | undefined, ctx: ClaimContext, onStep?: (s: ClaimStep) => void): Promise<ClaimResult> {
   for (let attempt = 0; ; attempt++) {
     if (attempt === 0) onStep?.("prepare");
@@ -85,6 +102,7 @@ export async function claimWithKnight(code: string, knight: string | undefined, 
     if (!payer || !ctx.signer.sign) throw new Error(payer ? "This wallet cannot sign transactions. Try Phantom, Solflare or Backpack." : "Connect a wallet to claim");
     const tx = Transaction.from(base64Bytes(p.transaction));
     if (!tx.feePayer || !tx.feePayer.equals(payer)) throw new Error("This claim was prepared for another wallet. Sign in again and retry.");
+    ensureClaimBudget(tx);
     onStep?.(attempt === 0 ? "wallet" : "retry");
     let signed: Transaction;
     try {

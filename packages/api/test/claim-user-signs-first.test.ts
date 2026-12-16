@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { FakeKnights, fakeSignUserMint } from "@garuda/chain";
 import { buildApp } from "../src/app.js";
 import { CLAIM_MINT_TTL_MS, ClaimCodeService, InMemoryClaimStore, challengeIdForClaim } from "../src/claim-codes.js";
@@ -64,9 +64,16 @@ describe("free claim: the wallet signs first, the server co-signs and sends", ()
     // the message changed after signing (decoded, edited, re-encoded)
     const t = JSON.parse(Buffer.from(fakeSignUserMint(p.transaction, WALLET), "base64").toString());
     t.message = t.message.replace(WALLET, OTHER);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     const tampered = await submit(code!.code, Buffer.from(JSON.stringify(t)).toString("base64"), p.ticket);
+    const logged = errors.mock.calls.map((c) => String(c[0])).join("\n");
+    expect(logged).toMatch(/\[claim-submit\] message_mismatch payer=/);
+    expect(logged).not.toContain(WALLET);
+    expect(logged).not.toContain(p.transaction);
+    errors.mockRestore();
     expect(tampered.statusCode).toBe(400);
     expect(tampered.json()).toMatchObject({ error: "message_mismatch" });
+    expect(tampered.json().detail).toBeUndefined();
     // OTHER (signed in, with its own hold) submits WALLET's signed transaction
     const stolen = await submit(code!.code, fakeSignUserMint(p.transaction, WALLET), p.ticket, OTHER);
     expect(stolen.statusCode).toBe(400);
@@ -97,10 +104,9 @@ describe("free claim: the wallet signs first, the server co-signs and sends", ()
     const p2 = (await prepare(code!.code)).json();
     expect(p2).toMatchObject({ status: "sign", asset: p.asset });
     expect(p2.blockhash).not.toBe(p.blockhash);
+    expect(p2.ticket).toBe(p.ticket); // a new blockhash is the same mint
     expect(await codes.freeSquireUsage()).toMatchObject({ held: 1 }); // still one hold, not two
-    // the old ticket does not fit the new transaction
-    expect((await submit(code!.code, fakeSignUserMint(p2.transaction, WALLET), p.ticket)).json()).toMatchObject({ error: "message_mismatch" });
-    const ok = await submit(code!.code, fakeSignUserMint(p2.transaction, WALLET), p2.ticket);
+    const ok = await submit(code!.code, fakeSignUserMint(p2.transaction, WALLET), p.ticket);
     expect(ok.statusCode).toBe(201);
     expect(knights.submitSends).toBe(1);
   });

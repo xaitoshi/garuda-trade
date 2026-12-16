@@ -106,7 +106,10 @@ export interface UserMintTx {
   asset: string;
   blockhash: string;
   lastValidBlockHeight: number;
-  /** HMAC that binds the exact message bytes to this claim id and payer. Only the server can make one. */
+  /**
+   * HMAC that binds the canonical mint (instructions and account roles, not a priority fee or the blockhash) to this claim
+   * id and payer. Only the server can make one. docs/prd/claim-mismatch-fix.md.
+   */
   ticket: string;
 }
 
@@ -124,6 +127,11 @@ export interface SubmitUserMintResult {
   asset: string;
   /** Base58 transaction signature (the payer's signature). */
   signature: string;
+  /**
+   * Set when the wallet edited the transaction in a way the ticket allows (a priority fee, a v0 re-encode).
+   * Short, no keys. Absent when the message is the plain legacy mint. docs/prd/claim-mismatch-fix.md.
+   */
+  changes?: string;
 }
 
 export type UserMintErrorCode =
@@ -142,7 +150,7 @@ export class UserMintError extends Error {
   constructor(
     readonly code: UserMintErrorCode,
     message: string,
-    readonly detail: { needLamports?: number; haveLamports?: number } = {},
+    readonly detail: { needLamports?: number; haveLamports?: number; diff?: string } = {},
   ) {
     super(message);
     this.name = "UserMintError";
@@ -156,8 +164,9 @@ export interface UserPaidKnightMint {
   /** Build (never send, never sign) one transaction that creates the order's knight with the user as fee and rent payer. */
   buildUserMint(input: UserMintInput): Promise<UserMintTx>;
   /**
-   * The wallet signed the transaction buildUserMint made: check it is exactly that message, paid and signed by the payer, then
-   * add the asset and authority signatures, send and confirm. Throws UserMintError. Never sends anything it did not build.
+   * The wallet signed the transaction buildUserMint made. Accept it when the canonical mint matches the ticket (a priority
+   * fee or a refreshed blockhash may differ), the payer paid and signed the submitted message, then add the asset and
+   * authority signatures, send that transaction and confirm. Throws UserMintError. Never sends a different mint.
    */
   submitUserMint(input: SubmitUserMintInput): Promise<SubmitUserMintResult>;
 }

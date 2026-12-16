@@ -383,9 +383,10 @@ export class ClaimCodeService {
   }
 
   /**
-   * Step 2 (user signs first): the wallet signed the unsigned mint from prepareMint. The server checks it is exactly that
-   * message for this claim and wallet, adds the asset and authority signatures, sends it, then opens the account like
-   * confirmMint. Idempotent under the per-code lock: a used claim replays, a knight that already landed is not sent again.
+   * Step 2 (user signs first): the wallet signed the unsigned mint from prepareMint. The server checks the canonical mint
+   * matches the ticket (a priority fee or a new blockhash is allowed), adds the asset and authority signatures, sends
+   * that transaction, then opens the account like confirmMint. Idempotent under the per-code lock: a used claim replays,
+   * a knight that already landed is not sent again. docs/prd/claim-mismatch-fix.md.
    */
   async submitMint(code: string, wallet: string, transaction: string, ticket: string): Promise<{ state: ChallengeView; replayed: boolean; asset: string; signature?: string }> {
     const knights = this.mint.knights;
@@ -406,9 +407,14 @@ export class ClaimCodeService {
           throw new ClaimError(409, "hold_expired", "Your claim hold ran out. Press Claim again.");
         }
         try {
-          signature = (await knights.submitUserMint({ transaction, orderId: id, payer: wallet, ticket })).signature;
+          const minted = await knights.submitUserMint({ transaction, orderId: id, payer: wallet, ticket });
+          signature = minted.signature;
+          if (minted.changes) console.info("[claim-submit] accepted payer=" + shortClaimKey(wallet) + " " + minted.changes);
         } catch (e) {
-          if (e instanceof UserMintError) throw userMintClaimError(e);
+          if (e instanceof UserMintError) {
+            console.error("[claim-submit] " + e.code + " payer=" + shortClaimKey(wallet) + (e.detail.diff ? " " + e.detail.diff : ""));
+            throw userMintClaimError(e);
+          }
           throw e;
         }
       }
@@ -616,9 +622,15 @@ const USER_MINT_STATUS: Record<UserMintError["code"], number> = {
   not_confirmed: 503,
 };
 
-/** A chain-side refusal of a buyer-paid mint as the ClaimError the routes answer with. */
+/** A chain-side refusal of a buyer-paid mint as the ClaimError the routes answer with. The log line keeps `diff`; the HTTP body does not. */
 export function userMintClaimError(e: UserMintError): ClaimError {
-  return new ClaimError(USER_MINT_STATUS[e.code] ?? 502, e.code, e.message, undefined, Object.keys(e.detail).length ? { ...e.detail } : undefined);
+  const { diff: _diff, ...rest } = e.detail;
+  return new ClaimError(USER_MINT_STATUS[e.code] ?? 502, e.code, e.message, undefined, Object.keys(rest).length ? rest : undefined);
+}
+
+/** First 4 and last 4. Claim submit logs never carry a full wallet address. */
+function shortClaimKey(value: string): string {
+  return value.length <= 10 ? value : value.slice(0, 4) + ".." + value.slice(-4);
 }
 
 /** A ClaimError as the ServiceError the routes throw, keeping its reason for the response body. */

@@ -1,4 +1,4 @@
-import { Keypair, PublicKey, SystemProgram, Transaction, type Connection } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, type Connection } from "@solana/web3.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../src/lib/api";
 import { CLAIM_SIGN_RETRIES, CLAIM_STEP_TEXT, CLAIM_STILL_PROCESSING, claimSendError, claimWithKnight, confirmClaimMint } from "../src/lib/claimMint";
@@ -56,9 +56,13 @@ describe("free Squire claim: the wallet signs first, the server co-signs and sen
     const sigOf = (k: PublicKey) => sent.signatures.find((x) => x.publicKey.equals(k))?.signature;
     expect(sigOf(payerKp.publicKey)).toBeTruthy(); // the wallet's signature
     expect(sigOf(assetKey.publicKey)).toBeNull(); // the server adds this one after
-    // the message is byte for byte what the server built
+    // a compute-unit limit and a priority fee are added so wallets do not insert their own; the mint instruction is unchanged
     const original = Transaction.from(Buffer.from(prepared(payerKp.publicKey, assetKey).transaction, "base64"));
-    expect(Buffer.from(sent.serializeMessage()).equals(Buffer.from(original.serializeMessage()))).toBe(true);
+    const budget = sent.instructions.filter((ix) => ix.programId.equals(ComputeBudgetProgram.programId));
+    expect(budget.map((ix) => ix.data[0])).toEqual([2, 3]);
+    const rest = sent.instructions.filter((ix) => !ix.programId.equals(ComputeBudgetProgram.programId));
+    expect(rest.map((ix) => ix.programId.toBase58())).toEqual(original.instructions.map((ix) => ix.programId.toBase58()));
+    expect(Buffer.from(rest[0]!.data).equals(original.instructions[0]!.data)).toBe(true);
   });
 
   it("stale blockhash: prepares again and asks the wallet once more with a friendly step, then lands", async () => {
