@@ -15,6 +15,25 @@ export interface PaySigner {
   publicKey: PublicKey | null;
   /** Sign and send. Returns the transaction signature (base58). Absent when the wallet cannot send. */
   send?: (tx: Transaction, connection: Connection, cluster: string) => Promise<string>;
+  /**
+   * Sign only, never send (wallet signTransaction). The free-claim knight mint uses this: the server adds its signatures after
+   * the wallet's and sends it (docs/prd/claim-user-signs-first.md). Absent when the wallet cannot sign transactions.
+   */
+  sign?: (tx: Transaction, cluster: string) => Promise<Transaction>;
+}
+
+/** The browser wallet (wallet-adapter, which also carries the Farcaster provider) as a PaySigner. sign uses signTransaction, never signAndSend. */
+export function adapterPaySigner(w: {
+  publicKey: PublicKey | null;
+  sendTransaction?: (tx: Transaction, c: Connection) => Promise<string>;
+  signTransaction?: <T extends Transaction>(tx: T) => Promise<T>;
+}): PaySigner {
+  const { publicKey, sendTransaction, signTransaction } = w;
+  return {
+    publicKey,
+    send: sendTransaction ? (tx, c) => sendTransaction(tx, c) : undefined,
+    sign: signTransaction ? (tx) => signTransaction(tx) : undefined,
+  };
 }
 
 export interface SessionValue {
@@ -77,7 +96,7 @@ const WALLET_RETRIES = 6;
  * Either way the API client sends the resulting bearer token.
  */
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { publicKey, signMessage, connected: adapterConnected, disconnect, wallet: adapterWallet, sendTransaction: adapterSend } = useWallet();
+  const { publicKey, signMessage, connected: adapterConnected, disconnect, wallet: adapterWallet, sendTransaction: adapterSend, signTransaction: adapterSign } = useWallet();
   const privy = usePrivyState();
   const [stored, setStored] = useState<Stored | null>(() => {
     const s = readStored();
@@ -233,10 +252,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       return {
         publicKey: publicKeyOf(address),
         send: (tx, _c, cluster) => privy.sendTransaction(address, tx, cluster),
+        sign: (tx, cluster) => privy.signTransaction(address, tx, cluster),
       };
     }
-    return { publicKey, send: adapterSend ? (tx, c) => adapterSend(tx, c) : undefined };
-  }, [viaPrivy, address, publicKey, adapterSend, privy]);
+    return adapterPaySigner({ publicKey, sendTransaction: adapterSend, signTransaction: adapterSign });
+  }, [viaPrivy, address, publicKey, adapterSend, adapterSign, privy]);
 
   const value = useMemo<SessionValue>(
     () => ({

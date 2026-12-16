@@ -1,7 +1,18 @@
 import { tierMetadataUri, sameAttrs } from "./metadata.js";
 import { PayoutChainError, type PayoutExecutor, type PayoutLookup, type PayoutRequest, type PayoutSubmitResult } from "./payouts.js";
 import type { RefundInput, UsdcChain, VerifyPaymentInput, VerifyPaymentResult } from "./usdc.js";
-import type { KnightInfo, KnightNft, MintKnightInput, MintKnightResult, UpdateKnightInput, UserMintInput, UserMintTx, UserPaidKnightMint } from "./types.js";
+import { createHash } from "node:crypto";
+import { USER_MINT_MIN_LAMPORTS, UserMintError, type KnightInfo, type KnightNft, type MintKnightInput, type MintKnightResult, type SubmitUserMintInput, type SubmitUserMintResult, type UpdateKnightInput, type UserMintInput, type UserMintTx, type UserPaidKnightMint } from "./types.js";
+
+/** The fake wallet's signature over a fake user-mint message. */
+export const fakeUserSignature = (message: string, wallet: string): string => "sig_" + createHash("sha256").update(wallet + "|" + message).digest("hex").slice(0, 24);
+
+/** Test helper: the wallet signs a FakeKnights user mint (base64 in, base64 out). `as` signs with another wallet. */
+export function fakeSignUserMint(transaction: string, wallet: string): string {
+  const t = JSON.parse(Buffer.from(transaction, "base64").toString("utf8")) as { message: string; signatures: Record<string, string> };
+  t.signatures[wallet] = fakeUserSignature(t.message, wallet);
+  return Buffer.from(JSON.stringify(t)).toString("base64");
+}
 
 /** In-memory knight chain for service tests: same rules the real one enforces (frozen assets cannot move, mint is idempotent per order). */
 export class FakeKnights implements KnightNft, UserPaidKnightMint {
@@ -39,16 +50,60 @@ export class FakeKnights implements KnightNft, UserPaidKnightMint {
     return { asset, signature: `mintsig_${asset}`, alreadyMinted: false };
   }
 
-  /** Built (unsent) buyer-paid mints by asset. `landUserMint` plays the wallet sending one. */
+  /** Built (unsent) buyer-paid mints by asset. `landUserMint` plays the wallet sending one (the old flow, or a mint that landed elsewhere). */
   readonly userMints = new Map<string, UserMintInput>();
   userMintCalls = 0;
+  /** submitUserMint calls that actually sent (landed) a mint. */
+  submitSends = 0;
+  /** Blockhashes the fake network no longer accepts (stale-blockhash tests). */
+  readonly staleBlockhashes = new Set<string>();
+  /** Next buildUserMint fails simulation like a wallet with no SOL. */
+  noSolWallets = new Set<string>();
+  /** Make the next N submitUserMint sends fail (RPC down). */
+  failSubmits = 0;
+  private builds = 0;
+  private readonly tickets = new Map<string, string>();
 
   async buildUserMint(i: UserMintInput): Promise<UserMintTx> {
     const asset = this.assetAddress(i.orderId);
+    if (this.noSolWallets.has(i.payer)) {
+      throw new UserMintError("insufficient_sol", "This wallet needs about 0.003 SOL for the network fee and the knight's rent (it has 0 SOL). Add a little SOL and try again.", { needLamports: USER_MINT_MIN_LAMPORTS, haveLamports: 0 });
+    }
     this.userMintCalls++;
     this.userMints.set(asset, { ...i, attrs: { ...i.attrs } });
-    const transaction = Buffer.from(JSON.stringify({ fake: "user-mint", asset, payer: i.payer, owner: i.owner })).toString("base64");
-    return { transaction, asset, blockhash: "FakeBlockhash111111111111111111111111111111", lastValidBlockHeight: 1 };
+    const blockhash = `FakeBlockhash${++this.builds}`;
+    // The "message": everything the real transaction commits to. Signatures live outside it (fakeSignUserMint).
+    const message = JSON.stringify({ fake: "user-mint", asset, payer: i.payer, owner: i.owner, name: i.name, blockhash, signers: [i.payer, asset, "FakeAuthority"] });
+    const ticket = `tkt_${createHash("sha256").update(`${i.orderId}:${i.payer}:${message}`).digest("hex").slice(0, 32)}`;
+    this.tickets.set(ticket, message);
+    const transaction = Buffer.from(JSON.stringify({ message, signatures: {} })).toString("base64");
+    return { transaction, asset, blockhash, lastValidBlockHeight: 1, ticket };
+  }
+
+  /** Same checks, in the same order, as MetaplexCoreKnights.submitUserMint. */
+  async submitUserMint(i: SubmitUserMintInput): Promise<SubmitUserMintResult> {
+    let parsed: { message: string; signatures: Record<string, string> };
+    try {
+      parsed = JSON.parse(Buffer.from(i.transaction, "base64").toString("utf8"));
+    } catch {
+      throw new UserMintError("message_mismatch", "That is not the claim transaction we prepared. Start the claim again.");
+    }
+    const expectedTicket = `tkt_${createHash("sha256").update(`${i.orderId}:${i.payer}:${parsed.message}`).digest("hex").slice(0, 32)}`;
+    if (i.ticket !== expectedTicket || this.tickets.get(i.ticket) !== parsed.message) throw new UserMintError("message_mismatch", "Your wallet returned a different transaction than the one we prepared.");
+    const msg = JSON.parse(parsed.message) as { asset: string; payer: string; blockhash: string; signers: string[] };
+    if (msg.payer !== i.payer) throw new UserMintError("wrong_payer", "The claim must be paid by the signed-in wallet.");
+    if (msg.asset !== this.assetAddress(i.orderId) || msg.signers.length !== 3) throw new UserMintError("bad_signers", "Unexpected signers on the claim transaction.");
+    const sig = parsed.signatures[i.payer];
+    if (sig !== fakeUserSignature(parsed.message, i.payer)) throw new UserMintError("bad_signature", "Your wallet's signature is missing or invalid.");
+    if (this.assets.has(msg.asset)) return { asset: msg.asset, signature: sig };
+    if (this.staleBlockhashes.has(msg.blockhash)) throw new UserMintError("blockhash_expired", "That took a little long and the transaction expired. Approve once more in your wallet.");
+    if (this.failSubmits > 0) {
+      this.failSubmits--;
+      throw new UserMintError("send_failed", "The network did not take the claim transaction: rpc unavailable");
+    }
+    this.submitSends++;
+    this.landUserMint(msg.asset);
+    return { asset: msg.asset, signature: sig };
   }
 
   /** The user's signed transaction landed: the asset now exists, owned by the claim's wallet. Idempotent. */

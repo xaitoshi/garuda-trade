@@ -134,6 +134,8 @@ export const api = {
   redeemCode: (code: string, knight?: string, tier?: TierId) => post<{ state: ChallengeState }>(`/claim/redeem`, { code, knight, ...(tier ? { tier } : {}) }),
   /** Free Squire with the knight: build the mint the wallet signs (or open directly when knights are off). */
   prepareClaim: (code: string, knight?: string, tier?: TierId) => post<import("./claimMint").ClaimPrepare>("/claim/prepare", { code, knight, ...(tier ? { tier } : {}) }),
+  /** User signs first: hand the wallet-signed mint back; the server co-signs, sends and opens the account. */
+  submitClaim: (code: string, transaction: string, ticket: string) => post<import("./claimMint").ClaimSubmit>("/claim/submit", { code, transaction, ticket }),
   /** Opens the account once the claim's knight is onchain. 409 mint_not_found until then. */
   confirmClaim: (code: string) => post<import("./claimMint").ClaimConfirm>("/claim/confirm", { code }),
   /** Validate only: same errors as redeem, writes nothing. Signed in. */

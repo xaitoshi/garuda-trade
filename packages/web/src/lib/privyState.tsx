@@ -23,6 +23,8 @@ export interface PrivyState {
   getAccessToken: () => Promise<string | null>;
   /** Sign with the given Privy wallet and send. Returns the base58 signature. */
   sendTransaction: (address: string, tx: Transaction, cluster: string) => Promise<string>;
+  /** Sign only with the given Privy wallet (no send). Returns the signed transaction. */
+  signTransaction: (address: string, tx: Transaction, cluster: string) => Promise<Transaction>;
 }
 
 export const INACTIVE_PRIVY: PrivyState = {
@@ -35,6 +37,9 @@ export const INACTIVE_PRIVY: PrivyState = {
   logout: async () => undefined,
   getAccessToken: async () => null,
   sendTransaction: async () => {
+    throw new Error("Privy is not configured");
+  },
+  signTransaction: async () => {
     throw new Error("Privy is not configured");
   },
 };

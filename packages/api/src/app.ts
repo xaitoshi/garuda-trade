@@ -346,7 +346,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("preHandler", async (req, reply) => {
     if (!auth) return;
     const path = req.url.split("?")[0]!;
-    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/claim/prepare" || path === "/claim/confirm" || path === "/points" || path === "/account" || path.startsWith("/account/");
+    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/claim/prepare" || path === "/claim/submit" || path === "/claim/confirm" || path === "/points" || path === "/account" || path.startsWith("/account/");
     if (!isAccountRoute) return;
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
@@ -1189,6 +1189,21 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       try {
         const out = await opts.claimCodes.prepareMint(body.code, wallet, body.knight, body.tier);
         return reply.status(out.status === "opened" ? 201 : 200).send(out);
+      } catch (e) {
+        if (e instanceof ClaimError) throw claimServiceError(e);
+        throw e;
+      }
+    });
+    // User signs first (docs/prd/claim-user-signs-first.md): the wallet signed the unsigned mint; the server checks it, co-signs, sends and opens.
+    app.post("/claim/submit", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
+      if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
+      limit(req, reply, claimLimiter, "claim:" + wallet, "claim");
+      const body = z.object({ code: z.string().min(4).max(32), transaction: z.string().min(16).max(4096), ticket: z.string().min(8).max(128) }).parse(req.body ?? {});
+      try {
+        const out = await opts.claimCodes.submitMint(body.code, wallet, body.transaction, body.ticket);
+        return reply.status(201).send(out);
       } catch (e) {
         if (e instanceof ClaimError) throw claimServiceError(e);
         throw e;

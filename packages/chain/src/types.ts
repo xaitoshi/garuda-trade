@@ -98,16 +98,68 @@ export interface UserMintInput extends MintKnightInput {
 }
 
 export interface UserMintTx {
-  /** Legacy transaction, base64 wire format, pre-signed by the asset key and the collection authority. The payer slot is empty. */
+  /**
+   * Legacy transaction, base64 wire format, UNSIGNED: all three signature slots (payer, asset, authority) are empty. The wallet
+   * signs first, then the server adds the asset and authority signatures in submitUserMint (docs/prd/claim-user-signs-first.md).
+   */
   transaction: string;
   asset: string;
   blockhash: string;
   lastValidBlockHeight: number;
+  /** HMAC that binds the exact message bytes to this claim id and payer. Only the server can make one. */
+  ticket: string;
 }
 
+export interface SubmitUserMintInput {
+  /** The transaction from buildUserMint after the wallet signed it, base64 wire format. */
+  transaction: string;
+  /** The claim id the mint was built for (the asset address derives from it). */
+  orderId: string;
+  /** The signed-in wallet. Must be the fee payer and have signed. */
+  payer: string;
+  ticket: string;
+}
+
+export interface SubmitUserMintResult {
+  asset: string;
+  /** Base58 transaction signature (the payer's signature). */
+  signature: string;
+}
+
+export type UserMintErrorCode =
+  | "insufficient_sol"
+  | "simulation_failed"
+  | "message_mismatch"
+  | "wrong_payer"
+  | "bad_signers"
+  | "bad_signature"
+  | "blockhash_expired"
+  | "send_failed"
+  | "not_confirmed";
+
+/** A buyer-paid mint the server refused to build or co-sign, or could not land. */
+export class UserMintError extends Error {
+  constructor(
+    readonly code: UserMintErrorCode,
+    message: string,
+    readonly detail: { needLamports?: number; haveLamports?: number } = {},
+  ) {
+    super(message);
+    this.name = "UserMintError";
+  }
+}
+
+/** About what a claim costs the wallet: 3 signatures x 5,000 lamports plus the knight's rent (about 2.63M), with headroom. */
+export const USER_MINT_MIN_LAMPORTS = 3_000_000;
+
 export interface UserPaidKnightMint {
-  /** Build (never send) one transaction that creates the order's knight with the user as fee and rent payer. */
+  /** Build (never send, never sign) one transaction that creates the order's knight with the user as fee and rent payer. */
   buildUserMint(input: UserMintInput): Promise<UserMintTx>;
+  /**
+   * The wallet signed the transaction buildUserMint made: check it is exactly that message, paid and signed by the payer, then
+   * add the asset and authority signatures, send and confirm. Throws UserMintError. Never sends anything it did not build.
+   */
+  submitUserMint(input: SubmitUserMintInput): Promise<SubmitUserMintResult>;
 }
 
 /** Fee schedule in USDC (rulebook section 3). */
