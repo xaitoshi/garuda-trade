@@ -5,6 +5,7 @@ import {
   EVAL_TARGET_PRICE_SPAN,
   evalPassTargetForAccount,
   evalPassTargetPrice,
+  evalTargetPlacement,
   evalTargetAccountFromChallenge,
   type EvalTargetAccount,
 } from "../src/lib/evalPassTarget";
@@ -141,5 +142,27 @@ describe("eval pass target price", () => {
     expect(eur?.price).toBeCloseTo(1.075);
     expect(bracketPnl("short", 1.08, eur!.price, 10_000)).toBeCloseTo(50);
     expect(EVAL_TARGET_LABEL).toBe("Profit target");
+  });
+});
+
+describe("eval target placement", () => {
+  it("draws the line when the target sits inside the plot", () => {
+    expect(evalTargetPlacement(0, 400)).toBe("line");
+    expect(evalTargetPlacement(200, 400)).toBe("line");
+    expect(evalTargetPlacement(400, 400)).toBe("line");
+  });
+
+  it("pins to the top when the target is above the plot and to the bottom when it is under it", () => {
+    expect(evalTargetPlacement(-0.4, 400)).toBe("above");
+    expect(evalTargetPlacement(-80, 400)).toBe("above");
+    expect(evalTargetPlacement(400.2, 400)).toBe("below");
+    expect(evalTargetPlacement(900, 400)).toBe("below");
+  });
+
+  it("waits until the plot has a height", () => {
+    expect(evalTargetPlacement(10, 0)).toBeUndefined();
+    expect(evalTargetPlacement(10, -1)).toBeUndefined();
+    expect(evalTargetPlacement(Number.NaN, 400)).toBeUndefined();
+    expect(evalTargetPlacement(10, Number.POSITIVE_INFINITY)).toBeUndefined();
   });
 });

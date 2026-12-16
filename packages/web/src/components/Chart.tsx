@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
 import { formatBracketUsd, tagPnl, type BracketSide, type ChartBracket } from "../lib/bracketPnl";
 import { bracketDragPreview, bracketRejectMessage, entryBracketSideOk, positionBracketPriceOk, type BracketKind } from "../lib/dragBracket";
+import { evalTargetPlacement } from "../lib/evalPassTarget";
 import type { Candle } from "../lib/types";
 import { sma } from "../lib/trade";
 
@@ -103,6 +104,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   ordersRef.current = orders;
   const guidesRef = useRef(guides);
   guidesRef.current = guides;
+  const ordersBox = useRef<HTMLDivElement>(null);
   const positionRef = useRef(position);
   positionRef.current = position;
   type MoveDrag = { kind: "move"; id: string; pointer: number; startY: number; price: number; moved: boolean };
@@ -122,9 +124,30 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
           el.style.visibility = y === null ? "hidden" : "visible";
           if (y !== null) el.style.transform = `translateY(${Math.round(y)}px)`;
         };
+        // The profit target does not stretch the scale. Off the plot, the chip pins to that edge.
+        const placeGuide = (id: string, price: number) => {
+          const el = tags.current.get(id);
+          if (!el) return;
+          const y = s.priceToCoordinate(price);
+          const pane = ordersBox.current?.clientHeight ?? 0;
+          const placement = y === null ? undefined : evalTargetPlacement(y, pane);
+          if (y === null || !placement) {
+            el.style.visibility = "hidden";
+            delete el.dataset.placement;
+            return;
+          }
+          el.style.visibility = "visible";
+          if (placement === "line") {
+            delete el.dataset.placement;
+            el.style.transform = `translateY(${Math.round(y)}px)`;
+            return;
+          }
+          el.dataset.placement = placement;
+          el.style.transform = "none";
+        };
         const moving = drag.current?.kind === "move" ? drag.current : null;
         for (const o of ordersRef.current) place(o.id, moving?.id === o.id ? moving.price : o.price);
-        for (const g of guidesRef.current) place(g.id, g.price);
+        for (const g of guidesRef.current) placeGuide(g.id, g.price);
         const pos = positionRef.current;
         if (pos) place(POSITION_TAG, pos.entry);
         const arm = drag.current?.kind === "arm" ? drag.current : null;
@@ -221,10 +244,11 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       });
       cs.current = c.addSeries(CandlestickSeries, {
         upColor: GREEN, downColor: RED, borderUpColor: GREEN, borderDownColor: RED, wickUpColor: GREEN, wickDownColor: RED, priceLineColor: GREEN,
-        // keep resting orders (TP, SL, stops, limits) in view: the price scale stretches to include them
+        // Resting orders (TP, SL, stops, limits) stay on screen. The profit-target guide is not
+        // in this list: a far target would flatten the candles, so it pins to the plot edge instead.
         autoscaleInfoProvider: (base: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
           const r = base();
-          const ps = [...ordersRef.current, ...guidesRef.current].map((o) => o.price).filter((x) => x > 0);
+          const ps = ordersRef.current.map((o) => o.price).filter((x) => x > 0);
           if (!r || !ps.length) return r;
           return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...ps), maxValue: Math.max(r.priceRange.maxValue, ...ps) } };
         },
@@ -329,7 +353,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     <div className="chart-wrap" style={{ position: "relative", height }}>
       <div ref={host} className="chart-host" style={{ height }} data-testid="price-chart" />
       {(orders.length > 0 || guides.length > 0 || position || arming) && (
-        <div className="chart-orders">
+        <div className="chart-orders" ref={ordersBox}>
           {guides.map((g) => (
             <div key={g.id} ref={(el) => void (el ? tags.current.set(g.id, el) : tags.current.delete(g.id))} className="co target" title={g.title} role="img" aria-label={g.title} data-testid="chart-eval-target">
               <span className="co-tag">
