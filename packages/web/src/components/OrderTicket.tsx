@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { errorText } from "../lib/api";
 import { useTerminalHost } from "../lib/terminalHost";
-import { estSlippagePct, roundSize, sizeForPct, walkBook } from "../lib/trade";
+import { estSlippagePct, roundSize, sizeForPct, sizeStep, walkBook } from "../lib/trade";
+import { baseFromUsd, baseUnitLabel, formatSizeInput, readSizeUnit, sizePrice, stepDecimals, usdPerBase, writeSizeUnit, type SizeUnit } from "../lib/sizeUnit";
 import { closedText, num, px, usd } from "../lib/format";
 import type { ChallengeState, MarketView, Rules } from "../lib/types";
 
@@ -14,6 +15,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   }, [sidePreset, sideToken]);
   const [tab, setTab] = useState<Tab>("market");
   const [sizeStr, setSizeStr] = useState("");
+  const [unit, setUnit] = useState<SizeUnit>(() => readSizeUnit());
   const [pct, setPct] = useState<number | null>(null);
   const [lev, setLev] = useState(5);
   const [limitStr, setLimitStr] = useState("");
@@ -44,10 +46,13 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   const cap = m?.maxLeverage ?? 10;
   const leverage = Math.min(lev, cap);
   const mark = m?.mark ?? 0;
-  const size = Number(sizeStr) || 0;
+  const typed = Number(sizeStr) || 0;
   const limit = Number(limitStr) || 0;
   const trigger = Number(trigStr) || 0;
-  const entry = tab === "limit" && limit > 0 ? limit : tab === "stop" && trigger > 0 ? trigger : mark;
+  const entry = sizePrice(tab, mark, limit, trigger);
+  // USD mode floors to the step at the entry price and never exceeds the typed dollars.
+  // Base mode floors at the mark, which is what submit already did.
+  const size = unit === "usd" ? baseFromUsd(typed, entry, symbol) : roundSize(typed, mark);
   const notional = size * entry;
   const taker = rules?.fees.takerFeeRate ?? 0.00035;
   const maker = rules?.fees.makerFeeRate ?? 0.00005;
@@ -73,13 +78,26 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
     return Math.max(0, mark - buffer / net);
   }, [size, mark, c.positions, c.risk.bufferRemaining, symbol, long, reduceOnly, tab, m, entry, fee]);
 
+  const priceForUnit = entry > 0 ? entry : mark;
+  const showBase = (base: number, next: SizeUnit) => {
+    if (next === "usd") setSizeStr(priceForUnit > 0 ? formatSizeInput(base * usdPerBase(symbol, priceForUnit), 2) || "0" : "");
+    else setSizeStr(String(base));
+  };
   const setSizeByPct = (p: number) => {
     setPct(p);
-    setSizeStr(String(sizeForPct(p, c.account.equity, leverage, mark)));
+    showBase(sizeForPct(p, c.account.equity, leverage, mark), unit);
   };
   const setLeverage = (l: number) => {
     setLev(l);
-    if (pct !== null) setSizeStr(String(sizeForPct(pct, c.account.equity, Math.min(l, cap), mark)));
+    if (pct !== null) showBase(sizeForPct(pct, c.account.equity, Math.min(l, cap), mark), unit);
+  };
+  const switchUnit = (next: SizeUnit) => {
+    if (next === unit) return;
+    if (pct !== null) showBase(sizeForPct(pct, c.account.equity, leverage, mark), next);
+    else if (next === "usd") setSizeStr(priceForUnit > 0 && size > 0 ? formatSizeInput(size * usdPerBase(symbol, priceForUnit), 2) : typed > 0 ? "0" : "");
+    else setSizeStr(size > 0 ? formatSizeInput(size, stepDecimals(priceForUnit > 0 ? priceForUnit : mark)) : typed > 0 ? "0" : "");
+    setUnit(next);
+    writeSizeUnit(next);
   };
 
   const tp = Number(tpStr) || 0;
@@ -101,7 +119,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
       const res = await placeOrder(c.id, {
         symbol,
         side,
-        size: roundSize(size, mark),
+        size,
         type: tab,
         limitPrice: tab === "limit" ? limit : undefined,
         triggerPrice: tab === "stop" ? trigger : undefined,
@@ -216,20 +234,38 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
                 </button>
               </label>
             )}
-            <label className="inp">
+            <div
+              className="inp"
+              onClick={(e) => {
+                if ((e.target as HTMLElement).closest("button")) return;
+                e.currentTarget.querySelector("input")?.focus();
+              }}
+            >
               <input
                 inputMode="decimal"
                 value={sizeStr}
                 placeholder="Size"
-                aria-label="Size"
+                aria-label={unit === "usd" ? "Size in USD" : "Size"}
                 onChange={(e) => {
                   setSizeStr(e.target.value.replace(/[^0-9.]/g, ""));
                   setPct(null);
                 }}
                 data-testid="size"
               />
-              <span>{symbol}</span>
-            </label>
+              <span className="size-unit" role="group" aria-label="Size unit" data-testid="size-unit">
+                <button type="button" className={unit === "base" ? "on" : ""} aria-pressed={unit === "base"} onClick={() => switchUnit("base")} data-testid="size-unit-base">
+                  {baseUnitLabel(symbol)}
+                </button>
+                <button type="button" className={unit === "usd" ? "on" : ""} aria-pressed={unit === "usd"} onClick={() => switchUnit("usd")} data-testid="size-unit-usd">
+                  USD
+                </button>
+              </span>
+            </div>
+            {typed > 0 && (
+              <p className={`note size-equiv${size > 0 ? "" : " dn"}`} data-testid="size-equiv">
+                {sizeEquiv(unit, size, entry, mark, symbol)}
+              </p>
+            )}
             <div className="rail-row">
               <div className="rail" style={{ ["--p" as string]: `${pctNow * 100}%` }}>
                 <div className="rail-dots" aria-hidden="true">
@@ -314,6 +350,18 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
       </div>
     </div>
   );
+}
+
+function sizeEquiv(unit: SizeUnit, size: number, entry: number, mark: number, symbol: string): string {
+  if (unit === "usd" && !(entry > 0)) return "Waiting for a price";
+  if (!(size > 0)) {
+    const stepPrice = unit === "usd" ? entry : mark > 0 ? mark : entry;
+    const step = sizeStep(stepPrice);
+    const label = formatSizeInput(step, stepDecimals(stepPrice)) || String(step);
+    return `Below the minimum size (${label} ${baseUnitLabel(symbol)})`;
+  }
+  if (unit === "usd") return `≈ ${num(size, stepDecimals(entry))} ${baseUnitLabel(symbol)}`;
+  return `≈ ${usd(size * usdPerBase(symbol, entry > 0 ? entry : mark), 2)}`;
 }
 
 const REASONS: Record<string, string> = {

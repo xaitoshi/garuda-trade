@@ -348,3 +348,12 @@
     gap: 32px;
   }
 }
+
+/* Size field: base asset or USD. Sits where the symbol suffix was. Appended so the order-book
+   hide rules higher in this file stay a separate hunk. */
+:root main .tk .size-unit{display:inline-flex;flex:none;align-items:center;padding:2px;border:1px solid var(--edge-strong);border-radius:8px;background:#ffffff05}
+:root main .tk .size-unit button{height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:#8b8e98;font-size:12px;font-weight:500;line-height:1;white-space:nowrap}
+:root main .tk .size-unit button.on{background:#ffffff14;color:#f4f4f5}
+:root main .tk .size-unit button:hover{color:#fff}
+:root main .tk .size-unit button:focus-visible{outline:2px solid #fff;outline-offset:1px}
+:root main .tk .size-equiv{margin:-6px 2px 0;font-variant-numeric:tabular-nums}
