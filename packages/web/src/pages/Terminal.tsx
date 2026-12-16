@@ -22,6 +22,7 @@ import { OrderTicket } from "../components/OrderTicket";
 import { MarketButton, MarketPicker } from "../components/MarketPicker";
 import { MarketFavorites, MarketStats } from "../components/MarketFavorites";
 import { BookPanel, type BookView } from "../components/BookPanel";
+import { readBookOpen, writeBookOpen } from "../lib/bookPref";
 import { PositionsPanel } from "../components/Positions";
 import { CombatLog } from "../components/CombatLog";
 import { PathToFundedPanel } from "../components/PathToFunded";
@@ -171,6 +172,13 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     setSheet(true);
   };
   const mobile = useMedia("(max-width:820px)") || desk;
+  // Side book only. Phones and the Farcaster desk already switch Chart / Order Book / Recent Trades, and that is left alone.
+  const [bookOpen, setBookOpen] = useState(readBookOpen);
+  const setBook = (open: boolean) => {
+    setBookOpen(open);
+    writeBookOpen(open);
+  };
+  const sideBook = !mobile && bookOpen;
   const [view, setView] = useState<"chart" | BookView>("chart");
   const [bookView, setBookView] = useState<BookView>("book");
   const [picking, setPicking] = useState(false);
@@ -313,7 +321,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         <BattleSlot c={c} symbol={symbol} />
         {!desk && <HudTiles c={c} />}
       </div>
-      <div className="t-grid">
+      <div className="t-grid" data-book={sideBook ? "open" : "closed"}>
         <div className="panel cc" data-view={view}>
           <div className="cc-strip">
             <MarketFavorites symbol={symbol} markets={(rules?.markets ?? []).map((x) => x.symbol)} onPick={setSymbol} />
@@ -333,6 +341,19 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                     {t}
                   </button>
                 ))}
+                {!mobile && (
+                  <button
+                    type="button"
+                    className={`book-tog${bookOpen ? " on" : ""}`}
+                    aria-pressed={bookOpen}
+                    aria-label={bookOpen ? "Hide order book" : "Show order book"}
+                    title={bookOpen ? "Hide order book" : "Show order book"}
+                    data-testid="book-toggle"
+                    onClick={() => setBook(!bookOpen)}
+                  >
+                    {bookOpen ? "Book" : "Show book"}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -377,7 +398,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
           </div>
           {m && !m.tradable && <div className="banner" style={{ margin: 12 }}>{closedText(m.tradableReason)}</div>}
         </div>
-        {!mobile && <BookPanel m={m} symbol={symbol} view={bookView} onView={setBookView} onPrice={pickPrice} />}
+        {sideBook && <BookPanel m={m} symbol={symbol} view={bookView} onView={setBookView} onPrice={pickPrice} onHide={() => setBook(false)} />}
         <div className={`tk-wrap${sheet ? " open" : ""}`}>
           <div className="tk-backdrop" onClick={() => setSheet(false)} />
           <div className="tk-sheet">

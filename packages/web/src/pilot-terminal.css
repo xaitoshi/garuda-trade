@@ -78,6 +78,26 @@
 :root main.pg-terminal .cc{display:flex;flex-direction:column}
 :root main.pg-terminal .cc .chart{flex:1;display:flex;min-height:440px;padding:6px 8px 8px}
 :root main.pg-terminal .cc .chart-host{flex:1;height:auto!important;min-height:440px}
+/* Pass the grid-row height down to the canvas. The host is what ResizeObserver measures. */
+@media(min-width:821px){
+  :root main.pg-terminal:not(.is-desk) .cc-body{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+  :root main.pg-terminal:not(.is-desk) .cc .chart{flex:1 1 auto;flex-direction:column;width:100%;min-width:0}
+  :root main.pg-terminal:not(.is-desk) .cc .chart-wrap{display:flex;flex-direction:column;flex:1 1 auto;width:100%;min-width:0;min-height:440px;height:auto!important}
+  :root main.pg-terminal:not(.is-desk) .cc .chart-host{flex:1 1 auto;width:100%;min-width:0;min-height:440px;height:auto!important}
+}
+/* Stacked book (821–1180): the chart box has a real height, so closing the book grows it and opening it
+   gives that height back. The host is 100% of the box, which is what the chart library measures. */
+@media(min-width:821px) and (max-width:1180px){
+  :root main.pg-terminal:not(.is-desk) .cc .chart{flex:none;height:440px;min-height:0}
+  :root main.pg-terminal:not(.is-desk) .t-grid[data-book=closed] .cc .chart{height:720px}
+  :root main.pg-terminal:not(.is-desk) .cc .chart-wrap,:root main.pg-terminal:not(.is-desk) .cc .chart-host{height:100%!important;min-height:0!important}
+}
+/* Header toggle. Stays in the timeframe row when the book is closed, so it can be opened again. */
+:root main.pg-terminal .tf .book-tog{flex:none;align-self:center;margin-left:12px;height:28px;padding:0 10px;border:1px solid var(--edge-strong);border-radius:8px;background:#ffffff08;color:#f4f4f5;font-size:12px;font-weight:500}
+:root main.pg-terminal .tf .book-tog.on{border-color:#ffffff40;background:#ffffff12}
+:root main.pg-terminal .tf .book-tog:not(.on){border-color:#ffffff55}
+:root main.pg-terminal .tf .book-tog:hover{background:#ffffff14;color:#fff}
+:root main.pg-terminal .tf .book-tog:focus-visible{outline:2px solid #fff;outline-offset:2px}
 :root main.pg-terminal .cc .ph{gap:16px}
 :root main.pg-terminal .tf{gap:2px}
 
@@ -123,6 +143,8 @@
   :root main.pg-terminal .cc .ohlc{padding:4px 12px;font-size:10px;flex-wrap:wrap;gap:4px 10px}
   :root main.pg-terminal .cc .chart{min-height:0;height:clamp(240px,40dvh,360px);padding:4px}
   :root main.pg-terminal .cc .chart-host{min-height:0}
+  /* The library follows the host. Pin the host to the clamped chart so a 440px canvas cannot spill out of it. */
+  :root main.pg-terminal:not(.is-desk) .cc .chart-wrap,:root main.pg-terminal:not(.is-desk) .cc .chart-host{height:100%!important;min-height:0!important;max-height:100%}
   :root main.pg-terminal .hudrow{grid-template-columns:1fr 1fr;gap:10px}
   :root main.pg-terminal .hud{padding:14px}
   :root main.pg-terminal .hud-big{font-size:24px}
@@ -147,6 +169,8 @@
 @media(min-width:821px){:root main.pg-terminal .cc .tf-m{display:none}}
 @media(min-width:1181px){
   :root main.pg-terminal .t-grid{grid-template-columns:minmax(0,1fr) 270px 360px}
+  /* Closing the book drops that middle track. A leftover 270px column would squeeze the ticket. */
+  :root main.pg-terminal .t-grid[data-book=closed]{grid-template-columns:minmax(0,1fr) 360px}
 }
 
 /* favourites row and market stats, as in PilotBot */
@@ -176,7 +200,10 @@
 
 /* order book and recent trades */
 :root main .bookp{display:flex;flex-direction:column;min-width:0;overflow:hidden}
-:root main .bookp .bk-tabs{margin:0;padding:0 16px}
+:root main .bookp .bk-tabs{margin:0;padding:0 16px;align-items:center}
+:root main .bookp .bk-tabs .bk-hide{margin-left:auto;display:grid;place-items:center;width:28px;height:28px;margin-bottom:6px;padding:0;border-radius:8px;color:#9a9ca6}
+:root main .bookp .bk-tabs .bk-hide:hover{background:#ffffff10;color:#fff}
+:root main .bookp .bk-tabs .bk-hide:focus-visible{outline:2px solid #fff;outline-offset:2px}
 :root main .bk{display:flex;flex-direction:column;flex:1;min-height:0;font-variant-numeric:tabular-nums;font-size:12px}
 :root main .bk-hd,:root main .bk-row,:root main .bk-tr{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:8px;padding:0 16px}
 :root main .bk-hd{padding-top:10px;padding-bottom:6px;font-size:10px;color:#787d88}
