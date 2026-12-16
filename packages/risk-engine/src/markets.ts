@@ -1,6 +1,6 @@
-/** Market whitelist (rulebook §13) and leverage caps (§12). The 2026-11-04 review, plus the FX trio from `@garuda/rules`. */
+/** Market whitelist (rulebook §13) and leverage caps (§12). The 2026-11-04 review, plus the Phoenix FX perps from `@garuda/rules`. */
 
-import { FUNDED_LIVE_MARKETS, FX_LEVERAGE } from "@garuda/rules";
+import { FX_MARKETS as RULES_FX_MARKETS, FX_LEVERAGE } from "@garuda/rules";
 
 export type AssetClass =
   | "major_crypto"
@@ -24,8 +24,8 @@ export const INDEX_SP_NASDAQ = ["SPY", "QQQ"] as const;
 export const INDEX_OTHER = ["TLT"] as const;
 export const COMMODITY_MAJOR = ["GOLD", "SILVER", "WTIOIL"] as const;
 export const COMMODITY_OTHER = ["COPPER"] as const;
-/** EURUSD, GBPUSD, USDJPY. 25x is the cap the rulebook reserved for FX. */
-export const FX_MARKETS: readonly string[] = FUNDED_LIVE_MARKETS;
+/** The Phoenix FX perps: EURUSD, GBPUSD, USDJPY, USDKRW, USDCHF, USDCAD, AUDUSD. 25x is the cap the rulebook reserved for FX. */
+export const FX_MARKETS: readonly string[] = RULES_FX_MARKETS;
 
 /** Max leverage per asset class (x). The lower of this and Phoenix's own cap applies. */
 export const LEVERAGE_CAP_BY_CLASS: Record<AssetClass, number> = {
@@ -65,10 +65,19 @@ export function assetClassOf(symbol: string): AssetClass | undefined {
   return CLASS_BY_SYMBOL.get(normalizeSymbol(symbol));
 }
 
+/**
+ * Per-market caps below the class cap. USDKRW: Phoenix quotes it about 50 bps wide (2026-12-16), so at the 25x FX cap a
+ * market order would lose about 9% of equity on the spread alone and breach the daily loss at once. 5x is a conservative
+ * default pending Anthony's call (docs/prd/phoenix-fx-markets.md).
+ */
+export const LEVERAGE_CAP_BY_SYMBOL: Readonly<Record<string, number>> = { USDKRW: 5 };
+
 /** Rulebook leverage cap for a symbol; undefined when not whitelisted. */
 export function leverageCap(symbol: string): number | undefined {
-  const c = assetClassOf(symbol);
-  return c ? LEVERAGE_CAP_BY_CLASS[c] : undefined;
+  const sym = normalizeSymbol(symbol);
+  const c = CLASS_BY_SYMBOL.get(sym);
+  if (!c) return undefined;
+  return Math.min(LEVERAGE_CAP_BY_CLASS[c], LEVERAGE_CAP_BY_SYMBOL[sym] ?? Infinity);
 }
 
 /** Circuit-breaker thresholds (§13). */

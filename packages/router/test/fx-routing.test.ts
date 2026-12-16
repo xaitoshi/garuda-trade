@@ -15,4 +15,9 @@ describe("funded routing allowlist for the Phoenix FX markets", () => {
   it("takes the -PERP spelling in an override and keeps the symbol the venue knows", () => {
     expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_MARKETS: "eurusd-perp, usdjpy" }).markets).toEqual(["EURUSD", "USDJPY"]);
   });
+
+  it("can route the four new Phoenix FX pairs only when the allowlist names them (default unchanged)", () => {
+    expect(fundedLiveConfigFromEnv({}).markets).not.toContain("USDKRW");
+    expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_MARKETS: "EURUSD,GBPUSD,USDJPY,usdkrw-perp,USDCHF,USDCAD,AUDUSD" }).markets).toEqual(["EURUSD", "GBPUSD", "USDJPY", "USDKRW", "USDCHF", "USDCAD", "AUDUSD"]);
+  });
 });

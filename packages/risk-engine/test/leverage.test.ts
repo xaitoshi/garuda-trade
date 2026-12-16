@@ -11,8 +11,8 @@ import {
 } from "../src/index.js";
 
 describe("whitelist and caps", () => {
-  it("has 46 markets matching the rulebook", () => {
-    expect(WHITELIST).toHaveLength(49);
+  it("has 53 markets matching the rulebook (49 plus the four Phoenix FX pairs listed 2026-12-15)", () => {
+    expect(WHITELIST).toHaveLength(53);
     expect(isWhitelisted("SOL-PERP")).toBe(true);
     expect(isWhitelisted("xrp")).toBe(false);
     expect(isWhitelisted("ANTHROPIC")).toBe(false);

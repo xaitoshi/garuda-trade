@@ -6,10 +6,11 @@ export const usdSigned = (n: number, d = 0): string => `${n < 0 ? "-" : "+"}$${M
 export const num = (n: number, d = 2): string => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 /**
- * Decimals Phoenix quotes its FX perps in (read from the live books: EURUSD 1.07706, USDJPY 161.871).
+ * Decimals Phoenix quotes its FX perps in (read from the live books: EURUSD 1.07706, USDJPY 161.871, USDKRW 1348.62,
+ * USDCHF 0.87016, USDCAD 1.44432, AUDUSD 0.64246).
  * Every other market keeps the magnitude rule in px().
  */
-const FX_DECIMALS: Record<string, number> = { EURUSD: 5, GBPUSD: 5, USDJPY: 3 };
+const FX_DECIMALS: Record<string, number> = { EURUSD: 5, GBPUSD: 5, USDJPY: 3, USDKRW: 2, USDCHF: 5, USDCAD: 5, AUDUSD: 5 };
 
 /** Fixed price decimals for a market that has them (the FX pairs), else undefined. "EURUSD-PERP" works too. */
 export const priceDecimals = (symbol?: string): number | undefined => (symbol ? FX_DECIMALS[symbol.trim().toUpperCase().replace(/-?PERP$/, "")] : undefined);

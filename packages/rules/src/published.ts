@@ -101,6 +101,13 @@ export const NEXT_TIER: Record<ScalingTier, ScalingTier | undefined> = {
 /** FX markets the firm will route when funded live routing is on. Also on the sim whitelist at 25x. */
 export const FUNDED_LIVE_MARKETS = ["EURUSD", "GBPUSD", "USDJPY"] as const;
 
+/**
+ * Every Phoenix FX perp on the sim whitelist (class fx, FX_LEVERAGE). The first three are the funded routing default; the
+ * four Phoenix listed on 2026-12-15 (USDKRW, USDCHF, USDCAD, AUDUSD) are evaluation-only until Anthony adds them to the
+ * FUNDED_LIVE_MARKETS allowlist (docs/prd/phoenix-fx-markets.md).
+ */
+export const FX_MARKETS = [...FUNDED_LIVE_MARKETS, "USDKRW", "USDCHF", "USDCAD", "AUDUSD"] as const;
+
 export const FX_LEVERAGE = 25;
 
 export const RULES_CHANGELOG: readonly { date: string; version: string; changes: readonly string[] }[] = [

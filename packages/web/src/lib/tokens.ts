@@ -49,4 +49,8 @@ export const TOKEN_ICONS: Record<string, string> = {
   EURUSD: "EURUSD.svg",
   GBPUSD: "GBPUSD.svg",
   USDJPY: "USDJPY.svg",
+  USDKRW: "USDKRW.svg",
+  USDCHF: "USDCHF.svg",
+  USDCAD: "USDCAD.svg",
+  AUDUSD: "AUDUSD.svg",
 };

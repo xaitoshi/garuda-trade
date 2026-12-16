@@ -69,3 +69,29 @@ describe("closed market text", () => {
     expect(closedText("something_else")).toBe("Closed: something else");
   });
 });
+
+describe("FX pairs Phoenix listed on 2026-12-15", () => {
+  it("print at the decimals Phoenix quotes: USDKRW 2, USDCHF/USDCAD/AUDUSD 5", () => {
+    expect(px(1348.62, "USDKRW")).toBe("1,348.62");
+    expect(px(0.87016, "USDCHF")).toBe("0.87016");
+    expect(px(1.44432, "USDCAD")).toBe("1.44432");
+    expect(px(0.64246, "AUDUSD")).toBe("0.64246");
+    expect(px(0.64246, "AUDUSD-PERP")).toBe("0.64246");
+    for (const [s, d] of [["USDKRW", 2], ["USDCHF", 5], ["USDCAD", 5], ["AUDUSD", 5]] as const) expect(priceDecimals(s)).toBe(d);
+  });
+
+  it("have icon art", () => {
+    for (const s of ["USDKRW", "USDCHF", "USDCAD", "AUDUSD"]) expect(TOKEN_ICONS[s]).toBe(s + ".svg");
+  });
+
+  it("size in steps the Phoenix base lot accepts (lots: USDKRW 0.0001, USDCHF 1, USDCAD 0.1, AUDUSD 1)", () => {
+    expect(sizeStep(1348.62)).toBeCloseTo(0.0001, 10);
+    expect(sizeStep(0.87016)).toBe(1);
+    expect(sizeStep(1.44432)).toBeCloseTo(0.1, 10);
+    expect(sizeStep(0.64246)).toBe(1);
+    expect(roundSize(7.41239, 1348.62)).toBe(7.4123);
+    expect(roundSize(11492.7, 0.87016)).toBe(11492);
+    expect(roundSize(6923.48, 1.44432)).toBe(6923.4);
+    expect(roundSize(15565.9, 0.64246)).toBe(15565);
+  });
+});
