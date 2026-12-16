@@ -422,3 +422,12 @@
   :root main .chart-orders .co-tag button.co-arm{min-width:36px;height:32px;font-size:12px}
   :root main .chart-orders .co.pos .co-tag{height:32px}
 }
+/* Profit target outside the plot: the same gold chip, pinned to that edge, with no line across the candles. */
+:root main .chart-orders .co.target[data-placement="above"],
+:root main .chart-orders .co.target[data-placement="below"]{top:0;bottom:0;height:auto;transform:none}
+:root main .chart-orders .co.target[data-placement="above"]::before,
+:root main .chart-orders .co.target[data-placement="below"]::before{display:none}
+:root main .chart-orders .co.target[data-placement="above"] .co-tag{top:6px;transform:none}
+:root main .chart-orders .co.target[data-placement="below"] .co-tag{top:auto;bottom:6px;transform:none}
+:root main .chart-orders .co.target[data-placement="above"] .co-tag > span:first-child::before{content:"↑";margin-right:4px}
+:root main .chart-orders .co.target[data-placement="below"] .co-tag > span:first-child::before{content:"↓";margin-right:4px}

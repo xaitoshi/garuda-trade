@@ -2,9 +2,24 @@ import type { ChallengeState, Position } from "./types";
 
 /**
  * How far the profit-target price may sit from the entry or the mark before it is hidden.
- * A level beyond a double (or under a half) flattens the candles, so it is not drawn.
+ * A level beyond a double (or under a half) is not drawn at all.
  */
 export const EVAL_TARGET_PRICE_SPAN = 2;
+
+/** Where a target that is already allowed on the chart is drawn. */
+export type EvalTargetPlacement = "line" | "above" | "below";
+
+/**
+ * `priceY` is the target's pixel on the plot, 0 at the top. `paneHeight` is the plot height.
+ * Inside the plot the gold line is drawn. Past the top or bottom edge the chip pins there,
+ * and the price scale is left to the candles and the resting orders.
+ */
+export function evalTargetPlacement(priceY: number, paneHeight: number): EvalTargetPlacement | undefined {
+  if (!Number.isFinite(priceY) || !Number.isFinite(paneHeight) || !(paneHeight > 0)) return undefined;
+  if (priceY < 0) return "above";
+  if (priceY > paneHeight) return "below";
+  return "line";
+}
 
 /** Visible chip. Does not say the evaluation passes. */
 export const EVAL_TARGET_LABEL = "Profit target";
