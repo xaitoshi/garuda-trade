@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { createPhoenixClient, createPhoenixWsClient, toWebSocketUrl } from "@ellipsis-labs/rise";
-import type { L2Book, Level } from "@garuda/sim-engine";
+import { DEFAULT_BOOK_MAX_AGE_MS, warnBookMismatch, type L2Book, type Level } from "@garuda/sim-engine";
+import { acceptBookUpdate, assessStreamBook, exchangeTimestampMs } from "./stream-book.js";
 import { TIMEFRAME_MS, type Candle, type CandleTimeframe, type MarketDataProvider, type MarketInfo, type MarketSnapshot, type MarketTrade } from "./types.js";
 
 export interface PhoenixProviderOptions {
@@ -23,6 +24,8 @@ interface LiveMarket {
   bids?: Level[];
   asks?: Level[];
   bookAt: number;
+  /** Venue time of the stored book, ms. A morning snapshot must not look fresh just because the frame arrived now. */
+  bookExchangeTs?: number;
   slot?: number;
   mark?: number;
   markAt: number;
@@ -30,14 +33,6 @@ interface LiveMarket {
   abort: AbortController;
   ready: Promise<void>;
 }
-
-/**
- * The socket only sends when something changes, so a quiet market can go a while without a message. A book older than
- * this is no longer trusted and the REST path answers instead; a mark that old falls back to the book mid.
- */
-const LIVE_STALE_MS = 30_000;
-/** A message on any stream within this window means the socket is up. */
-const SOCKET_ALIVE_MS = 3_000;
 /** Markets nobody asked about for this long are unsubscribed. */
 const LIVE_IDLE_MS = 10 * 60_000;
 /** Funding moves slowly: one REST call per market per this period. */
@@ -164,12 +159,26 @@ export class PhoenixSdkProvider implements MarketDataProvider {
       if (this.live.get(symbol) === lm) this.live.delete(symbol);
     };
     void (async () => {
-      for await (const m of ws.l2Book(symbol, abort.signal) as AsyncIterable<{ bids: unknown; asks: unknown; slot: bigint }>) {
+      for await (const m of ws.l2Book(symbol, abort.signal) as AsyncIterable<{ bids: unknown; asks: unknown; slot: bigint; ts?: number }>) {
+        const t = this.now();
+        const exchangeTs = exchangeTimestampMs(m.ts);
+        const slot = Number(m.slot) || undefined;
+        this.lastMsgAt = t;
+        // A replayed morning book has an old venue time. Receiving it now must not make it fresh.
+        if (!acceptBookUpdate(lm.slot, slot, exchangeTs, t)) {
+          if (exchangeTs !== undefined && t - exchangeTs > DEFAULT_BOOK_MAX_AGE_MS) {
+            const bid = Array.isArray(m.bids) ? Number((m.bids as [number, number][])[0]?.[0]) : undefined;
+            const ask = Array.isArray(m.asks) ? Number((m.asks as [number, number][])[0]?.[0]) : undefined;
+            const mid = bid !== undefined && ask !== undefined && bid > 0 && ask > 0 ? (bid + ask) / 2 : undefined;
+            warnBookMismatch({ symbol, mid, mark: lm.mark, ageMs: t - exchangeTs, reason: "stale_book" }, t);
+          }
+          continue;
+        }
         lm.bids = levels(m.bids);
         lm.asks = levels(m.asks);
-        lm.slot = Number(m.slot) || undefined;
-        lm.bookAt = this.now();
-        this.lastMsgAt = lm.bookAt;
+        lm.slot = slot;
+        lm.bookAt = t;
+        lm.bookExchangeTs = exchangeTs;
         gotBook();
       }
     })().catch(() => {}).finally(drop);
@@ -225,17 +234,29 @@ export class PhoenixSdkProvider implements MarketDataProvider {
       const lm = this.watch(symbol);
       if (!lm.bookAt) await lm.ready;
       const t = this.now();
-      // the socket only sends changes: while it is alive (any message lately) a quiet book is simply unchanged, so it is
-      // current now; if the socket has gone quiet, REST answers instead
-      if (lm.bids?.length && lm.asks?.length && t - lm.bookAt < LIVE_STALE_MS && t - this.lastMsgAt < SOCKET_ALIVE_MS) {
-        const mid = (lm.bids[0]![0] + lm.asks[0]![0]) / 2;
-        const mark = lm.mark !== undefined && t - lm.markAt < LIVE_STALE_MS ? lm.mark : mid;
+      const decision = assessStreamBook({
+        now: t,
+        bookAt: lm.bookAt,
+        exchangeTs: lm.bookExchangeTs,
+        lastMsgAt: this.lastMsgAt,
+        bestBid: lm.bids?.[0]?.[0],
+        bestAsk: lm.asks?.[0]?.[0],
+        mark: lm.mark,
+        markAt: lm.markAt,
+      });
+      if (!decision.use && (decision.reason === "book_mark_divergence" || decision.reason === "stale_book")) {
+        warnBookMismatch({ symbol, mid: decision.mid, mark: decision.mark, ageMs: decision.ageMs, reason: decision.reason }, t);
+        lm.bids = undefined;
+        lm.asks = undefined;
+        lm.bookAt = 0;
+        lm.bookExchangeTs = undefined;
+      } else if (decision.use && lm.bids && lm.asks) {
         const [markets, fundingRateHourly] = await Promise.all([this.markets().catch(() => this.marketsCache?.byKey ?? new Map<string, RawMarket>()), this.fundingRate(symbol)]);
         const st = PhoenixSdkProvider.tradableState(markets.get(symbol));
         return {
           symbol,
-          book: { symbol, bids: lm.bids, asks: lm.asks, ts: lm.bookAt },
-          markPrice: mark,
+          book: { symbol, bids: lm.bids, asks: lm.asks, ts: lm.bookAt, ...(lm.bookExchangeTs ? { exchangeTs: lm.bookExchangeTs } : {}) },
+          markPrice: decision.mark,
           fundingRateHourly,
           tradable: st.tradable,
           tradableReason: st.reason,
@@ -244,9 +265,19 @@ export class PhoenixSdkProvider implements MarketDataProvider {
           slot: lm.slot,
         };
       }
-      // no fresh stream data yet (or the socket is down): fall through to REST
+      // no fresh stream data, a stale venue timestamp, or a mid that is not the mark: REST answers
     }
     return this.restSnapshot(symbol);
+  }
+
+  /** Drop the streamed book so the next snapshot reads REST instead of the levels we just refused. */
+  invalidate(symbolIn: string): void {
+    const lm = this.live.get(normalizeSymbol(symbolIn));
+    if (!lm) return;
+    lm.bids = undefined;
+    lm.asks = undefined;
+    lm.bookAt = 0;
+    lm.bookExchangeTs = undefined;
   }
 
   private async restSnapshot(symbol: string): Promise<MarketSnapshot> {

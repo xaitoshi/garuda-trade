@@ -41,14 +41,35 @@ export function fillOpensOrCloses(f: LedgerFill): boolean {
 }
 
 export interface DailyLedger {
-  /** UTC day -> realized P&L that day (fills net of fees, minus funding paid). */
+  /** UTC day -> realized P&L that day (fills net of fees, minus funding paid, plus trade corrections). */
   dayPnl: Record<string, number>;
-  /** Sorted UTC days with at least one position opened or closed. */
+  /** Sorted UTC days with at least one position opened or closed. A correction alone does not add a day. */
   tradingDays: string[];
 }
 
+/** A `trade_correction` ledger row. `day` wins over `ts` when both are set. */
+export interface LedgerCorrection {
+  ts: number;
+  amount: number;
+  day?: string;
+}
+
+/** Corrections on a ledger. Other adjustment kinds are not day PnL. */
+export function correctionsFromAdjustments(adjustments: readonly { kind: string; amount: number; ts: number; day?: string }[]): LedgerCorrection[] {
+  const out: LedgerCorrection[] = [];
+  for (const a of adjustments) {
+    if (a.kind === "trade_correction") out.push({ ts: a.ts, amount: a.amount, ...(a.day ? { day: a.day } : {}) });
+  }
+  return out;
+}
+
 /** Build the per-day realized ledger, optionally only from `since` (exclusive), e.g. the last payout sweep. */
-export function dailyLedger(fills: readonly LedgerFill[], funding: readonly LedgerFunding[] = [], since?: number): DailyLedger {
+export function dailyLedger(
+  fills: readonly LedgerFill[],
+  funding: readonly LedgerFunding[] = [],
+  since?: number,
+  corrections: readonly LedgerCorrection[] = [],
+): DailyLedger {
   const dayPnl: Record<string, number> = {};
   const days = new Set<string>();
   const after = (ts: number) => since === undefined || ts > since;
@@ -62,6 +83,11 @@ export function dailyLedger(fills: readonly LedgerFill[], funding: readonly Ledg
     if (!after(p.ts)) continue;
     const d = utcDay(p.ts);
     dayPnl[d] = (dayPnl[d] ?? 0) - p.amount;
+  }
+  for (const c of corrections) {
+    if (!after(c.ts)) continue;
+    const d = c.day && /^\d{4}-\d{2}-\d{2}$/.test(c.day) ? c.day : utcDay(c.ts);
+    dayPnl[d] = (dayPnl[d] ?? 0) + c.amount;
   }
   return { dayPnl, tradingDays: [...days].sort() };
 }

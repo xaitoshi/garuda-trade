@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { MarketDataProvider, MarketSnapshot } from "@garuda/market-data";
+import { bookFitForFill, type MarketDataProvider, type MarketSnapshot } from "@garuda/market-data";
 import {
   CIRCUIT_BREAKER,
   COMMON_RULES,
@@ -7,6 +7,8 @@ import {
   WHITELIST,
   assetClassOf,
   checkOrderLeverage,
+  bookMarkDivergenceLimit,
+  correctionsFromAdjustments,
   dailyLedger,
   fundedProgress,
   isWhitelisted,
@@ -18,7 +20,7 @@ import {
   type RiskMonitorState,
   type TierId,
 } from "@garuda/risk-engine";
-import { SimAccount, SimEngine, type Fill, type L2Book, type Order } from "@garuda/sim-engine";
+import { booksSafeToWalk, DEFAULT_BOOK_MAX_AGE_MS, SimAccount, SimEngine, type Fill, type FillContext, type L2Book, type Order } from "@garuda/sim-engine";
 import { ChallengeService, ServiceError } from "../service.js";
 import { runBacktest, signalsFromTemplate, TIMEFRAMES, type BacktestResult, type CandleBar, type SimOrder, type TemplateName, type TemplateParams, type Timeframe } from "./backtest.js";
 import { backtestListItem, summarizeBacktest, type BacktestListItem, type BacktestStats } from "./stats.js";
@@ -407,7 +409,7 @@ export class TradingService {
     if (actor.key?.mode === "connected") return this.flattenConnected(actor.key);
     const rt = await this.paperFor(actor);
     await this.markPaper(rt);
-    const fills = this.engine.closeAll(rt.account, rt.books, this.now());
+    const fills = this.engine.closeAll(rt.account, this.paperBooks(rt), this.now());
     this.evaluatePaper(rt, this.now());
     await this.persist(rt);
     await this.log(actor.key, "flatten", {}, { fills: fills.length }, rt.id);
@@ -484,9 +486,15 @@ export class TradingService {
     const symbol = normalizeSymbol(order.symbol);
     if (!isWhitelisted(symbol) && !order.reduceOnly) throw new ServiceError(422, "market_not_whitelisted", `${symbol} is not on the Garuda list`);
     await this.markPaper(rt, symbol);
-    const snap = rt.books.get(symbol) ? await this.market.snapshot(symbol) : await this.market.snapshot(symbol);
-    rt.books.set(symbol, snap.book);
+    const raw = await this.market.snapshot(symbol);
+    const fit = await bookFitForFill(this.market, raw, this.now(), { maxDivergence: bookMarkDivergenceLimit(symbol), maxBookAgeMs: DEFAULT_BOOK_MAX_AGE_MS });
+    const snap = fit.snap;
+    if (fit.check.ok) rt.books.set(symbol, snap.book);
+    else rt.books.delete(symbol);
     this.gateBook(order, snap);
+    if (!fit.check.ok && order.type !== "limit") {
+      throw new ServiceError(422, fit.check.reason ?? "book_mark_divergence", "The order book does not match the mark. The order was not filled.");
+    }
     const reduceOnly = order.reduceOnly ?? false;
     const mark = snap.markPrice;
     this.assertCaps(actor.key, order, mark, rt.risk.state.startOfDayBalance, rt.account.equity(), reduceOnly);
@@ -501,7 +509,7 @@ export class TradingService {
     }
     const wasFlat = rt.account.positionSize(symbol) === 0;
     this.engine.accrueFunding(rt.account, symbol, mark, snap.fundingRateHourly, this.now());
-    const res = this.engine.submit(rt.account, { symbol, side: order.side, size: order.size, type: order.type === "limit" ? "limit" : "market", limitPrice: order.limitPrice, reduceOnly }, snap.book, this.now());
+    const res = this.engine.submit(rt.account, { symbol, side: order.side, size: order.size, type: order.type === "limit" ? "limit" : "market", limitPrice: order.limitPrice, reduceOnly }, snap.book, this.now(), this.paperCtx(snap));
     if (wasFlat && rt.account.positionSize(symbol) !== 0) this.engine.startFundingClock(rt.account, symbol, this.now());
     if (res.order.status === "rejected") {
       await this.log(actor.key, "place", order, { accepted: false, reason: res.order.rejectReason }, rt.id);
@@ -511,6 +519,19 @@ export class TradingService {
     await this.persist(rt);
     await this.log(actor.key, "place", { symbol, side: order.side, size: order.size, type: order.type }, { accepted: true, orderId: res.order.id, fills: res.fills.length }, rt.id);
     return { accepted: true, order: res.order, fills: res.fills, account: this.paperView(rt) };
+  }
+
+  private paperCtx(snap: { symbol: string; markPrice: number }): FillContext {
+    return { markPrice: snap.markPrice, maxDivergence: bookMarkDivergenceLimit(snap.symbol), maxBookAgeMs: DEFAULT_BOOK_MAX_AGE_MS };
+  }
+
+  private paperBooks(rt: { account: SimAccount; books: Map<string, L2Book> }, now = this.now()): Map<string, L2Book> {
+    return booksSafeToWalk(
+      rt.books,
+      (s) => rt.account.markOf(s),
+      now,
+      (s) => ({ maxDivergence: bookMarkDivergenceLimit(s), maxBookAgeMs: DEFAULT_BOOK_MAX_AGE_MS }),
+    );
   }
 
   private gateBook(order: { symbol: string; reduceOnly?: boolean }, snap: MarketSnapshot) {
@@ -528,6 +549,8 @@ export class TradingService {
     const ledger = dailyLedger(
       rt.account.fills.map((f) => ({ ts: f.ts, side: f.side, size: f.size, realizedPnl: f.realizedPnl, fee: f.fee, positionAfter: f.positionAfter })),
       rt.account.fundingPayments.map((p) => ({ ts: p.ts, amount: p.amount })),
+      undefined,
+      correctionsFromAdjustments(rt.account.adjustments),
     );
     const progress = fundedProgress({
       startingBalance: rt.account.startingBalance,
@@ -543,7 +566,7 @@ export class TradingService {
       gatesMet: progress.daysMet && progress.bestDay.ok,
     });
     if (events.some((e) => e.type === "breach") && rt.account.positions.size > 0) {
-      this.engine.closeAll(rt.account, rt.books, now);
+      this.engine.closeAll(rt.account, this.paperBooks(rt, now), now);
     }
     return events;
   }
@@ -552,11 +575,17 @@ export class TradingService {
     const symbols = new Set<string>([...rt.account.positions.keys(), ...rt.account.openOrders().map((o) => o.symbol)]);
     if (extra) symbols.add(normalizeSymbol(extra));
     for (const symbol of symbols) {
-      const snap = await this.market.snapshot(symbol);
-      rt.books.set(symbol, snap.book);
+      const raw = await this.market.snapshot(symbol);
+      const fit = await bookFitForFill(this.market, raw, this.now(), { maxDivergence: bookMarkDivergenceLimit(symbol), maxBookAgeMs: DEFAULT_BOOK_MAX_AGE_MS });
+      const snap = fit.snap;
       rt.account.setMark(symbol, snap.markPrice);
       this.engine.accrueFunding(rt.account, symbol, snap.markPrice, snap.fundingRateHourly, this.now());
-      this.engine.onBook(rt.account, snap.book, this.now());
+      if (!fit.check.ok) {
+        rt.books.delete(symbol);
+        continue;
+      }
+      rt.books.set(symbol, snap.book);
+      this.engine.onBook(rt.account, snap.book, this.now(), undefined, this.paperCtx(snap));
     }
     this.evaluatePaper(rt, this.now());
   }

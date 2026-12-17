@@ -108,6 +108,12 @@ const orderBody = z
 
 const payoutStatusEnum = z.enum(["pending_approval", "approved", "sending", "submitted", "paid", "rejected", "failed"]);
 const rejectPayoutBody = z.object({ reason: z.string().trim().min(1).max(500) });
+const correctionBody = z.object({
+  amount: z.number().finite().refine((n) => n !== 0, "amount must be non-zero"),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  reason: z.string().trim().min(1).max(500),
+  reference: z.string().trim().min(1).max(200).optional(),
+});
 const claimStatusQuery = z.enum(["under_review", "approved", "rejected"]).optional();
 const airdropBody = z.object({
   wallet: z.string().min(32).max(44),
@@ -1297,6 +1303,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       pageSize: z.coerce.number().int().min(1).max(100).optional(),
     });
     app.get("/admin/accounts", async (req) => listAccounts(svc, accountsQuery.parse(req.query ?? {}), await claimCodeByChallenge()));
+    app.post<{ Params: { id: string } }>("/admin/challenges/:id/corrections", async (req) => {
+      const body = correctionBody.parse(req.body ?? {});
+      return svc.applyTradeCorrection(req.params.id, body);
+    });
     app.get<{ Params: { id: string } }>("/admin/accounts/:id", async (req) => {
       const detail = await accountDetail(svc, req.params.id, (await claimCodeByChallenge()).get(req.params.id));
       if (!detail) throw new ServiceError(404, "not_found", "No account with that id");

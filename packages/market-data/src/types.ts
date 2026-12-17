@@ -62,4 +62,6 @@ export interface MarketDataProvider {
   /** Returns true if the upstream is reachable. Never throws. */
   ping(): Promise<boolean>;
   close(): Promise<void>;
+  /** Drop a cached book so the next snapshot is read again. Used when a book must not be filled. */
+  invalidate?(symbol: string): void;
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FundedLivePort } from "./funded-live-port.js";
 import { deriveKnightState, isKnightTier, isLive, type KnightHistoryRow, type KnightInfo, type KnightNft, type KnightTier, type MintKnightResult } from "@garuda/chain";
-import type { MarketDataProvider, MarketSnapshot } from "@garuda/market-data";
+import { bookFitForFill, type MarketDataProvider, type MarketSnapshot } from "@garuda/market-data";
 import {
   CIRCUIT_BREAKER,
   COMMON_RULES,
@@ -15,6 +15,8 @@ import {
   levelProgress,
   checkOrderLeverage,
   checkRevive,
+  bookMarkDivergenceLimit,
+  correctionsFromAdjustments,
   dailyLedger,
   demoRestartAt,
   fundedProgress,
@@ -45,10 +47,15 @@ import {
   type TierId,
 } from "@garuda/risk-engine";
 import {
+  booksSafeToWalk,
+  checkBook,
+  DEFAULT_BOOK_MAX_AGE_MS,
   SimAccount,
   SimEngine,
+  type BookGuardOptions,
   type EngineOptions,
   type Fill,
+  type FillContext,
   type L2Book,
   type Order,
   type OrderRequest,
@@ -939,8 +946,9 @@ export class ChallengeService {
     ch.dataSource = results[0]?.[1].source ?? ch.dataSource;
     const newFills: Fill[] = [];
     for (const [sym, snap] of results) {
-      snaps.set(sym, snap);
-      newFills.push(...this.applySnapshot(ch, snap, t));
+      const applied = await this.applySnapshot(ch, snap, t);
+      snaps.set(sym, applied.snap);
+      newFills.push(...applied.fills);
     }
     this.logFills(ch, newFills);
     this.attachTakeProfits(ch, newFills);
@@ -950,10 +958,32 @@ export class ChallengeService {
   }
 
   /** Ingest one snapshot: marks, funding accrual, resting-order fills (leverage re-checked at fill time). */
-  private applySnapshot(ch: Challenge, snap: MarketSnapshot, t: number): Fill[] {
-    this.ingest(ch, snap);
-    this.engine.accrueFunding(ch.account, snap.symbol, snap.markPrice, snap.fundingRateHourly, t);
-    return this.engine.onBook(ch.account, snap.book, t, this.fillGate(ch, t));
+  private async applySnapshot(ch: Challenge, snap: MarketSnapshot, t: number): Promise<{ snap: MarketSnapshot; fills: Fill[] }> {
+    const guarded = await bookFitForFill(this.market, snap, t, this.bookOpts(snap.symbol));
+    const use = guarded.snap;
+    this.ingest(ch, use);
+    this.engine.accrueFunding(ch.account, use.symbol, use.markPrice, use.fundingRateHourly, t);
+    if (!guarded.check.ok) return { snap: use, fills: [] };
+    return { snap: use, fills: this.engine.onBook(ch.account, use.book, t, this.fillGate(ch, t), this.fillCtx(use)) };
+  }
+
+  private bookOpts(symbol: string): BookGuardOptions {
+    return { maxDivergence: bookMarkDivergenceLimit(symbol), maxBookAgeMs: DEFAULT_BOOK_MAX_AGE_MS };
+  }
+
+  private fillCtx(snap: { symbol: string; markPrice: number }): FillContext {
+    return { markPrice: snap.markPrice, ...this.bookOpts(snap.symbol) };
+  }
+
+  /** Live funded venue orders are priced by the venue. Every other fill walks our book and is guarded. */
+  private bookFillsAreSimulated(ch: Challenge): boolean {
+    const live = this.fundedLive?.();
+    const funded = ch.stage === "funded" && ch.tier !== "demo";
+    return !live || live.mode !== "live" || !funded;
+  }
+
+  private booksForClose(ch: Challenge, t: number): Map<string, L2Book> {
+    return booksSafeToWalk(ch.books, (s) => ch.account.markOf(s), t, (s) => this.bookOpts(s));
   }
 
   private ingest(ch: Challenge, snap: MarketSnapshot): void {
@@ -1030,11 +1060,13 @@ export class ChallengeService {
       if (!book) continue;
       const ts = fills.find((f) => f.orderId === orderId)!.ts;
       const exit = o.side === "buy" ? "sell" : "buy";
+      const mark = ch.account.markOf(o.symbol);
+      const ctx = mark ? { markPrice: mark, ...this.bookOpts(o.symbol) } : undefined;
       if (o.takeProfit !== undefined) {
-        const tp = this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "limit", limitPrice: o.takeProfit, reduceOnly: true }, book, ts);
+        const tp = this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "limit", limitPrice: o.takeProfit, reduceOnly: true }, book, ts, ctx);
         if (tp.fills.length) this.logFills(ch, tp.fills);
       }
-      if (o.stopLoss !== undefined) this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "stop", triggerPrice: o.stopLoss, reduceOnly: true }, book, ts);
+      if (o.stopLoss !== undefined) this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "stop", triggerPrice: o.stopLoss, reduceOnly: true }, book, ts, ctx);
     }
   }
 
@@ -1081,7 +1113,7 @@ export class ChallengeService {
       for (const o of ch.account.openOrders()) this.engine.cancel(ch.account, o.id, t);
     }
     if (events.some((e) => e.type === "breach")) {
-      const forced = this.engine.closeAll(ch.account, ch.books, t);
+      const forced = this.engine.closeAll(ch.account, this.booksForClose(ch, t), t);
       combat.push(...this.logFills(ch, forced));
       ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
     }
@@ -1108,7 +1140,7 @@ export class ChallengeService {
           const held = ch.books.get(snap.symbol);
           if (held && snap.book.ts < held.ts) return;
           const t = this.now();
-          const fills = this.applySnapshot(ch, snap, t);
+          const { fills } = await this.applySnapshot(ch, snap, t);
           this.logFills(ch, fills);
           this.attachTakeProfits(ch, fills);
           const risk = this.evaluateRisk(ch, t);
@@ -1140,7 +1172,8 @@ export class ChallengeService {
   ): Promise<OrderResult | { rejected: string }> {
     const live = this.fundedLive?.();
     const funded = ch.stage === "funded" && ch.tier !== "demo";
-    if (!live || live.mode === "disabled" || !funded) return this.engine.submit(ch.account, req, snap.book, t);
+    const ctx = this.fillCtx(snap);
+    if (!live || live.mode === "disabled" || !funded) return this.engine.submit(ch.account, req, snap.book, t, ctx);
     const key = clientOrderId?.trim() || `auto_${ch.id}_${ch.account.seq + 1}`;
     const intent = {
       challengeId: ch.id,
@@ -1157,7 +1190,7 @@ export class ChallengeService {
     };
     if (live.mode === "dry_run") {
       await live.recordDryRun(intent).catch(() => undefined);
-      return this.engine.submit(ch.account, req, snap.book, t);
+      return this.engine.submit(ch.account, req, snap.book, t, ctx);
     }
     if (req.type === "stop") return { rejected: "live_routing_stop_unsupported" };
     if (req.type !== "market" && req.type !== "limit") return { rejected: "live_routing_market_only" };
@@ -1192,9 +1225,20 @@ export class ChallengeService {
     const holdsPosition = ch.account.positionSize(symbol) !== 0;
     if (!isWhitelisted(symbol) && !(reduceOnly && holdsPosition)) return this.reject(ch, "market_not_whitelisted");
 
-    const snap = snaps.get(symbol) ?? (await this.market.snapshot(symbol));
-    this.ingest(ch, snap);
     const t = this.now();
+    let snap = snaps.get(symbol);
+    if (!snap) {
+      const guarded = await bookFitForFill(this.market, await this.market.snapshot(symbol), t, this.bookOpts(symbol));
+      snap = guarded.snap;
+      if (input.type === "market" && this.bookFillsAreSimulated(ch) && !guarded.check.ok) {
+        this.ingest(ch, snap);
+        return this.reject(ch, guarded.check.reason ?? "book_mark_divergence");
+      }
+    } else if (input.type === "market" && this.bookFillsAreSimulated(ch)) {
+      const check = checkBook(snap.book, snap.markPrice, t, this.bookOpts(symbol));
+      if (!check.ok) return this.reject(ch, check.reason ?? "book_mark_divergence");
+    }
+    this.ingest(ch, snap);
 
     if (!reduceOnly) {
       if (this.haltedSymbols.has(symbol)) return this.reject(ch, "feed_halted");
@@ -1366,7 +1410,7 @@ export class ChallengeService {
             ch.combatLog.push({ ts: at, kind: "dawn", text: `${ch.knight} falls dormant after ${DORMANCY.dormantAfterDays} idle days` });
           } else {
             ch.archivedAt = at;
-            const forced = this.engine.closeAll(ch.account, ch.books, at);
+            const forced = this.engine.closeAll(ch.account, this.booksForClose(ch, at), at);
             this.logFills(ch, forced);
             ch.risk.syncFinal(ch.account.balance, ch.account.equity(), at);
             ch.combatLog.push({ ts: at, kind: "dawn", text: `${ch.knight} is archived after ${DORMANCY.archiveAfterDays} dormant days` });
@@ -1426,7 +1470,7 @@ export class ChallengeService {
 
   /** Per-UTC-day realized P&L and trading days, from the ledger (fills and funding). */
   private ledgerOf(ch: Challenge, since?: number): DailyLedger {
-    return dailyLedger(ch.account.fills, ch.account.fundingPayments, since);
+    return dailyLedger(ch.account.fills, ch.account.fundingPayments, since, correctionsFromAdjustments(ch.account.adjustments));
   }
 
   /** Progress on the four Path to Funded pass requirements (rulebook section 9). */
@@ -1654,6 +1698,38 @@ export class ChallengeService {
     });
   }
 
+  /**
+   * Credit or debit an account for a fill that should not have stood. Append-only: the fills stay, and this row is
+   * replayed into the balance. The same reference cannot be applied twice. The PnL lands on `day`, not on a new
+   * trading day. Risk state is updated to the new equity; a wounded account is not reopened.
+   */
+  async applyTradeCorrection(
+    id: string,
+    input: { amount: number; day: string; reason: string; reference?: string },
+  ): Promise<{ applied: true; id: string; balance: number; state: ChallengeState }> {
+    const ch = await this.get(id);
+    return this.mutate(ch, async () => {
+      const day = input.day.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ServiceError(400, "bad_day", "day is a UTC date YYYY-MM-DD");
+      const ts = Date.parse(`${day}T12:00:00.000Z`);
+      if (!Number.isFinite(ts) || new Date(ts).toISOString().slice(0, 10) !== day) throw new ServiceError(400, "bad_day", "day is not a real UTC date");
+      if (!Number.isFinite(input.amount) || input.amount === 0) throw new ServiceError(400, "bad_amount", "amount is a non-zero number of USD");
+      const reason = input.reason.trim();
+      if (!reason || reason.length > 500) throw new ServiceError(400, "bad_reason", "A reason is required");
+      const reference = input.reference?.trim() ?? "";
+      if (reference.length > 200) throw new ServiceError(400, "bad_reference", "reference is too long");
+      const adjId = reference ? `trade_correction:${reference}` : `trade_correction:${randomUUID()}`;
+      if (ch.account.hasAdjustment(adjId)) throw new ServiceError(409, "correction_exists", "This correction was already applied");
+      const applied = ch.account.applyAdjustment({ id: adjId, kind: "trade_correction", amount: input.amount, ref: reference || adjId, ts, reason, day });
+      if (!applied) throw new ServiceError(409, "correction_exists", "This correction was already applied");
+      const t = this.now();
+      ch.combatLog.push({ ts: t, kind: "dawn", amount: input.amount, text: reason });
+      if (ch.risk.status === "active") this.evaluateRisk(ch, t);
+      else ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
+      return { applied: true, id: adjId, balance: ch.account.balance, state: this.view(ch) };
+    });
+  }
+
   /** Give a rejected payout's profit back (a positive ledger adjustment). Idempotent; a no-op when nothing was swept. */
   async payoutReverse(id: string, payoutId: string, sweepUsd: number): Promise<boolean> {
     const ch = await this.get(id);
@@ -1695,6 +1771,7 @@ export class ChallengeService {
     let n = 0;
     for (const f of ch.account.fills.slice(sc.fillsFrom ?? 0)) n += f.realizedPnl - f.fee;
     for (const p of ch.account.fundingPayments.slice(sc.fundingFrom ?? 0)) n -= p.amount;
+    for (const a of ch.account.adjustments) if (a.kind === "trade_correction" && a.ts >= (sc.levelSince ?? 0)) n += a.amount;
     return n;
   }
 

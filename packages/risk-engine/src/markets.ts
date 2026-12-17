@@ -72,6 +72,23 @@ export function assetClassOf(symbol: string): AssetClass | undefined {
  */
 export const LEVERAGE_CAP_BY_SYMBOL: Readonly<Record<string, number>> = { USDKRW: 5 };
 
+/**
+ * Max |book mid − mark| / mark before a book is unfit to fill.
+ * 1% everywhere, 0.5% on commodities: the recorded gold book sits on the mark, and a 16 Dec gold book
+ * 1.4% above the mark was a stale book, not a traded price. USDKRW's ~50 bps spread is mid-to-mid width;
+ * its mid and mark differ by well under 1%.
+ */
+export const BOOK_MARK_DIVERGENCE_BY_CLASS: Partial<Record<AssetClass, number>> = {
+  commodity_major: 0.005,
+  commodity_other: 0.005,
+};
+
+export function bookMarkDivergenceLimit(symbol: string): number {
+  const c = assetClassOf(symbol);
+  if (!c) return 0.01;
+  return BOOK_MARK_DIVERGENCE_BY_CLASS[c] ?? 0.01;
+}
+
 /** Rulebook leverage cap for a symbol; undefined when not whitelisted. */
 export function leverageCap(symbol: string): number | undefined {
   const sym = normalizeSymbol(symbol);

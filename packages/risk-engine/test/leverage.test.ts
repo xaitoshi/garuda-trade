@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   assetClassOf,
+  bookMarkDivergenceLimit,
   checkOrderLeverage,
   isWhitelisted,
   leverageCap,
@@ -35,6 +36,10 @@ describe("whitelist and caps", () => {
     expect(leverageCap("USDJPY")).toBe(25);
     expect(leverageCap("XRP")).toBeUndefined();
     expect(assetClassOf("HYPE")).toBe("other_crypto");
+    expect(bookMarkDivergenceLimit("GOLD")).toBe(0.005);
+    expect(bookMarkDivergenceLimit("COPPER")).toBe(0.005);
+    expect(bookMarkDivergenceLimit("SOL")).toBe(0.01);
+    expect(bookMarkDivergenceLimit("USDKRW")).toBe(0.01);
     expect(normalizeSymbol(" sol-perp ")).toBe("SOL");
   });
 });

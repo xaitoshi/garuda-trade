@@ -378,10 +378,21 @@ async function insertFunding(q: Queryable, challengeId: string, seq: number, p: 
 }
 
 async function insertAdjustment(q: Queryable, challengeId: string, seq: number, a: BalanceAdjustment) {
-  await q.query("INSERT INTO balance_adjustments (challenge_id, seq, id, kind, amount, ref, ts) VALUES ($1, $2, $3, $4, $5, $6, $7)", [challengeId, seq, a.id, a.kind, a.amount, a.ref, a.ts]);
+  await q.query(
+    "INSERT INTO balance_adjustments (challenge_id, seq, id, kind, amount, ref, ts, reason, day) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    [challengeId, seq, a.id, a.kind, a.amount, a.ref, a.ts, a.reason ?? null, a.day ?? null],
+  );
 }
 
-const rowToAdjustment = (r: Row): BalanceAdjustment => ({ id: String(r.id), kind: r.kind, amount: num(r.amount), ref: String(r.ref), ts: num(r.ts) });
+const rowToAdjustment = (r: Row): BalanceAdjustment => ({
+  id: String(r.id),
+  kind: r.kind,
+  amount: num(r.amount),
+  ref: String(r.ref),
+  ts: num(r.ts),
+  ...(r.reason != null && String(r.reason) !== "" ? { reason: String(r.reason) } : {}),
+  ...(r.day != null && String(r.day) !== "" ? { day: String(r.day) } : {}),
+});
 
 const rowToOrder = (r: Row): Order => ({
   id: String(r.id),

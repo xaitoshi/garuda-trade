@@ -53,4 +53,8 @@ export class OverlayProvider implements MarketDataProvider {
   close(): Promise<void> {
     return this.inner.close();
   }
+
+  invalidate(symbol: string): void {
+    this.inner.invalidate?.(symbol);
+  }
 }

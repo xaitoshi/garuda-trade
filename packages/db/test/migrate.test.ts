@@ -6,7 +6,7 @@ afterAll(() => stopEmbeddedPostgres());
 describe("migrations", () => {
   it("loads numbered .sql files in order and flags pg-only ones", () => {
     const ms = loadMigrations();
-    expect(ms.map((m) => m.id)).toEqual(["001_ledger", "002_auth", "003_account_idempotency", "004_append_only", "005_payment_orders", "006_payouts", "007_payouts_append_only", "008_routing", "009_funded_scaling", "010_early_access", "011_calledit_uploads", "012_order_take_profit", "013_stop_orders", "014_claim_and_funded_live", "015_drop_kyc_claim", "016_funded_subaccounts", "017_trading_api", "018_sandbox_chat", "019_squire_launch", "020_referrals", "021_trader_handles", "022_farcaster_notifications", "023_social", "024_discount_codes", "025_points", "026_page_views", "027_traffic_log_estimates", "028_retired_referral_codes"]);
+    expect(ms.map((m) => m.id)).toEqual(["001_ledger", "002_auth", "003_account_idempotency", "004_append_only", "005_payment_orders", "006_payouts", "007_payouts_append_only", "008_routing", "009_funded_scaling", "010_early_access", "011_calledit_uploads", "012_order_take_profit", "013_stop_orders", "014_claim_and_funded_live", "015_drop_kyc_claim", "016_funded_subaccounts", "017_trading_api", "018_sandbox_chat", "019_squire_launch", "020_referrals", "021_trader_handles", "022_farcaster_notifications", "023_social", "024_discount_codes", "025_points", "026_page_views", "027_traffic_log_estimates", "028_retired_referral_codes", "029_trade_correction"]);
     expect(ms.find((m) => m.id === "004_append_only")!.pgOnly).toBe(true);
     expect(ms.find((m) => m.id === "001_ledger")!.pgOnly).toBe(false);
   });
@@ -20,7 +20,7 @@ describe("migrations", () => {
       }
       expect(await migrate(t.db)).toEqual([]);
       const ids = (await t.db.query<{ id: string }>("SELECT id FROM schema_migrations ORDER BY id")).rows.map((r) => r.id);
-      expect(ids.length).toBe(t.db.kind === "postgres" ? 28 : 25);
+      expect(ids.length).toBe(t.db.kind === "postgres" ? 29 : 26);
       expect(tables).toContain("page_views");
       expect(tables).toContain("traffic_log_estimates");
       expect(tables).toContain("referral_codes");

@@ -442,6 +442,8 @@ const REASONS: Record<string, string> = {
   market_not_whitelisted: "That market is not tradable on Garuda.",
   feed_halted: "Trading in this market is halted: the price feed looks unhealthy.",
   stale_feed: "Market data is stale. Try again in a moment.",
+  stale_book: "The order book is too old to fill against. Try again in a moment.",
+  book_mark_divergence: "The order book does not match the mark, so the order was not filled. Try again in a moment.",
   no_liquidity: "The book has no liquidity on that side right now.",
   "circuit_breaker:spread": "Paused: the spread is unusually wide.",
   "circuit_breaker:depth": "Paused: the book is too thin right now.",

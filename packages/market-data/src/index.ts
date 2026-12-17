@@ -1,4 +1,6 @@
 export * from "./types.js";
+export * from "./stream-book.js";
+export * from "./book-fit.js";
 export * from "./phoenix.js";
 export * from "./replay.js";
 export * from "./overlay.js";

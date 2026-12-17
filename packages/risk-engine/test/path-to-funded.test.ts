@@ -45,6 +45,16 @@ describe("rule 3: trading days", () => {
     expect(l.dayPnl["2026-11-04"]).toBeCloseTo(90, 8);
     expect(dailyLedger(fills, [], D1 + 2000).dayPnl).toEqual({ "2026-11-05": 40 });
   });
+  it("a trade correction lands on its UTC day and does not create a trading day", () => {
+    const fills = roundTrip(0, -206);
+    const bare = dailyLedger(fills);
+    const withCredit = dailyLedger(fills, [], undefined, [{ ts: D1 + 3 * 60 * 60 * 1000, amount: 240.6379, day: "2026-11-04" }]);
+    expect(withCredit.tradingDays).toEqual(bare.tradingDays);
+    expect(withCredit.dayPnl["2026-11-04"]).toBeCloseTo(bare.dayPnl["2026-11-04"]! + 240.6379, 6);
+    const only = dailyLedger([], [], undefined, [{ ts: Date.UTC(2026, 11, 16, 12), amount: 240.6379, day: "2026-12-16" }]);
+    expect(only.tradingDays).toEqual([]);
+    expect(only.dayPnl["2026-12-16"]).toBeCloseTo(240.6379, 6);
+  });
 });
 
 describe("rule 4: best-day rule", () => {
