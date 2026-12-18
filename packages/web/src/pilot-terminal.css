@@ -432,6 +432,12 @@
 :root main .chart-orders .co.target[data-placement="above"] .co-tag > span:first-child::before{content:"↑";margin-right:4px}
 :root main .chart-orders .co.target[data-placement="below"] .co-tag > span:first-child::before{content:"↓";margin-right:4px}
 
+/* LED chart pane only. Tag type, size, and the rest of the terminal stay as they are. The dotted line is drawn on the canvas. */
+:root main .chart-wrap.led{background:#101010}
+:root main .chart-wrap.led .chart-host{background:#101010;touch-action:none;user-select:none}
+:root main .chart-wrap.led .chart-host canvas{display:block;position:absolute;inset:0;width:100%;height:100%}
+:root main .chart-wrap.led .chart-orders .co::before{display:none}
+
 /* Per-pair leverage lock. The chevron still rotates on its own; the lock icon stays upright.
    The readout sits under the size rail, same note scale as the size-unit hint. */
 :root main .lev-btn.is-locked{border-color:#e7c36a66;color:#fff}
