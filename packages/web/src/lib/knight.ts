@@ -31,6 +31,20 @@ export function artKey(tier: TierId): ArtKey {
   return tier === "pixel_knight" ? "pixel" : levelOfTier(tier);
 }
 
+const TIER_LABEL: Record<string, string> = {
+  demo: "Demo",
+  pixel_knight: "Pixel Knight",
+  squire: "Squire",
+  knight: "Knight",
+  paladin: "Paladin",
+  ascended: "Ascended",
+};
+
+/** Screen name of a tier id. `pixel_knight` is "Pixel Knight", never "Pixel_knight". */
+export function tierDisplayName(tier: string): string {
+  return TIER_LABEL[tier] ?? tier;
+}
+
 export const levelName = (l: KnightLevel): string => LEVELS[l - 1]!.name;
 export const tierOfLevel = (l: number): TierId => LEVELS[Math.min(4, Math.max(1, l)) - 1]!.tier;
 

@@ -249,11 +249,17 @@ export function ChallengeMarkets() {
   );
 }
 
+/** FAQ sentence for demo versus the paid ladder. Pixel Knight is the $10 entry, then Squire. */
+export function demoVersusPaidCopy(a: { demoSize: number; pixelFee: number; pixelSize: number; squireFee: number; squireSize: number; ascendedFee: number; ascendedSize: number }): string {
+  return `The demo is a free ${usd(a.demoSize)} practice account with the same risk rules. It does not open a knight and has no payouts. Paid tiers start at ${usd(a.pixelFee)} for a ${usd(a.pixelSize)} Pixel Knight account, then ${usd(a.squireFee)} for a ${usd(a.squireSize)} Squire account, and go up to ${usd(a.ascendedFee)} for a ${usd(a.ascendedSize)} Ascended account. Every tier is open to buy.`;
+}
+
 export function ChallengeFaq() {
   const { common, tiers, rules, scaling } = useGuide();
   const auto = rules?.payouts?.autoApproveUpToUsd ?? 500;
   const min = rules?.payouts?.minUsd ?? common.minPayoutUsd ?? 20;
   const split = pct(rules?.payouts?.split ?? common.profitSplit, 0);
+  const pixel = tiers.pixel_knight;
   const squire = tiers.squire;
   const ascended = tiers.ascended;
   const items: [string, string][] = [
@@ -275,7 +281,7 @@ export function ChallengeFaq() {
     ],
     [
       "What is the difference between demo and paid?",
-      `The demo is a free ${usd(tiers.demo.accountSize)} practice account with the same risk rules. It does not open a knight and has no payouts. Paid tiers start at ${usd(squire.fee)} for a ${usd(squire.accountSize)} Squire account and go up to ${usd(ascended.fee)} for a ${usd(ascended.accountSize)} Ascended account. Every tier is open to buy.`,
+      demoVersusPaidCopy({ demoSize: tiers.demo.accountSize, pixelFee: pixel.fee, pixelSize: pixel.accountSize, squireFee: squire.fee, squireSize: squire.accountSize, ascendedFee: ascended.fee, ascendedSize: ascended.accountSize }),
     ],
     [
       "How do payouts work?",

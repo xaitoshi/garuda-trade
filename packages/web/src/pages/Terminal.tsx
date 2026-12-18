@@ -11,7 +11,7 @@ import { bracketRejectMessage, entryAnchor, entryBracketSideOk, parsePendingId, 
 import { EVAL_TARGET_LABEL, EVAL_TARGET_TITLE, evalPassTargetForAccount, evalTargetAccountFromChallenge } from "../lib/evalPassTarget";
 import { applyTick, breachPrice, changePct } from "../lib/trade";
 import { closedText, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
-import { knightView } from "../lib/knight";
+import { knightView, tierDisplayName } from "../lib/knight";
 import { CANDLE_TF, TF_MS, TF_BARS } from "../lib/timeframes";
 import type { ChallengeState } from "../lib/types";
 import { Gate, Notice } from "../components/Gate";
@@ -75,7 +75,7 @@ function Pick({ desk = false }: { desk?: boolean }) {
         <p className="lede">Demo and evaluation accounts trade here. Funded accounts open on garuda.markets.</p>
         <div className="mini-tiers">
           {all.map((c) => {
-            const kind = c.demo ? "Demo" : c.stage === "funded" ? "Funded" : c.tier.slice(0, 1).toUpperCase() + c.tier.slice(1);
+            const kind = c.demo ? "Demo" : c.stage === "funded" ? "Funded" : tierDisplayName(c.tier);
             return (
             <Link key={c.id} to={`/m/desk/${c.id}`} data-testid="desk-account" data-stage={c.stage}>
               <span>

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { COMMON_RULES, PAID_TIER_ORDER, TIER_ORDER, TIERS } from "@garuda/rules";
-import { artKey, knightCardSrc, knightSrc, knightView, levelOfTier } from "../src/lib/knight";
+import { artKey, knightCardSrc, knightSrc, knightView, levelOfTier, tierDisplayName } from "../src/lib/knight";
+import { soldOutRefundMessage } from "../src/lib/usePurchase";
+import { demoVersusPaidCopy } from "../src/pages/ChallengeInfo";
 import { squireLaunch } from "../src/lib/squire";
 import type { ChallengeState, LaunchStatus } from "../src/lib/types";
 
@@ -30,5 +32,14 @@ describe("Pixel Knight on the web", () => {
     expect(squireLaunch(sq).pill).toBe("40 of 100 left");
     expect(TIERS.pixel_knight.fee).toBe(10);
     expect(TIERS.pixel_knight.accountSize * COMMON_RULES.profitTargetPct).toBe(100);
+  });
+
+  it("names Pixel Knight on the desk, the menu, barracks, the FAQ, and a sold-out refund", () => {
+    expect(tierDisplayName("pixel_knight")).toBe("Pixel Knight");
+    expect(tierDisplayName("squire")).toBe("Squire");
+    expect(tierDisplayName("pixel_knight")).not.toMatch(/_|pixel_knight/);
+    expect(soldOutRefundMessage("pixel_knight")).toBe("Pixel Knight sold out before your payment landed. Your payment is recorded and will be refunded to your wallet.");
+    expect(soldOutRefundMessage("squire")).toMatch(/^Squire sold out/);
+    expect(demoVersusPaidCopy({ demoSize: 5_000, pixelFee: 10, pixelSize: 1_000, squireFee: 39, squireSize: 5_000, ascendedFee: 200, ascendedSize: 25_000 })).toMatch(/\$10 for a \$1,000 Pixel Knight account, then \$39 for a \$5,000 Squire/);
   });
 });
