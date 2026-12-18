@@ -5,6 +5,7 @@ import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react
 import type { Adapter } from "@solana/wallet-adapter-base";
 import { SOLANA_RPC, DEV_WALLET } from "./lib/config";
 import { DevWalletAdapter } from "./lib/devWallet";
+import { ensureInjectedWallets } from "./lib/injectedWallets";
 import { FARCASTER_WALLET_ENABLED, MINIAPP_TRADING, usesFarcasterWallet } from "./lib/farcasterFlag";
 import { FarcasterWalletBoundary } from "./lib/farcasterWallet";
 import { SessionProvider } from "./lib/session";
@@ -40,7 +41,7 @@ import { PageviewTracker } from "./components/PageviewTracker";
 
 function WalletRoot({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const wallets = useMemo<Adapter[]>(() => (DEV_WALLET ? [new DevWalletAdapter()] : []), []);
+  const wallets = useMemo<Adapter[]>(() => ensureInjectedWallets(DEV_WALLET ? [new DevWalletAdapter()] : []), []);
   if (usesFarcasterWallet(pathname, { wallet: FARCASTER_WALLET_ENABLED, trading: MINIAPP_TRADING })) {
     return <FarcasterWalletBoundary wallets={wallets}>{children}</FarcasterWalletBoundary>;
   }

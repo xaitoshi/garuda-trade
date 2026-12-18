@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletReadyState } from "@solana/wallet-adapter-base";
+import { connectMenuModel, currentPageTarget, currentUserAgent, refreshInjectedWallets } from "../lib/injectedWallets";
+import { MobileWalletLinks } from "./MobileWalletLinks";
 import bs58 from "bs58";
 import { api, ApiError, errorText, type ReferralDashboard, type SandboxAccount } from "../lib/api";
 import { shareLink } from "../lib/ref";
@@ -60,6 +61,7 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
 
   useEffect(() => {
     if (!open) return;
+    refreshInjectedWallets();
     const h = document.querySelector("header.top")?.getBoundingClientRect().height ?? 64;
     document.documentElement.style.setProperty("--acct-top", `${Math.round(h)}px`);
     let live = true;
@@ -159,8 +161,10 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
 
   const link = dash?.code ? shareLink(dash.code) : "";
   const activePersonal = (keys ?? []).filter((k) => !k.revokedAt && k.mode === "personal");
-  const otherWallets = wallets.filter((w) => (w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable) && w.adapter.name !== adapterWallet?.adapter.name);
-  const canSwitch = otherWallets.length > 0 || privyEnabled;
+  const page = currentPageTarget();
+  const menu = connectMenuModel({ wallets, userAgent: currentUserAgent(), pageUrl: page.pageUrl, origin: page.origin });
+  const otherWallets = menu.wallets.filter((w) => w.adapter.name !== adapterWallet?.adapter.name);
+  const canSwitch = otherWallets.length > 0 || privyEnabled || menu.mobile != null;
 
   const copyAddress = async () => {
     if (!sessionWallet) return;
@@ -292,13 +296,14 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
           </div>
           {canSwitch && (
             <div className="acct-switch" data-testid="switch-wallet">
-              <div className="lbl">Switch wallet</div>
+              {(otherWallets.length > 0 || privyEnabled) && <div className="lbl">Switch wallet</div>}
               {otherWallets.map((w) => (
                 <button key={w.adapter.name} className="wopt" type="button" onClick={() => { select(w.adapter.name); onClose(); }}>
                   <img src={w.adapter.icon} width={22} height={22} alt="" />
                   {w.adapter.name}
                 </button>
               ))}
+              {menu.mobile && <MobileWalletLinks links={menu.mobile} />}
               {privyEnabled && (
                 <button className="btn btn-ghost btn-sm" type="button" onClick={() => { onClose(); privyLogin(); }}>Email or another wallet</button>
               )}
