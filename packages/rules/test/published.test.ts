@@ -5,7 +5,9 @@ import {
   PAYOUT_ECONOMICS,
   RULES_VERSION,
   SOURCE_URL,
+  TIER_ORDER,
   TIERS,
+  isScalingTier,
   levelSize,
   maxLevel,
   nextStep,
@@ -16,6 +18,7 @@ import {
 describe("published rules", () => {
   it("locks the targets, the daily loss, the drawdown and the split", () => {
     expect(COMMON_RULES).toMatchObject({ dailyLossPct: 0.03, maxDrawdownPct: 0.06, profitTargetPct: 0.1, profitSplit: 0.8, minPayoutUsd: 20 });
+    expect(TIERS.pixel_knight).toMatchObject({ name: "Pixel Knight", accountSize: 1_000, fee: 10, reviveFee: 8, payouts: true });
     expect(TIERS.squire).toMatchObject({ accountSize: 5_000, fee: 39 });
     expect(TIERS.knight.accountSize).toBe(10_000);
     expect(TIERS.paladin.accountSize).toBe(15_000);
@@ -43,13 +46,26 @@ describe("published rules", () => {
   it("publishes the FX allowlist, a source URL and a dated changelog", () => {
     expect(FUNDED_LIVE_MARKETS).toEqual(["EURUSD", "GBPUSD", "USDJPY"]);
     expect(SOURCE_URL).toMatch(/packages\/rules\/src\/published\.ts$/);
-    expect(RULES_VERSION).toBe("1.5.0");
+    expect(RULES_VERSION).toBe("1.6.0");
     const doc = publishedRules();
-    expect(doc.changelog[0]?.date).toBe("2026-12-02");
-    expect(doc.changelog[0]?.version).toBe("1.5.0");
-    expect(doc.changelog[0]?.changes.join(" ")).toMatch(/Ascended is a single \$25,000 level/);
+    expect(doc.changelog[0]?.date).toBe("2026-12-18");
+    expect(doc.changelog[0]?.version).toBe("1.6.0");
+    expect(doc.changelog[0]?.changes.join(" ")).toMatch(/Pixel Knight/);
     expect(doc.changelog[0]?.changes.join(" ")).not.toMatch(/identity|KYC/i);
-    expect(doc.changelog.map((c) => c.date)).toEqual(["2026-12-02", "2026-12-02", "2026-11-30", "2026-11-11", "2026-11-11", "2026-11-04"]);
+    expect(doc.changelog.map((c) => c.date)).toEqual(["2026-12-18", "2026-12-02", "2026-12-02", "2026-11-30", "2026-11-11", "2026-11-11", "2026-11-04"]);
     expect(scalingTable().map((r) => r.tier)).toEqual(["squire", "knight", "paladin", "ascended"]);
+  });
+
+  it("Pixel Knight uses the shared percentages and does not scale", () => {
+    const spec = TIERS.pixel_knight;
+    expect(TIER_ORDER).toEqual(["demo", "pixel_knight", "squire", "knight", "paladin", "ascended"]);
+    expect(spec.accountSize * COMMON_RULES.profitTargetPct).toBe(100);
+    expect(spec.accountSize * COMMON_RULES.dailyLossPct).toBe(30);
+    expect(spec.accountSize * COMMON_RULES.maxDrawdownPct).toBe(60);
+    expect(spec.accountSize * (1 - COMMON_RULES.maxDrawdownPct)).toBe(940);
+    expect(isScalingTier("pixel_knight")).toBe(false);
+    expect(isScalingTier("demo")).toBe(false);
+    expect(isScalingTier("squire")).toBe(true);
+    expect(scalingTable().map((r) => r.tier)).not.toContain("pixel_knight");
   });
 });

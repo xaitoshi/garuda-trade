@@ -8,7 +8,8 @@ import { usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
 import { eligibilityFor } from "../lib/eligibility";
-import { LEVELS, randomKnightName, type KnightLevel } from "../lib/knight";
+import { artKey, levelName, levelOfTier, randomKnightName, type ArtKey } from "../lib/knight";
+import { PAID_TIER_ORDER } from "@garuda/rules";
 import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../lib/tierFacts";
 import { pct, shortAddr, usd } from "../lib/format";
 import { squireLaunch } from "../lib/squire";
@@ -25,10 +26,11 @@ import { earnFor, formatPoints, pointsUsdText, previewPoints, usePoints } from "
 
 export { opensLabel, squireLaunch } from "../lib/squire";
 
-const TINT: Record<string, string> = { demo: "188,182,184", squire: "217,211,212", knight: "143,133,255", paladin: "90,190,255", ascended: "255,150,30" };
-const PAID: TierId[] = ["squire", "knight", "paladin", "ascended"];
+const TINT: Record<string, string> = { demo: "188,182,184", pixel_knight: "92,214,168", squire: "217,211,212", knight: "143,133,255", paladin: "90,190,255", ascended: "255,150,30" };
+const PAID: TierId[] = [...PAID_TIER_ORDER];
 
-const lvl = (t: TierId): KnightLevel => (LEVELS.findIndex((l) => l.tier === t) + 1) as KnightLevel;
+const lvl = (t: TierId): ArtKey => (t === "demo" ? 1 : artKey(t));
+const tierTitle = (t: TierId): string => (t === "pixel_knight" ? "Pixel Knight" : t === "demo" ? "Demo" : levelName(levelOfTier(t)));
 
 export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } = {}) {
   const mini = surface === "mini";
@@ -47,6 +49,8 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const wl = new Set<TierId>(launch?.waitlist ?? []);
   const sq = launch?.squire;
   const sqView = sq ? squireLaunch(sq) : undefined;
+  const pk = launch?.pixelKnight;
+  const pkView = pk ? squireLaunch(pk) : undefined;
   const cardsRef = useRef<HTMLDivElement>(null);
   // A ?tier= link to a waitlisted tier opens its waitlist form instead of checkout.
   useEffect(() => {
@@ -95,10 +99,11 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   if (!rules) return <PageSkeleton kind="cards" />;
   const tiers = rules.tiers;
   const common = rules.common;
-  const saleBlocked = sel === "squire" && sq !== undefined && !sqView?.open;
+  const saleBlocked = (sel === "squire" && sq !== undefined && !sqView?.open) || (sel === "pixel_knight" && pk !== undefined && !pkView?.open);
   const chosen = sel && sel !== "demo" && !wl.has(sel) && !saleBlocked ? tiers[sel] : undefined;
   const elig = chosen ? eligibilityFor(chosen.id) : undefined;
-  const maxQty = maxQuantity({ saleLeft: chosen?.id === "squire" && sq && !sq.testSlot ? sq.left : undefined, walletLeft: allowance?.tier === chosen?.id ? allowance?.left : undefined });
+  const saleLeft = chosen?.id === "squire" && sq && !sq.testSlot ? sq.left : chosen?.id === "pixel_knight" && pk ? pk.left : undefined;
+  const maxQty = maxQuantity({ saleLeft, walletLeft: allowance?.tier === chosen?.id ? allowance?.left : undefined });
   const codeBox = codeBoxFor(chosen?.id) && !minted;
   // A free Squire code opens one account for $0. A discount code keeps the quantity and takes money off the whole order.
   const codeApplied = codeBox && appliedCode !== null && !isDiscountCode(appliedCode);
@@ -210,7 +215,8 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
             const facts = tierFacts(input);
             const open = openTier === t;
             const waiting = wl.has(t);
-            const squireClosed = t === "squire" && sq !== undefined && sqView && !sqView.open;
+            const capped = t === "squire" ? sqView : t === "pixel_knight" ? pkView : undefined;
+            const saleClosed = capped !== undefined && !capped.open;
             return (
               <article key={t} className={`knight-row${open ? " open" : ""}`} data-testid={`knight-card-${t}`} data-open={open ? "true" : "false"}>
                 <button type="button" className="knight-sum" aria-expanded={open} onClick={() => setOpenTier(open ? null : t)}>
@@ -232,8 +238,8 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
                     {waiting ? (
                       <Link className="btn btn-fire" to="/challenges">Open on garuda.markets</Link>
                     ) : (
-                      <button type="button" className="btn btn-fire" disabled={Boolean(squireClosed)} onClick={() => choose(t)} data-testid={`mini-buy-${t}`}>
-                        {squireClosed ? sqView?.btn : sel === t ? "Checkout below" : "Buy"}
+                      <button type="button" className="btn btn-fire" disabled={saleClosed} onClick={() => choose(t)} data-testid={`mini-buy-${t}`}>
+                        {saleClosed ? capped?.btn : sel === t ? "Checkout below" : "Buy"}
                       </button>
                     )}
                   </div>
@@ -299,7 +305,9 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
           {PAID.map((t) => {
               const spec = tiers[t];
               const e = eligibilityFor(t);
-              const note = `Opens your ${spec.name} challenge account. Funded at ${spec.name} Lv.1`;
+              const note = t === "pixel_knight"
+                ? "Opens your Pixel Knight challenge account. Funded at $1,000. Does not level up."
+                : `Opens your ${spec.name} challenge account. Funded at ${spec.name} Lv.1`;
               if (wl.has(t)) {
                 return (
                   <TierCard key={t} id={t} spec={spec} rules={rules} pill={{ kind: "", text: "Waitlist" }} note={note} btn="Join waitlist" selected={wlOpen === t} onPick={() => setWlOpen(t)}>
@@ -307,10 +315,11 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
                   </TierCard>
                 );
               }
-              if (t === "squire" && sq && sqView) {
-                const l = sqView;
+              const capped = t === "squire" && sq && sqView ? { state: sq.state, view: sqView } : t === "pixel_knight" && pk && pkView ? { state: pk.state, view: pkView } : undefined;
+              if (capped) {
+                const l = capped.view;
                 return (
-                  <TierCard key={t} id={t} spec={spec} rules={rules} pill={{ kind: sq.state === "open" ? "ok" : "", text: l.pill }} note={note} btn={l.btn} selected={sel === t} disabled={!l.open}
+                  <TierCard key={t} id={t} spec={spec} rules={rules} pill={{ kind: capped.state === "open" ? "ok" : "", text: l.pill }} note={note} btn={l.btn} selected={sel === t} disabled={!l.open}
                     onPick={l.open ? () => choose(t) : undefined} />
                 );
               }
@@ -373,7 +382,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
               address={address ?? undefined}
               signedIn={connectedOk}
               chain={health?.chain}
-              mainnet={Boolean(sq?.checkout)}
+              mainnet={Boolean(sq?.checkout || pk?.checkout)}
               paid={paid}
               tierName={chosen?.name ?? (minted ? tiers[minted.tier].name : undefined)}
               knightName={minted?.name ?? name}
@@ -765,7 +774,8 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
 }
 
 function Reveal({ tier, minted, rules, name, spec }: { tier: TierId | undefined; minted: { challengeId: string; tier: TierId; name: string; count: number } | null; rules: Rules; name: string; spec: TierSpec | undefined }) {
-  const level = (tier && tier !== "demo" ? lvl(tier) : 1) as KnightLevel;
+  const level = tier && tier !== "demo" ? lvl(tier) : 1;
+  const shownTier = tier && tier !== "demo" ? tierTitle(tier) : "Squire";
   const t = tier && tier !== "demo" ? rules.tiers[tier] : undefined;
   const [copied, setCopied] = useState(false);
   const shown = minted ? minted.name : name;
@@ -800,10 +810,10 @@ function Reveal({ tier, minted, rules, name, spec }: { tier: TierId | undefined;
               <div className="mono dim" style={{ fontSize: 11 }}>{minted?.challengeId ? `#${minted.challengeId.slice(-6)}` : "UNMINTED"}</div>
               <div style={{ fontSize: 26, fontWeight: 600, letterSpacing: "-.04em" }} data-testid="reveal-name">{shown || "Sir Unnamed"}</div>
             </div>
-            <span className="st active">{LEVELS[level - 1]!.name}</span>
+            <span className="st active">{shownTier}</span>
           </div>
           <div className="traits">
-            <div className="trait rare"><span>Tier</span><b>{LEVELS[level - 1]!.name}</b></div>
+            <div className="trait rare"><span>Tier</span><b>{shownTier}</b></div>
             <div className="trait"><span>Account</span><b>{(minted ? t : spec) ? usd((t ?? spec)!.accountSize) : "-"}</b></div>
             <div className="trait"><span>Rules</span><b>{pct(rules.common.profitTargetPct, 0)} / {pct(rules.common.dailyLossPct, 0)} / {pct(rules.common.maxDrawdownPct, 0)}</b></div>
             <div className="trait"><span>Status</span><b>{minted ? "Active" : "Waiting for payment"}</b></div>

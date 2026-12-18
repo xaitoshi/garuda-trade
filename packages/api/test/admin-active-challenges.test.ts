@@ -21,13 +21,13 @@ describe("admin active challenge counts", () => {
     ] as const;
     expect(challengeCounts([...rows])).toEqual({
       active: 2,
-      activeByTier: { squire: 1, knight: 1, paladin: 0, ascended: 0 },
+      activeByTier: { pixel_knight: 0, squire: 1, knight: 1, paladin: 0, ascended: 0 },
       passed: 1,
       failed: 1,
       fundedActive: 2,
       demoActive: 1,
     });
-    expect(challengeCounts([])).toEqual({ active: 0, activeByTier: { squire: 0, knight: 0, paladin: 0, ascended: 0 }, passed: 0, failed: 0, fundedActive: 0, demoActive: 0 });
+    expect(challengeCounts([])).toEqual({ active: 0, activeByTier: { pixel_knight: 0, squire: 0, knight: 0, paladin: 0, ascended: 0 }, passed: 0, failed: 0, fundedActive: 0, demoActive: 0 });
   });
 
   it("GET /admin/overview returns the challenge counts and needs admin auth", async () => {
@@ -46,7 +46,7 @@ describe("admin active challenge counts", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().challenges).toEqual({
       active: 2,
-      activeByTier: { squire: 1, knight: 1, paladin: 0, ascended: 0 },
+      activeByTier: { pixel_knight: 0, squire: 1, knight: 1, paladin: 0, ascended: 0 },
       passed: 1,
       failed: 1,
       fundedActive: 0,

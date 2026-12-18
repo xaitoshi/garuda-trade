@@ -8,6 +8,7 @@ import { api, ApiError, errorText, type ReferralDashboard, type SandboxAccount }
 import { shareLink } from "../lib/ref";
 import { shortAddr, usd } from "../lib/format";
 import { useSession } from "../lib/session";
+import { tierDisplayName } from "../lib/knight";
 import type { ChallengeState } from "../lib/types";
 
 const PAPER_TIERS = [
@@ -200,7 +201,7 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
           )}
           {accounts && accounts.slice(0, 4).map((c) => (
             <Link key={c.id} className="acct-row" to={`/barracks/${c.id}`} onClick={onClose} data-testid="account-knight">
-              <span>{c.knight || "Knight"} · {c.tier}</span>
+              <span>{c.knight || "Knight"} · {tierDisplayName(c.tier)}</span>
               <span className="mute">{c.status}</span>
             </Link>
           ))}

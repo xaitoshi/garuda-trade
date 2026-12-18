@@ -52,6 +52,7 @@ describe("points: pure pricing", () => {
     expect(milestonePoints("squire") * 2).toBe(1950);
     expect(milestonePoints("knight")).toBe(Math.round(KN * 100 * 0.25));
     expect(milestonePoints("demo")).toBe(0);
+    expect(milestonePoints("pixel_knight")).toBe(250);
   });
 
   it("the cap is 50% of the total and never the whole order", () => {
@@ -149,7 +150,7 @@ describe("points: spending at checkout", () => {
   it("never reaches $0, on any tier and quantity", async () => {
     const s = shop();
     await s.gift(W(1), 10_000_000);
-    for (const tier of ["squire", "knight", "paladin", "ascended"]) {
+    for (const tier of ["pixel_knight", "squire", "knight", "paladin", "ascended"]) {
       for (const quantity of [1, 2]) {
         const q = (await s.quote(W(1), tier, { usePoints: true, quantity })).json();
         expect(q.amountUsd, tier).toBeGreaterThan(0);

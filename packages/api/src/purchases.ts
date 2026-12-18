@@ -227,10 +227,11 @@ export interface PurchaseOptions {
    */
   onFulfilled?: (order: PaymentOrder) => Promise<void>;
   /**
-   * Squire launch on Solana MAINNET: only the sale's tier can be bought, a quote must win a slot of the capped sale,
-   * revives are closed, and nothing is ever sent back automatically (refunds become `refund_due` for an admin).
+   * Solana MAINNET checkout. Squire and, when set, Pixel Knight can be bought. Each holds a slot on its own sale.
+   * Knight, Paladin and Ascended stay on the waitlist. Revives are closed, and nothing is ever sent back
+   * automatically (refunds become `refund_due` for an admin).
    */
-  mainnet?: { sale: SquireSale };
+  mainnet?: { sale: SquireSale; pixelKnight?: SquireSale };
   /**
    * Mainnet knight mint. The account is opened first; the mint runs after and a failure stays fulfilled for retry.
    * Off by default: devnet still mints inside create and refunds when that mint fails.
@@ -276,6 +277,8 @@ export class PurchaseService {
   private readonly ttl: number;
   private chains = new Map<string, Promise<unknown>>();
   readonly sale?: SquireSale;
+  /** Pixel Knight's own cap. Absent on older mainnet wiring: that tier stays on the waitlist. */
+  readonly pixelKnight?: SquireSale;
   private readonly onFulfilled?: (order: PaymentOrder) => Promise<void>;
   private readonly bestEffortKnightMint: boolean;
   private readonly codes?: ClaimCodeService;
@@ -289,6 +292,7 @@ export class PurchaseService {
     this.store = o.store ?? new InMemoryOrderStore();
     this.now = o.now ?? Date.now;
     this.sale = o.mainnet?.sale;
+    this.pixelKnight = o.mainnet?.pixelKnight;
     this.ttl = o.quoteTtlMs ?? (this.sale ? 15 * 60_000 : QUOTE_TTL_MS);
     this.onFulfilled = o.onFulfilled;
     this.bestEffortKnightMint = o.bestEffortKnightMint ?? false;
@@ -296,6 +300,14 @@ export class PurchaseService {
 
   get cluster(): "devnet" | "mainnet-beta" {
     return this.sale ? "mainnet-beta" : "devnet";
+  }
+
+  /** The capped sale this challenge order draws a slot from. Undefined off mainnet, and for a waitlisted tier. */
+  private slotSale(o: { kind: OrderKind; tier: TierId }): SquireSale | undefined {
+    if (!this.sale || o.kind !== "challenge") return undefined;
+    if (o.tier === "pixel_knight") return this.pixelKnight;
+    if (o.tier === this.sale.config.tier) return this.sale;
+    return undefined;
   }
 
   private serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
@@ -396,19 +408,21 @@ export class PurchaseService {
       updatedAt: t,
       expiresAt: extra.expiresAt ?? t + this.ttl,
     };
-    if (this.sale && o.kind === "challenge") {
+    const sale = this.slotSale(o);
+    if (sale) {
       // The slots are taken before the order exists, so a sold-out sale never leaves a payable quote behind.
-      // One slot per account, all or nothing.
+      // One slot per account, all or nothing. Pixel Knight slots are not Squire slots.
       const keys = orderUnitKeys(o);
-      if (!(await this.sale.holdAll(keys, o.expiresAt, o.wallet))) {
-        const left = (await this.sale.status()).left;
-        if (keys.length > 1 && left > 0) throw new ServiceError(409, "not_enough_left", `Only ${left} Squire left`, { left });
-        throw new ServiceError(409, "sold_out", "Squire is sold out", { left: 0 });
+      const name = TIERS[sale.config.tier].name;
+      if (!(await sale.holdAll(keys, o.expiresAt, o.wallet))) {
+        const left = (await sale.status()).left;
+        if (keys.length > 1 && left > 0) throw new ServiceError(409, "not_enough_left", `Only ${left} ${name} left`, { left });
+        throw new ServiceError(409, "sold_out", `${name} is sold out`, { left: 0 });
       }
       try {
         await this.store.save(o);
       } catch (e) {
-        await this.sale.releaseAll(keys);
+        await sale.releaseAll(keys);
         throw e;
       }
       return o;
@@ -452,9 +466,11 @@ export class PurchaseService {
     if (wantCode && !this.codes) throw new ServiceError(400, "codes_unavailable", "Codes are not available at checkout right now");
     const usePoints = Boolean(a.usePoints) && Boolean(this.points) && a.points !== 0;
     if (this.sale) {
-      if (a.tier !== this.sale.config.tier) throw new ServiceError(409, "waitlist_only", "Only Squire is on sale. Join the waitlist for this tier.");
-      const g = this.sale.gate(a.wallet, this.now());
-      if (!g.ok) throw new ServiceError(403, g.reason, g.reason === "sale_not_open" ? "Squire is not on sale yet" : "Squire checkout is closed", { opensAt: this.sale.config.opensAt });
+      const sale = this.slotSale({ kind: "challenge", tier: a.tier });
+      if (!sale) throw new ServiceError(409, "waitlist_only", "This tier is on the waitlist.");
+      const g = sale.gate(a.wallet, this.now());
+      const name = TIERS[sale.config.tier].name;
+      if (!g.ok) throw new ServiceError(403, g.reason, g.reason === "sale_not_open" ? `${name} is not on sale yet` : `${name} checkout is closed`, { opensAt: sale.config.opensAt });
       // One open quote per wallet: asking again for the same quantity returns the same quote instead of taking more
       // slots. A different quantity replaces it, unless a payment for it was already submitted.
       const open = (await this.store.list({ wallet: a.wallet, status: ["pending"] })).find((x) => x.kind === "challenge" && x.tier === a.tier && x.expiresAt > this.now());
@@ -523,7 +539,8 @@ export class PurchaseService {
       }
       await this.update(cur, { status: "expired", failure: REPLACED_QUOTE });
       await this.releaseDiscount(cur);
-      if (this.sale) await this.sale.releaseAll(orderUnitKeys(cur));
+      const sale = this.slotSale(cur);
+      if (sale) await sale.releaseAll(orderUnitKeys(cur));
     });
   }
 
@@ -713,10 +730,11 @@ export class PurchaseService {
   /** Mint / open the account. Any failure after the money is taken goes to refund; success is fulfilled. Idempotent by order id. */
   private async openPaidAccount(o: PaymentOrder): Promise<ConfirmOutcome> {
     if (o.kind === "challenge" && orderQuantity(o) > 1) return this.openPaidAccounts(o);
-    if (this.sale && o.kind === "challenge" && !o.challengeId) {
+    const sale = this.slotSale(o);
+    if (sale && !o.challengeId) {
       // The money is in. Turn the held slot into a sale, or take a free one if the hold lapsed. None left: the
       // buyer paid after the sale sold out, so the order is flagged for a manual refund (never sent automatically).
-      if (!(await this.sale.sell(o.id, o.wallet))) {
+      if (!(await sale.sell(o.id, o.wallet))) {
         o = await this.update(o, { status: "refund_due", failure: "sold_out_after_payment" });
         await this.releaseDiscount(o, { refund: true });
         return { status: "refund_pending", order: o };
@@ -746,7 +764,7 @@ export class PurchaseService {
       return { status: "fulfilled", order: o };
     } catch (e) {
       const msg = e instanceof ServiceError ? `${e.code}: ${e.message}` : (e as Error).message;
-      if (this.sale) await this.sale.free(o.id);
+      if (sale) await sale.free(o.id);
       o = await this.update(o, { status: "refund_pending", failure: msg });
       return this.refund(o);
     }
@@ -761,9 +779,10 @@ export class PurchaseService {
   private async openPaidAccounts(o: PaymentOrder): Promise<ConfirmOutcome> {
     const keys = orderUnitKeys(o);
     const units: OrderUnit[] = keys.map((key, i) => ({ ...(o.units?.[i] ?? {}), key }));
-    if (this.sale && units.some((u) => !u.challengeId)) {
+    const sale = this.slotSale(o);
+    if (sale && units.some((u) => !u.challengeId)) {
       // All N held slots become sales, or none: the whole order is then flagged for a manual refund.
-      if (!(await this.sale.sellAll(keys, o.wallet))) {
+      if (!(await sale.sellAll(keys, o.wallet))) {
         o = await this.update(o, { status: "refund_due", failure: "sold_out_after_payment" });
         await this.releaseDiscount(o, { refund: true });
         return { status: "refund_pending", order: o };
@@ -793,7 +812,7 @@ export class PurchaseService {
         o = await this.update(o, { failure: `partial: ${msg}` });
         return { status: "pending", order: o };
       }
-      if (this.sale) await this.sale.freeAll(keys);
+      if (sale) await sale.freeAll(keys);
       o = await this.update(o, { status: "refund_pending", failure: msg });
       return this.refund(o);
     }
@@ -846,7 +865,8 @@ export class PurchaseService {
           if (this.now() > cur.expiresAt) {
             await this.update(cur, { status: "expired" });
             await this.releaseDiscount(cur);
-            if (this.sale) await this.sale.releaseAll(orderUnitKeys(cur));
+            const held = this.slotSale(cur);
+            if (held) await held.releaseAll(orderUnitKeys(cur));
             out.expired++;
           }
           return;
@@ -874,6 +894,7 @@ export class PurchaseService {
         });
       }
       await this.sale.releaseExpired();
+      if (this.pixelKnight) await this.pixelKnight.releaseExpired();
     }
     return out;
   }

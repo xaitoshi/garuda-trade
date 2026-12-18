@@ -1755,7 +1755,7 @@ export class ChallengeService {
     return this.mutate(ch, async () => {
       const t = this.now();
       if (a.note) ch.combatLog.push({ ts: t, kind: "tribute", text: a.note });
-      if (ch.stage === "funded" && ch.tier !== "demo") {
+      if (ch.stage === "funded" && isScalingTier(ch.tier)) {
         const sc = (ch.scaling ??= defaultScaling(ch.createdAt));
         if (a.requestedAt >= sc.levelSince && !sc.payoutsSinceLevel.includes(a.payoutId)) sc.payoutsSinceLevel.push(a.payoutId);
         await this.maybeLevelUp(ch, t);

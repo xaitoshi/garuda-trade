@@ -197,7 +197,7 @@ export interface AppOptions {
    * `blockhash` serves the browser a mainnet blockhash from the server's RPC when mainnet checkout is on.
    * A signed-in allowlisted wallet may also see `squire.testSlot` when that wallet can still check out.
    */
-  launch?: { sale: SquireSale; waitlist: TierWaitlist; blockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }> };
+  launch?: { sale: SquireSale; pixelKnight?: SquireSale; waitlist: TierWaitlist; blockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }> };
   /** Allowlisted JSON-RPC forwarder for browser checkout (POST /rpc). Absent = no route (the web falls back to the public RPC). */
   rpcProxy?: RpcProxy;
   /**
@@ -866,13 +866,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       // string is ignored: the flag follows the session, and the allowlist is never sent.
       reply.header("Vary", "Authorization");
       const squire = await launch.sale.status();
+      const pixelKnight = launch.pixelKnight ? await launch.pixelKnight.status() : undefined;
       const header = req.headers.authorization;
       const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
       const session = auth && token ? await auth.authenticate(token).catch(() => undefined) : undefined;
       const testSlot = session && opts.purchases ? await opts.purchases.testSlotFor(session.wallet) : false;
-      if (!testSlot) return { squire, waitlist: launch.waitlist.tiers };
+      const body = { squire, ...(pixelKnight ? { pixelKnight } : {}), waitlist: launch.waitlist.tiers };
+      if (!testSlot) return body;
       reply.header("Cache-Control", "private, no-store");
-      return { squire: { ...squire, testSlot: true }, waitlist: launch.waitlist.tiers };
+      return { ...body, squire: { ...squire, testSlot: true } };
     });
     app.post("/waitlist", async (req, reply) => {
       const body = waitlistBody.parse(req.body);
@@ -887,7 +889,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       if (!launch.blockhash) throw new ServiceError(404, "payments_disabled", "Mainnet checkout is not configured on this server");
       return launch.blockhash();
     });
-    app.get("/admin/launch", async () => ({ squire: await launch.sale.status(), waitlist: await launch.waitlist.counts(), refundsDue: opts.purchases ? (await opts.purchases.refundsDue()).length : 0 }));
+    app.get("/admin/launch", async () => ({
+      squire: await launch.sale.status(),
+      ...(launch.pixelKnight ? { pixelKnight: await launch.pixelKnight.status() } : {}),
+      waitlist: await launch.waitlist.counts(),
+      refundsDue: opts.purchases ? (await opts.purchases.refundsDue()).length : 0,
+    }));
   }
 
   app.get("/admin/orders/refund-due", async () => ({ orders: await purchases().refundsDue() }));
@@ -1296,7 +1303,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       scope: z.enum(["live", "all"]).optional(),
       stage: z.enum(["evaluation", "funded"]).optional(),
       status: z.enum(["active", "passed", "wounded"]).optional(),
-      tier: z.enum(["demo", "squire", "knight", "paladin", "ascended"]).optional(),
+      tier: z.enum(["demo", "pixel_knight", "squire", "knight", "paladin", "ascended"]).optional(),
       sort: z.enum(SORT_KEYS).optional(),
       dir: z.enum(["asc", "desc"]).optional(),
       page: z.coerce.number().int().min(1).max(10_000).optional(),

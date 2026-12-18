@@ -4,8 +4,10 @@ import { TIERS, type TierId } from "@garuda/risk-engine";
  * Knight tiers, lowest to highest (rulebook section 16). A knight's tier is the tier of the challenge it was minted
  * for, and moves up only when its funded account graduates (Squire Lv.3 levelling up becomes Knight Lv.1, and so on).
  */
+/** Scaling ladder, lowest to highest. Tier numbers 1..4 stay on these four. Pixel Knight is minted and does not graduate. */
 export const KNIGHT_TIERS = ["squire", "knight", "paladin", "ascended"] as const;
-export type KnightTier = (typeof KNIGHT_TIERS)[number];
+export type KnightTier = (typeof KNIGHT_TIERS)[number] | "pixel_knight";
+export const ALL_KNIGHT_TIERS = ["pixel_knight", ...KNIGHT_TIERS] as const satisfies readonly KnightTier[];
 
 /**
  * Status lives onchain in the Attributes plugin: active (live challenge), funded (live funded account), wounded
@@ -15,8 +17,9 @@ export type KnightTier = (typeof KNIGHT_TIERS)[number];
 export const KNIGHT_STATUSES = ["active", "funded", "wounded", "ascended", "idle"] as const;
 export type KnightStatus = (typeof KNIGHT_STATUSES)[number];
 
-export const tierIndex = (t: KnightTier): number => KNIGHT_TIERS.indexOf(t);
-export const isKnightTierName = (x: string): x is KnightTier => (KNIGHT_TIERS as readonly string[]).includes(x);
+/** Ladder index, 0 for Squire. Pixel Knight is not on the ladder. */
+export const tierIndex = (t: KnightTier): number => (t === "pixel_knight" ? -1 : KNIGHT_TIERS.indexOf(t));
+export const isKnightTierName = (x: string): x is KnightTier => x === "pixel_knight" || (KNIGHT_TIERS as readonly string[]).includes(x);
 export const isKnightTier = (t: TierId): t is KnightTier => t !== "demo";
 
 /** Everything the platform keeps in a knight's onchain Attributes plugin, plus what the chain says about the asset. */
@@ -172,7 +175,13 @@ export interface UserPaidKnightMint {
 }
 
 /** Fee schedule in USDC (rulebook section 3). */
-export const CHALLENGE_FEES_USD: Record<Exclude<TierId, "demo">, number> = { squire: TIERS.squire.fee, knight: TIERS.knight.fee, paladin: TIERS.paladin.fee, ascended: TIERS.ascended.fee };
+export const CHALLENGE_FEES_USD: Record<Exclude<TierId, "demo">, number> = {
+  pixel_knight: TIERS.pixel_knight.fee,
+  squire: TIERS.squire.fee,
+  knight: TIERS.knight.fee,
+  paladin: TIERS.paladin.fee,
+  ascended: TIERS.ascended.fee,
+};
 
 export const USDC_DECIMALS = 6;
 /** Whole cents to base units, exact (no float drift): 95.20 -> 95_200_000. */

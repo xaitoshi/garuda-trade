@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { KnightImg } from "../components/Art";
-import { artLevel } from "../lib/ceremony";
+import { artLevel, publicTierLabel } from "../lib/ceremony";
 
 type Row = { id: string; knight: string; tier: string; level: number | null; size: number; returnPct: number; payoutsUsd: number; wallet?: string };
 
@@ -27,7 +27,7 @@ export function Leaderboard() {
               <tr key={r.id}>
                 <td><KnightImg level={artLevel(r.tier)} size={36} alt="" /></td>
                 <td><Link to={`/a/${r.id}`}>{r.knight}</Link>{r.wallet ? <div className="mute">{r.wallet.slice(0, 4)}…{r.wallet.slice(-4)}</div> : null}</td>
-                <td>{r.tier}{r.level ? ` Lv.${r.level}` : ""}</td>
+                <td>{publicTierLabel(r.tier, r.level)}</td>
                 <td>{r.returnPct.toFixed(2)}%</td>
                 <td>${r.payoutsUsd}</td>
               </tr>

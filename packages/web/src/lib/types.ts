@@ -1,5 +1,5 @@
 // Shapes the web app reads from the Garuda API (see packages/api: ChallengeState, PaymentInstructions, ...).
-export type TierId = "demo" | "squire" | "knight" | "paladin" | "ascended";
+export type TierId = "demo" | "pixel_knight" | "squire" | "knight" | "paladin" | "ascended";
 export type Status = "active" | "passed" | "wounded";
 export type Lifecycle = "active" | "dormant" | "archived";
 
@@ -168,7 +168,7 @@ export interface PathToFunded {
   next: "trade" | "claim" | "under_review" | "funded" | "rejected" | "none";
 }
 
-export type ScalingTier = Exclude<TierId, "demo">;
+export type ScalingTier = Exclude<TierId, "demo" | "pixel_knight">;
 
 export interface LevelUpRecord {
   ts: number;
@@ -464,4 +464,14 @@ export interface LaunchStatus {
     testSlot?: boolean;
   };
   waitlist: TierId[];
+  /** Pixel Knight's own 100-account cap. Absent on a server that only sells Squire. */
+  pixelKnight?: {
+    tier: TierId;
+    state: "prelaunch" | "open" | "sold_out" | "closed";
+    opensAt: number;
+    cap: number;
+    left: number;
+    sold: number;
+    checkout: boolean;
+  };
 }

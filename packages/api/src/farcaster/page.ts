@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TIERS, type TierId } from "@garuda/risk-engine";
+import { PAID_TIER_ORDER, TIERS, type TierId } from "@garuda/risk-engine";
 import type { HomeView, PayoutCard, ProgressCard, PublicTrade, TraderSnapshot, WeekRow } from "./cards.js";
 import { displayFontFace } from "./display-font.js";
 import { FARCASTER_OWNER } from "./manifest.js";
@@ -263,7 +263,7 @@ export function leaderboardHtml(origin: string, from: number, rows: WeekRow[]): 
   });
 }
 
-const PAID: TierId[] = ["squire", "knight", "paladin", "ascended"];
+const PAID: TierId[] = [...PAID_TIER_ORDER];
 
 export function startHtml(origin: string): string {
   const tiers = PAID.map((id) => {

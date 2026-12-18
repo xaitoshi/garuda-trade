@@ -60,7 +60,7 @@ export function payoutStats(rows: Payout[]): { count: number; totalUsd: number; 
 }
 
 export function accountsByTier(rows: { tier: TierId }[]): Record<TierId, number> {
-  const out: Record<TierId, number> = { demo: 0, squire: 0, knight: 0, paladin: 0, ascended: 0 };
+  const out: Record<TierId, number> = { demo: 0, pixel_knight: 0, squire: 0, knight: 0, paladin: 0, ascended: 0 };
   for (const r of rows) out[r.tier] += 1;
   return out;
 }
@@ -87,7 +87,7 @@ export function challengeCounts(
 ): ChallengeCounts {
   const out: ChallengeCounts = {
     active: 0,
-    activeByTier: { squire: 0, knight: 0, paladin: 0, ascended: 0 },
+    activeByTier: { pixel_knight: 0, squire: 0, knight: 0, paladin: 0, ascended: 0 },
     passed: 0,
     failed: 0,
     fundedActive: 0,

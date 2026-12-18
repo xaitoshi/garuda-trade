@@ -21,6 +21,10 @@ import type { TierId } from "@garuda/risk-engine";
  * quoteChallenge would still accept them (see PurchaseService.testSlotFor). The allowlist is never in the response.
  */
 export const SQUIRE_SALE = "squire-launch";
+/** Pixel Knight launch. Slots live under this id, never under squire-launch. */
+export const PIXEL_KNIGHT_SALE = "pixel-knight";
+/** Independent sold/held limit and the public cap. No extra test slot past this. */
+export const PIXEL_KNIGHT_CAP = 100;
 /** Fri 4 Dec 2026 22:00 SGT (UTC+8). */
 export const DEFAULT_SQUIRE_OPENS_AT = Date.parse("2026-12-04T22:00:00+08:00");
 
@@ -67,6 +71,23 @@ export function saleConfigFromEnv(env: Record<string, string | undefined>): Sale
   const testWallets = new Set((env.SQUIRE_SALE_TEST_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean));
   const wl = (env.WAITLIST_TIERS ?? "knight,paladin,ascended").split(",").map((s) => s.trim().toLowerCase()).filter((t): t is TierId => (PAID as string[]).includes(t) && t !== "squire");
   return { sale: SQUIRE_SALE, tier: "squire", cap, displayCap, opensAt, override, testWallets, waitlistTiers: wl };
+}
+
+/**
+ * Pixel Knight's own 100-account sale. It opens on the same clock as Squire and does not count free-Squire claims.
+ * `waitlistTiers` stays empty: the waitlist is the Squire sale's list (Knight, Paladin, Ascended).
+ */
+export function pixelKnightSaleConfig(base: Pick<SaleConfig, "opensAt" | "override" | "testWallets">): SaleConfig {
+  return {
+    sale: PIXEL_KNIGHT_SALE,
+    tier: "pixel_knight",
+    cap: PIXEL_KNIGHT_CAP,
+    displayCap: PIXEL_KNIGHT_CAP,
+    opensAt: base.opensAt,
+    override: base.override,
+    testWallets: base.testWallets,
+    waitlistTiers: [],
+  };
 }
 
 export interface SlotStore {

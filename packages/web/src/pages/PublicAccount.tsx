@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { KnightImg } from "../components/Art";
-import { artLevel } from "../lib/ceremony";
+import { artLevel, publicTierLabel } from "../lib/ceremony";
 
 type View = {
   knight?: string;
@@ -29,7 +29,7 @@ export function PublicAccount() {
         <>
           <KnightImg level={artLevel(row.tier ?? "squire")} state="victory" size={160} alt="" />
           <h1 className="pt">{row.knight}</h1>
-          <p>{row.tier}{row.level ? ` Lv.${row.level}` : ""} · ${row.size} · {row.returnPct}% closed</p>
+          <p>{publicTierLabel(row.tier ?? "squire", row.level)} · ${row.size} · {row.returnPct}% closed</p>
           {row.wallet && <p className="mute">{row.wallet}</p>}
           <h2>Phoenix fills</h2>
           {(row.phoenixFills ?? []).length === 0 && <p className="empty-note">{row.fillsNote ?? "No live Phoenix fills."}</p>}

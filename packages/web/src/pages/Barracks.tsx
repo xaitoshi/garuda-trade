@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { usePoll } from "../lib/hooks";
 import { FILTERS, groupKnights, matches, summary, type Filter, type KnightCard } from "../lib/barracks";
-import { LEVELS, artState, knightView, type KnightLevel } from "../lib/knight";
+import { LEVELS, artState, knightView, tierDisplayName, type KnightLevel } from "../lib/knight";
 import { dayLabel, pctSigned, usd } from "../lib/format";
 import { Gate } from "../components/Gate";
 import { KnightImg } from "../components/Art";
@@ -129,9 +129,14 @@ function Detail({ k }: { k: KnightCard }) {
         <div><b>$0</b><span>Payouts</span></div>
       </div>
       <div className="evo">
-        {LEVELS.map((l, i) => (
+        {v.tier === "pixel_knight" ? (
+          <div className="on">
+            <KnightImg level="pixel" size={50} />
+            <small>Pixel Knight</small>
+          </div>
+        ) : LEVELS.map((l, i) => (
           <span key={l.level} style={{ display: "contents" }}>
-            <div className={l.level <= v.level ? "on" : ""}>
+            <div className={typeof v.level === "number" && l.level <= v.level ? "on" : ""}>
               <KnightImg level={l.level as KnightLevel} size={50} />
               <small>{l.name}</small>
             </div>
@@ -149,7 +154,7 @@ function Detail({ k }: { k: KnightCard }) {
         <span className="tag">Scars · {k.c.scars}</span>
         {k.c.reviveOf && <span className="tag">Revived</span>}
         <span className="tag">{k.c.stage}</span>
-        <span className="tag">{k.c.tier}</span>
+        <span className="tag">{tierDisplayName(k.c.tier)}</span>
       </div>
       <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
         <span className="btn btn-ghost btn-sm" aria-disabled style={{ opacity: 0.6 }}>Marketplace · soon</span>
