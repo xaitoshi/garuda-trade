@@ -129,9 +129,14 @@ function Detail({ k }: { k: KnightCard }) {
         <div><b>$0</b><span>Payouts</span></div>
       </div>
       <div className="evo">
-        {LEVELS.map((l, i) => (
+        {v.tier === "pixel_knight" ? (
+          <div className="on">
+            <KnightImg level="pixel" size={50} />
+            <small>Pixel Knight</small>
+          </div>
+        ) : LEVELS.map((l, i) => (
           <span key={l.level} style={{ display: "contents" }}>
-            <div className={l.level <= v.level ? "on" : ""}>
+            <div className={typeof v.level === "number" && l.level <= v.level ? "on" : ""}>
               <KnightImg level={l.level as KnightLevel} size={50} />
               <small>{l.name}</small>
             </div>

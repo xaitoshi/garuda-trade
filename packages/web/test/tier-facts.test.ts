@@ -5,7 +5,7 @@ import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../src/lib/tierF
 
 describe("mini app tier cards", () => {
   it("reads account size, price, and the shared risk percents for each knight", () => {
-    for (const id of ["squire", "knight", "paladin", "ascended"] as const) {
+    for (const id of ["pixel_knight", "squire", "knight", "paladin", "ascended"] as const) {
       const spec = TIERS[id];
       const rows = Object.fromEntries(tierFacts({
         accountSize: spec.accountSize,

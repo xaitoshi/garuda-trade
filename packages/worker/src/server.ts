@@ -52,6 +52,7 @@ import {
   PgWaitlistStore,
   SquireSale,
   TierWaitlist,
+  pixelKnightSaleConfig,
   saleConfigFromEnv,
   type SaleConfig,
   type SlotStore,
@@ -291,6 +292,7 @@ const rpcProxy =
   mainnetUsdc && mainnetCfg.on && !mainnetCfg.publicRpc && (env.CHECKOUT_RPC_PROXY ?? "").trim() !== "0" ? new RpcProxy({ url: mainnetCfg.rpcUrl }) : undefined;
 console.log(`[garuda-checkout] browser rpc proxy ${rpcProxy ? "ON" : "off"}`);
 const squireSale = new SquireSale(saleConfig, slotStore, Boolean(mainnetUsdc));
+const pixelKnightSale = new SquireSale(pixelKnightSaleConfig(saleConfig), slotStore, Boolean(mainnetUsdc));
 const tierWaitlist = new TierWaitlist(waitlistStore, saleConfig.waitlistTiers);
 
 // Admin API (approve, reject and retry payouts). Off (routes answer 404) unless GARUDA_ADMIN_TOKEN is set.
@@ -410,14 +412,14 @@ const onFulfilled = async (o: { id: string; wallet: string; kind: string; amount
 const purchases = usdc
   ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled, claimCodes, points })
   : mainnetUsdc
-    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled, claimCodes, points, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
+    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale, pixelKnight: pixelKnightSale }, onFulfilled, claimCodes, points, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
     : undefined;
 // One shared Squire count: free claims take slots from the same cap as paid checkout, and close with it.
 squireSale.useClaims(claimCodes);
 claimCodes.useCapacity({ squireLeft: async () => (await squireSale.status()).left });
 const sale0 = await squireSale.status().catch(() => undefined);
 console.log(
-  `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} display ${saleConfig.displayCap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
+  `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} display ${saleConfig.displayCap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | pixel knight cap ${pixelKnightSale.config.cap} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
 );
 const devnetFaucet = usdc ? { mint: usdc.mint, airdrop: (wallet: string, amountBaseUnits: bigint) => usdc!.airdropTest(wallet, amountBaseUnits) } : undefined;
 
@@ -523,7 +525,7 @@ const app = buildApp({
   miniapp: { origin: miniappOrigin(env, `http://localhost:${port}`) },
   service,
   purchases,
-  launch: { sale: squireSale, waitlist: tierWaitlist, blockhash: mainnetUsdc ? () => mainnetUsdc!.latestBlockhash() : undefined },
+  launch: { sale: squireSale, pixelKnight: pixelKnightSale, waitlist: tierWaitlist, blockhash: mainnetUsdc ? () => mainnetUsdc!.latestBlockhash() : undefined },
   rpcProxy,
   devnetFaucet,
   payouts,

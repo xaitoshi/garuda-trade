@@ -33,6 +33,7 @@ import {
   TierWaitlist,
   TradingService,
   buildApp,
+  pixelKnightSaleConfig,
   saleConfigFromEnv,
 } from "@garuda/api";
 import { FakeKnights, FakePayoutExecutor, FakeUsdc } from "@garuda/chain";
@@ -72,8 +73,11 @@ const launchOn = process.env.STUB_LAUNCH === "1";
 const launch = launchOn
   ? (() => {
       const config = saleConfigFromEnv(process.env);
+      const slots = new InMemorySlotStore();
+      const checkout = process.env.STUB_CHECKOUT === "1";
       return {
-        sale: new SquireSale(config, new InMemorySlotStore(), false),
+        sale: new SquireSale(config, slots, checkout),
+        pixelKnight: new SquireSale(pixelKnightSaleConfig(config), slots, checkout),
         waitlist: new TierWaitlist(new InMemoryWaitlistStore(), config.waitlistTiers),
       };
     })()

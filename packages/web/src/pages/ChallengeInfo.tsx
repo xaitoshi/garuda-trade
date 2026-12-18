@@ -2,11 +2,11 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../lib/session";
 import { pct, usd } from "../lib/format";
-import { COMMON_RULES, SCALING_RULES, TIERS } from "@garuda/rules";
+import { COMMON_RULES, SCALING_RULES, TIER_ORDER, TIERS } from "@garuda/rules";
 import { fallbackScalingTable } from "../lib/knight";
 import type { Rules, TierSpec } from "../lib/types";
 
-const ORDER = ["demo", "squire", "knight", "paladin", "ascended"] as const;
+const ORDER = TIER_ORDER;
 const CLASS_LABEL: Record<string, string> = {
   major_crypto: "BTC, ETH and SOL",
   other_crypto: "Other crypto",
@@ -144,6 +144,7 @@ export function ChallengeRules() {
       <h2>How a challenge works</h2>
       <ul>
         <li>Pay the fee in USDC, or start the free demo. Every paid challenge opens your challenge account with a knight of that tier: a Paladin challenge opens a Paladin account.</li>
+        <li>Pixel Knight passes into a funded $1,000 account. It keeps the 80% split and does not level up to Squire.</li>
         <li>There is no time limit. Trade until you meet every requirement below, or until a limit ends the account.</li>
       </ul>
       <h2 id="path-to-funded">Path to funded</h2>

@@ -4,7 +4,7 @@
  * Source: docs/trading-rules.md. A change here is a changelog entry below.
  */
 
-export const RULES_VERSION = "1.5.0";
+export const RULES_VERSION = "1.6.0";
 
 export const SOURCE_URL = "https://github.com/xaitoshi/garuda-trade/blob/main/packages/rules/src/published.ts";
 
@@ -16,7 +16,11 @@ export const ENTITY = {
   signIn: "Privy (wallet or email-to-wallet)",
 } as const;
 
-export type TierId = "demo" | "squire" | "knight" | "paladin" | "ascended";
+/** Buy-page order. Pixel Knight sits between Demo and Squire and is not the $10,000 Knight. */
+export const TIER_ORDER = ["demo", "pixel_knight", "squire", "knight", "paladin", "ascended"] as const;
+export type TierId = (typeof TIER_ORDER)[number];
+/** Paid tiers in buy-page order. */
+export const PAID_TIER_ORDER = ["pixel_knight", "squire", "knight", "paladin", "ascended"] as const satisfies readonly Exclude<TierId, "demo">[];
 
 export interface TierSpec {
   id: TierId;
@@ -48,13 +52,14 @@ export const COMMON_RULES = {
 
 export const TIERS: Record<TierId, TierSpec> = {
   demo: { id: "demo", name: "Demo", accountSize: 5_000, fee: 0, reviveFee: 0, payouts: false },
+  pixel_knight: { id: "pixel_knight", name: "Pixel Knight", accountSize: 1_000, fee: 10, reviveFee: 8, payouts: true },
   squire: { id: "squire", name: "Squire", accountSize: 5_000, fee: 39, reviveFee: 31.2, payouts: true },
   knight: { id: "knight", name: "Knight", accountSize: 10_000, fee: 79, reviveFee: 63.2, payouts: true },
   paladin: { id: "paladin", name: "Paladin", accountSize: 15_000, fee: 119, reviveFee: 95.2, payouts: true },
   ascended: { id: "ascended", name: "Ascended", accountSize: 25_000, fee: 200, reviveFee: 160, payouts: true },
 };
 
-export const TIER_IDS = Object.keys(TIERS) as TierId[];
+export const TIER_IDS: TierId[] = [...TIER_ORDER];
 
 export const REVIVE_RULES = { discount: 0.2, maxPerKnight: 3, cooldownHours: 24 } as const;
 
@@ -89,7 +94,8 @@ export const SCALING_RULES = {
   ascendedMaxUsd: 25_000,
 } as const;
 
-export type ScalingTier = Exclude<TierId, "demo">;
+/** Funded ladder. Pixel Knight passes into a funded $1,000 account and does not scale. */
+export type ScalingTier = Exclude<TierId, "demo" | "pixel_knight">;
 
 export const NEXT_TIER: Record<ScalingTier, ScalingTier | undefined> = {
   squire: "knight",
@@ -111,6 +117,13 @@ export const FX_MARKETS = [...FUNDED_LIVE_MARKETS, "USDKRW", "USDCHF", "USDCAD",
 export const FX_LEVERAGE = 25;
 
 export const RULES_CHANGELOG: readonly { date: string; version: string; changes: readonly string[] }[] = [
+  {
+    date: "2026-12-18",
+    version: "1.6.0",
+    changes: [
+      "Pixel Knight: $1,000 account, $10 fee, $8 revive. Same percentages as Squire. A pass opens a funded $1,000 account with an 80% split and a $20 minimum payout. It does not scale.",
+    ],
+  },
   {
     date: "2026-12-02",
     version: "1.5.0",
@@ -171,7 +184,7 @@ export function maxLevel(tier: ScalingTier): number {
   return 3;
 }
 
-export const isScalingTier = (t: TierId): t is ScalingTier => t !== "demo";
+export const isScalingTier = (t: TierId): t is ScalingTier => t !== "demo" && t !== "pixel_knight";
 
 export function levelSize(tier: ScalingTier, level: number): number {
   const lv = Math.max(1, Math.min(maxLevel(tier), Math.floor(level)));

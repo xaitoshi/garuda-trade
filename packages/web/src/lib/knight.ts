@@ -12,14 +12,23 @@ export const LEVELS = [
   { level: 4, tier: "ascended", name: "Ascended" },
 ] as const;
 
-/** Art number of a tier (1 Squire .. 4 Ascended). */
+/** Art number of a scaling tier (1 Squire .. 4 Ascended). Pixel Knight is not on this ladder. */
 export type KnightLevel = 1 | 2 | 3 | 4;
+/** File key under /art/knights and /art/cards. "pixel" is Pixel Knight. 1..4 stay Squire..Ascended. */
+export type ArtKey = KnightLevel | "pixel";
 export type ArtState = "active" | "wounded" | "victory" | "dormant";
 export type BossState = "full" | "hurt" | "low" | "defeated";
 
-/** Art number of a tier. A Demo has no knight NFT; it uses the Squire art. */
+/** Art number of a scaling tier. Demo falls back to Squire (1). Pixel Knight is not a ladder step, so this returns 1 and is not its art. */
 export function levelOfTier(tier: TierId): KnightLevel {
-  return tier === "demo" ? 1 : ((LEVELS.findIndex((l) => l.tier === tier) + 1) as KnightLevel);
+  if (tier === "demo" || tier === "pixel_knight") return 1;
+  const i = LEVELS.findIndex((l) => l.tier === tier);
+  return ((i < 0 ? 0 : i) + 1) as KnightLevel;
+}
+
+/** Which PNG a tier uses. Demo falls back to Squire. Pixel Knight uses pixel-*.png. */
+export function artKey(tier: TierId): ArtKey {
+  return tier === "pixel_knight" ? "pixel" : levelOfTier(tier);
 }
 
 export const levelName = (l: KnightLevel): string => LEVELS[l - 1]!.name;
@@ -28,8 +37,8 @@ export const tierOfLevel = (l: number): TierId => LEVELS[Math.min(4, Math.max(1,
 /** What the player sees: "Sir Pudding", "Knight", "Knight Lv.2". Everything on screen reads from this. */
 export interface KnightView {
   name: string;
-  /** Art number of the tier (not a level). */
-  level: KnightLevel;
+  /** Art key of the tier (1..4, or "pixel"). Not a funded level. */
+  level: ArtKey;
   /** Tier name: "Knight". */
   levelName: string;
   /** Funded level within the tier; undefined for a challenge account. */
@@ -49,14 +58,20 @@ export function displayName(raw: string | undefined, demo = false): string {
 }
 
 /** "Squire Lv.2" */
-export const tierLevelLabel = (tier: TierId, level: number): string => `${tier === "demo" ? "Demo" : levelName(levelOfTier(tier))} Lv.${level}`;
+export const tierLevelLabel = (tier: TierId, level: number): string => {
+  if (tier === "demo") return `Demo Lv.${level}`;
+  if (tier === "pixel_knight") return "Pixel Knight";
+  return `${levelName(levelOfTier(tier))} Lv.${level}`;
+};
 
 export function knightView(c: Pick<ChallengeState, "knight" | "tier" | "demo"> & Partial<Pick<ChallengeState, "stage" | "scaling">>): KnightView {
-  const level = levelOfTier(c.tier);
+  const level = artKey(c.tier);
   const name = displayName(c.knight, c.demo);
-  const fundedLevel = c.stage === "funded" && !c.demo ? (c.scaling?.level ?? 1) : undefined;
-  const label = c.demo ? "Demo" : fundedLevel ? tierLevelLabel(c.tier, fundedLevel) : levelName(level);
-  return { name, level, levelName: levelName(level), fundedLevel, label, title: `${name} · ${label}`, tier: c.tier, demo: c.demo };
+  const scales = c.tier !== "demo" && c.tier !== "pixel_knight";
+  const fundedLevel = c.stage === "funded" && scales && !c.demo ? (c.scaling?.level ?? 1) : undefined;
+  const levelNameText = c.tier === "pixel_knight" ? "Pixel Knight" : c.tier === "demo" ? "Demo" : levelName(levelOfTier(c.tier));
+  const label = c.demo || c.tier === "demo" ? "Demo" : c.tier === "pixel_knight" ? "Pixel Knight" : fundedLevel ? tierLevelLabel(c.tier, fundedLevel) : levelNameText;
+  return { name, level, levelName: levelNameText, fundedLevel, label, title: `${name} · ${label}`, tier: c.tier, demo: c.demo };
 }
 
 /** Funded scaling ladder from `@garuda/rules`, the same module the engine uses. */
@@ -85,9 +100,9 @@ export function artState(c: ChallengeState): ArtState {
   return "active";
 }
 
-export const knightSrc = (level: KnightLevel, state: ArtState): string => `/art/knights/${level}-${state}.png`;
-/** Portrait cover-crop for tall challenge / landing cards so the dots reach every edge. */
-export const knightCardSrc = (level: KnightLevel): string => `/art/cards/${level}.png`;
+export const knightSrc = (level: ArtKey, state: ArtState): string => `/art/knights/${level}-${state}.png`;
+/** Portrait for tall challenge / landing cards. */
+export const knightCardSrc = (level: ArtKey): string => `/art/cards/${level}.png`;
 
 /** Boss art by remaining HP (1 = full) and outcome. */
 export function bossState(c: Pick<ChallengeState, "status" | "risk">): BossState {

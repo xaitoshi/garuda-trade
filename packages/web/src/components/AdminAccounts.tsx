@@ -74,7 +74,7 @@ export function AdminAccounts({ token, onError }: { token: string; onError: (m: 
         <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>Tier
           <select aria-label="Tier" value={f.tier} style={select} data-testid="acct-tier" onChange={(e) => set({ tier: e.target.value })}>
             <option value="">Any</option>
-            {["demo", "squire", "knight", "paladin", "ascended"].map((t) => <option key={t} value={t}>{t}</option>)}
+            {[["demo", "Demo"], ["pixel_knight", "Pixel Knight"], ["squire", "Squire"], ["knight", "Knight"], ["paladin", "Paladin"], ["ascended", "Ascended"]].map(([t, label]) => <option key={t} value={t}>{label}</option>)}
           </select>
         </label>
         <button className="btn btn-ghost btn-sm" type="button" onClick={() => setF(DEFAULT_FILTERS)}>Reset</button>

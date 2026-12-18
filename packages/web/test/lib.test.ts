@@ -100,6 +100,8 @@ describe("knights", () => {
     expect(knightView(ch({ tier: "knight", stage: "funded" })).label).toBe("Knight Lv.1");
     expect(knightView(ch({ tier: "squire", stage: "funded", scaling: { level: 2 } })).title).toBe("Sir Pudding · Squire Lv.2");
     expect(knightView(ch({ tier: "paladin", stage: "funded", scaling: { level: 3 } })).level).toBe(3); // art number of the tier
+    expect(knightView(ch({ tier: "pixel_knight", stage: "funded", scaling: { level: 3 } }))).toMatchObject({ level: "pixel", label: "Pixel Knight", levelName: "Pixel Knight" });
+    expect(knightView(ch({ tier: "demo" })).level).toBe(1);
     expect(tierLevelLabel("ascended", 1)).toBe("Ascended Lv.1");
     expect(displayName(undefined, true)).toBe("Demo recruit");
     expect(displayName("Sir Unnamed")).toBe("Sir Unnamed");
