@@ -29,8 +29,8 @@ export function PublicAccount() {
         <>
           <KnightImg level={artLevel(row.tier ?? "squire")} state="victory" size={160} alt="" />
           <h1 className="pt">{row.knight}</h1>
-          <p>{publicTierLabel(row.tier ?? "squire", row.level)} · ${row.size} · {row.returnPct}% closed</p>
-          {row.wallet && <p className="mute">{row.wallet}</p>}
+          <p>{publicTierLabel(row.tier ?? "squire", row.level)} · ${row.size} · {row.returnPct}%</p>
+          {row.wallet && <p className="mute">{row.wallet.slice(0, 4)}…{row.wallet.slice(-4)}</p>}
           <h2>Phoenix fills</h2>
           {(row.phoenixFills ?? []).length === 0 && <p className="empty-note">{row.fillsNote ?? "No live Phoenix fills."}</p>}
           <ul>

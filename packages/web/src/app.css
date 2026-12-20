@@ -145,6 +145,17 @@ button.wallet{cursor:pointer}
 /* leaderboard / payouts */
 .pg-leaderboard .seg2 button{padding:9px 18px;border-radius:9px;color:var(--mute);font-size:14px}
 .pg-leaderboard .seg2 button.on{background:var(--panel2);color:var(--bone)}
+.pg-leaderboard .lb-lead{margin:10px 0 0;max-width:720px}
+.pg-leaderboard .lb-wrap{overflow-x:auto}
+.pg-leaderboard .lb{table-layout:fixed}
+.pg-leaderboard .lb th:first-child,.pg-leaderboard .lb td:first-child{width:52px}
+.pg-leaderboard .lb-badge{width:36px;height:36px;border-radius:10px;object-fit:cover;object-position:50% 18%;background:#1a1b20;filter:brightness(1.7) contrast(1.2)}
+.pg-leaderboard .lb-stage,.pg-leaderboard .lb-status{display:inline-flex;align-items:center;border:1px solid var(--line2);border-radius:999px;padding:3px 8px;font-size:12px;color:var(--mute)}
+.pg-leaderboard .lb-stage.funded{color:var(--gold);border-color:rgba(255,194,74,.35)}
+.pg-leaderboard .lb-stage.evaluation{color:var(--violet);border-color:rgba(187,180,251,.35)}
+.pg-leaderboard .lb-status.passed{color:var(--green);border-color:rgba(61,220,151,.35)}
+.pg-leaderboard .lb-status.breached{color:var(--red);border-color:rgba(255,95,109,.35)}
+.pg-leaderboard .lb-status.active{color:var(--bone)}
 .pg-payouts .inp.off{opacity:.5}
 .pg-payouts .tg{font-family:Inter,sans-serif;font-size:10.5px;letter-spacing:0;text-transform:none;border:1px solid var(--line2);border-radius:6px;padding:3px 8px;color:var(--mute)}
 .st.dormant{color:var(--mute);border-color:var(--line2);background:var(--panel)}

@@ -1861,7 +1861,7 @@ export class ChallengeService {
   async setListing(id: string, listing: { listed: boolean; showWallet: boolean }): Promise<ChallengeState> {
     const ch = await this.get(id);
     return this.mutate(ch, async () => {
-      ch.listing = { listed: listing.listed, showWallet: listing.listed && listing.showWallet, updatedAt: this.now() };
+      ch.listing = { listed: listing.listed, showWallet: listing.listed && listing.showWallet, updatedAt: this.now(), optedOut: !listing.listed };
       return this.view(ch);
     });
   }

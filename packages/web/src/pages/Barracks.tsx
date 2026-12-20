@@ -164,9 +164,9 @@ function Detail({ k }: { k: KnightCard }) {
         <button
           className="btn btn-ghost btn-sm"
           type="button"
-          onClick={() => void api.setListing(k.c.id, !k.c.listing?.listed, Boolean(k.c.listing?.showWallet)).then(() => window.location.reload())}
+          onClick={() => void api.setListing(k.c.id, Boolean(k.c.listing?.optedOut), Boolean(k.c.listing?.showWallet)).then(() => window.location.reload())}
         >
-          {k.c.listing?.listed ? "Hide from leaderboard" : "List publicly"}
+          {k.c.listing?.optedOut ? "Show on leaderboard" : "Hide from leaderboard"}
         </button>
         {wounded ? (
           <Link className="btn btn-fire btn-sm" style={{ flex: 1 }} to={`/revive/${k.c.id}`} data-testid="detail-revive">Revive</Link>

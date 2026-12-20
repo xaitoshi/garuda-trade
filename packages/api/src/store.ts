@@ -104,6 +104,8 @@ export interface PublicListing {
   listed: boolean;
   showWallet: boolean;
   updatedAt: number;
+  /** True only after the trader hid the account from the public leaderboard. Default-on boards ignore the historical `listed: false`. */
+  optedOut?: boolean;
 }
 
 export const defaultListing = (updatedAt = 0): PublicListing => ({ listed: false, showWallet: false, updatedAt });

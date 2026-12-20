@@ -113,45 +113,85 @@ export function challengeCounts(
   return out;
 }
 
+export type LeaderStage = "evaluation" | "funded";
+export type LeaderStatus = "active" | "passed" | "breached";
+
 export interface LeaderRow {
   id: string;
   knight: string;
   tier: TierId;
+  stage: LeaderStage;
   level: number | null;
   size: number;
+  equity: number;
+  pnlUsd: number;
   returnPct: number;
+  status: LeaderStatus;
   payoutsUsd: number;
   wallet?: string;
 }
 
-/** Opt-in funded accounts only. Wallet only when showWallet is on. */
+function money(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+/** Demo practice accounts and sandbox paper books stay off the public board. */
+export function leaderboardEligible(c: Challenge): boolean {
+  return c.tier !== "demo" && (c.stage === "evaluation" || c.stage === "funded");
+}
+
+/** Hidden only after the trader turns listing off. Historical `listed: false` is the old default, not an opt-out. */
+export function leaderboardHidden(c: Challenge): boolean {
+  return c.listing?.optedOut === true;
+}
+
+export function leaderStatus(c: Challenge): LeaderStatus {
+  if (c.risk.status === "wounded") return "breached";
+  if (c.risk.status === "passed") return "passed";
+  return "active";
+}
+
+function leaderRow(c: Challenge): LeaderRow {
+  const size = c.account.startingBalance;
+  const equity = money(c.account.equity());
+  const pnlUsd = money(equity - size);
+  const ret = size > 0 ? (pnlUsd / size) * 100 : 0;
+  return {
+    id: c.id,
+    knight: c.knight,
+    tier: c.tier,
+    stage: c.stage === "funded" ? "funded" : "evaluation",
+    level: c.stage === "funded" ? (c.scaling?.level ?? 1) : null,
+    size,
+    equity,
+    pnlUsd,
+    returnPct: Math.round(ret * 100) / 100,
+    status: leaderStatus(c),
+    payoutsUsd: money(c.account.payoutsSwept()),
+    ...(c.listing?.showWallet && c.wallet ? { wallet: c.wallet } : {}),
+  };
+}
+
+/**
+ * Evaluation and funded accounts appear by default.
+ * Demo and sandbox stay off. Explicit opt-out (`optedOut`) hides a row.
+ * Wallet only when showWallet is on. Breached accounts stay visible with a badge, after active and passed.
+ */
 export function leaderboard(challenges: Challenge[]): LeaderRow[] {
   const rows: LeaderRow[] = [];
   for (const c of challenges) {
-    if (!c.listing?.listed || c.stage !== "funded" || c.tier === "demo") continue;
-    const size = c.account.startingBalance;
-    const ret = size > 0 ? ((c.account.balance - size) / size) * 100 : 0;
-    rows.push({
-      id: c.id,
-      knight: c.knight,
-      tier: c.tier,
-      level: c.scaling?.level ?? 1,
-      size,
-      returnPct: Math.round(ret * 100) / 100,
-      payoutsUsd: Math.round(c.account.payoutsSwept() * 100) / 100,
-      ...(c.listing.showWallet && c.wallet ? { wallet: c.wallet } : {}),
-    });
+    if (!leaderboardEligible(c) || leaderboardHidden(c)) continue;
+    rows.push(leaderRow(c));
   }
-  return rows.sort((a, b) => b.returnPct - a.returnPct || a.id.localeCompare(b.id));
+  const rank = (s: LeaderStatus) => (s === "breached" ? 1 : 0);
+  return rows.sort((a, b) => rank(a.status) - rank(b.status) || b.returnPct - a.returnPct || a.id.localeCompare(b.id));
 }
 
 export function publicAccount(c: Challenge, fills: { symbol: string; side?: string; size: number; price?: number; signature: string; ts: number }[]) {
-  if (!c.listing?.listed) return undefined;
-  const row = leaderboard([c])[0];
-  if (!row) return undefined;
+  if (!leaderboardEligible(c) || leaderboardHidden(c)) return undefined;
+  const row = leaderRow(c);
   return {
     ...row,
-    stage: c.stage,
     status: c.risk.status,
     execution: "see fills",
     phoenixFills: fills,

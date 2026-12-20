@@ -42,19 +42,35 @@ describe("public transparency", () => {
     expect(PAYOUT_ECONOMICS.statement).toMatch(/falls by the whole profit/);
   });
 
-  it("the leaderboard lists only opted-in funded accounts and hides the wallet until asked", async () => {
+  it("the leaderboard lists evaluation and funded accounts by default and hides the wallet until asked", async () => {
     const { svc } = makeRig();
     const funded = await svc.create({ tier: "knight", stage: "funded", wallet: "WalletPubkey1111111111111111111111111111111", knight: "Pip" });
+    const evaluation = await svc.create({ tier: "squire", stage: "evaluation", wallet: "WalletPubkey2222222222222222222222222222222", knight: "Ash" });
+    const demo = await svc.create({ tier: "demo", stage: "evaluation", wallet: "WalletPubkey3333333333333333333333333333333", knight: "Demo" });
     const app = buildApp({ service: svc, rateLimits: false });
-    expect((await app.inject({ method: "GET", url: "/leaderboard" })).json().rows).toEqual([]);
+    const initial = (await app.inject({ method: "GET", url: "/leaderboard" })).json().rows as { id: string; knight: string; stage: string; wallet?: string; equity: number; status: string }[];
+    expect(initial.map((r) => r.knight).sort()).toEqual(["Ash", "Pip"]);
+    expect(initial.find((r) => r.id === evaluation.id)).toMatchObject({ stage: "evaluation", status: "active" });
+    expect(initial.find((r) => r.id === funded.id)).toMatchObject({ stage: "funded", status: "active" });
+    expect(initial.some((r) => r.id === demo.id)).toBe(false);
+    expect(initial.every((r) => r.wallet === undefined)).toBe(true);
+    expect(JSON.stringify(initial)).not.toContain("WalletPubkey");
+    expect(initial.find((r) => r.id === evaluation.id)?.equity).toBeGreaterThan(0);
+    const openPub = await app.inject({ method: "GET", url: `/public/accounts/${funded.id}` });
+    expect(openPub.statusCode).toBe(200);
+    expect(openPub.json().wallet).toBeUndefined();
+    expect(JSON.stringify(openPub.json())).not.toContain("WalletPubkey");
+    await svc.setListing(funded.id, { listed: false, showWallet: false });
+    const afterHide = (await app.inject({ method: "GET", url: "/leaderboard" })).json().rows as { id: string }[];
+    expect(afterHide.map((r) => r.id)).toEqual([evaluation.id]);
     expect((await app.inject({ method: "GET", url: `/public/accounts/${funded.id}` })).statusCode).toBe(404);
     await svc.setListing(funded.id, { listed: true, showWallet: false });
-    const rows = (await app.inject({ method: "GET", url: "/leaderboard" })).json().rows;
-    expect(rows).toHaveLength(1);
-    expect(rows[0].knight).toBe("Pip");
-    expect(rows[0].wallet).toBeUndefined();
-    expect(JSON.stringify(rows)).not.toContain("WalletPubkey");
+    const rows = (await app.inject({ method: "GET", url: "/leaderboard" })).json().rows as { knight: string; wallet?: string }[];
+    expect(rows).toHaveLength(2);
+    expect(rows.find((r) => r.knight === "Pip")?.wallet).toBeUndefined();
     await svc.setListing(funded.id, { listed: true, showWallet: true });
+    const shown = (await app.inject({ method: "GET", url: "/leaderboard" })).json().rows as { knight: string; wallet?: string }[];
+    expect(shown.find((r) => r.knight === "Pip")?.wallet).toContain("WalletPubkey");
     const pub = (await app.inject({ method: "GET", url: `/public/accounts/${funded.id}` })).json();
     expect(pub.wallet).toContain("WalletPubkey");
     expect(pub.phoenixFills).toEqual([]);
