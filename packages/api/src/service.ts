@@ -1288,6 +1288,7 @@ export class ChallengeService {
       triggerPrice: input.triggerPrice,
       reduceOnly,
       postOnly: input.postOnly,
+      stopLoss: !reduceOnly ? input.stopLoss : undefined,
     };
     const entryRef = input.type === "limit" ? input.limitPrice! : input.type === "stop" ? input.triggerPrice! : snap.markPrice;
     if (input.takeProfit !== undefined && !reduceOnly && bracketOnWrongSide(input.side, entryRef, "tp", input.takeProfit)) return this.reject(ch, "take_profit_wrong_side");

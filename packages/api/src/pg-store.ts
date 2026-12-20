@@ -45,7 +45,7 @@ interface Cursor {
 }
 
 // Bracket prices are part of the cursor so a drag onto a resting order is written even when size and status do not change.
-const orderPrint = (o: Order) => `${o.status}|${o.remaining}|${o.updatedAt}|${o.rejectReason ?? ""}|${o.takeProfit ?? ""}|${o.stopLoss ?? ""}`;
+const orderPrint = (o: Order) => `${o.status}|${o.size}|${o.remaining}|${o.updatedAt}|${o.rejectReason ?? ""}|${o.takeProfit ?? ""}|${o.stopLoss ?? ""}`;
 
 /** Postgres (or pg-mem) challenge store: relational ledger, append-only fills/funding/risk events/combat log. */
 export class PgChallengeStore implements ChallengeStore {
@@ -357,7 +357,7 @@ async function upsertOrder(q: Queryable, challengeId: string, o: Order) {
   await q.query(
     `INSERT INTO orders (challenge_id, id, symbol, side, type, size, remaining, limit_price, reduce_only, post_only, status, reject_reason, created_at, updated_at, take_profit, trigger_price, stop_loss)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
-     ON CONFLICT (challenge_id, id) DO UPDATE SET remaining = EXCLUDED.remaining, status = EXCLUDED.status, reject_reason = EXCLUDED.reject_reason, updated_at = EXCLUDED.updated_at, take_profit = EXCLUDED.take_profit, stop_loss = EXCLUDED.stop_loss`,
+     ON CONFLICT (challenge_id, id) DO UPDATE SET size = EXCLUDED.size, remaining = EXCLUDED.remaining, status = EXCLUDED.status, reject_reason = EXCLUDED.reject_reason, updated_at = EXCLUDED.updated_at, take_profit = EXCLUDED.take_profit, stop_loss = EXCLUDED.stop_loss`,
     [challengeId, o.id, o.symbol, o.side, o.type, o.size, o.remaining, o.limitPrice ?? null, o.reduceOnly, o.postOnly, o.status, o.rejectReason ?? null, o.createdAt, o.updatedAt, o.takeProfit ?? null, o.triggerPrice ?? null, o.stopLoss ?? null],
   );
 }

@@ -97,6 +97,7 @@ export class SimEngine {
       triggerPrice: req.type === "stop" ? req.triggerPrice : undefined,
       reduceOnly: req.reduceOnly ?? false,
       postOnly: req.postOnly ?? false,
+      stopLoss: req.stopLoss,
       status: "open",
       createdAt: now,
       updatedAt: now,
@@ -187,6 +188,7 @@ export class SimEngine {
     }
     order.remaining = remaining;
     this.settleOrderStatus(order, fills.length > 0, req.type, remaining, now);
+    this.resizeFullStops(account, fills, now);
 
     return { order, fills, ...this.execStats(fills, req.side, mark) };
   }
@@ -298,6 +300,7 @@ export class SimEngine {
       }
       order.updatedAt = now;
     }
+    this.resizeFullStops(account, out, now);
     return out;
   }
 
@@ -489,6 +492,7 @@ export class SimEngine {
       triggerPrice: req.triggerPrice,
       reduceOnly: req.reduceOnly ?? false,
       postOnly: false,
+      stopLoss: req.stopLoss,
       status: size > 0 ? "filled" : "rejected",
       ...(size > 0 ? {} : { rejectReason: "venue_no_fill" }),
       createdAt: now,
@@ -497,7 +501,34 @@ export class SimEngine {
     account.orders.set(order.id, order);
     if (!(size > 0) || !(exec.price > 0)) return { order, fills: [] };
     const fill = this.applyFill(account, order, size, exec.price, "taker", now, false);
+    this.resizeFullStops(account, [fill], now);
     return { order, fills: [fill], ...this.execStats([fill], req.side, exec.price) };
+  }
+
+  /**
+   * Adding to a position grows a single full-size stop with it.
+   * A partial stop, several staggered stops, or an add that carries its own stopLoss are left alone.
+   */
+  private resizeFullStops(account: SimAccount, fills: Fill[], now: number): void {
+    for (const fill of fills) {
+      if (fill.forced || fill.closedSize > EPS) continue;
+      const order = account.orders.get(fill.orderId);
+      if (!order || order.reduceOnly || order.stopLoss !== undefined) continue;
+      const signed = fill.side === "buy" ? fill.size : -fill.size;
+      const prev = fill.positionAfter - signed;
+      const prevSize = Math.abs(prev);
+      const newSize = Math.abs(fill.positionAfter);
+      if (!(prevSize > EPS) || !(newSize > prevSize + EPS)) continue;
+      if (Math.sign(prev) !== Math.sign(fill.positionAfter)) continue;
+      const exit = fill.positionAfter > 0 ? "sell" : "buy";
+      const stops = account.openOrders(fill.symbol).filter((o) => o.type === "stop" && o.reduceOnly && o.side === exit);
+      if (stops.length !== 1) continue;
+      const sl = stops[0]!;
+      if (sl.remaining < prevSize - 1e-8) continue;
+      sl.size = newSize;
+      sl.remaining = newSize;
+      sl.updatedAt = now;
+    }
   }
 
   /** Apply one execution to the position + ledger. Average-entry accounting, supports flips. */

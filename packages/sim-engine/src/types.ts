@@ -102,6 +102,8 @@ export interface OrderRequest {
   triggerPrice?: number;
   reduceOnly?: boolean;
   postOnly?: boolean;
+  /** Copied onto the order before it fills, so an add that carries its own stop does not resize the old stop. */
+  stopLoss?: number;
 }
 
 export interface OrderResult {

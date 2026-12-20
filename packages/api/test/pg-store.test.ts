@@ -86,6 +86,28 @@ describe("PgChallengeStore", () => {
     }
   });
 
+  it("keeps a resized full-position stop after a restart", async () => {
+    const r = await rigWithDb();
+    try {
+      const c = await r.svc.create({ tier: "knight", wallet: W });
+      const mark = (await r.market.snapshot("SOL")).markPrice;
+      await r.svc.placeOrder(c.id, { symbol: "SOL", side: "buy", size: 6, type: "market" });
+      const stop = await r.svc.placeOrder(c.id, { symbol: "SOL", side: "sell", size: 6, type: "stop", triggerPrice: +(mark * 0.9).toFixed(2), reduceOnly: true });
+      await r.svc.placeOrder(c.id, { symbol: "SOL", side: "buy", size: 4, type: "market" });
+      const before = (await r.svc.getState(c.id, { refresh: false })).openOrders.find((o) => o.id === stop.order!.id);
+      expect(before?.size).toBeCloseTo(10, 6);
+      expect(before?.remaining).toBeCloseTo(10, 6);
+
+      const { svc2 } = await r.restart();
+      const after = (await svc2.getState(c.id, { refresh: false })).openOrders.find((o) => o.id === stop.order!.id);
+      expect(after?.size).toBeCloseTo(10, 6);
+      expect(after?.remaining).toBeCloseTo(10, 6);
+      expect(after?.status).toBe("open");
+    } finally {
+      await r.t.close();
+    }
+  });
+
   it("ledger replay equals the cached balance (verifyLedger)", async () => {
     const r = await rigWithDb();
     try {
