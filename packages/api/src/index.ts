@@ -33,6 +33,8 @@ export * from "./trading/stats.js";
 export * from "./trading/llm.js";
 export * from "./trading/chat-store.js";
 export * from "./trading/chat.js";
+export * from "./trading/strategy-parse.js";
+export * from "./trading/heuristic-llm.js";
 export * from "./trading/recorder.js";
 export * from "./agents/store.js";
 export * from "./agents/service.js";

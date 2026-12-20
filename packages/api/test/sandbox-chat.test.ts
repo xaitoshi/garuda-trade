@@ -11,6 +11,8 @@ import {
   MemoryTradingStore,
   OpenRouterClient,
   PgChatStore,
+  HeuristicChatLlm,
+  parseStrategyPrompt,
   TradingService,
   backtestListItem,
   buildApp,
@@ -522,8 +524,44 @@ describe("PgChatStore", () => {
       await s.addUsage("w1", "2026-12-02", { costMicroUsd: 250, tokensIn: 1, tokensOut: 1 });
       expect(await s.usage("w1", "2026-12-02")).toEqual({ costMicroUsd: 750, tokensIn: 11, tokensOut: 6, requests: 2 });
       expect(await s.usage("w1", "2026-12-03")).toEqual({ costMicroUsd: 0, tokensIn: 0, tokensOut: 0, requests: 0 });
+      expect((await s.listThreads("w1", 0, 10)).map((t) => t.id)).toContain("t_new");
+      await s.deleteThread("t_new");
+      expect(await s.getThread("t_new")).toBeUndefined();
     } finally {
       await t.close();
     }
+  });
+});
+
+describe("chat thread list", () => {
+  it("lists, renames, and deletes a wallet's chats", async () => {
+    const m = mockLlm(({ n }) => (n % 2 === 0 ? { toolCalls: [toolCall("run_backtest", RSI_ARGS)] } : { content: "Ran the RSI test." }));
+    const { app } = boot({ llm: m.client });
+    const { h } = await user(app);
+    const first = await post(app, h, { message: "buy BTC when RSI < 30, 2% stop, last 90 days" });
+    expect(first.statusCode).toBe(200);
+    const id = first.json().threadId as string;
+    const list = await app.inject({ method: "GET", url: "/api/v1/sandbox/chat/threads", headers: h });
+    expect(list.statusCode).toBe(200);
+    expect(list.json().threads[0].id).toBe(id);
+    const renamed = await app.inject({ method: "PATCH", url: `/api/v1/sandbox/chat/threads/${id}`, headers: h, payload: { title: "BTC RSI" } });
+    expect(renamed.json()).toEqual({ id, title: "BTC RSI" });
+    const gone = await app.inject({ method: "DELETE", url: `/api/v1/sandbox/chat/threads/${id}`, headers: h });
+    expect(gone.json()).toEqual({ id, deleted: true });
+    const empty = await app.inject({ method: "GET", url: "/api/v1/sandbox/chat/threads", headers: h });
+    expect(empty.json().threads).toEqual([]);
+  });
+
+  it("runs the stub heuristic chat without a provider key", async () => {
+    const { app } = boot({ llm: new HeuristicChatLlm() });
+    const { h } = await user(app);
+    const parsed = parseStrategyPrompt("Buy BTC when RSI < 30, 2% stop, 4% take profit, last 90 days");
+    expect(parsed.args).toMatchObject({ symbol: "BTC", lastDays: 90, template: { name: "rsi", entryBelow: 30, stopLossPct: 2, takeProfitPct: 4 } });
+    const res = await post(app, h, { message: "Buy BTC when RSI < 30, 2% stop, 4% take profit, last 90 days" });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().run.backtestId).toMatch(/^bt_/);
+    const follow = await post(app, h, { message: "add a 2% stop loss", threadId: res.json().threadId });
+    expect(follow.statusCode).toBe(200);
+    expect(follow.json().spec.template.stopLossPct).toBe(2);
   });
 });

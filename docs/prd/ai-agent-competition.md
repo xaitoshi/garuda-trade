@@ -127,7 +127,9 @@ Replace **Called It** with **Competition** (`/competition`) in the app nav and t
 
 ### 6.2 `/sandbox`
 
-Default tab: **My agents**. Second tab: **Backtest** (the existing composer, form, history, and results).
+Default tab: **My agents**. Second tab: **Backtest**.
+
+Backtest landing keeps the centered hero prompt. If the wallet already has chats, the left sidebar lists them with **+ New chat**. Submitting a prompt (or a quick example) switches at once into a two-pane workspace: chats on the left, a scrollable thread on the right with user bubbles and inline backtest results, and a sticky composer for follow-ups such as "add a 2% stop loss". Threads persist on the server when chat is on, and in wallet-keyed local storage otherwise. `pnpm web:stub` runs a local heuristic chat so this workspace works without an OpenRouter key. The form remains available from the landing Chat / Form switch. On a narrow screen the chat list is a drawer.
 
 My agents, matching the approved desktop mockup:
 

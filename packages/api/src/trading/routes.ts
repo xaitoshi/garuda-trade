@@ -252,10 +252,28 @@ export function registerTradingRoutes(app: FastifyInstance, opts: TradingRouteOp
         return { enabled: true, thread: await chat.latest(owner, actor) };
       });
 
+      app.get(`${prefix}/sandbox/chat/threads`, async (req, reply) => {
+        const { actor, owner } = await chatActor(req, reply);
+        budget(reply, owner, "read", actor?.key?.mode);
+        if (!chat.enabled()) return { enabled: false, threads: [] };
+        return { enabled: true, ...(await chat.list(owner)) };
+      });
+
       app.get<{ Params: { id: string } }>(`${prefix}/sandbox/chat/threads/:id`, async (req, reply) => {
         const { actor, owner } = await chatActor(req, reply);
         budget(reply, owner, "read", actor?.key?.mode);
         return { thread: await chat.thread(owner, actor, req.params.id) };
+      });
+
+      app.patch<{ Params: { id: string } }>(`${prefix}/sandbox/chat/threads/:id`, async (req, reply) => {
+        const { owner } = await chatActor(req, reply);
+        const title = String((req.body as { title?: string } | undefined)?.title ?? "");
+        return chat.rename(owner, req.params.id, title);
+      });
+
+      app.delete<{ Params: { id: string } }>(`${prefix}/sandbox/chat/threads/:id`, async (req, reply) => {
+        const { owner } = await chatActor(req, reply);
+        return chat.remove(owner, req.params.id);
       });
 
       app.post(`${prefix}/sandbox/chat`, async (req, reply) => {

@@ -34,6 +34,10 @@ import {
   SquireSale,
   TierWaitlist,
   TradingService,
+  ChatService,
+  MemoryChatStore,
+  HeuristicChatLlm,
+  chatConfigFromEnv,
   buildApp,
   pixelKnightSaleConfig,
   saleConfigFromEnv,
@@ -73,6 +77,12 @@ const purchases = new PurchaseService({
 const trading = new TradingService({ store: new MemoryTradingStore(), market, challenges: service });
 const agents = new AgentService(new MemoryAgentStore(), trading, service);
 trading.onKeyUsed = (key) => agents.markKeyUsed(key);
+const chat = new ChatService({
+  trading,
+  store: new MemoryChatStore(),
+  config: { ...chatConfigFromEnv({}), enabled: true },
+  llm: new HeuristicChatLlm(),
+});
 const launchOn = process.env.STUB_LAUNCH === "1";
 const launch = launchOn
   ? (() => {
@@ -101,6 +111,7 @@ const app = buildApp({
   payouts,
   trading,
   agents,
+  chat,
   referrals,
   launch,
   claimCodes,
