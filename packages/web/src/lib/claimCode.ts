@@ -52,6 +52,11 @@ export function discountSummary(c: DiscountCodeCheck): string {
   return c.kind === "pct_off" ? c.value + "% off (" + money(c.discountUsd) + ")" : money(c.discountUsd) + " off";
 }
 
+/** One free Squire claim per wallet (docs/prd/claim-one-per-wallet.md). Same wording as the API message. */
+export const WALLET_ALREADY_CLAIMED_TEXT = "This wallet has already claimed a free account. To claim another code, sign in with a different wallet.";
+
+export const isWalletAlreadyClaimed = (e: unknown): boolean => e instanceof ApiError && e.code === "wallet_already_claimed";
+
 const MESSAGES: Record<string, string> = {
   code_required: "Enter a code.",
   code_not_found: "That code is not valid.",
@@ -61,6 +66,7 @@ const MESSAGES: Record<string, string> = {
   code_exhausted: "This code has already been used.",
   code_squire_only: "That is a free Squire code. It only works on the Squire challenge.",
   code_is_free_squire: "That is a free Squire code. It only works on the Squire challenge.",
+  wallet_already_claimed: WALLET_ALREADY_CLAIMED_TEXT,
   wallet_required: "Sign in to use a code.",
   unauthorized: "Sign in to use a code.",
   rate_limited: "Too many tries. Wait a minute and try again.",
@@ -80,6 +86,7 @@ const REASONS: Record<string, string> = {
 /** A clear message for a failed check or redeem. */
 export function codeErrorText(e: unknown): string {
   if (e instanceof ApiError) {
+    if (isWalletAlreadyClaimed(e)) return WALLET_ALREADY_CLAIMED_TEXT;
     if (e.reason && REASONS[e.reason]) return REASONS[e.reason]!;
     if (MESSAGES[e.code]) return MESSAGES[e.code]!;
     if (e.status === 429) return MESSAGES.rate_limited!;

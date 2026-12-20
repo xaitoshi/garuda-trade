@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../src/lib/api";
-import { checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, normaliseCode, type CodeCheck, type DiscountCodeCheck } from "../src/lib/claimCode";
+import { WALLET_ALREADY_CLAIMED_TEXT, isWalletAlreadyClaimed, checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, normaliseCode, type CodeCheck, type DiscountCodeCheck } from "../src/lib/claimCode";
 
 describe("checkout claim code (web)", () => {
   it("shows the code box on every paid tier, never the demo", () => {
@@ -29,6 +29,17 @@ describe("checkout claim code (web)", () => {
     expect(codeErrorText(new ApiError(429, "rate_limited", "x"))).toBe("Too many tries. Wait a minute and try again.");
     expect(codeErrorText(new ApiError(401, "unauthorized", "x"))).toBe("Sign in to use a code.");
     expect(codeErrorText(new Error("network"))).toBe("That code could not be checked. Try again.");
+  });
+
+  it("one free claim per wallet: shows the wallet_already_claimed message, with or without the server text", () => {
+    const msg = "This wallet has already claimed a free account. To claim another code, sign in with a different wallet.";
+    expect(WALLET_ALREADY_CLAIMED_TEXT).toBe(msg);
+    const e = new ApiError(409, "wallet_already_claimed", msg);
+    expect(isWalletAlreadyClaimed(e)).toBe(true);
+    expect(isWalletAlreadyClaimed(new ApiError(409, "code_exhausted", "x"))).toBe(false);
+    expect(isWalletAlreadyClaimed(new Error("x"))).toBe(false);
+    expect(codeErrorText(e)).toBe(msg);
+    expect(codeErrorText(new ApiError(409, "wallet_already_claimed", ""))).toBe(msg);
   });
 
   it("tells a free code from a discount code and summarises the discount", () => {

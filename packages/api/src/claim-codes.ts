@@ -100,6 +100,8 @@ export interface ClaimStore {
   save(row: ClaimCode): Promise<void>;
   /** Free-code Squires counted against the sale cap: opened accounts (used) and live knight-mint holds (held). */
   freeSquireUsage(now: number): Promise<{ used: number; held: number }>;
+  /** Free Squire codes this wallet has a redemption on (used or held), for the one-free-claim-per-wallet rule. */
+  freeCodesForWallet(wallet: string): Promise<ClaimCode[]>;
 }
 
 export class InMemoryClaimStore implements ClaimStore {
@@ -131,6 +133,10 @@ export class InMemoryClaimStore implements ClaimStore {
     }
     return { used, held };
   }
+
+  async freeCodesForWallet(wallet: string) {
+    return [...this.rows.values()].filter((r) => r.kind === "free_squire" && r.redemptions.some((d) => d.wallet === wallet)).map((r) => structuredClone(r));
+  }
   withCode<T>(code: string, fn: (row: ClaimCode | undefined) => Promise<T>): Promise<T> {
     const prev = this.chains.get(code) ?? Promise.resolve();
     const run = prev.then(() => fn(this.rows.get(code)), () => fn(this.rows.get(code)));
@@ -160,6 +166,10 @@ export interface ClaimMintOptions {
 
 export const CLAIM_MINT_TTL_MS = 10 * 60_000;
 
+/** One free Squire claim per wallet (docs/prd/claim-one-per-wallet.md). */
+export const WALLET_ALREADY_CLAIMED = "wallet_already_claimed";
+export const WALLET_ALREADY_CLAIMED_MESSAGE = "This wallet has already claimed a free account. To claim another code, sign in with a different wallet.";
+
 type ChallengeView = Awaited<ReturnType<ChallengeService["create"]>>;
 
 export type PrepareClaimResult =
@@ -174,6 +184,8 @@ export interface SquireCapacity {
 
 export class ClaimCodeService {
   private capacity: SquireCapacity | undefined;
+  private walletChains = new Map<string, Promise<unknown>>();
+
   constructor(
     private readonly store: ClaimStore,
     private readonly challenges: ChallengeService,
@@ -196,6 +208,32 @@ export class ClaimCodeService {
     if (!this.capacity) return;
     const left = (await this.capacity.squireLeft()) + (ownHold ? 1 : 0);
     if (left <= 0) throw new ClaimError(409, "sold_out", "Squire is sold out: every account is taken, so this code cannot open a new one.");
+  }
+
+  /** Serialise free-claim work per wallet, so two different codes cannot be prepared for one wallet at the same time. */
+  private withWallet<T>(wallet: string, fn: () => Promise<T>): Promise<T> {
+    const prev = this.walletChains.get(wallet) ?? Promise.resolve();
+    const run = prev.then(fn, fn);
+    const tail = run.then(() => undefined, () => undefined);
+    this.walletChains.set(wallet, tail);
+    void tail.then(() => {
+      if (this.walletChains.get(wallet) === tail) this.walletChains.delete(wallet);
+    });
+    return run;
+  }
+
+  /**
+   * One free claim per wallet: refuse when this wallet already has a completed free claim, or a live prepare hold, on a DIFFERENT
+   * code. The same code is never refused here (retries and finishing an in-progress claim stay idempotent; a repeat of a used
+   * code keeps its own error). Runs before anything is built, held or consumed.
+   */
+  private async assertWalletFree(wallet: string, code: string, now: number): Promise<void> {
+    for (const other of await this.store.freeCodesForWallet(wallet)) {
+      if (other.code === code) continue;
+      if (other.redemptions.some((r) => r.wallet === wallet && (isUsed(r) || isLiveReservation(r, now)))) {
+        throw new ClaimError(409, WALLET_ALREADY_CLAIMED, WALLET_ALREADY_CLAIMED_MESSAGE);
+      }
+    }
   }
 
   /** True when a free code must go through the user-signed knight mint (knights configured). */
@@ -302,6 +340,7 @@ export class ClaimCodeService {
     }
     assertSquireTier(tier);
     assertRedeemable(row, wallet, this.now());
+    await this.assertWalletFree(wallet, row.code, this.now());
     return { code: row.code, valid: true, kind: "free_squire", tier: "squire", accountSize: TIERS.squire.accountSize, priceUsd: 0, ...(row.expiresAt !== undefined ? { expiresAt: row.expiresAt } : {}) };
   }
 
@@ -325,8 +364,9 @@ export class ClaimCodeService {
     if (!knights) return { status: "opened", ...(await this.redeemDirect(code, wallet, knight, tier)) };
     const key = normalise(code);
     if (!key) throw new ClaimError(400, "code_required", "Enter a code");
-    return this.store.withCode(key, async (row) => {
+    return this.withWallet(wallet, () => this.store.withCode(key, async (row) => {
       const now = this.now();
+      if (row && row.kind === "free_squire") await this.assertWalletFree(wallet, row.code, now);
       if (row && row.kind === "free_squire" && !row.redemptions.some((r) => r.wallet === wallet && isUsed(r))) {
         const id = challengeIdForClaim(row.code, wallet);
         const asset = knights.assetAddress(id);
@@ -358,7 +398,7 @@ export class ClaimCodeService {
       row.redemptions.push({ id: "rdm_" + id, wallet, challengeId: id, createdAt: now, status: "reserved", orderId: id, expiresAt });
       await this.store.save(row);
       return { status: "sign" as const, challengeId: id, asset: tx.asset, transaction: tx.transaction, ticket: tx.ticket, blockhash: tx.blockhash, lastValidBlockHeight: tx.lastValidBlockHeight, expiresAt, cluster: this.mint.cluster ?? "devnet" };
-    });
+    }));
   }
 
   /**
@@ -371,15 +411,16 @@ export class ClaimCodeService {
     if (!knights) throw new ClaimError(400, "mint_not_needed", "Knights are not minted here: redeem the code directly");
     const key = normalise(code);
     if (!key) throw new ClaimError(400, "code_required", "Enter a code");
-    return this.store.withCode(key, async (row) => {
+    return this.withWallet(wallet, () => this.store.withCode(key, async (row) => {
       if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid", "invalid");
       if (row.kind !== "free_squire") throw new ClaimError(400, "code_not_free", "This is a discount code. Enter it at checkout.");
       const id = challengeIdForClaim(row.code, wallet);
       const asset = knights.assetAddress(id);
       const used = row.redemptions.find((r) => r.wallet === wallet && isUsed(r));
       if (used) return { state: await this.challenges.getState(used.challengeId, { refresh: false }), replayed: true, asset };
+      await this.assertWalletFree(wallet, row.code, this.now());
       return this.openFromKnight(row, wallet, id, asset);
-    });
+    }));
   }
 
   /**
@@ -393,13 +434,14 @@ export class ClaimCodeService {
     if (!knights) throw new ClaimError(400, "mint_not_needed", "Knights are not minted here: redeem the code directly");
     const key = normalise(code);
     if (!key) throw new ClaimError(400, "code_required", "Enter a code");
-    return this.store.withCode(key, async (row) => {
+    return this.withWallet(wallet, () => this.store.withCode(key, async (row) => {
       if (!row) throw new ClaimError(404, "code_not_found", "That code is not valid", "invalid");
       if (row.kind !== "free_squire") throw new ClaimError(400, "code_not_free", "This is a discount code. Enter it at checkout.");
       const id = challengeIdForClaim(row.code, wallet);
       const asset = knights.assetAddress(id);
       const used = row.redemptions.find((r) => r.wallet === wallet && isUsed(r));
       if (used) return { state: await this.challenges.getState(used.challengeId, { refresh: false }), replayed: true, asset };
+      await this.assertWalletFree(wallet, row.code, this.now());
       let signature: string | undefined;
       if (!(await knights.get(asset))) {
         const now = this.now();
@@ -420,7 +462,7 @@ export class ClaimCodeService {
       }
       const out = await this.openFromKnight(row, wallet, id, asset);
       return signature ? { ...out, signature } : out;
-    });
+    }));
   }
 
   /** The claim's knight is onchain: open the Squire, link the knight, turn the hold into a use. Runs under the code lock. */
@@ -443,7 +485,7 @@ export class ClaimCodeService {
       row.redemptions.push({ id: "rdm_" + id, wallet, challengeId: id, createdAt: now, status: "used", orderId: id });
     }
     row.uses = row.redemptions.filter(isUsed).length;
-    await this.store.save(row);
+    await this.saveClaim(row);
     return { state: await this.challenges.getState(id, { refresh: false }), replayed: false, asset };
   }
 
@@ -451,9 +493,10 @@ export class ClaimCodeService {
     assertSquireTier(tier);
     const key = normalise(code);
     if (!key) throw new ClaimError(400, "code_required", "Enter a code");
-    return this.store.withCode(key, async (row) => {
+    return this.withWallet(wallet, () => this.store.withCode(key, async (row) => {
       const now = this.now();
       assertRedeemable(row, wallet, now);
+      await this.assertWalletFree(wallet, row.code, now);
       await this.assertSquireLeft();
       const id = challengeIdForClaim(row.code, wallet);
       const state = await this.challenges.create(
@@ -462,9 +505,19 @@ export class ClaimCodeService {
       );
       row.uses += 1;
       row.redemptions.push({ id: `rdm_${id}`, wallet, challengeId: state.id, createdAt: now });
-      await this.store.save(row);
+      await this.saveClaim(row);
       return { state, replayed: false };
-    });
+    }));
+  }
+
+  /** Save a completed free claim. The unique index on the wallet is the backstop for the app check: a violation is the same error. */
+  private async saveClaim(row: ClaimCode): Promise<void> {
+    try {
+      await this.store.save(row);
+    } catch (e) {
+      if (isFreeWalletViolation(e)) throw new ClaimError(409, WALLET_ALREADY_CLAIMED, WALLET_ALREADY_CLAIMED_MESSAGE);
+      throw e;
+    }
   }
 
   /** The discount this code gives on this order, or the reason it cannot be used. Pure: no writes. */
@@ -538,6 +591,12 @@ export class ClaimCodeService {
       return counts;
     });
   }
+}
+
+/** Postgres 23505 on the free-claim wallet index (pg-mem words it differently, so the message is checked too). */
+function isFreeWalletViolation(e: unknown): boolean {
+  const x = e as { code?: string; constraint?: string; message?: string } | undefined;
+  return Boolean(x && (x.constraint === "claim_redemptions_free_claim_wallet" || /claim_redemptions_free_claim_wallet/.test(x.message ?? "")));
 }
 
 /** Claim codes open Squire evaluations only. An omitted tier means Squire (the /claim page sends none). */
@@ -697,6 +756,12 @@ export class PgClaimStore implements ClaimStore {
     return { used: n("used"), held: n("reserved") };
   }
 
+  async freeCodesForWallet(wallet: string) {
+    const codes = (await this.db.query<Row>("SELECT DISTINCT code FROM claim_redemptions WHERE wallet = $1", [wallet])).rows.map((r) => String(r.code));
+    const rows = await Promise.all(codes.map((c) => this.get(c)));
+    return rows.filter((r): r is ClaimCode => Boolean(r) && r!.kind === "free_squire");
+  }
+
   async save(row: ClaimCode) {
     await this.db.tx(async (q) => {
       await q.query(
@@ -705,16 +770,26 @@ export class PgClaimStore implements ClaimStore {
       );
       // The row is the whole truth for this code: drop redemptions it no longer has (a released reservation), then upsert.
       const keep = new Set(row.redemptions.map((r) => r.id));
-      const have = (await q.query<Row>("SELECT id FROM claim_redemptions WHERE code = $1", [row.code])).rows.map((x) => String(x.id));
-      for (const id of have) if (!keep.has(id)) await q.query("DELETE FROM claim_redemptions WHERE id = $1", [id]);
+      const existing = (await q.query<Row>("SELECT id, status, free_claim_wallet FROM claim_redemptions WHERE code = $1", [row.code])).rows;
+      for (const x of existing) if (!keep.has(String(x.id))) await q.query("DELETE FROM claim_redemptions WHERE id = $1", [String(x.id)]);
+      const before = new Map(existing.map((x) => [String(x.id), x]));
       for (const r of row.redemptions) {
         await q.query(
-          `INSERT INTO claim_redemptions (id, code, wallet, challenge_id, created_at, status, order_id, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-           ON CONFLICT (id) DO UPDATE SET status = $6, order_id = $7, expires_at = $8`,
-          [r.id, row.code, r.wallet, r.challengeId, r.createdAt, r.status ?? "used", r.orderId ?? null, r.expiresAt ?? null],
+          `INSERT INTO claim_redemptions (id, code, wallet, challenge_id, created_at, status, order_id, expires_at, free_claim_wallet) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+           ON CONFLICT (id) DO UPDATE SET status = $6, order_id = $7, expires_at = $8, free_claim_wallet = $9`,
+          [r.id, row.code, r.wallet, r.challengeId, r.createdAt, r.status ?? "used", r.orderId ?? null, r.expiresAt ?? null, this.freeClaimWallet(row, r, before.get(r.id))],
         );
       }
     });
+  }
+
+  /**
+   * The wallet to index for one-free-claim-per-wallet: set when a free-Squire redemption becomes used. A row that was already
+   * used keeps what migration 030 gave it (NULL for a legacy duplicate), so saving an old code never trips the unique index.
+   */
+  private freeClaimWallet(row: ClaimCode, r: ClaimRedemption, was: Row | undefined): string | null {
+    if (was && was.status === "used") return was.free_claim_wallet ? String(was.free_claim_wallet) : null;
+    return row.kind === "free_squire" && (r.status ?? "used") === "used" ? r.wallet : null;
   }
 
   withCode<T>(code: string, fn: (row: ClaimCode | undefined) => Promise<T>): Promise<T> {

@@ -14,7 +14,7 @@ import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../lib/tierFacts
 import { pct, shortAddr, usd } from "../lib/format";
 import { squireLaunch } from "../lib/squire";
 import { MAX_PER_CHECKOUT, clampQuantity, maxQuantity, quantityLabel, totalUsd } from "../lib/quantity";
-import { checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, normaliseCode, type CodeCheck } from "../lib/claimCode";
+import { checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, isWalletAlreadyClaimed, normaliseCode, type CodeCheck } from "../lib/claimCode";
 import { CONFIRMING_LABEL, checkoutExplorerUrl, checkoutNetworkLabel, knightMintLabel, showConfirmingSpinner, type KnightMintStatus } from "../lib/checkoutTransition";
 import type { Health, PaymentInstructions, PurchaseAllowance, Rules, TierId, TierSpec } from "../lib/types";
 import { Check, KnightImg, Lock, Logo, Spark } from "../components/Art";
@@ -181,7 +181,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
       // A code problem clears the applied code; a wallet problem (declined, no SOL) keeps it so the user can retry.
       if (e instanceof ApiError) {
         setClaimErr(codeErrorText(e));
-        if (e.reason) setAppliedCode(null);
+        if (e.reason || isWalletAlreadyClaimed(e)) setAppliedCode(null);
       } else {
         setClaimErr(errorText(e));
       }
