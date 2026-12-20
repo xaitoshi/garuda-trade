@@ -34,7 +34,7 @@
 .agent-pnl span{font-size:11px;color:var(--mute);font-family:Inter,sans-serif;letter-spacing:0}
 .agents-empty{display:grid;justify-items:center;gap:12px;padding:48px 24px;text-align:center;color:var(--mute)}
 .agents-empty.compact{padding:28px 18px}
-.agents-empty img{image-rendering:pixelated}
+.agents-empty img{image-rendering:pixelated;background:transparent}
 .agents-empty-actions,.inspect-actions,.competition-cta{display:flex;flex-wrap:wrap;gap:8px}
 .agents-inspect{padding:16px;display:grid;gap:14px}
 .inspect-top{display:flex;gap:12px;align-items:center}
@@ -63,7 +63,7 @@
 .competition-row{border-top:1px solid rgba(255,255,255,.05)}
 .competition-row span:nth-child(1),.competition-row span:nth-child(3),.competition-row span:nth-child(4),.competition-row span:nth-child(5),.competition-row span:nth-child(6){font-family:var(--display,"Geist Pixel Circle",ui-monospace,monospace);font-weight:400;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
 .competition-agent{display:flex;align-items:center;gap:8px}
-.competition-agent img{image-rendering:pixelated;border-radius:8px}
+.competition-agent img{image-rendering:pixelated;border-radius:8px;background:transparent}
 @media(max-width:980px){
   .pg-agents,.pg-competition{padding:8px 16px 96px}
   .agents-layout{grid-template-columns:1fr}
