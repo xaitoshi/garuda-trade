@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, errorText, isTransient } from "../lib/api";
 import { fundedTerminalUrl } from "../lib/desk";
@@ -21,6 +21,7 @@ import { BattleSlot } from "../components/Battle";
 import { LevelUpCelebration } from "../components/LevelUp";
 import { PriceChart, type ChartGuide, type ChartOrder, type ChartPosition, type PriceMark } from "../components/Chart";
 import { protectionOf } from "../components/ProtectPosition";
+import { closeNotice, reverseNotice } from "../lib/positionActions";
 import { ChartLoader } from "../components/ChartLoader";
 import { OrderTicket } from "../components/OrderTicket";
 import { MarketButton, MarketPicker } from "../components/MarketPicker";
@@ -260,6 +261,13 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     return [{ id: "eval-target", price: q.price, label: EVAL_TARGET_LABEL, title: EVAL_TARGET_TITLE, pnl: q.gap }];
   }, [c, symbol, m?.mark, pos?.markPrice]);
   const [orderErr, setOrderErr] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [positionAction, setPositionAction] = useState<"close" | "reverse" | null>(null);
+  const positionLock = useRef(false);
+  const showToast = (note: { ok: boolean; text: string }) => {
+    setToast(note);
+    setOrderErr(note.ok ? null : note.text);
+  };
   const bracketServerText = (reason?: string) => {
     if (reason === "take_profit_wrong_side") return "Take profit is on the wrong side of the order price.";
     if (reason === "stop_loss_wrong_side") return "Stop loss is on the wrong side of the order price.";
@@ -316,6 +324,40 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     } catch (e) {
       setOrderErr(errorText(e));
       await reload();
+    }
+  };
+  const closeChartPosition = async () => {
+    if (!pos || positionLock.current) return;
+    positionLock.current = true;
+    setPositionAction("close");
+    try {
+      const res = await placeOrder(c.id, { symbol: pos.symbol, side: pos.side === "long" ? "sell" : "buy", size: pos.size, type: "market", reduceOnly: true });
+      onState(res.state);
+      showToast(closeNotice(pos.symbol, res.accepted, res.reason));
+      if (res.accepted) await reload();
+    } catch (e) {
+      showToast({ ok: false, text: errorText(e) });
+      await reload();
+    } finally {
+      positionLock.current = false;
+      setPositionAction(null);
+    }
+  };
+  const reverseChartPosition = async () => {
+    if (!pos || positionLock.current) return;
+    positionLock.current = true;
+    setPositionAction("reverse");
+    try {
+      const res = await api.reversePosition(c.id, pos.symbol, pos.side, crypto.randomUUID());
+      onState(res.state);
+      showToast(reverseNotice(res));
+      await reload();
+    } catch (e) {
+      showToast({ ok: false, text: errorText(e) });
+      await reload();
+    } finally {
+      positionLock.current = false;
+      setPositionAction(null);
     }
   };
   const attachEntryBracket = async (orderId: string, kind: "tp" | "sl", price: number) => {
@@ -487,12 +529,13 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                     </>
                   )}
                 </div>
-                {orderErr && <div className="chart-err" role="alert">{orderErr}</div>}
+                {toast && <div className={`chart-toast${toast.ok ? " ok" : ""}`} role="status" data-testid="chart-toast">{toast.text}</div>}
+                {orderErr && !toast && <div className="chart-err" role="alert">{orderErr}</div>}
                 <div className="chart">
                   {candleFailed && <div className="chart-empty" role="alert" data-testid="chart-error">Candles did not load.</div>}
                   {got && live.length === 0 && !candleFailed && <div className="chart-empty" data-testid="chart-empty">No candles for this market.</div>}
                   {!got && !candleFailed && <ChartLoader loading />}
-                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} guides={evalGuides} position={chartPosition} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} onPlacePositionBracket={(kind, price) => void placePositionBracket(kind, price)} onSetEntryBracket={(orderId, kind, price) => void attachEntryBracket(orderId, kind, price)} onBracketReject={setOrderErr} fmt={(n) => px(n, symbol)} precision={priceDecimals(symbol)} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
+                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} guides={evalGuides} position={chartPosition} positionAction={positionAction} onClosePosition={c.status === "active" && c.lifecycle === "active" ? () => void closeChartPosition() : undefined} onReversePosition={c.status === "active" && c.lifecycle === "active" ? () => void reverseChartPosition() : undefined} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} onPlacePositionBracket={(kind, price) => void placePositionBracket(kind, price)} onSetEntryBracket={(orderId, kind, price) => void attachEntryBracket(orderId, kind, price)} onBracketReject={setOrderErr} fmt={(n) => px(n, symbol)} precision={priceDecimals(symbol)} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
                 </div>
               </>
             )}
@@ -522,7 +565,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         )}
       </div>
       <div className="btm">
-        <PositionsPanel c={c} onState={onState} reload={reload} />
+        <PositionsPanel c={c} onState={onState} reload={reload} onNotice={showToast} />
         <CombatLog entries={c.combatLog} />
       </div>
       {/* Desktop keeps the meter cards. The desk opens the same numbers from the strip. */}

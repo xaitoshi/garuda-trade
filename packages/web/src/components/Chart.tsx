@@ -62,7 +62,7 @@ const t = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
  * `onNeedMore` is called when the user scrolls close to the oldest bar; when the parent then supplies a longer history
  * (older bars prepended) the view stays where it was instead of jumping.
  */
-export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], guides = [], position, onCancelOrder, onMoveOrder, onPlacePositionBracket, onSetEntryBracket, onBracketReject, fmt = (p: number) => p.toFixed(2), precision, fontFamily = "Inter, system-ui, sans-serif", fontSize = 11 }: {
+export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], guides = [], position, onCancelOrder, onMoveOrder, onPlacePositionBracket, onClosePosition, onReversePosition, positionAction = null, onSetEntryBracket, onBracketReject, fmt = (p: number) => p.toFixed(2), precision, fontFamily = "Inter, system-ui, sans-serif", fontSize = 11 }: {
   candles: Candle[];
   marks: PriceMark[];
   resetKey: string;
@@ -77,6 +77,12 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   onMoveOrder?: (id: string, price: number) => void;
   /** Release of a drag that started on the position line. The parent places the working order. */
   onPlacePositionBracket?: (kind: BracketKind, price: number) => void;
+  /** One-click market close of the charted position. */
+  onClosePosition?: () => void;
+  /** One-click flip of the charted position to the opposite side. */
+  onReversePosition?: () => void;
+  /** Which chart action is in flight. Both buttons disable while either one runs. */
+  positionAction?: "close" | "reverse" | null;
   /** Release of a drag that started on a resting entry's TP or SL button. */
   onSetEntryBracket?: (orderId: string, kind: BracketKind, price: number) => void;
   /** A release that was on the wrong side, or otherwise not placed. */
@@ -376,6 +382,36 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
                 <span className={`co-pnl ${position.pnl < 0 ? "dn" : "up"}`} data-testid="chart-position-pnl">Net {formatBracketUsd(position.pnl)}</span>
                 {armButton({ bracket: "tp", where: "position", entry: position.entry, side: position.side, size: position.size }, "drag-tp")}
                 {armButton({ bracket: "sl", where: "position", entry: position.entry, side: position.side, size: position.size }, "drag-sl")}
+                {onReversePosition && (
+                  <button
+                    type="button"
+                    className="co-act"
+                    data-hint="Reverse position"
+                    aria-label="Reverse position"
+                    title="Reverse position"
+                    data-testid="chart-reverse"
+                    disabled={positionAction !== null}
+                    onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                    onClick={(e) => { e.stopPropagation(); onReversePosition(); }}
+                  >
+                    {positionAction === "reverse" ? <i className="co-spin" aria-hidden /> : "⇄"}
+                  </button>
+                )}
+                {onClosePosition && (
+                  <button
+                    type="button"
+                    className="co-act close"
+                    data-hint="Close position"
+                    aria-label="Close position"
+                    title="Close position"
+                    data-testid="chart-close"
+                    disabled={positionAction !== null}
+                    onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
+                    onClick={(e) => { e.stopPropagation(); onClosePosition(); }}
+                  >
+                    {positionAction === "close" ? <i className="co-spin" aria-hidden /> : "×"}
+                  </button>
+                )}
               </span>
             </div>
           )}

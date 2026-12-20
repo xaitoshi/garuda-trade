@@ -10,10 +10,11 @@ import { ProtectPosition, protectionOf } from "./ProtectPosition";
 import { useSession } from "../lib/session";
 import { clock, num, pctSigned, px, usd, usdSigned } from "../lib/format";
 import { canShareToSocial, socialAttachHref } from "../lib/social";
+import { reverseNotice } from "../lib/positionActions";
 
 type Tab = "positions" | "orders" | "history" | "balances";
 
-export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onState: (s: ChallengeState) => void; reload: () => Promise<void> }) {
+export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeState; onState: (s: ChallengeState) => void; reload: () => Promise<void>; onNotice?: (note: { ok: boolean; text: string }) => void }) {
   const [tab, setTab] = useState<Tab>("positions");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -23,6 +24,27 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
   const [closing, setClosing] = useState<{ symbol: string; type: "market" | "limit" } | null>(null);
   const closingPos = closing ? c.positions.find((x) => x.symbol === closing.symbol) : undefined;
   const [protecting, setProtecting] = useState<string | null>(null);
+  const [reversing, setReversing] = useState<string | null>(null);
+
+  async function reverse(symbol: string, side: "long" | "short") {
+    if (reversing) return;
+    setReversing(symbol);
+    setErr(null);
+    try {
+      const res = await api.reversePosition(c.id, symbol, side, crypto.randomUUID());
+      onState(res.state);
+      const note = reverseNotice(res);
+      if (!note.ok) setErr(note.text);
+      onNotice?.(note);
+      await reload();
+    } catch (e) {
+      const text = errorText(e);
+      setErr(text);
+      onNotice?.({ ok: false, text });
+    } finally {
+      setReversing(null);
+    }
+  }
   const protectPos = protecting ? c.positions.find((x) => x.symbol === protecting) : undefined;
 
   async function cancel(o: Order) {
@@ -126,6 +148,7 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                         })()}
                         <button className="chip" disabled={!live} onClick={() => setClosing({ symbol: p.symbol, type: "limit" })} data-testid={`limit-close-${p.symbol}`}>Limit</button>
                         <button className="chip" disabled={!live} onClick={() => setClosing({ symbol: p.symbol, type: "market" })} data-testid={`close-${p.symbol}`}>Market</button>
+                        <button className="chip" disabled={!live || reversing !== null} onClick={() => void reverse(p.symbol, p.side)} data-testid={`reverse-${p.symbol}`} title="Reverse position">{reversing === p.symbol ? "…" : "Reverse"}</button>
                       </span>
                     </td>
                   </tr>

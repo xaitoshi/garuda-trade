@@ -281,6 +281,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const miniappTrading = opts.miniapp?.trading ?? miniappTradingEnabled();
   /** Replay of an accepted desk order so the same Idempotency-Key cannot fill twice. The terminal does not send the header. */
   const orderReplay = new Map<string, { status: number; body: unknown }>();
+  type ReverseReplay = { status: number; body: unknown };
   const auth = opts.auth;
   const now = opts.now ?? Date.now;
   const rl = opts.rateLimits === false ? undefined : (opts.rateLimits ?? DEFAULT_RATE_LIMITS);
@@ -702,6 +703,32 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       orderReplay.set(replayKey, sent);
     }
     return reply.status(sent.status).send(sent.body);
+  });
+
+  const reverseBody = z.object({ side: z.enum(["long", "short"]).optional() });
+  const reverseReplay = new Map<string, ReverseReplay>();
+
+  // Close the open position and open the opposite side at the same base size, in one locked request.
+  app.post<{ Params: { id: string; market: string } }>("/challenges/:id/positions/:market/reverse", async (req, reply) => {
+    await authorize(req, req.params.id);
+    await refuseManualIfApiOnly(req.params.id);
+    limit(req, reply, limiters?.orders, walletOf.get(req) ?? req.ip, "orders");
+    const body = reverseBody.parse(req.body ?? {});
+    const idem = req.headers["idempotency-key"];
+    const clientKey = (Array.isArray(idem) ? idem[0] : idem)?.trim();
+    const replayKey = clientKey ? `${req.params.id}\n${clientKey}` : "";
+    if (replayKey) {
+      const hit = reverseReplay.get(replayKey);
+      if (hit) return reply.status(hit.status).send(hit.body);
+    }
+    const res = await svc.reversePosition(req.params.id, req.params.market, { side: body.side });
+    const status = res.accepted ? 200 : res.reason === "position_changed" ? 409 : 422;
+    const sent = { status, body: res };
+    if (replayKey && res.accepted) {
+      if (reverseReplay.size > 500) reverseReplay.clear();
+      reverseReplay.set(replayKey, sent);
+    }
+    return reply.status(status).send(res);
   });
 
   app.delete<{ Params: { id: string; orderId: string } }>("/challenges/:id/orders/:orderId", async (req) => {

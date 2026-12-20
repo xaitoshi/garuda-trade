@@ -221,6 +221,18 @@ export interface PlaceOrderResult {
   state: ChallengeState;
 }
 
+export interface ReversePositionResult {
+  accepted: boolean;
+  reason?: string;
+  closed: boolean;
+  reversed: boolean;
+  symbol: string;
+  fromSide?: "long" | "short";
+  toSide?: "long" | "short";
+  size?: number;
+  state: ChallengeState;
+}
+
 export interface TierSpec {
   id: TierId;
   name: string;

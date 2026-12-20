@@ -268,6 +268,19 @@ export interface PlaceOrderResult {
   state: ChallengeState;
 }
 
+/** One-shot flip: close the open position, then open the opposite side at the same base size. */
+export interface ReversePositionResult {
+  accepted: boolean;
+  reason?: string;
+  closed: boolean;
+  reversed: boolean;
+  symbol: string;
+  fromSide?: "long" | "short";
+  toSide?: "long" | "short";
+  size?: number;
+  state: ChallengeState;
+}
+
 export interface ChallengeState {
   id: string;
   simulated: true;
@@ -1306,6 +1319,83 @@ export class ChallengeService {
       combat: [...combat, ...risk.combat],
       state: this.view(ch),
     };
+  }
+
+  /**
+   * Close the open position on `market` and open the opposite side at the same base size.
+   * Reduce-only orders on that market are cancelled before the close, so an old stop cannot fire on the new side.
+   * `side` is the side the caller saw. A mismatch means a later reverse already ran, and this call does nothing.
+   */
+  async reversePosition(id: string, market: string, opts: { side?: "long" | "short" } = {}): Promise<ReversePositionResult> {
+    const ch = await this.get(id);
+    return this.mutate(ch, () => this.reversePositionInner(ch, market, opts.side));
+  }
+
+  private reverseView(ch: Challenge, symbol: string, extra: Partial<ReversePositionResult> = {}): ReversePositionResult {
+    return { accepted: false, closed: false, reversed: false, symbol, state: this.view(ch), ...extra };
+  }
+
+  private async reversePositionInner(ch: Challenge, market: string, expectSide?: "long" | "short"): Promise<ReversePositionResult> {
+    if (ch.lifecycle === "archived") throw new ServiceError(409, "account_archived", "Archived accounts cannot trade");
+    if (ch.risk.status !== "active") throw new ServiceError(409, "challenge_not_active", `challenge is ${ch.risk.status}`);
+    const symbol = normalizeSymbol(market);
+    await this.refresh(ch);
+    if (ch.risk.status !== "active") throw new ServiceError(409, "challenge_not_active", `challenge became ${ch.risk.status} before the reverse`);
+    const signed = ch.account.positionSize(symbol);
+    if (!(Math.abs(signed) > 1e-12)) return this.reverseView(ch, symbol, { reason: "no_position" });
+    const fromSide: "long" | "short" = signed > 0 ? "long" : "short";
+    if (expectSide && expectSide !== fromSide) return this.reverseView(ch, symbol, { reason: "position_changed", fromSide });
+    const size = Math.abs(signed);
+
+    // Drop the old direction's reduce-only rests before the close. A stop left behind would be the wrong side after the flip.
+    const t = this.now();
+    for (const o of ch.account.openOrders(symbol)) {
+      if (o.reduceOnly) this.engine.cancel(ch.account, o.id, t);
+    }
+
+    const closed = await this.placeOrderInner(ch, {
+      symbol,
+      side: fromSide === "long" ? "sell" : "buy",
+      size,
+      type: "market",
+      reduceOnly: true,
+    });
+    if (!closed.accepted) return this.reverseView(ch, symbol, { reason: closed.reason ?? "close_rejected", fromSide, size });
+    if (Math.abs(ch.account.positionSize(symbol)) > 1e-8) {
+      return this.reverseView(ch, symbol, { reason: "reverse_close_incomplete", closed: true, fromSide, size });
+    }
+    if (ch.risk.status !== "active") {
+      return this.reverseView(ch, symbol, { reason: "challenge_not_active", closed: true, fromSide, size });
+    }
+
+    const toSide: "long" | "short" = fromSide === "long" ? "short" : "long";
+    let opened: PlaceOrderResult;
+    try {
+      opened = await this.placeOrderInner(ch, {
+        symbol,
+        side: toSide === "long" ? "buy" : "sell",
+        size,
+        type: "market",
+      });
+    } catch (e) {
+      // The close already filled. A breach discovered while opening the other side must not look like a successful reverse.
+      if (e instanceof ServiceError && e.code === "challenge_not_active") {
+        return this.reverseView(ch, symbol, { reason: "challenge_not_active", closed: true, fromSide, toSide, size });
+      }
+      throw e;
+    }
+    if (ch.risk.status !== "active") {
+      return this.reverseView(ch, symbol, { reason: "challenge_not_active", closed: true, fromSide, toSide, size });
+    }
+    if (!opened.accepted) {
+      return this.reverseView(ch, symbol, { reason: opened.reason ?? "reverse_open_rejected", closed: true, fromSide, toSide, size });
+    }
+    const nowSide = ch.account.positionSize(symbol);
+    const reversed = toSide === "long" ? nowSide > 1e-8 : nowSide < -1e-8;
+    if (!reversed) {
+      return this.reverseView(ch, symbol, { reason: "reverse_open_rejected", closed: true, fromSide, toSide, size });
+    }
+    return { accepted: true, closed: true, reversed: true, symbol, fromSide, toSide, size, state: this.view(ch) };
   }
 
   async cancelOrder(id: string, orderId: string): Promise<Order> {
