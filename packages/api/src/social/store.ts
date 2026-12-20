@@ -20,6 +20,8 @@ export interface PostRow {
   card: SocialCard | null;
   cardTag: CardTag | null;
   cardRef: string | null;
+  liveChallengeId: string | null;
+  liveSymbol: string | null;
   likeCount: number;
   repostCount: number;
   replyCount: number;
@@ -311,6 +313,8 @@ function postFrom(r: Raw): PostRow {
     card,
     cardTag: strOrNull(r.card_tag) as CardTag | null,
     cardRef: strOrNull(r.card_ref),
+    liveChallengeId: strOrNull(r.live_challenge_id),
+    liveSymbol: strOrNull(r.live_symbol),
     likeCount: num(r.like_count),
     repostCount: num(r.repost_count),
     replyCount: num(r.reply_count),
@@ -321,7 +325,7 @@ function postFrom(r: Raw): PostRow {
   };
 }
 
-const POST_COLS = "id, author, parent_id, body, card, card_tag, card_ref, like_count, repost_count, reply_count, view_count, created_at, deleted_at, hidden_at";
+const POST_COLS = "id, author, parent_id, body, card, card_tag, card_ref, live_challenge_id, live_symbol, like_count, repost_count, reply_count, view_count, created_at, deleted_at, hidden_at";
 
 /** `IN ($n, ...)` placeholders. pg-mem ignores `= ANY($1)`, so lists are expanded instead. */
 function inList(values: string[], params: unknown[]): string {
@@ -334,8 +338,8 @@ function inList(values: string[], params: unknown[]): string {
 
 async function insertPostRow(q: Queryable, row: PostRow) {
   await q.query(
-    `INSERT INTO social_posts (${POST_COLS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
-    [row.id, row.author, row.parentId, row.body, row.card === null ? null : JSON.stringify(row.card), row.cardTag, row.cardRef, row.likeCount, row.repostCount, row.replyCount, row.viewCount, row.createdAt, row.deletedAt, row.hiddenAt],
+    `INSERT INTO social_posts (${POST_COLS}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+    [row.id, row.author, row.parentId, row.body, row.card === null ? null : JSON.stringify(row.card), row.cardTag, row.cardRef, row.liveChallengeId, row.liveSymbol, row.likeCount, row.repostCount, row.replyCount, row.viewCount, row.createdAt, row.deletedAt, row.hiddenAt],
   );
 }
 

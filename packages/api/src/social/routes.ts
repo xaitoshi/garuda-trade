@@ -18,7 +18,11 @@ const TABS = ["for-you", "following", "funded", "challenges"] as const;
 const postBody = z.object({
   body: z.string().max(BODY_MAX * 2).optional(),
   card: z
-    .discriminatedUnion("kind", [z.object({ kind: z.literal("trade"), accountId: id, id }).strict(), z.object({ kind: z.literal("payout"), id }).strict()])
+    .discriminatedUnion("kind", [
+      z.object({ kind: z.literal("trade"), accountId: id, id }).strict(),
+      z.object({ kind: z.literal("payout"), id }).strict(),
+      z.object({ kind: z.literal("live_trade"), challengeId: id, symbol: z.string().min(1).max(24) }).strict(),
+    ])
     .optional(),
   parentId: id.optional(),
 }).strict();

@@ -39,8 +39,32 @@ export interface PayoutCard {
   explorerUrl?: string;
 }
 
-export type SocialCard = TradeCard | PayoutCard;
+export interface LiveTradeCard {
+  kind: "live_trade";
+  verification: "T1";
+  symbol: string;
+  side: "long" | "short";
+  leverage: number;
+  size: number;
+  notional: number;
+  entry: number;
+  mark: number;
+  upnlUsd: number;
+  roePct: number;
+  status: "live" | "closed";
+  knight: string;
+  tier: string;
+  stage: "evaluation" | "funded";
+  stageLabel: "Challenge" | "Funded";
+  openedAt: number;
+  positionId?: string;
+  accountId?: string;
+  closedPnlUsd?: number;
+}
+
+export type SocialCard = TradeCard | PayoutCard | LiveTradeCard;
 export type AttachableTrade = TradeCard & { source: { accountId: string; fillId: string } };
+export type AttachableLiveTrade = LiveTradeCard & { source: { challengeId: string; symbol: string } };
 
 export interface Author {
   handle: string;
@@ -112,7 +136,7 @@ export interface Notice {
   read: boolean;
 }
 
-export type CardInput = { kind: "trade"; accountId: string; id: string } | { kind: "payout"; id: string };
+export type CardInput = { kind: "trade"; accountId: string; id: string } | { kind: "payout"; id: string } | { kind: "live_trade"; challengeId: string; symbol: string };
 type Reaction = "like" | "repost" | "bookmark";
 
 const q = (cursor?: string | null) => (cursor ? `cursor=${encodeURIComponent(cursor)}` : "");
@@ -129,7 +153,7 @@ export const social = {
   views: (ids: string[]) => apiCall<{ counted: number }>("/social/posts/views", { method: "POST", body: { ids } }),
   me: () => apiCall<Me>("/social/me"),
   join: (input: { handle?: string; displayName?: string | null; bio?: string | null }) => apiCall<Me>("/social/me", { method: "POST", body: input }),
-  attachable: () => apiCall<{ trades: AttachableTrade[]; payouts: PayoutCard[] }>("/social/me/attachable"),
+  attachable: () => apiCall<{ trades: AttachableTrade[]; liveTrades: AttachableLiveTrade[]; payouts: PayoutCard[] }>("/social/me/attachable"),
   profile: (handle: string) => apiCall<Profile>(`/social/profiles/${enc(handle)}`),
   profilePosts: (handle: string, cursor?: string | null) => apiCall<FeedPage>(`/social/profiles/${enc(handle)}/posts?${q(cursor)}`),
   profileTrades: (handle: string) => apiCall<{ items: TradeCard[]; scope: "all" | "listed" }>(`/social/profiles/${enc(handle)}/trades`),
@@ -183,6 +207,7 @@ export function ago(ts: number, now = Date.now()): string {
 export function shareText(p: Pick<Post, "author" | "card" | "body">): string {
   const c = p.card;
   if (c?.kind === "trade") return `${c.pair} ${c.side} ${usd(c.pnlUsd, true)} (${rLabel(c.r)}) on a ${sizeLabel(c.accountSize)} Garuda ${c.stageLabel.toLowerCase()} account. Verified by Garuda.`;
+  if (c?.kind === "live_trade") return `${c.symbol} ${c.side} ${c.status === "live" ? "live" : "closed"} ${usd(c.upnlUsd, true)} (${c.roePct > 0 ? "+" : ""}${c.roePct.toFixed(2)}%) on ${c.knight}. Verified by Garuda.`;
   if (c?.kind === "payout") return `Paid ${usd(c.amountUsd)} from a ${sizeLabel(c.accountSize)} Garuda account. Verified by Garuda.`;
   const body = p.body.length > 200 ? `${p.body.slice(0, 197)}…` : p.body;
   return `${body} @${p.author.handle} on Garuda`;

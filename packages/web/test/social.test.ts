@@ -28,6 +28,8 @@ describe("social helpers", () => {
     const trade = { kind: "trade", pair: "SOL", side: "long", pnlUsd: 612.4, r: 2.1, accountSize: 100_000, stageLabel: "Funded" } as never;
     expect(shareText({ author, body: "x", card: trade })).toBe("SOL long +$612.40 (+2.1R) on a $100K Garuda funded account. Verified by Garuda.");
     expect(shareText({ author, body: "gm", card: null })).toBe("gm @kai on Garuda");
+    const live = { kind: "live_trade", symbol: "SOL", side: "long", status: "live", upnlUsd: 142.5, roePct: 14.2, knight: "Pip" } as never;
+    expect(shareText({ author, body: "x", card: live })).toBe("SOL long live +$142.50 (+14.20%) on Pip. Verified by Garuda.");
   });
 });
 

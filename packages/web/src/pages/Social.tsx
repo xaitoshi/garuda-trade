@@ -13,10 +13,12 @@ import {
   social,
   usd,
   xIntent,
+  type AttachableLiveTrade,
   type AttachableTrade,
   type Author,
   type CardInput,
   type FeedTab,
+  type LiveTradeCard,
   type Me,
   type Notice,
   type PayoutCard,
@@ -113,6 +115,33 @@ function TradeCardView({ c }: { c: TradeCard }) {
   );
 }
 
+function LiveTradeCardView({ c }: { c: LiveTradeCard }) {
+  const up = c.upnlUsd >= 0;
+  const live = c.status === "live";
+  return (
+    <div className="so-card so-live" data-testid="live-trade-card" data-status={c.status}>
+      <div className="so-live-top">
+        <span className={`so-live-pill ${live ? "on" : ""}`}>{live ? "LIVE" : "CLOSED"}</span>
+        <span className="so-live-pair">{c.symbol}-PERP</span>
+        <span className="so-mute">{c.side === "long" ? "LONG" : "SHORT"} {c.leverage}x</span>
+      </div>
+      <div className="so-live-grid">
+        <div><span className="so-mute">Entry</span><b>{px(c.entry)}</b></div>
+        <div><span className="so-mute">{live ? "Mark" : "Last mark"}</span><b>{px(c.mark)}</b></div>
+        <div><span className="so-mute">Size</span><b>{px(c.size)} · {usd(c.notional)}</b></div>
+        <div>
+          <span className="so-mute">{live ? "uPnL" : "Realized"}</span>
+          <b className={up ? "so-up" : "so-down"}>{usd(c.upnlUsd, true)} · {c.roePct > 0 ? "+" : ""}{c.roePct.toFixed(2)}%</b>
+        </div>
+      </div>
+      <div className="so-tags">
+        <span className={`so-tag ${c.stage === "funded" ? "so-tag-fire" : ""}`}>{c.knight} · {c.tier} · {c.stageLabel}</span>
+        <span className="so-tag">Verified by Garuda</span>
+      </div>
+    </div>
+  );
+}
+
 function PayoutCardView({ c }: { c: PayoutCard }) {
   return (
     <div className="so-card so-payout" data-testid="payout-card">
@@ -134,7 +163,7 @@ function PayoutCardView({ c }: { c: PayoutCard }) {
   );
 }
 
-const CardView = ({ c }: { c: SocialCard }) => (c.kind === "trade" ? <TradeCardView c={c} /> : <PayoutCardView c={c} />);
+const CardView = ({ c }: { c: SocialCard }) => (c.kind === "trade" ? <TradeCardView c={c} /> : c.kind === "live_trade" ? <LiveTradeCardView c={c} /> : <PayoutCardView c={c} />);
 
 function ShareMenu({ post }: { post: Post }) {
   const [open, setOpen] = useState(false);
@@ -292,7 +321,8 @@ function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a th
   const [body, setBody] = useState("");
   const [card, setCard] = useState<{ input: CardInput; view: SocialCard } | null>(null);
   const [picking, setPicking] = useState(false);
-  const [options, setOptions] = useState<{ trades: AttachableTrade[]; payouts: PayoutCard[] } | null>(null);
+  const [options, setOptions] = useState<{ trades: AttachableTrade[]; liveTrades: AttachableLiveTrade[]; payouts: PayoutCard[] } | null>(null);
+  const [livePicking, setLivePicking] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [prefillNote, setPrefillNote] = useState<string | null>(null);
@@ -318,7 +348,13 @@ function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a th
     };
   }, [prefill]);
   const openPicker = async () => {
+    setLivePicking(false);
     setPicking((v) => !v);
+    if (!options) social.attachable().then(setOptions).catch((e) => setErr(errorText(e)));
+  };
+  const openLivePicker = async () => {
+    setPicking(false);
+    setLivePicking((v) => !v);
     if (!options) social.attachable().then(setOptions).catch((e) => setErr(errorText(e)));
   };
   const submit = async () => {
@@ -329,6 +365,7 @@ function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a th
       setBody("");
       setCard(null);
       setPicking(false);
+      setLivePicking(false);
       if (prefill) onPrefillDone?.();
       onPosted(p);
     } catch (e) {
@@ -346,6 +383,20 @@ function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a th
           <div className="so-attached">
             <CardView c={card.view} />
             <button className="so-link" onClick={() => { setCard(null); if (prefill) onPrefillDone?.(); }}>Remove card</button>
+          </div>
+        )}
+        {livePicking && (
+          <div className="so-picker" data-testid="live-trade-picker">
+            {!options && <div className="so-mute">Loading your open positions…</div>}
+            {options && (options.liveTrades?.length ?? 0) === 0 && <div className="so-mute">No open positions on your paid accounts.</div>}
+            {options?.liveTrades?.map((t) => {
+              const { source, ...view } = t;
+              return (
+                <button key={`${source.challengeId}:${source.symbol}`} className="so-pick" data-testid="live-trade-option" onClick={() => (setCard({ input: { kind: "live_trade", challengeId: source.challengeId, symbol: source.symbol }, view }), setLivePicking(false))}>
+                  {t.symbol} {t.side.toUpperCase()} {t.leverage}x · {px(t.size)} · entry {px(t.entry)} · {usd(t.upnlUsd, true)}
+                </button>
+              );
+            })}
           </div>
         )}
         {picking && (
@@ -369,6 +420,7 @@ function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a th
         )}
         <div className="so-composer-bar">
           {!parentId && <button className="so-link" onClick={openPicker}>{picking ? "Close" : "Attach a trade"}</button>}
+          {!parentId && <button className="so-link" data-testid="attach-live-trade" onClick={openLivePicker}>{livePicking ? "Close" : "Attach live trade"}</button>}
           <span className="so-mute">{body.length}/500</span>
           <button className="so-btn so-btn-dark" onClick={submit} disabled={busy || (!body.trim() && !card)}>{parentId ? "Reply" : "Post"}</button>
         </div>
@@ -567,6 +619,17 @@ export function SocialFeed() {
     }
   }, [signedIn]);
   useEffect(() => void load(tab), [tab, load]);
+  const liveOpen = items.some((p) => p.card?.kind === "live_trade" && p.card.status === "live");
+  useEffect(() => {
+    if (!liveOpen || state !== "ok") return;
+    const t = window.setInterval(() => {
+      social.feed(tab).then((page) => {
+        const fresh = new Map(page.items.map((p) => [p.id, p]));
+        setItems((prev) => prev.map((p) => fresh.get(p.id) ?? p));
+      }).catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(t);
+  }, [liveOpen, state, tab]);
   const more = async () => {
     if (!next) return;
     const page = await social.feed(tab, next);
@@ -633,6 +696,14 @@ export function SocialProfile() {
     social.profile(handle).then(setP).catch(() => setMissing(true));
     social.profilePosts(handle).then((r) => setPosts(r.items)).catch(() => setPosts([]));
   }, [handle, signedIn]);
+  const liveOpen = Boolean(posts?.some((p) => p.card?.kind === "live_trade" && p.card.status === "live"));
+  useEffect(() => {
+    if (!liveOpen) return;
+    const t = window.setInterval(() => {
+      social.profilePosts(handle).then((r) => setPosts(r.items)).catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(t);
+  }, [liveOpen, handle]);
   useEffect(() => {
     if (tab === "trades" && trades === null) social.profileTrades(handle).then((r) => setTrades(r.items)).catch(() => setTrades([]));
     if (tab === "payouts" && payouts === null) social.profilePayouts(handle).then((r) => setPayouts(r.items)).catch(() => setPayouts([]));
@@ -715,6 +786,14 @@ export function SocialPost() {
     setGone(false);
     social.post(id).then(setData).catch(() => setGone(true));
   }, [id]);
+  const liveOpen = data?.post.card?.kind === "live_trade" && data.post.card.status === "live";
+  useEffect(() => {
+    if (!liveOpen) return;
+    const t = window.setInterval(() => {
+      social.post(id).then(setData).catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(t);
+  }, [liveOpen, id]);
   return (
     <SocialShell theme="light" me={me}>
         <header className="so-top">

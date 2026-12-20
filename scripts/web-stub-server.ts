@@ -97,6 +97,7 @@ const launch = launchOn
     })()
   : undefined;
 const claimCodes = new ClaimCodeService(new InMemoryClaimStore(), service, () => Date.now() + skewMs);
+const stubAuth = new AuthService({ store: new InMemoryAuthStore(), domain: "garuda", allowedOrigins: "*" });
 // Payouts run for real through the service and ledger; only the USDC transfer is a fake (instant, no chain).
 // Same skewed clock as the service, so a payout requested now counts toward the funded level up (rulebook 10A).
 const payouts = new PayoutService({ service, executor: new FakePayoutExecutor({ name: "stub-treasury" }), now: () => Date.now() + skewMs });
@@ -120,7 +121,7 @@ const app = buildApp({
   corsOrigins: process.env.GARUDA_CORS_ORIGIN ? process.env.GARUDA_CORS_ORIGIN.split(",") : undefined,
   // any origin: wallets (Phantom, Solflare) refuse a sign-in message whose domain is not the page's host, and the stub
   // is opened from localhost, a LAN address or a tunnel
-  auth: new AuthService({ store: new InMemoryAuthStore(), domain: "garuda", allowedOrigins: "*" }),
+  auth: stubAuth,
   adminToken: process.env.GARUDA_ADMIN_TOKEN,
   health: () => ({
     storage: "memory",
@@ -166,6 +167,23 @@ async function openLong(id: string, usd: number) {
   const r = await service.placeOrder(id, { symbol: "SOL", side: "buy", size: await notional("SOL", usd), type: "market" });
   if (!r.accepted) throw new Error(`seed order rejected: ${r.reason}`);
 }
+
+/** Localhost social: give the signed-in wallet one open SOL long so Attach live trade has something to pick. */
+async function ensureOpenTrade(wallet: string) {
+  const held = await service.store.list({ wallet });
+  if (held.some((c) => c.tier !== "demo" && [...c.account.positions.values()].some((p) => Math.abs(p.size) > 0))) return;
+  const existing = held.find((c) => c.tier !== "demo" && c.risk.status === "active");
+  const account = existing ?? (await service.create({ tier: "knight", wallet, knight: "Lady Ember" }, { paid: paid() }));
+  await openLong(account.id, 2500);
+}
+
+app.addHook("preHandler", async (req) => {
+  if (req.method !== "GET" || req.url.split("?")[0] !== "/social/me/attachable") return;
+  const header = req.headers.authorization;
+  const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
+  const session = token ? await stubAuth.authenticate(token).catch(() => undefined) : undefined;
+  if (session?.wallet) await ensureOpenTrade(session.wallet);
+});
 
 // Move one symbol's stub price (fraction of the recording, e.g. 0.01 = +1%). Screens only; the stub has no real market.
 app.post<{ Body: { symbol?: string; move?: number } }>("/dev/level", async (req, reply) => {

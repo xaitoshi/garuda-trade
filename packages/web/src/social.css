@@ -45,6 +45,22 @@
 .so-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .so-tag{font-size:11px;border:1px solid var(--so-line);border-radius:999px;padding:1px 8px;color:var(--so-mute)}
 .so-tag-fire{border-color:var(--so-fire);color:var(--so-fire)}
+.so-live{background:
+  radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px) 0 0/8px 8px,
+  #101114;color:#f2f0ec;border-color:#2a2b30}
+.so-light .so-live{background:
+  radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px) 0 0/8px 8px,
+  #101114;color:#f2f0ec}
+.so-live .so-mute{color:#9a9a9d}
+.so-live-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.so-live-pair{font-weight:700}
+.so-live-pill{font-size:11px;font-weight:700;letter-spacing:.4px;border-radius:999px;padding:2px 8px;border:1px solid #3a3b40;color:#c8c8cc}
+.so-live-pill.on{color:#3ddc97;border-color:rgba(61,220,151,.45);background:rgba(61,220,151,.08)}
+.so-live-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin-top:10px}
+.so-live-grid span{display:block;font-size:11px}
+.so-live-grid b{font-size:14px}
+.so-live .so-up{color:#3ddc97}
+.so-live .so-down{color:#ff5f6d}
 .so-payout-head{display:flex;justify-content:space-between;font-size:11px;letter-spacing:.6px;color:var(--so-mute)}
 .so-payout-amt{font-size:32px;font-weight:700;color:var(--so-fire);letter-spacing:-.8px;margin:4px 0}
 .so-payout .so-mute{font-size:13px}

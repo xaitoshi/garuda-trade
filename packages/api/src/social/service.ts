@@ -5,7 +5,7 @@ import { RateLimiter } from "../rate-limit.js";
 import { ServiceError } from "../service.js";
 import type { VenueFill } from "../farcaster/cards.js";
 import { normalizeHandle, type TraderStore } from "../farcaster/handles.js";
-import { payoutSocialCard, profileStats, tradeCard, tradeCards, type PayoutSocialCard, type ProfileStats, type SocialCard, type TradeCard } from "./cards.js";
+import { hydrateLiveTrade, liveTradeCard, payoutSocialCard, profileStats, tradeCard, tradeCards, type LiveTradeCard, type PayoutSocialCard, type ProfileStats, type SocialCard, type TradeCard } from "./cards.js";
 import type { CardTag, NotificationKind, NotificationRow, PostRow, Reaction, SocialProfileRow, SocialStore } from "./store.js";
 
 /**
@@ -106,10 +106,11 @@ export interface NotificationView {
 }
 
 /** Fill ids are per account, so a trade is named by its account and fill. A payout id is global. */
-export type CardInput = { kind: "trade"; accountId: string; id: string } | { kind: "payout"; id: string };
+export type CardInput = { kind: "trade"; accountId: string; id: string } | { kind: "payout"; id: string } | { kind: "live_trade"; challengeId: string; symbol: string };
 
 /** An attachable trade: the card, plus where it comes from. Only the owner sees `source`. */
 export type AttachableTrade = TradeCard & { source: { accountId: string; fillId: string } };
+export type AttachableLiveTrade = LiveTradeCard & { source: { challengeId: string; symbol: string } };
 
 const LINK_RE = /\bhttps?:\/\/\S+/gi;
 const MENTION_RE = /(^|[^a-z0-9_@])@([a-z0-9_]{2,20})\b/gi;
@@ -237,7 +238,7 @@ export class SocialService {
         id: r.id,
         author,
         body: r.body,
-        card: r.card,
+        card: await this.hydrateCard(r),
         createdAt: r.createdAt,
         parentId: r.parentId,
         replyTo: parentAuthor ? authors.get(parentAuthor)?.handle ?? null : null,
@@ -292,21 +293,35 @@ export class SocialService {
     return this.me(wallet);
   }
 
-  /** The viewer's own closed trades and paid payouts, ready to attach. */
-  async attachable(wallet: string): Promise<{ trades: AttachableTrade[]; payouts: PayoutSocialCard[] }> {
+  /** The viewer's own closed trades, open positions, and paid payouts, ready to attach. */
+  async attachable(wallet: string): Promise<{ trades: AttachableTrade[]; liveTrades: AttachableLiveTrade[]; payouts: PayoutSocialCard[] }> {
     const mine = (await this.deps.challenges(wallet)).filter((c) => c.wallet === wallet && c.tier !== "demo");
     const trades: AttachableTrade[] = [];
+    const liveTrades: AttachableLiveTrade[] = [];
     for (const c of mine) {
       const venues = await this.deps.venues(c.id);
       for (const f of c.account.fills) {
         const card = tradeCard(c, f, venues);
         if (card) trades.push({ ...card, source: { accountId: c.id, fillId: f.id } });
       }
+      for (const symbol of c.account.positions.keys()) {
+        const card = liveTradeCard(c, symbol);
+        if (card) liveTrades.push({ ...card, source: { challengeId: c.id, symbol } });
+      }
     }
     trades.sort((a, b) => b.ts - a.ts);
     trades.splice(50);
+    liveTrades.sort((a, b) => b.openedAt - a.openedAt);
     const payouts = await this.payoutCards(wallet, mine);
-    return { trades, payouts };
+    return { trades, liveTrades, payouts };
+  }
+
+  private async hydrateCard(row: PostRow): Promise<SocialCard | null> {
+    if (!row.card || row.card.kind !== "live_trade") return row.card;
+    const id = row.liveChallengeId;
+    const all = id ? await this.deps.challenges() : [];
+    const challenge = id ? all.find((c) => c.id === id) : undefined;
+    return hydrateLiveTrade(row.card, challenge, id);
   }
 
   private async venueMap(challenges: Challenge[]) {
@@ -327,20 +342,28 @@ export class SocialService {
     return out.sort((a, b) => b.paidAt - a.paidAt);
   }
 
-  private async buildCard(wallet: string, input: CardInput): Promise<{ card: SocialCard; tag: CardTag; ref: string }> {
+  private async buildCard(wallet: string, input: CardInput): Promise<{ card: SocialCard; tag: CardTag; ref: string; liveChallengeId: string | null; liveSymbol: string | null }> {
     const mine = (await this.deps.challenges(wallet)).filter((c) => c.wallet === wallet);
+    if (input.kind === "live_trade") {
+      const c = mine.find((x) => x.id === input.challengeId);
+      const card = c && c.tier !== "demo" ? liveTradeCard(c, input.symbol) : undefined;
+      if (c && card) {
+        return { card, tag: c.stage === "funded" ? "funded" : "challenge", ref: `live:${c.id}:${input.symbol}:${card.openedAt}`, liveChallengeId: c.id, liveSymbol: input.symbol };
+      }
+      throw new ServiceError(404, "live_trade_not_found", "No open position with that symbol on your Garuda accounts");
+    }
     if (input.kind === "trade") {
       const c = mine.find((x) => x.id === input.accountId);
       const fill = c?.account.fills.find((f) => f.id === input.id);
       const card = c && fill ? tradeCard(c, fill, await this.deps.venues(c.id)) : undefined;
-      if (c && card) return { card, tag: c.stage === "funded" ? "funded" : "challenge", ref: `trade:${c.id}:${input.id}` };
+      if (c && card) return { card, tag: c.stage === "funded" ? "funded" : "challenge", ref: `trade:${c.id}:${input.id}`, liveChallengeId: null, liveSymbol: null };
       throw new ServiceError(404, "trade_not_found", "No closed trade with that id on your Garuda accounts");
     }
     const p = await this.deps.payout(input.id);
     const c = p && mine.find((x) => x.id === p.challengeId);
     const card = p && c ? payoutSocialCard(p, c) : undefined;
     if (!card) throw new ServiceError(404, "payout_not_found", "No paid payout with that id on your Garuda accounts");
-    return { card, tag: "funded", ref: `payout:${input.id}` };
+    return { card, tag: "funded", ref: `payout:${input.id}`, liveChallengeId: null, liveSymbol: null };
   }
 
   // ------------------------------------------------------------------ posts
@@ -373,6 +396,8 @@ export class SocialService {
       card: built?.card ?? null,
       cardTag: built?.tag ?? null,
       cardRef: built?.ref ?? null,
+      liveChallengeId: built?.liveChallengeId ?? null,
+      liveSymbol: built?.liveSymbol ?? null,
       likeCount: 0,
       repostCount: 0,
       replyCount: 0,

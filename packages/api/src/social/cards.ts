@@ -9,7 +9,7 @@ import { entryPrice, isListed, netPnl, proofFor, rMultiple, stageLabel, type Tra
  * Every number on a card is read from Garuda's own records at post time. The client only sends an id.
  * Phase 1 has Tier 1 (Garuda native) only.
  */
-export type SocialCard = TradeCard | PayoutSocialCard;
+export type SocialCard = TradeCard | PayoutSocialCard | LiveTradeCard;
 
 export interface TradeCard {
   kind: "trade";
@@ -36,6 +36,30 @@ export interface TradeCard {
   /** Only for accounts the owner listed publicly. */
   accountId?: string;
   proof: TradeProof;
+}
+
+export interface LiveTradeCard {
+  kind: "live_trade";
+  verification: "T1";
+  symbol: string;
+  side: "long" | "short";
+  leverage: number;
+  size: number;
+  notional: number;
+  entry: number;
+  mark: number;
+  upnlUsd: number;
+  roePct: number;
+  status: "live" | "closed";
+  knight: string;
+  tier: string;
+  stage: "evaluation" | "funded";
+  stageLabel: "Challenge" | "Funded";
+  openedAt: number;
+  positionId?: string;
+  /** Present only when the owner listed the account. */
+  accountId?: string;
+  closedPnlUsd?: number;
 }
 
 export interface PayoutSocialCard {
@@ -89,6 +113,111 @@ export function tradeCard(c: Challenge, fill: Fill, venues: VenueFill[]): TradeC
     // A venue signature points at the account's onchain activity; unlisted accounts keep it private.
     proof: listed || proof.kind === "simulated" ? proof : { kind: "simulated", note: "Executed on the venue. The account is not public, so the transaction is not shown." },
   };
+}
+
+const EPS = 1e-12;
+
+export function positionOpenedAt(c: Challenge, symbol: string): { openedAt: number; positionId?: string } {
+  let size = 0;
+  let openedAt = c.createdAt;
+  let positionId: string | undefined;
+  for (const f of c.account.fills) {
+    if (f.symbol !== symbol) continue;
+    const prev = size;
+    size = f.positionAfter;
+    if (Math.abs(prev) <= EPS && Math.abs(size) > EPS) {
+      openedAt = f.ts;
+      positionId = f.id;
+    }
+  }
+  return positionId ? { openedAt, positionId } : { openedAt };
+}
+
+function positionLeverage(c: Challenge, size: number, mark: number): number {
+  const equity = Math.max(c.account.equity(), 1e-9);
+  const lev = (Math.abs(size) * mark) / equity;
+  return Math.max(1, Math.round(lev * 10) / 10);
+}
+
+function liveNumbers(entry: number, mark: number, signedSize: number, leverage: number) {
+  const upnlUsd = round2((mark - entry) * signedSize);
+  const margin = leverage > 0 ? (Math.abs(signedSize) * entry) / leverage : 0;
+  const roePct = margin > 0 ? Math.round((upnlUsd / margin) * 10000) / 100 : 0;
+  return { upnlUsd, roePct };
+}
+
+function closedPnlSince(c: Challenge, symbol: string, openedAt: number): number {
+  let pnl = 0;
+  for (const f of c.account.fills) {
+    if (f.symbol !== symbol || f.ts < openedAt || !(f.closedSize > 0)) continue;
+    pnl += netPnl(f) ?? f.realizedPnl;
+  }
+  return round2(pnl);
+}
+
+/** Snapshot of an open position. Demo accounts never produce cards. */
+export function liveTradeCard(c: Challenge, symbol: string): LiveTradeCard | undefined {
+  if (c.tier === "demo") return undefined;
+  const pos = c.account.positions.get(symbol);
+  if (!pos || Math.abs(pos.size) <= EPS) return undefined;
+  const mark = c.account.markOf(symbol) ?? pos.entryPrice;
+  const leverage = positionLeverage(c, pos.size, mark);
+  const { upnlUsd, roePct } = liveNumbers(pos.entryPrice, mark, pos.size, leverage);
+  const opened = positionOpenedAt(c, symbol);
+  const listed = isListed(c);
+  return {
+    kind: "live_trade",
+    verification: "T1",
+    symbol,
+    side: pos.size > 0 ? "long" : "short",
+    leverage,
+    size: round4(Math.abs(pos.size)),
+    notional: round2(Math.abs(pos.size) * mark),
+    entry: round2(pos.entryPrice),
+    mark: round2(mark),
+    upnlUsd,
+    roePct,
+    status: "live",
+    knight: c.knight,
+    tier: c.tier,
+    stage: c.stage,
+    stageLabel: stageLabel(c.stage),
+    openedAt: opened.openedAt,
+    ...(opened.positionId ? { positionId: opened.positionId } : {}),
+    ...(listed ? { accountId: c.id } : {}),
+  };
+}
+
+/** Reprice a stored live card from the current book. Closed or missing positions fall back to realized PnL. */
+export function hydrateLiveTrade(card: LiveTradeCard, c: Challenge | undefined, challengeId: string | null): LiveTradeCard {
+  if (!c || c.risk.status === "wounded") {
+    const closedPnlUsd = c ? closedPnlSince(c, card.symbol, card.openedAt) : (card.closedPnlUsd ?? card.upnlUsd);
+    const margin = card.leverage > 0 ? card.notional / card.leverage : 0;
+    const roePct = margin > 0 ? Math.round((closedPnlUsd / margin) * 10000) / 100 : 0;
+    return { ...card, status: "closed", upnlUsd: closedPnlUsd, closedPnlUsd, roePct };
+  }
+  const live = liveTradeCard(c, card.symbol);
+  if (live && live.openedAt === card.openedAt) {
+    return { ...live, ...(card.accountId ? { accountId: card.accountId } : {}) };
+  }
+  if (live && live.openedAt !== card.openedAt) {
+    // The original position closed and a new one opened on the same symbol. Keep the posted trade closed.
+  }
+  const closedPnlUsd = closedPnlSince(c, card.symbol, card.openedAt);
+  const listed = isListed(c);
+  const margin = card.leverage > 0 ? (card.size * card.entry) / card.leverage : 0;
+  const roePct = margin > 0 ? Math.round((closedPnlUsd / margin) * 10000) / 100 : 0;
+  const next: LiveTradeCard = {
+    ...card,
+    status: "closed",
+    mark: card.mark,
+    upnlUsd: closedPnlUsd,
+    closedPnlUsd,
+    roePct,
+  };
+  if (listed) next.accountId = challengeId ?? c.id;
+  else delete next.accountId;
+  return next;
 }
 
 export function payoutSocialCard(p: Payout, c: Challenge): PayoutSocialCard | undefined {

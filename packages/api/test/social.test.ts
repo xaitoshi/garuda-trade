@@ -222,6 +222,53 @@ describe.each(["memory", "pg"] as const)("garuda social (%s)", (kind) => {
     }
   });
 
+  it("attaches an open position, hydrates live uPnL, and closes the card after the fill", async () => {
+    const w = await world(kind);
+    try {
+      await join(w, "alice", "alice");
+      await join(w, "bob", "bob");
+      const mark = (await w.rig.market.snapshot("SOL")).markPrice;
+      const buy = await w.rig.svc.placeOrder(w.fundedId, { symbol: "SOL", side: "buy", size: 8, type: "market" });
+      expect(buy.accepted).toBe(true);
+
+      const attach = (await w.app.inject({ method: "GET", url: "/social/me/attachable", headers: bearer(w.tokens.alice) })).json();
+      expect(attach.liveTrades).toHaveLength(1);
+      expect(attach.liveTrades[0]).toMatchObject({ kind: "live_trade", symbol: "SOL", side: "long", status: "live", knight: "Pip" });
+      expect(attach.liveTrades[0].source).toEqual({ challengeId: w.fundedId, symbol: "SOL" });
+      expect(JSON.stringify(attach)).not.toContain(w.alice.address);
+
+      expect((await post(w, "bob", { body: "stolen live", card: { kind: "live_trade", challengeId: w.fundedId, symbol: "SOL" } })).statusCode).toBe(404);
+      expect((await post(w, "alice", { body: "nope", card: { kind: "live_trade", challengeId: w.fundedId, symbol: "SOL", upnlUsd: 999 } })).statusCode).toBe(400);
+
+      const created = await post(w, "alice", { body: "watching this live", card: { kind: "live_trade", challengeId: w.fundedId, symbol: "SOL" } });
+      expect(created.statusCode, created.body).toBe(201);
+      expect(created.json().card).toMatchObject({ kind: "live_trade", status: "live", symbol: "SOL", side: "long" });
+      expect(created.json().card.accountId).toBeUndefined();
+      expect(created.body).not.toContain(w.alice.address);
+
+      w.rig.market.setMove("SOL", 0.02);
+      await w.rig.svc.tick(w.fundedId);
+      const live = (await w.app.inject({ method: "GET", url: `/social/posts/${created.json().id}` })).json().post.card;
+      expect(live.status).toBe("live");
+      expect(live.mark).toBeGreaterThan(mark);
+      expect(live.upnlUsd).toBeGreaterThan(0);
+      expect(live.roePct).toBeGreaterThan(0);
+
+      const sell = await w.rig.svc.placeOrder(w.fundedId, { symbol: "SOL", side: "sell", size: 8, type: "market", reduceOnly: true });
+      expect(sell.accepted).toBe(true);
+      w.rig.market.setMove("SOL", 0);
+      const closed = (await w.app.inject({ method: "GET", url: `/social/posts/${created.json().id}` })).json().post.card;
+      expect(closed.status).toBe("closed");
+      expect(closed.closedPnlUsd).toBeGreaterThan(0);
+      expect((await post(w, "alice", { body: "already flat", card: { kind: "live_trade", challengeId: w.fundedId, symbol: "SOL" } })).statusCode).toBe(404);
+
+      const feed = (await w.app.inject({ method: "GET", url: "/social/feed" })).json();
+      expect(feed.items.some((p: { card?: { kind: string; status: string } }) => p.card?.kind === "live_trade" && p.card.status === "closed")).toBe(true);
+    } finally {
+      await w.close();
+    }
+  });
+
   it("shows profile stats from real data and an empty payouts state until one is paid", async () => {
     const w = await world(kind);
     try {

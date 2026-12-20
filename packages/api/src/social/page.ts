@@ -14,6 +14,7 @@ export function postSummary(post: PostView): { title: string; description: strin
   const who = `@${post.author.handle}`;
   const card = post.card;
   if (card?.kind === "trade") return { title: `${who}: ${card.pair} ${card.side} ${rText(card.r)} · ${card.stageLabel}`, description: post.body || `Garuda-verified ${card.stageLabel.toLowerCase()} trade` };
+  if (card?.kind === "live_trade") return { title: `${who}: ${card.symbol} ${card.side} ${card.status === "live" ? "LIVE" : "CLOSED"}`, description: post.body || `Garuda-verified live ${card.stageLabel.toLowerCase()} trade` };
   if (card?.kind === "payout") return { title: `${who}: paid ${usd(card.amountUsd, false)}`, description: post.body || "Garuda-verified payout" };
   return { title: `${who} on Garuda`, description: post.body };
 }
@@ -31,6 +32,19 @@ export function postShareImage(post: PostView | undefined): Buffer {
       rows: [
         { k: "P AND L", v: usd(card.pnlUsd) },
         { k: "ACCOUNT", v: usd(card.accountSize, false) },
+        { k: "TRADER", v: handle },
+      ],
+      foot: "GARUDA VERIFIED",
+    });
+  }
+  if (card?.kind === "live_trade") {
+    return shareImage({
+      kicker: `${card.stageLabel.toUpperCase()} · ${card.status === "live" ? "LIVE" : "CLOSED"}`,
+      title: `${card.symbol} ${card.side}`.toUpperCase(),
+      stat: usd(card.upnlUsd),
+      rows: [
+        { k: "ENTRY", v: String(card.entry) },
+        { k: "MARK", v: String(card.mark) },
         { k: "TRADER", v: handle },
       ],
       foot: "GARUDA VERIFIED",
