@@ -40,6 +40,8 @@ import { InMemoryUploadStore, registerUploadRoutes, type UploadStore } from "./u
 import { isSolanaAddress, registerEarlyRoutes, type EarlyAccessService } from "./early.js";
 import { registerTradingRoutes } from "./trading/routes.js";
 import type { TradingService } from "./trading/service.js";
+import { registerAgentRoutes } from "./agents/routes.js";
+import type { AgentService } from "./agents/service.js";
 import type { TradingLimits } from "./trading/limits.js";
 import type { ChatService } from "./trading/chat.js";
 import type { ReferralService } from "./referrals.js";
@@ -245,6 +247,8 @@ export interface AppOptions {
   early?: EarlyAccessService;
   /** Sandbox and the trader API (/v1 and /api/v1). */
   trading?: TradingService;
+  /** BYO agents and the Pixel Knight AI Agent Competition. */
+  agents?: AgentService;
   tradingLimits?: TradingLimits;
   /** Sandbox strategy chat (POST /v1/sandbox/chat). Absent = the chat routes do not exist. */
   chat?: ChatService;
@@ -653,8 +657,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return { entries: await svc.getCombatLog(req.params.id, Math.min(500, Number(req.query.limit ?? 100) || 100)) };
   });
 
+  const refuseManualIfApiOnly = async (challengeId: string) => {
+    if (opts.agents && (await opts.agents.isApiOnly(challengeId))) {
+      throw new ServiceError(403, "competition_api_only", "This Pixel Knight is enrolled in the AI Agent Competition. Orders must come from the agent API or MCP, not the web terminal.");
+    }
+  };
+
   app.post<{ Params: { id: string } }>("/challenges/:id/orders", async (req, reply) => {
     await authorize(req, req.params.id);
+    await refuseManualIfApiOnly(req.params.id);
     limit(req, reply, limiters?.orders, walletOf.get(req) ?? req.ip, "orders");
     const body = orderBody.parse(req.body);
     const idem = req.headers["idempotency-key"];
@@ -695,12 +706,14 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   app.delete<{ Params: { id: string; orderId: string } }>("/challenges/:id/orders/:orderId", async (req) => {
     await authorize(req, req.params.id);
+    await refuseManualIfApiOnly(req.params.id);
     return { order: await svc.cancelOrder(req.params.id, req.params.orderId) };
   });
 
   // Bracket prices on a resting entry. The order itself is not replaced. Children appear when it fills.
   app.patch<{ Params: { id: string; orderId: string } }>("/challenges/:id/orders/:orderId/bracket", async (req, reply) => {
     await authorize(req, req.params.id);
+    await refuseManualIfApiOnly(req.params.id);
     limit(req, reply, limiters?.orders, walletOf.get(req) ?? req.ip, "orders");
     const body = bracketBody.parse(req.body);
     const res = await svc.setOrderBracket(req.params.id, req.params.orderId, { takeProfit: body.takeProfit, stopLoss: body.stopLoss });
@@ -1086,6 +1099,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   }
 
   if (opts.trading) registerTradingRoutes(app, { trading: opts.trading, auth, limits: opts.tradingLimits, now, chat: opts.chat });
+  if (opts.agents) registerAgentRoutes(app, { agents: opts.agents, auth });
 
   const traders = opts.traders ?? new InMemoryTraderStore();
   registerFarcasterRoutes(app, {

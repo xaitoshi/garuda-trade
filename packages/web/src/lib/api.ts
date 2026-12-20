@@ -170,6 +170,15 @@ export const api = {
   personalKeys: () => call<{ keys: PersonalKey[] }>("/account/api-keys"),
   createPersonalKey: (name: string) => post<{ id: string; secret: string; secretShownOnce: boolean; mode: string; scopes: string[] }>("/account/api-keys", { name, scopes: ["read", "trade"] }),
   revokePersonalKey: (id: string) => call<{ id: string; revokedAt: number }>(`/account/api-keys/${id}`, { method: "DELETE" }),
+  agents: () => call<{ agents: import("./agents").AgentView[] }>("/v1/agents"),
+  createAgent: (body: { name: string; accountKind: "sandbox" | "pixel_knight"; accountId?: string; avatar?: string; strategyNote?: string }) =>
+    post<import("./agents").AgentCreateResult>("/v1/agents", body),
+  rotateAgentKey: (id: string) => post<import("./agents").AgentCreateResult>(`/v1/agents/${encodeURIComponent(id)}/keys`),
+  deleteAgent: (id: string) => call<{ id: string; deleted: boolean }>(`/v1/agents/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  competition: () => call<{ name: string; accountSize: number; feeUsd: number; apiOnly: boolean; entry: string; rules: Record<string, number> }>("/competition", { auth: false }),
+  competitionLeaderboard: () => call<{ rows: import("./agents").CompetitionRow[] }>("/competition/leaderboard", { auth: false }),
+  enrollAgent: (agentId: string) => post<{ enrolled: boolean; agent: import("./agents").AgentView }>("/competition/enroll", { agentId }),
+  withdrawAgent: (agentId: string) => post<{ enrolled: boolean; agent: import("./agents").AgentView }>("/competition/withdraw", { agentId }),
 };
 
 export interface ReferralDashboard {

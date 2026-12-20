@@ -10,6 +10,7 @@ import "./battle.css";
 import "./calledit.css";
 import "./early.css";
 import "./sandbox.css";
+import "./agents.css";
 import "./ceremony.css";
 import "./social.css";
 import "./landing-dots.css";

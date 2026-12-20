@@ -10,9 +10,18 @@ export default defineConfig({
   define: { global: "globalThis" },
   server: {
     port: Number(process.env.WEB_PORT ?? 5173),
-    proxy: { "/api": { target: api, changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, "") } },
+    proxy: {
+      "/api": { target: api, changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, "") },
+      "/llms.txt": { target: api, changeOrigin: true },
+    },
   },
-  preview: { port: Number(process.env.WEB_PORT ?? 4173), proxy: { "/api": { target: api, changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, "") } } },
+  preview: {
+    port: Number(process.env.WEB_PORT ?? 4173),
+    proxy: {
+      "/api": { target: api, changeOrigin: true, rewrite: (p) => p.replace(/^\/api/, "") },
+      "/llms.txt": { target: api, changeOrigin: true },
+    },
+  },
   optimizeDeps: { include: ["@solana/web3.js", "@solana/spl-token", "buffer"] },
   build: { chunkSizeWarningLimit: 1500 },
 });

@@ -23,6 +23,8 @@ import {
   InMemoryWaitlistStore,
   MemoryReferralStore,
   MemoryTradingStore,
+  MemoryAgentStore,
+  AgentService,
   PayoutService,
   InMemoryPointsStore,
   PaymentRequiredProvider,
@@ -69,6 +71,8 @@ const purchases = new PurchaseService({
   },
 });
 const trading = new TradingService({ store: new MemoryTradingStore(), market, challenges: service });
+const agents = new AgentService(new MemoryAgentStore(), trading, service);
+trading.onKeyUsed = (key) => agents.markKeyUsed(key);
 const launchOn = process.env.STUB_LAUNCH === "1";
 const launch = launchOn
   ? (() => {
@@ -96,6 +100,7 @@ const app = buildApp({
   purchases,
   payouts,
   trading,
+  agents,
   referrals,
   launch,
   claimCodes,

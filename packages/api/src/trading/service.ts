@@ -30,7 +30,7 @@ import type { TradingStore } from "./store.js";
 import { API_TRADING_TERMS, FILL_CAVEAT } from "./terms.js";
 
 const ACTIVE_KEY_LIMIT = 3;
-const TIERS_OK = ["squire", "knight", "paladin", "ascended"] as const;
+const TIERS_OK = ["pixel_knight", "squire", "knight", "paladin", "ascended"] as const;
 
 export interface TradingActor {
   key?: ApiKeyRecord;
@@ -73,6 +73,8 @@ export interface TradingServiceOptions {
   candles?: CandleHub;
   now?: () => number;
   env?: NodeJS.ProcessEnv;
+  /** Fired after a key is marked used, so a bound agent can flip to Live. */
+  onKeyUsed?: (key: ApiKeyRecord) => void | Promise<void>;
 }
 
 export class TradingService {
@@ -81,6 +83,7 @@ export class TradingService {
   readonly challenges: ChallengeService;
   readonly candles: CandleHub;
   readonly now: () => number;
+  onKeyUsed?: (key: ApiKeyRecord) => void | Promise<void>;
   private readonly engine = new SimEngine();
   private readonly opens = new Map<string, number[]>();
 
@@ -90,6 +93,7 @@ export class TradingService {
     this.challenges = opts.challenges;
     this.now = opts.now ?? Date.now;
     this.candles = opts.candles ?? new CandleHub({ store: opts.store, env: opts.env, now: this.now });
+    this.onKeyUsed = opts.onKeyUsed;
   }
 
   rules() {
@@ -137,6 +141,7 @@ export class TradingService {
     key.lastUsedAt = this.now();
     if (ip) key.lastIp = ip;
     await this.store.saveKey(key);
+    await this.onKeyUsed?.(key);
   }
 
   async createKey(input: {
@@ -204,6 +209,33 @@ export class TradingService {
     return { id: made.id, secret: made.secret, mode: rec.mode, scopes: rec.scopes, accountId: "self" };
   }
 
+  /**
+   * Session-minted key bound to one sandbox or evaluation account.
+   * Used by the My agents flow. The secret is returned once.
+   */
+  async createBoundKey(input: { wallet: string; name: string; mode: "sandbox" | "connected"; scopes: KeyScope[]; accountId: string }): Promise<{ id: string; secret: string; mode: KeyMode; scopes: KeyScope[]; accountId: string }> {
+    const name = input.name.trim();
+    if (!name || name.length > 40) throw new ServiceError(400, "bad_name", "Name must be 1 to 40 characters");
+    const scopes = [...new Set(input.scopes)];
+    if (scopes.length === 0 || scopes.some((s) => s !== "read" && s !== "trade")) throw new ServiceError(400, "bad_scopes", "Pick read, trade, or both");
+    const accountId = await this.bindAccount(input.wallet, input.mode, input.accountId);
+    const active = (await this.store.keysForAccount(accountId)).filter((k) => !k.revokedAt);
+    if (active.length >= ACTIVE_KEY_LIMIT) throw new ServiceError(409, "too_many_keys", `This account already has ${ACTIVE_KEY_LIMIT} active keys. Revoke one first.`);
+    const made = newKeyMaterial();
+    const rec: ApiKeyRecord = {
+      id: made.id,
+      secretHash: made.secretHash,
+      wallet: input.wallet,
+      name,
+      mode: input.mode,
+      scopes,
+      accountId,
+      createdAt: this.now(),
+    };
+    await this.store.saveKey(rec);
+    return { id: made.id, secret: made.secret, mode: rec.mode, scopes: rec.scopes, accountId };
+  }
+
   async revokeKey(id: string, wallet: string) {
     const key = await this.store.getKey(id);
     if (!key || key.wallet !== wallet) throw new ServiceError(404, "key_not_found", "No such key on this wallet");
@@ -243,7 +275,7 @@ export class TradingService {
   }
 
   async ensurePaper(wallet: string, tier: TierId, reset = false): Promise<PaperRuntime> {
-    if (!TIERS_OK.includes(tier as (typeof TIERS_OK)[number])) throw new ServiceError(400, "bad_tier", "Tier must be squire, knight, paladin, or ascended");
+    if (!TIERS_OK.includes(tier as (typeof TIERS_OK)[number])) throw new ServiceError(400, "bad_tier", "Tier must be pixel_knight, squire, knight, paladin, or ascended");
     const existing = await this.store.getPaperByWallet(wallet);
     if (existing && !reset) return this.hydrate(existing.id, existing.wallet, existing.tier, existing.state, existing.createdAt);
     const id = existing?.id ?? `sbx_${randomUUID().slice(0, 8)}`;

@@ -31,6 +31,7 @@ import { CalledIt } from "./pages/CalledIt";
 import { Early } from "./pages/Early";
 import { Sandbox } from "./pages/Sandbox";
 import { SandboxDocs } from "./pages/SandboxDocs";
+import { Competition } from "./pages/Competition";
 import { MiniHome, MiniLayout, MiniLeaderboard, MiniPayout, MiniProgress, MiniShare, MiniStart, MiniTrade, MiniTrader } from "./pages/MiniApp";
 import { MiniDesk } from "./pages/Desk";
 import { SocialFeed, SocialNotifications, SocialPost, SocialProfile, SocialSearch } from "./pages/Social";
@@ -109,6 +110,7 @@ function Shell() {
         <Route path="/preview/level-up" element={<LevelPreview />} />
         <Route path="/payouts" element={<Payouts />} />
         <Route path="/calledit" element={<CalledIt />} />
+        <Route path="/competition" element={<Competition />} />
         <Route path="/early" element={<Early />} />
         <Route path="/sandbox" element={<Sandbox />} />
         <Route path="/sandbox/docs" element={<SandboxDocs />} />

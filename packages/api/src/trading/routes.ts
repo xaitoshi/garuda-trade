@@ -308,6 +308,7 @@ export function registerTradingRoutes(app: FastifyInstance, opts: TradingRouteOp
       if (token?.startsWith("gks_")) {
         const key = await trading.authenticate(token);
         if (!key) throw new ServiceError(401, "invalid_key", "Unknown or revoked API key");
+        await trading.touch(key, req.ip);
         actor = { key, account: headerOne(req.headers["x-garuda-account"]) };
       }
       const result = await handleMcp(trading, actor, body, reply);

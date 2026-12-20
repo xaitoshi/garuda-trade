@@ -97,7 +97,7 @@ const TOOLS: LlmToolDef[] = [
         properties: {
           symbol: { type: "string", description: "A market from get_markets, e.g. BTC, ETH, SOL, EURUSD." },
           timeframe: { type: "string", enum: ["5m", "15m", "30m", "1h", "4h", "1d"], description: "Bar size. Default 1h. Use 4h or 1d for ranges beyond about 100 days." },
-          tier: { type: "string", enum: ["squire", "knight", "paladin", "ascended"], description: "Account size: squire $5k, knight $10k, paladin $15k, ascended $25k. Default squire." },
+          tier: { type: "string", enum: ["pixel_knight", "squire", "knight", "paladin", "ascended"], description: "Account size: pixel_knight $1k, squire $5k, knight $10k, paladin $15k, ascended $25k. Default squire." },
           lastDays: { type: "number", description: "Backtest the last N days up to now (1 to 400). Preferred over from/to." },
           from: { type: ["string", "number"], description: "ISO date like 2026-09-01, or ms epoch." },
           to: { type: ["string", "number"], description: "ISO date, or ms epoch." },

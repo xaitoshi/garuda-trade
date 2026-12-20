@@ -34,6 +34,10 @@ import {
   type UploadStore,
   MemoryTradingStore,
   PgTradingStore,
+  MemoryAgentStore,
+  PgAgentStore,
+  AgentService,
+  type AgentStore,
   MemoryChatStore,
   PgChatStore,
   ChatService,
@@ -116,6 +120,7 @@ let claimStore: ClaimStore = new InMemoryClaimStore();
 let earlyStore: EarlyStore = new InMemoryEarlyStore();
 let uploadStore: UploadStore = new InMemoryUploadStore();
 let tradingStore: TradingStore = new MemoryTradingStore();
+let agentStore: AgentStore = new MemoryAgentStore();
 let chatStore: ChatStore = new MemoryChatStore();
 let slotStore: SlotStore = new InMemorySlotStore();
 let waitlistStore: WaitlistStore = new InMemoryWaitlistStore();
@@ -139,6 +144,7 @@ if (env.DATABASE_URL) {
   earlyStore = new PgEarlyStore(db);
   uploadStore = new PgUploadStore(db);
   tradingStore = new PgTradingStore(db);
+  agentStore = new PgAgentStore(db);
   chatStore = new PgChatStore(db);
   slotStore = new PgSlotStore(db);
   waitlistStore = new PgWaitlistStore(db);
@@ -490,6 +496,8 @@ const worker = new RiskWorker({
 if (env.GARUDA_WORKER !== "off") await worker.start();
 
 const trading = new TradingService({ store: tradingStore, market, challenges: service, env });
+const agents = new AgentService(agentStore, trading, service, Date.now, env.GARUDA_PUBLIC_URL ?? "https://garuda.markets");
+trading.onKeyUsed = (key) => agents.markKeyUsed(key);
 // Sandbox strategy chat. Without OPENROUTER_API_KEY the chat stays off and /sandbox shows 'coming soon'.
 const chatConfig = chatConfigFromEnv(env);
 const chatKey = openRouterKey(env);
@@ -516,6 +524,7 @@ if (tape.enabled) {
 
 const app = buildApp({
   trading,
+  agents,
   chat,
   referrals,
   traffic: new TrafficService({ store: trafficStore, secret: env.GARUDA_TRAFFIC_SECRET }),

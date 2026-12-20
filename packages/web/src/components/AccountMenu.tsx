@@ -13,6 +13,7 @@ import { tierDisplayName } from "../lib/knight";
 import type { ChallengeState } from "../lib/types";
 
 const PAPER_TIERS = [
+  ["pixel_knight", "Pixel Knight"],
   ["squire", "Squire"],
   ["knight", "Knight"],
   ["paladin", "Paladin"],
@@ -54,7 +55,8 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
   const [secret, setSecret] = useState<string | null>(null);
   const [keyName, setKeyName] = useState("Claude");
   const [paper, setPaper] = useState<SandboxAccount | null | undefined>(undefined);
-  const [tier, setTier] = useState<(typeof PAPER_TIERS)[number][0]>("squire");
+  const [tier, setTier] = useState<(typeof PAPER_TIERS)[number][0]>("knight");
+  const [challengeId, setChallengeId] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -70,7 +72,11 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
     void Promise.allSettled([api.challenges(), api.referralDashboard(), api.v1Keys(), api.v1Account()]).then((results) => {
       if (!live) return;
       const [accountsR, referralR, keysR, paperR] = results;
-      if (accountsR.status === "fulfilled") setAccounts(accountsR.value);
+      if (accountsR.status === "fulfilled") {
+        setAccounts(accountsR.value);
+        const evals = accountsR.value.filter((c) => c.stage === "evaluation");
+        setChallengeId((cur) => (cur && evals.some((c) => c.id === cur) ? cur : evals[0]?.id ?? ""));
+      }
       if (referralR.status === "fulfilled") setDash(referralR.value);
       if (keysR.status === "fulfilled") setKeys(keysR.value.keys);
       if (paperR.status === "fulfilled") setPaper(paperR.value.account);
@@ -144,8 +150,9 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
   const mintKey = (keyMode: "sandbox" | "connected") =>
     run(keyMode, async () => {
       if (!sessionWallet || !signMessage) throw new Error("Connect a wallet that can sign, then try again.");
-      const accountId = keyMode === "sandbox" ? "sandbox" : accounts?.[0]?.id;
-      if (!accountId) throw new Error(keyMode === "sandbox" ? "Open a sandbox account first." : "You have no challenge to bind.");
+      const evals = (accounts ?? []).filter((c) => c.stage === "evaluation");
+      const accountId = keyMode === "sandbox" ? "sandbox" : (challengeId || evals[0]?.id);
+      if (!accountId) throw new Error(keyMode === "sandbox" ? "Open a sandbox account first." : "You have no evaluation challenge to bind.");
       const timestamp = Date.now();
       const scopes = ["read", "trade"];
       const name = keyMode === "sandbox" ? "Sandbox" : "Challenge";
@@ -276,6 +283,15 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
             {busy === "key" ? "Creating…" : "Create key"}
           </button>
           <p className="mute">A sandbox key cannot touch a challenge. A connected key trades one challenge you own. Both need a wallet signature. Funded accounts are refused.</p>
+          {(accounts ?? []).some((c) => c.stage === "evaluation") && (
+            <label className="acct-field">Challenge
+              <select value={challengeId} onChange={(e) => setChallengeId(e.target.value)} data-testid="challenge-key-account">
+                {(accounts ?? []).filter((c) => c.stage === "evaluation").map((c) => (
+                  <option key={c.id} value={c.id}>{c.knight || "Knight"} · {tierDisplayName(c.tier)}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="acct-actions">
             <button className="btn btn-ghost btn-sm" type="button" disabled={busy === "sandbox"} onClick={() => void mintKey("sandbox")} data-testid="sandbox-key">{busy === "sandbox" ? "Signing…" : "Sandbox key"}</button>
             <button className="btn btn-ghost btn-sm" type="button" disabled={busy === "connected"} onClick={() => void mintKey("connected")} data-testid="challenge-key">{busy === "connected" ? "Signing…" : "Challenge key"}</button>

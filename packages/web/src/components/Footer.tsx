@@ -11,6 +11,7 @@ export function Footer() {
       <span className="foot-r">
         {offline ? "API offline" : health ? `data: ${health.marketData}${health.marketDataReachable ? "" : " (unreachable)"}` : "connecting..."}
         <Link to="/sandbox">Sandbox</Link>
+        <Link to="/competition">Competition</Link>
         <Link to="/verify">Verify</Link>
         <Link to="/stats">Stats</Link>
         <Link to="/calledit">Called It</Link>

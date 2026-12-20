@@ -18,7 +18,7 @@ const TABS = [
   ["/leaderboard", "Leaderboard"],
   ["/social", "Social"],
   ["/payouts", "Payouts"],
-  ["/calledit", "Called It"],
+  ["/competition", "Competition"],
 ] as const;
 
 const CHALLENGE_LINKS = [
@@ -154,7 +154,7 @@ export function TopBar({ landing }: { landing: boolean }) {
           <ChallengesMenu />
           <a href="#knights">Knights</a>
           <a href="#faq">FAQ</a>
-          <Link to="/calledit">Called It</Link>
+          <Link to="/competition">Competition</Link>
         </nav>
       ) : (
         <nav className="tabs" aria-label="Main">
