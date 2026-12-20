@@ -33,7 +33,7 @@ describe("social helpers", () => {
   });
 });
 
-import { canShareToSocial, parseAttachParam, socialAttachHref } from "../src/lib/social";
+import { AVATAR_ACCEPT, canShareToSocial, parseAttachParam, socialAttachHref } from "../src/lib/social";
 
 describe("terminal share: prefill parsing", () => {
   it("parses trade:<accountId>:<fillId>", () => {
@@ -61,5 +61,12 @@ describe("terminal share: eligibility (same as attachable trades)", () => {
     expect(canShareToSocial({ id: "ch_1", tier: "knight" }, { size: 10 })).toBe(false);
     expect(canShareToSocial({ id: "ch_1", tier: "knight" }, { size: 10, closedSize: 5 })).toBe(false);
     expect(canShareToSocial({ id: "bad id", tier: "knight" }, closing)).toBe(false);
+  });
+});
+
+describe("profile photos", () => {
+  it("accepts only raster image types in the picker", () => {
+    expect(AVATAR_ACCEPT).toBe("image/png,image/jpeg,image/webp,image/gif");
+    expect(AVATAR_ACCEPT).not.toMatch(/svg|html/);
   });
 });

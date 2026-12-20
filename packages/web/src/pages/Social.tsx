@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, NavLink, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { errorText } from "../lib/api";
+import { API_URL } from "../lib/config";
 import { useSession } from "../lib/session";
 import {
   ago,
@@ -28,6 +29,9 @@ import {
   type TradeCard,
   parseAttachParam,
   type AttachPrefill,
+  AVATAR_ACCEPT,
+  KNIGHT_AVATARS,
+  squareAvatar,
 } from "../lib/social";
 
 /**
@@ -62,11 +66,54 @@ function SignInButton({ label = "Sign in" }: { label?: string }) {
   );
 }
 
-const Avatar = ({ a, size = 32 }: { a: Pick<Author, "handle" | "displayName">; size?: number }) => (
-  <span className="so-avatar" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden>
-    {(a.displayName ?? a.handle).slice(0, 1).toUpperCase()}
-  </span>
-);
+const Avatar = ({ a, size = 32 }: { a: Pick<Author, "handle" | "displayName" | "avatarUrl">; size?: number }) => {
+  const [broken, setBroken] = useState(false);
+  const path = a.avatarUrl === null ? null : (a.avatarUrl ?? (a.handle ? `/social/avatars/${encodeURIComponent(a.handle)}` : null));
+  const src = path && !broken ? `${API_URL}${path}` : null;
+  return (
+    <span className="so-avatar" style={{ width: size, height: size, fontSize: size * 0.42 }} aria-hidden>
+      {src ? <img src={src} alt="" onError={() => setBroken(true)} /> : (a.displayName ?? a.handle).slice(0, 1).toUpperCase()}
+    </span>
+  );
+};
+
+function AvatarPicker({ value, onChange }: { value: string | null; onChange: (next: string | null) => void }) {
+  const [err, setErr] = useState<string | null>(null);
+  const pick = async (file: File | undefined) => {
+    if (!file) return;
+    setErr(null);
+    try {
+      onChange(await squareAvatar(file));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not read that image");
+    }
+  };
+  const pickKnight = async (src: string) => {
+    setErr(null);
+    try {
+      onChange(await squareAvatar(src));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "Could not read that image");
+    }
+  };
+  return (
+    <div className="so-avatar-pick" data-testid="avatar-picker">
+      <label className="so-avatar-preview">
+        {value ? <img src={value} alt="Profile photo preview" /> : <span>Photo</span>}
+        <input type="file" accept={AVATAR_ACCEPT} data-testid="avatar-file" onChange={(e) => void pick(e.target.files?.[0])} />
+      </label>
+      <div className="so-avatar-knights">
+        {KNIGHT_AVATARS.map((src) => (
+          <button key={src} type="button" className="so-avatar-knight" onClick={() => void pickKnight(src)} aria-label="Use knight avatar">
+            <img src={src} alt="" />
+          </button>
+        ))}
+      </div>
+      {value && <button type="button" className="so-link" onClick={() => onChange(null)}>Remove photo</button>}
+      {err && <div className="so-err">{err}</div>}
+    </div>
+  );
+}
 
 const Check = () => (
   <svg className="so-check" viewBox="0 0 16 16" width="14" height="14" aria-label="Has a Garuda account">
@@ -293,11 +340,12 @@ function PostList({ items, setItems, empty }: { items: Post[]; setItems: (f: (p:
 function JoinCard({ onJoined }: { onJoined: () => void }) {
   const [handle, setHandle] = useState("");
   const [name, setName] = useState("");
+  const [avatar, setAvatar] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const submit = async () => {
     setErr(null);
     try {
-      await social.join({ handle, displayName: name || null });
+      await social.join({ handle, displayName: name || null, ...(avatar ? { avatar } : {}) });
       onJoined();
     } catch (e) {
       setErr(errorText(e));
@@ -307,6 +355,7 @@ function JoinCard({ onJoined }: { onJoined: () => void }) {
     <div className="so-join" data-testid="join">
       <b>Join Garuda Social</b>
       <p className="so-mute">Pick a handle to post. Your profile shows stats from your paid Garuda accounts (win rate, avg RR, challenges passed, funded accounts, real payouts). Your wallet is never shown.</p>
+      <AvatarPicker value={avatar} onChange={setAvatar} />
       <div className="so-join-row">
         <input placeholder="handle" value={handle} onChange={(e) => setHandle(e.target.value.toLowerCase())} maxLength={20} />
         <input placeholder="Display name (optional)" value={name} onChange={(e) => setName(e.target.value)} maxLength={40} />
@@ -376,7 +425,7 @@ function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a th
   };
   return (
     <div className="so-composer" data-testid="composer">
-      <Avatar a={{ handle: me.handle ?? "?", displayName: me.displayName }} />
+      <Avatar a={{ handle: me.handle ?? "?", displayName: me.displayName, avatarUrl: me.avatarUrl }} />
       <div className="so-composer-main">
         <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder={placeholder} maxLength={500} rows={2} />
         {card && (
@@ -687,6 +736,9 @@ export function SocialProfile() {
   const [posts, setPosts] = useState<Post[] | null>(null);
   const [trades, setTrades] = useState<TradeCard[] | null>(null);
   const [payouts, setPayouts] = useState<PayoutCard[] | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draftAvatar, setDraftAvatar] = useState<string | null>(null);
+  const [editErr, setEditErr] = useState<string | null>(null);
   useEffect(() => {
     setP(null);
     setMissing(false);
@@ -726,8 +778,15 @@ export function SocialProfile() {
         {p && s && (
           <section className="so-profile">
             <div className="so-profile-top">
-              <Avatar a={p} size={72} />
+              {p.viewer?.self ? (
+                <button type="button" className="so-avatar-edit" data-testid="edit-avatar" onClick={() => { setDraftAvatar(p.avatarUrl ? `${API_URL}${p.avatarUrl}` : null); setEditing(true); }} aria-label="Edit profile photo">
+                  <Avatar a={p} size={72} />
+                </button>
+              ) : (
+                <Avatar a={p} size={72} />
+              )}
               <div className="so-profile-btns">
+                {p.viewer?.self && <button className="so-btn so-btn-ghost" data-testid="edit-profile" onClick={() => { setDraftAvatar(p.avatarUrl ? `${API_URL}${p.avatarUrl}` : null); setEditing(true); }}>Edit profile</button>}
                 {p.viewer && !p.viewer.self && (
                   <button className={`so-btn ${p.viewer.following ? "so-btn-ghost" : "so-btn-light"}`} onClick={follow} data-testid="follow">
                     {p.viewer.following ? "Following" : "Follow"}
@@ -736,6 +795,20 @@ export function SocialProfile() {
                 {!p.viewer && <SignInButton label="Follow" />}
               </div>
             </div>
+            {editing && p.viewer?.self && (
+              <div className="so-edit" data-testid="profile-edit">
+                <AvatarPicker value={draftAvatar} onChange={setDraftAvatar} />
+                <div className="so-join-row">
+                  <button className="so-btn so-btn-light" data-testid="save-avatar" onClick={() => {
+                    setEditErr(null);
+                    const avatar = draftAvatar === null ? null : draftAvatar.startsWith("data:") ? draftAvatar : undefined;
+                    social.join(avatar === undefined ? {} : { avatar }).then(() => Promise.all([social.profile(handle), social.profilePosts(handle)])).then(([next, page]) => { setP(next); setPosts(page.items); setEditing(false); }).catch((e) => setEditErr(errorText(e)));
+                  }}>Save photo</button>
+                  <button className="so-btn so-btn-ghost" onClick={() => setEditing(false)}>Cancel</button>
+                </div>
+                {editErr && <div className="so-err">{editErr}</div>}
+              </div>
+            )}
             <h1 className="so-profile-name">
               {p.displayName ?? p.handle} {p.verified && <Check />}
               {p.funded && <span className="so-funded">● Funded {sizeLabel(p.funded.accountSize)}</span>}

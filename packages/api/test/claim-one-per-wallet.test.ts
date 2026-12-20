@@ -160,7 +160,7 @@ describe("one free claim per wallet: Postgres store and migration", () => {
     await red("r3", "SQCCCCCCCC", OTHER, 30);
     await red("r4", "DCDDDDDDDD", WALLET, 40); // discount use: never indexed
     const applied = await migrate(db, all);
-    expect(applied).toEqual(["030_claim_one_per_wallet", "031_ai_agents", "032_chat_thread_title", "033_social_live_trades"]);
+    expect(applied).toEqual(["030_claim_one_per_wallet", "031_ai_agents", "032_chat_thread_title", "033_social_live_trades", "034_social_avatars"]);
     const rows = (await db.query<{ id: string; free_claim_wallet: string | null }>("SELECT id, free_claim_wallet FROM claim_redemptions ORDER BY id")).rows;
     expect(Object.fromEntries(rows.map((r) => [r.id, r.free_claim_wallet]))).toEqual({ r1: WALLET, r2: null, r3: OTHER, r4: null });
     // saving the legacy code again (revoke, a later use) must not trip the index on the old duplicate

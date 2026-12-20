@@ -7,6 +7,7 @@ import type { VenueFill } from "../farcaster/cards.js";
 import { normalizeHandle, type TraderStore } from "../farcaster/handles.js";
 import { hydrateLiveTrade, liveTradeCard, payoutSocialCard, profileStats, tradeCard, tradeCards, type LiveTradeCard, type PayoutSocialCard, type ProfileStats, type SocialCard, type TradeCard } from "./cards.js";
 import type { CardTag, NotificationKind, NotificationRow, PostRow, Reaction, SocialProfileRow, SocialStore } from "./store.js";
+import { avatarUrl, parseAvatar } from "./avatar.js";
 
 /**
  * Garuda Social, Phase 1 (docs/prd/garuda-social.md). Garuda-native only: every card is built from our own records.
@@ -55,6 +56,8 @@ export interface SocialDeps {
 export interface AuthorView {
   handle: string;
   displayName: string | null;
+  /** Public image path, or null when the trader has no profile photo. */
+  avatarUrl: string | null;
   /** Has at least one paid (non-demo) Garuda account: the check mark. */
   verified: boolean;
   /** Largest active funded account: the orange Funded badge. */
@@ -86,6 +89,7 @@ export interface ProfileView {
   handle: string;
   displayName: string | null;
   bio: string | null;
+  avatarUrl: string | null;
   joined: boolean;
   joinedAt: number | null;
   verified: boolean;
@@ -207,7 +211,7 @@ export class SocialService {
       const profile = await this.store.getProfile(w);
       const mine = (await this.deps.challenges(w)).filter((c) => c.wallet === w && c.tier !== "demo");
       const funded = mine.filter((c) => c.stage === "funded" && c.lifecycle !== "archived").sort((a, b) => b.account.startingBalance - a.account.startingBalance)[0];
-      out.set(w, { handle, displayName: profile?.displayName ?? null, verified: mine.length > 0, funded: funded ? { accountSize: funded.account.startingBalance } : null });
+      out.set(w, { handle, displayName: profile?.displayName ?? null, avatarUrl: avatarUrl(handle, profile?.updatedAt, Boolean(profile?.avatarB64)), verified: mine.length > 0, funded: funded ? { accountSize: funded.account.startingBalance } : null });
     }
     return out;
   }
@@ -260,13 +264,14 @@ export class SocialService {
       handle,
       displayName: profile?.displayName ?? null,
       bio: profile?.bio ?? null,
+      avatarUrl: handle ? avatarUrl(handle, profile?.updatedAt, Boolean(profile?.avatarB64)) : null,
       joined: Boolean(profile && handle),
       unread: await this.store.unreadCount(wallet),
     };
   }
 
   /** Join Social or edit the profile. Setting a handle here is the same as PUT /account/handle. */
-  async updateMe(wallet: string, input: { handle?: string; displayName?: string | null; bio?: string | null }) {
+  async updateMe(wallet: string, input: { handle?: string; displayName?: string | null; bio?: string | null; avatar?: string | null }) {
     this.gate(this.actionLimiter, wallet, "social");
     if (input.handle !== undefined) {
       const handle = normalizeHandle(input.handle);
@@ -283,14 +288,33 @@ export class SocialService {
       return s || null;
     };
     const t = this.deps.now();
+    let avatarMime = prev?.avatarMime ?? null;
+    let avatarB64 = prev?.avatarB64 ?? null;
+    if (input.avatar === null) {
+      avatarMime = null;
+      avatarB64 = null;
+    } else if (input.avatar !== undefined) {
+      const image = parseAvatar(input.avatar);
+      avatarMime = image.mime;
+      avatarB64 = image.bytes.toString("base64");
+    }
     await this.store.putProfile({
       wallet,
       displayName: clean(input.displayName, DISPLAY_NAME_MAX, prev?.displayName ?? null),
       bio: clean(input.bio, BIO_MAX, prev?.bio ?? null),
+      avatarMime,
+      avatarB64,
       createdAt: prev?.createdAt ?? t,
       updatedAt: t,
     });
     return this.me(wallet);
+  }
+
+  async avatarImage(handle: string): Promise<{ mime: string; bytes: Buffer } | undefined> {
+    const wallet = await this.walletOf(handle);
+    const profile = await this.store.getProfile(wallet);
+    if (!profile?.avatarB64 || !profile.avatarMime) return undefined;
+    return { mime: profile.avatarMime, bytes: Buffer.from(profile.avatarB64, "base64") };
   }
 
   /** The viewer's own closed trades, open positions, and paid payouts, ready to attach. */
@@ -576,6 +600,7 @@ export class SocialService {
       handle: h,
       displayName: profile?.displayName ?? null,
       bio: profile?.bio ?? null,
+      avatarUrl: avatarUrl(h, profile?.updatedAt, Boolean(profile?.avatarB64)),
       joined,
       joinedAt: profile?.createdAt ?? null,
       verified: challenges.some((c) => c.wallet === wallet && c.tier !== "demo"),

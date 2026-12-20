@@ -69,6 +69,7 @@ export type AttachableLiveTrade = LiveTradeCard & { source: { challengeId: strin
 export interface Author {
   handle: string;
   displayName: string | null;
+  avatarUrl?: string | null;
   verified: boolean;
   funded: { accountSize: number } | null;
 }
@@ -109,6 +110,7 @@ export interface Profile {
   handle: string;
   displayName: string | null;
   bio: string | null;
+  avatarUrl?: string | null;
   joined: boolean;
   joinedAt: number | null;
   verified: boolean;
@@ -123,6 +125,7 @@ export interface Me {
   handle: string | null;
   displayName: string | null;
   bio: string | null;
+  avatarUrl?: string | null;
   joined: boolean;
   unread: number;
 }
@@ -152,7 +155,7 @@ export const social = {
     apiCall<{ counts: Post["counts"] }>(`/social/posts/${enc(id)}/${kind}`, { method: on ? "POST" : "DELETE", ...(on ? { body: {} } : {}) }),
   views: (ids: string[]) => apiCall<{ counted: number }>("/social/posts/views", { method: "POST", body: { ids } }),
   me: () => apiCall<Me>("/social/me"),
-  join: (input: { handle?: string; displayName?: string | null; bio?: string | null }) => apiCall<Me>("/social/me", { method: "POST", body: input }),
+  join: (input: { handle?: string; displayName?: string | null; bio?: string | null; avatar?: string | null }) => apiCall<Me>("/social/me", { method: "POST", body: input }),
   attachable: () => apiCall<{ trades: AttachableTrade[]; liveTrades: AttachableLiveTrade[]; payouts: PayoutCard[] }>("/social/me/attachable"),
   profile: (handle: string) => apiCall<Profile>(`/social/profiles/${enc(handle)}`),
   profilePosts: (handle: string, cursor?: string | null) => apiCall<FeedPage>(`/social/profiles/${enc(handle)}/posts?${q(cursor)}`),
@@ -232,6 +235,45 @@ export function parseAttachParam(raw: string | null | undefined): AttachPrefill 
 export const attachParam = (accountId: string, fillId: string) => `trade:${accountId}:${fillId}`;
 
 export const socialAttachHref = (accountId: string, fillId: string) => `/social?attach=${encodeURIComponent(attachParam(accountId, fillId))}`;
+
+export const AVATAR_ACCEPT = "image/png,image/jpeg,image/webp,image/gif";
+export const KNIGHT_AVATARS = ["/art/icons/icon-pixel.png", "/art/icons/icon-1.png", "/art/icons/icon-2.png", "/art/icons/icon-3.png", "/art/icons/icon-4.png"] as const;
+
+/** Center-crop and resize to a 256×256 JPEG data URL. Rejects non-image types before decode. */
+export async function squareAvatar(source: Blob | string): Promise<string> {
+  if (typeof source !== "string") {
+    const type = source.type.toLowerCase();
+    if (type.includes("svg") || type.includes("html") || (type && !AVATAR_ACCEPT.split(",").includes(type) && type !== "image/jpg")) {
+      throw new Error("Use a PNG, JPG, WEBP or GIF image");
+    }
+  }
+  const url = typeof source === "string" ? source : URL.createObjectURL(source);
+  try {
+    const img = await loadImage(url);
+    const side = Math.min(img.naturalWidth || img.width, img.naturalHeight || img.height);
+    if (!(side > 0)) throw new Error("That image could not be read");
+    const canvas = document.createElement("canvas");
+    canvas.width = 256;
+    canvas.height = 256;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Could not prepare the photo");
+    const sx = ((img.naturalWidth || img.width) - side) / 2;
+    const sy = ((img.naturalHeight || img.height) - side) / 2;
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, 256, 256);
+    return canvas.toDataURL("image/jpeg", 0.86);
+  } finally {
+    if (typeof source !== "string") URL.revokeObjectURL(url);
+  }
+}
+
+function loadImage(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("That image could not be read"));
+    img.src = src;
+  });
+}
 
 /**
  * Same eligibility as the server's attachable trades (social/cards.ts tradeCard): a closing fill

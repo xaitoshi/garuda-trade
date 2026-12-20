@@ -30,6 +30,7 @@ const meBody = z.object({
   handle: z.string().max(40).optional(),
   displayName: z.string().max(DISPLAY_NAME_MAX * 2).nullable().optional(),
   bio: z.string().max(BIO_MAX * 2).nullable().optional(),
+  avatar: z.string().max(200_000).nullable().optional(),
 }).strict();
 const viewsBody = z.object({ ids: z.array(id).min(1).max(50) }).strict();
 const hideBody = z.object({ hidden: z.boolean().default(true) }).strict();
@@ -80,7 +81,17 @@ export function registerSocialRoutes(app: FastifyInstance, opts: SocialRouteOpts
     noStore(reply);
     return s.me(await signedIn(req));
   });
-  app.post("/social/me", async (req) => s.updateMe(await signedIn(req), meBody.parse(req.body ?? {})));
+  app.post("/social/me", { bodyLimit: 220_000 }, async (req) => s.updateMe(await signedIn(req), meBody.parse(req.body ?? {})));
+  app.get<{ Params: { handle: string } }>("/social/avatars/:handle", async (req, reply) => {
+    const image = await s.avatarImage(req.params.handle);
+    if (!image) throw new ServiceError(404, "not_found", "No profile photo");
+    return reply
+      .header("content-type", image.mime)
+      .header("cache-control", "public, max-age=60")
+      .header("x-content-type-options", "nosniff")
+      .header("content-security-policy", "default-src 'none'; sandbox")
+      .send(image.bytes);
+  });
   app.get("/social/me/attachable", async (req, reply) => {
     noStore(reply);
     return s.attachable(await signedIn(req));

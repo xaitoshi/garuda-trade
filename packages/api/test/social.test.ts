@@ -269,6 +269,43 @@ describe.each(["memory", "pg"] as const)("garuda social (%s)", (kind) => {
     }
   });
 
+  it("sets a profile photo on join, updates and clears it later, and rejects bad images", async () => {
+    const w = await world(kind);
+    const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    try {
+      const joined = await w.app.inject({ method: "POST", url: "/social/me", headers: bearer(w.tokens.alice), payload: { handle: "alice", displayName: "Alice", avatar: png } });
+      expect(joined.statusCode, joined.body).toBe(200);
+      expect(joined.json().avatarUrl).toMatch(/^\/social\/avatars\/alice\?v=/);
+      const photo = await w.app.inject({ method: "GET", url: joined.json().avatarUrl });
+      expect(photo.statusCode).toBe(200);
+      expect(photo.headers["content-type"]).toBe("image/png");
+      expect(photo.headers["x-content-type-options"]).toBe("nosniff");
+      const profile = (await w.app.inject({ method: "GET", url: "/social/profiles/alice" })).json();
+      expect(profile.avatarUrl).toBe(joined.json().avatarUrl);
+
+      const svg = await w.app.inject({ method: "POST", url: "/social/me", headers: bearer(w.tokens.alice), payload: { avatar: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPjwvc3ZnPg==" } });
+      expect(svg.statusCode).toBe(415);
+      const html = Buffer.from("<html><script>alert(1)</script></html>").toString("base64");
+      expect((await w.app.inject({ method: "POST", url: "/social/me", headers: bearer(w.tokens.alice), payload: { avatar: html } })).statusCode).toBe(415);
+      const huge = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(130_000)]).toString("base64");
+      expect((await w.app.inject({ method: "POST", url: "/social/me", headers: bearer(w.tokens.alice), payload: { avatar: huge } })).statusCode).toBe(413);
+
+      const cleared = await w.app.inject({ method: "POST", url: "/social/me", headers: bearer(w.tokens.alice), payload: { avatar: null } });
+      expect(cleared.statusCode).toBe(200);
+      expect(cleared.json().avatarUrl).toBeNull();
+      expect((await w.app.inject({ method: "GET", url: "/social/avatars/alice" })).statusCode).toBe(404);
+
+      const again = await w.app.inject({ method: "POST", url: "/social/me", headers: bearer(w.tokens.alice), payload: { avatar: png } });
+      expect(again.json().avatarUrl).toMatch(/\/social\/avatars\/alice/);
+      await w.app.inject({ method: "POST", url: "/social/posts", headers: bearer(w.tokens.alice), payload: { body: "photo check" } });
+      const feed = (await w.app.inject({ method: "GET", url: "/social/feed" })).json();
+      expect(feed.items[0].author.avatarUrl).toMatch(/\/social\/avatars\/alice/);
+      expect(JSON.stringify(feed)).not.toContain(w.alice.address);
+    } finally {
+      await w.close();
+    }
+  });
+
   it("shows profile stats from real data and an empty payouts state until one is paid", async () => {
     const w = await world(kind);
     try {

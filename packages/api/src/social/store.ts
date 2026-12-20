@@ -6,6 +6,8 @@ export interface SocialProfileRow {
   wallet: string;
   displayName: string | null;
   bio: string | null;
+  avatarMime: string | null;
+  avatarB64: string | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -347,14 +349,14 @@ export class PgSocialStore implements SocialStore {
   constructor(private readonly db: Db) {}
 
   async getProfile(wallet: string) {
-    const r = (await this.db.query<Raw>("SELECT wallet, display_name, bio, created_at, updated_at FROM social_profiles WHERE wallet = $1", [wallet])).rows[0];
-    return r && { wallet: String(r.wallet), displayName: strOrNull(r.display_name), bio: strOrNull(r.bio), createdAt: num(r.created_at), updatedAt: num(r.updated_at) };
+    const r = (await this.db.query<Raw>("SELECT wallet, display_name, bio, avatar_mime, avatar_b64, created_at, updated_at FROM social_profiles WHERE wallet = $1", [wallet])).rows[0];
+    return r && { wallet: String(r.wallet), displayName: strOrNull(r.display_name), bio: strOrNull(r.bio), avatarMime: strOrNull(r.avatar_mime), avatarB64: strOrNull(r.avatar_b64), createdAt: num(r.created_at), updatedAt: num(r.updated_at) };
   }
   async putProfile(row: SocialProfileRow) {
     await this.db.tx(async (q) => {
-      const n = await q.query("UPDATE social_profiles SET display_name = $2, bio = $3, updated_at = $4 WHERE wallet = $1", [row.wallet, row.displayName, row.bio, row.updatedAt]);
+      const n = await q.query("UPDATE social_profiles SET display_name = $2, bio = $3, avatar_mime = $4, avatar_b64 = $5, updated_at = $6 WHERE wallet = $1", [row.wallet, row.displayName, row.bio, row.avatarMime, row.avatarB64, row.updatedAt]);
       if (!n.rowCount) {
-        await q.query("INSERT INTO social_profiles (wallet, display_name, bio, created_at, updated_at) VALUES ($1, $2, $3, $4, $5)", [row.wallet, row.displayName, row.bio, row.createdAt, row.updatedAt]);
+        await q.query("INSERT INTO social_profiles (wallet, display_name, bio, avatar_mime, avatar_b64, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)", [row.wallet, row.displayName, row.bio, row.avatarMime, row.avatarB64, row.createdAt, row.updatedAt]);
       }
     });
   }
