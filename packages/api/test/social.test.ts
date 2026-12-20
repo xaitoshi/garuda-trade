@@ -306,13 +306,43 @@ describe.each(["memory", "pg"] as const)("garuda social (%s)", (kind) => {
     }
   });
 
+  it("shows live evaluation account stats on a profile with no funded accounts", async () => {
+    const w = await world(kind);
+    try {
+      await join(w, "carol", "carol", "Carol");
+      const evaluation = await w.rig.svc.create({ tier: "squire", stage: "evaluation", wallet: w.carol.address, knight: "Sprout" });
+      const mark = (await w.rig.market.snapshot("SOL")).markPrice;
+      const buy = await w.rig.svc.placeOrder(evaluation.id, { symbol: "SOL", side: "buy", size: 4, type: "market" });
+      expect(buy.accepted).toBe(true);
+      w.rig.market.setMove("SOL", 0.02);
+      await w.rig.svc.tick(evaluation.id);
+      const p = (await w.app.inject({ method: "GET", url: "/social/profiles/carol" })).json();
+      expect(p.funded).toBeNull();
+      expect(p.stats.fundedAccounts).toBe(0);
+      expect(p.stats.activeChallenges).toBe(1);
+      expect(p.stats.rows).toHaveLength(1);
+      expect(p.stats.rows[0]).toMatchObject({ knight: "Sprout", tier: "squire", stage: "evaluation", stageLabel: "Evaluation", status: "active" });
+      expect(p.stats.rows[0].equity).toBeGreaterThan(0);
+      expect(p.stats.rows[0].returnPct).toBeGreaterThan(0);
+      expect(p.stats.bestReturnPct).toBe(p.stats.rows[0].returnPct);
+      expect(p.stats.equityUsd).toBe(p.stats.rows[0].equity);
+      expect(JSON.stringify(p)).not.toContain(w.carol.address);
+      expect(mark).toBeGreaterThan(0);
+    } finally {
+      w.rig.market.setMove("SOL", 0);
+      await w.close();
+    }
+  });
+
   it("shows profile stats from real data and an empty payouts state until one is paid", async () => {
     const w = await world(kind);
     try {
       await join(w, "alice", "alice", "Alice");
       const p = (await w.app.inject({ method: "GET", url: "/social/profiles/alice" })).json();
       expect(p).toMatchObject({ handle: "alice", displayName: "Alice", joined: true, verified: true, funded: { accountSize: expect.any(Number), tier: "knight" } });
-      expect(p.stats).toMatchObject({ scope: "all", accounts: 2, closedTrades: 3, ratedTrades: 2, fundedAccounts: 1, challengesPassed: 0, payouts: null });
+      expect(p.stats).toMatchObject({ scope: "all", accounts: 2, closedTrades: 3, ratedTrades: 2, fundedAccounts: 1, activeChallenges: 1, challengesPassed: 0, payouts: null });
+      expect(p.stats.rows.map((r: { stage: string }) => r.stage).sort()).toEqual(["evaluation", "funded"]);
+      expect(JSON.stringify(p.stats.rows)).not.toContain(w.alice.address);
       expect(p.stats.avgR).not.toBeNull();
       expect(p.stats.winRate).toBeCloseTo(2 / 3, 3);
       const empty = (await w.app.inject({ method: "GET", url: "/social/profiles/alice/payouts" })).json();

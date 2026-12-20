@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { Link, NavLink, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { errorText } from "../lib/api";
 import { API_URL } from "../lib/config";
+import { tierDisplayName } from "../lib/knight";
 import { useSession } from "../lib/session";
 import {
   ago,
@@ -816,14 +817,39 @@ export function SocialProfile() {
             <div className="so-mute">@{p.handle}</div>
             {p.bio && <p className="so-bio">{p.bio}</p>}
             <div className="so-statline" data-testid="stats">
-              <span><b>{rrLabel(s.avgR)}</b> avg RR</span>
+              <span><b>{s.activeChallenges ?? 0}</b> {(s.activeChallenges ?? 0) === 1 ? "active challenge" : "active challenges"}</span>
+              <span><b>{s.fundedAccounts}</b> {s.fundedAccounts === 1 ? "funded account" : "funded accounts"}</span>
               <span><b>{pctLabel(s.winRate)}</b> win rate</span>
-              <span><b>{s.challengesPassed}</b> challenges passed</span>
+            </div>
+            <div className="so-statline">
+              <span><b>{s.equityUsd != null ? usd(s.equityUsd) : "—"}</b> live equity</span>
+              <span><b>{s.bestReturnPct == null ? "—" : `${s.bestReturnPct > 0 ? "+" : ""}${s.bestReturnPct.toFixed(2)}%`}</b> best return</span>
+              <span><b>{rrLabel(s.avgR)}</b> avg RR</span>
             </div>
             <div className="so-statline">
               <span><b>{s.payouts ? usd(s.payouts.totalUsd) : "No payouts yet"}</b>{s.payouts ? " total payouts" : ""}</span>
-              <span><b>{s.fundedAccounts}</b> funded accounts</span>
+              <span><b>{s.challengesPassed}</b> challenges passed</span>
+              <span><b>{s.fills ?? s.closedTrades}</b> fills</span>
             </div>
+            {(s.rows?.length ?? 0) > 0 && (
+              <div className="so-accounts" data-testid="profile-accounts">
+                {s.rows!.map((a, i) => (
+                  <div className="so-account" key={`${a.knight}:${a.tier}:${a.stage}:${i}`} data-testid="profile-account" data-stage={a.stage}>
+                    <div>
+                      <b>{a.knight}</b>
+                      <span className="so-mute"> · {tierDisplayName(a.tier)}</span>
+                    </div>
+                    <div className="so-account-meta">
+                      <span className={`so-tag ${a.stage === "funded" ? "so-tag-fire" : ""}`}>{a.stageLabel}</span>
+                      <span className="so-tag">{a.status}</span>
+                      <span>{sizeLabel(a.size)}</span>
+                      <span>{usd(a.equity)}</span>
+                      <span className={a.pnlUsd >= 0 ? "so-up" : "so-down"}>{usd(a.pnlUsd, true)} · {a.returnPct > 0 ? "+" : ""}{a.returnPct.toFixed(2)}%</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="so-statline so-mute">
               <span><b>{p.counts.following}</b> Following</span>
               <span><b>{p.counts.followers}</b> Followers</span>

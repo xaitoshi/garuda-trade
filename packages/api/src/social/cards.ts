@@ -235,6 +235,20 @@ export function payoutSocialCard(p: Payout, c: Challenge): PayoutSocialCard | un
   };
 }
 
+export interface ProfileAccount {
+  knight: string;
+  tier: string;
+  stage: "evaluation" | "funded";
+  stageLabel: "Evaluation" | "Funded";
+  status: "active" | "passed" | "breached";
+  size: number;
+  equity: number;
+  pnlUsd: number;
+  returnPct: number;
+  /** Present only when the owner listed the account. */
+  accountId?: string;
+}
+
 export interface ProfileStats {
   /** Which accounts the numbers cover. `all` once the trader joined Social, `listed` otherwise. */
   scope: "all" | "listed";
@@ -243,12 +257,21 @@ export interface ProfileStats {
   ratedTrades: number;
   winRate: number | null;
   closedTrades: number;
+  fills: number;
   challengesPassed: number;
+  /** Evaluation accounts that are still active. */
+  activeChallenges: number;
   fundedAccounts: number;
+  /** Sum of live equity across the included evaluation and funded accounts. */
+  equityUsd: number;
+  /** Best live return % across those accounts. Null when there are none. */
+  bestReturnPct: number | null;
   /** Null when there is no payout ledger or nothing was paid: the UI shows an empty state, never a zero. */
   payouts: { count: number; totalUsd: number } | null;
   /** Largest active funded account, for the orange Funded badge. Null when none. */
   funded: { accountSize: number; tier: string } | null;
+  /** Evaluation and funded accounts, never demo. */
+  rows: ProfileAccount[];
 }
 
 /** Stats from real Garuda data only. Demo accounts never count. */
@@ -270,6 +293,12 @@ export function profileStats(wallet: string, challenges: Challenge[], payouts: P
   const biggest = [...funded].sort((a, b) => b.account.startingBalance - a.account.startingBalance)[0];
   const ids = new Set(mine.map((c) => c.id));
   const paid = (payouts ?? []).filter((p) => p.status === "paid" && ids.has(p.challengeId));
+  const rows = mine
+    .filter((c) => c.stage === "evaluation" || c.stage === "funded")
+    .map((c) => profileAccount(c))
+    .sort((a, b) => Number(b.stage === "funded") - Number(a.stage === "funded") || b.returnPct - a.returnPct || a.knight.localeCompare(b.knight));
+  const equityUsd = round2(rows.reduce((s, r) => s + r.equity, 0));
+  const bestReturnPct = rows.length === 0 ? null : Math.max(...rows.map((r) => r.returnPct));
   return {
     scope,
     accounts: mine.length,
@@ -277,10 +306,35 @@ export function profileStats(wallet: string, challenges: Challenge[], payouts: P
     ratedTrades: rated.length,
     winRate: closed === 0 ? null : round4(wins / closed),
     closedTrades: closed,
+    fills: mine.reduce((s, c) => s + c.account.fills.length, 0),
     challengesPassed: mine.filter((c) => c.stage === "evaluation" && c.risk.status === "passed").length,
+    activeChallenges: mine.filter((c) => c.stage === "evaluation" && c.risk.status === "active" && c.lifecycle !== "archived").length,
     fundedAccounts: funded.length,
+    equityUsd,
+    bestReturnPct,
     payouts: paid.length === 0 ? null : { count: paid.length, totalUsd: round2(paid.reduce((s, p) => s + p.amountUsd, 0)) },
     funded: biggest ? { accountSize: biggest.account.startingBalance, tier: biggest.tier } : null,
+    rows,
+  };
+}
+
+function profileAccount(c: Challenge): ProfileAccount {
+  const size = c.account.startingBalance;
+  const equity = round2(c.account.equity());
+  const pnlUsd = round2(equity - size);
+  const returnPct = size > 0 ? Math.round((pnlUsd / size) * 10000) / 100 : 0;
+  const status = c.risk.status === "wounded" ? "breached" : c.risk.status === "passed" ? "passed" : "active";
+  return {
+    knight: c.knight,
+    tier: c.tier,
+    stage: c.stage === "funded" ? "funded" : "evaluation",
+    stageLabel: c.stage === "funded" ? "Funded" : "Evaluation",
+    status,
+    size,
+    equity,
+    pnlUsd,
+    returnPct,
+    ...(isListed(c) ? { accountId: c.id } : {}),
   };
 }
 

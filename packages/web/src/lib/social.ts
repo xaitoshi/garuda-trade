@@ -93,6 +93,19 @@ export interface FeedPage {
   nextCursor: string | null;
 }
 
+export interface ProfileAccount {
+  knight: string;
+  tier: string;
+  stage: "evaluation" | "funded";
+  stageLabel: "Evaluation" | "Funded";
+  status: "active" | "passed" | "breached";
+  size: number;
+  equity: number;
+  pnlUsd: number;
+  returnPct: number;
+  accountId?: string;
+}
+
 export interface Stats {
   scope: "all" | "listed";
   accounts: number;
@@ -100,10 +113,15 @@ export interface Stats {
   ratedTrades: number;
   winRate: number | null;
   closedTrades: number;
+  fills?: number;
   challengesPassed: number;
+  activeChallenges?: number;
   fundedAccounts: number;
+  equityUsd?: number;
+  bestReturnPct?: number | null;
   payouts: { count: number; totalUsd: number } | null;
   funded: { accountSize: number; tier: string } | null;
+  rows?: ProfileAccount[];
 }
 
 export interface Profile {

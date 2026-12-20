@@ -178,7 +178,8 @@ async function ensureOpenTrade(wallet: string) {
 }
 
 app.addHook("preHandler", async (req) => {
-  if (req.method !== "GET" || req.url.split("?")[0] !== "/social/me/attachable") return;
+  const path = req.url.split("?")[0] ?? "";
+  if (req.method !== "GET" || (path !== "/social/me/attachable" && path !== "/social/me" && !path.startsWith("/social/profiles/"))) return;
   const header = req.headers.authorization;
   const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
   const session = token ? await stubAuth.authenticate(token).catch(() => undefined) : undefined;
