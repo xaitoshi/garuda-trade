@@ -3,14 +3,18 @@ import {
   ASCII_GLYPHS,
   LED_DIAMETER_RATIO,
   LED_PITCH,
+  LED_VOL_ALPHA,
+  LED_VOL_HEIGHT,
   asciiGlyphAt,
   asciiHeaderParts,
   asciiInk,
   barSpacing,
+  candleBodyDots,
+  dottedHairlines,
+  dottedVolumeY,
   formatAsciiHover,
   formatAsciiHoverTime,
   ledDiameter,
-  ledGrid,
   perpLabel,
   visibleCandles,
   volumeAverage,
@@ -18,22 +22,36 @@ import {
 } from "../src/lib/chartThemePaint";
 
 describe("chart theme renderer helpers", () => {
-  it("keeps LED pitch and diameter in the specified band", () => {
-    expect(LED_PITCH).toBeGreaterThanOrEqual(7);
-    expect(LED_PITCH).toBeLessThanOrEqual(9);
-    expect(LED_DIAMETER_RATIO).toBeGreaterThanOrEqual(0.68);
-    expect(LED_DIAMETER_RATIO).toBeLessThanOrEqual(0.72);
+  it("keeps LED pitch and diameter in the decluttered band", () => {
+    expect(LED_PITCH).toBeGreaterThanOrEqual(9);
+    expect(LED_PITCH).toBeLessThanOrEqual(11);
+    expect(LED_DIAMETER_RATIO).toBeGreaterThan(0.5);
+    expect(LED_DIAMETER_RATIO).toBeLessThan(0.72);
     expect(ledDiameter()).toBeCloseTo(LED_PITCH * LED_DIAMETER_RATIO, 5);
+    expect(LED_VOL_HEIGHT).toBeGreaterThanOrEqual(0.14);
+    expect(LED_VOL_HEIGHT).toBeLessThanOrEqual(0.16);
+    expect(LED_VOL_ALPHA).toBeGreaterThanOrEqual(0.45);
+    expect(LED_VOL_ALPHA).toBeLessThanOrEqual(0.6);
   });
 
-  it("lays a constant-pitch unlit grid inside the pane", () => {
-    const dots = ledGrid(320, 180, 8);
-    expect(dots.length).toBeGreaterThan(20);
-    const row = dots.filter((d) => d.y === dots[0]!.y);
-    expect(row.length).toBeGreaterThan(2);
-    expect((row[1]!.x - row[0]!.x)).toBeCloseTo(8, 5);
-    expect(dots[0]!.x).toBeGreaterThanOrEqual(0);
-    expect(dots[dots.length - 1]!.x).toBeLessThanOrEqual(320);
+  it("draws hairlines instead of an unlit LED wallpaper", () => {
+    const lines = dottedHairlines(240, 48);
+    expect(lines.length).toBeGreaterThan(2);
+    expect(lines[0]).toBe(48);
+    expect((lines[1] ?? 0) - (lines[0] ?? 0)).toBe(48);
+    expect(lines[lines.length - 1] ?? 0).toBeLessThan(240);
+  });
+
+  it("stacks sparse body dots and caps volume to a short bottom band", () => {
+    expect(candleBodyDots(40, 42, 10)).toEqual([41]);
+    const tall = candleBodyDots(20, 62, 10);
+    expect(tall[0]).toBe(20);
+    expect(tall[tall.length - 1] ?? 0).toBeGreaterThanOrEqual(58);
+    expect(tall.length).toBeLessThan(8);
+    for (let i = 1; i < tall.length; i++) expect((tall[i] ?? 0) - (tall[i - 1] ?? 0)).toBeLessThanOrEqual(10.01);
+    expect(dottedVolumeY(0, 100, 200, 400)).toBe(200);
+    expect(200 - dottedVolumeY(100, 100, 200, 400)).toBeCloseTo(60, 5);
+    expect(dottedVolumeY(50, 100, 200, 400)).toBeCloseTo(170, 5);
   });
 
   it("maps density from bright contour glyphs down to dim floor glyphs", () => {

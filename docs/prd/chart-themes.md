@@ -40,11 +40,13 @@ When the mode is `dotted` or `ascii`:
 
 ### 2.2 Dotted (LED dot-matrix)
 
-- Persistent dim unlit LED grid `#232428` across the plot.
-- Round dots on a fixed pitch of about 8px (allowed 7–9px), diameter about 0.70 of the pitch (allowed 0.68–0.72). Lit dots carry a subtle glow.
-- Candles are luminous dot columns: up `#4ade80`, down `#f87171`, with `#e4e7ff` at the close and wick tips. Under the close contour, a dim-to-bright vertical fill encodes proximity to the candle.
+Review on 2026-12-21: the first pass put too many dots on the pane. The dotted chart stays airy and readable as a trading chart.
+
+- Plot background `#09090b` with very subtle dark hairline grid lines. No full-pane unlit LED wallpaper.
+- Round dots on a vertical pitch of about 10px (allowed 9–11px). Lit dots carry a subtle glow. Negative space stays around every candle.
+- Each candle is a sparse vertical stack of body dots: up `#4ade80`, down `#f87171`, close tip `#e4e7ff`, plus a thin wick. At most one faint echo dot sits just below the close. There is no full-height fill under the price curve.
 - The live latest price is a bright ember `#ff541b` LED.
-- Volume is a bottom histogram of LED columns, with a dashed ember `avg` reference line.
+- Volume is a short, dim LED histogram (about 15% of pane height, opacity about 0.52) with a dashed ember `avg` reference line.
 
 ### 2.3 ASCII (monochrome density chart)
 

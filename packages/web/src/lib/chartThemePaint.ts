@@ -1,13 +1,16 @@
 import type { Candle } from "./types";
 
 export const THEME_BG = "#09090b";
-export const LED_UNLIT = "#232428";
-export const LED_PITCH = 8;
-export const LED_DIAMETER_RATIO = 0.7;
+export const LED_PITCH = 10;
+export const LED_DIAMETER_RATIO = 0.62;
 export const LED_UP = "#4ade80";
 export const LED_DOWN = "#f87171";
 export const LED_TIP = "#e4e7ff";
 export const LED_EMBER = "#ff541b";
+export const LED_HAIRLINE = "#ffffff0a";
+export const LED_VOL_HEIGHT = 0.15;
+export const LED_VOL_ALPHA = 0.52;
+export const LED_VOL_PITCH = 11;
 export const ASCII_BRIGHT = "#e4e4e7";
 export const ASCII_DIM = "#27272a";
 export const ASCII_GLYPHS = ["@", "#", "%", "*", "+", "=", "-", ":", "."] as const;
@@ -89,15 +92,32 @@ export function volumeGlyph(frac: number): string {
   return "░";
 }
 
-export function ledGrid(paneW: number, paneH: number, pitch = LED_PITCH): { x: number; y: number }[] {
-  const out: { x: number; y: number }[] = [];
-  if (!(paneW > 0) || !(paneH > 0) || !(pitch > 0)) return out;
-  const ox = pitch / 2;
-  const oy = pitch / 2;
-  for (let y = oy; y <= paneH - 1; y += pitch) {
-    for (let x = ox; x <= paneW - 1; x += pitch) out.push({ x, y });
-  }
+/** Horizontal hairline positions for the dotted pane. No unlit LED wallpaper. */
+export function dottedHairlines(paneH: number, step = 48): number[] {
+  const out: number[] = [];
+  if (!(paneH > 0) || !(step > 0)) return out;
+  for (let y = step; y < paneH - 4; y += step) out.push(y);
   return out;
+}
+
+/** Sparse vertical LED centers from the top of a candle body to its bottom. */
+export function candleBodyDots(yOpen: number, yClose: number, pitch = LED_PITCH): number[] {
+  const top = Math.min(yOpen, yClose);
+  const bot = Math.max(yOpen, yClose);
+  if (!(pitch > 0)) return [(top + bot) / 2];
+  if (bot - top < pitch * 0.55) return [(top + bot) / 2];
+  const out: number[] = [];
+  for (let y = top; y <= bot + 0.01; y += pitch) out.push(y);
+  const last = out[out.length - 1];
+  if (last === undefined || bot - last > pitch * 0.4) out.push(bot);
+  return out;
+}
+
+/** Map a volume value into a short band at the bottom of the pane. */
+export function dottedVolumeY(volume: number, maxVol: number, baseY: number, paneH: number, band = LED_VOL_HEIGHT): number {
+  const height = Math.max(8, paneH * band);
+  const frac = maxVol > 0 ? Math.max(0, Math.min(1, volume / maxVol)) : 0;
+  return baseY - frac * height;
 }
 
 export function visibleCandles(candles: Candle[], xOf: (timeMs: number) => number | null, paneW: number): Candle[] {
@@ -204,26 +224,20 @@ export function paintDotted(input: ThemePaintInput): void {
   ctx.fillStyle = THEME_BG;
   ctx.fillRect(0, 0, paneW, paneH);
 
+  ctx.save();
+  ctx.strokeStyle = LED_HAIRLINE;
+  ctx.lineWidth = 1;
+  for (const y of dottedHairlines(paneH)) {
+    ctx.beginPath();
+    ctx.moveTo(0, Math.round(y) + 0.5);
+    ctx.lineTo(paneW, Math.round(y) + 0.5);
+    ctx.stroke();
+  }
+  ctx.restore();
+
   const pitch = LED_PITCH;
   const d = ledDiameter();
-  for (const p of ledGrid(paneW, paneH, pitch)) dot(ctx, p.x, p.y, d * 0.72, LED_UNLIT);
-
   const vis = visibleCandles(candles, xOf, paneW);
-  const floor = priceFloor(input);
-  const spacing = barSpacing(vis, xOf);
-
-  for (const c of vis) {
-    const x = xOf(c.time);
-    const yClose = yOf(c.close);
-    if (x === null || yClose === null) continue;
-    const up = c.close >= c.open;
-    const body = up ? LED_UP : LED_DOWN;
-    for (let y = yClose + pitch; y <= floor; y += pitch) {
-      const t = (y - yClose) / Math.max(1, floor - yClose);
-      const col = mix(LED_UNLIT, body, 0.08 + 0.38 * (1 - t) ** 1.8);
-      dot(ctx, x, y, d * 0.7, col);
-    }
-  }
 
   for (const c of vis) {
     const x = xOf(c.time);
@@ -234,45 +248,47 @@ export function paintDotted(input: ThemePaintInput): void {
     if (x === null || yO === null || yC === null || yH === null || yL === null) continue;
     const up = c.close >= c.open;
     const body = up ? LED_UP : LED_DOWN;
-    const top = Math.min(yH, yL);
-    const bot = Math.max(yH, yL);
-    const bodyTop = Math.min(yO, yC);
-    const bodyBot = Math.max(yO, yC);
-    for (let y = top; y <= bot + 0.1; y += pitch * 0.85) {
-      const inBody = y >= bodyTop - 0.5 && y <= bodyBot + 0.5;
-      const tip = Math.abs(y - yH) < pitch * 0.5 || Math.abs(y - yC) < pitch * 0.45;
-      dot(ctx, x, y, inBody ? d : d * 0.72, tip ? LED_TIP : inBody ? body : mix(body, LED_UNLIT, 0.35), inBody ? 6 : 0);
+    const wick = mix(body, THEME_BG, 0.45);
+    ctx.save();
+    ctx.strokeStyle = wick;
+    ctx.globalAlpha = 0.7;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(Math.round(x) + 0.5, yH);
+    ctx.lineTo(Math.round(x) + 0.5, yL);
+    ctx.stroke();
+    ctx.restore();
+    for (const y of candleBodyDots(yO, yC, pitch)) {
+      const closeDot = Math.abs(y - yC) < pitch * 0.35;
+      dot(ctx, x, y, closeDot ? d * 1.04 : d, closeDot ? LED_TIP : body, closeDot ? 5 : 3);
     }
-    if (spacing > pitch * 1.4) {
-      dot(ctx, x, yC, d * 1.05, LED_TIP, 8);
-    }
+    dot(ctx, x, yC + pitch, d * 0.55, mix(body, THEME_BG, 0.62), 0);
   }
 
   const last = candles[candles.length - 1];
   if (last && livePrice && livePrice > 0) {
     const x = xOf(last.time);
     const y = yOf(livePrice);
-    if (x !== null && y !== null) dot(ctx, x, y, d * 1.25, LED_EMBER, 12);
+    if (x !== null && y !== null) dot(ctx, x, y, d * 1.2, LED_EMBER, 10);
   }
 
   const maxVol = Math.max(...vis.map((c) => c.volume), 1);
-  const base = volYOf(0);
-  if (base !== null) {
-    for (const c of vis) {
-      const x = xOf(c.time);
-      const top = volYOf(c.volume);
-      if (x === null || top === null) continue;
-      const up = c.close >= c.open;
-      const col = up ? LED_UP : LED_DOWN;
-      const peak = c.volume >= maxVol * 0.98;
-      for (let y = base; y >= top - 0.1; y -= pitch * 0.9) {
-        dot(ctx, x, y, d * 0.78, peak ? LED_TIP : col, peak ? 5 : 3);
-      }
+  const base = volYOf(0) ?? paneH - 3;
+  ctx.save();
+  ctx.globalAlpha = LED_VOL_ALPHA;
+  for (const c of vis) {
+    const x = xOf(c.time);
+    if (x === null) continue;
+    const top = dottedVolumeY(c.volume, maxVol, base, paneH);
+    const up = c.close >= c.open;
+    const col = up ? LED_UP : LED_DOWN;
+    for (let y = base; y >= top - 0.1; y -= LED_VOL_PITCH) {
+      dot(ctx, x, y, d * 0.72, col, 0);
     }
-    const avg = volumeAverage(vis);
-    const ay = volYOf(avg);
-    if (ay !== null) drawAvgLine(ctx, paneW, ay, true);
   }
+  ctx.restore();
+  const avg = volumeAverage(vis);
+  drawAvgLine(ctx, paneW, dottedVolumeY(avg, maxVol, base, paneH), true);
 }
 
 export function paintAscii(input: ThemePaintInput): void {
