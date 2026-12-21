@@ -239,7 +239,7 @@ describe("meta endpoints", () => {
 
   it("/rules exposes tiers, caps and the whitelist, including FX", async () => {
     const r = (await app.inject({ method: "GET", url: "/rules" })).json();
-    expect(r.markets).toHaveLength(57);
+    expect(r.markets).toHaveLength(65);
     expect(r.tiers.knight.fee).toBe(79);
     expect(r.common.dailyLossPct).toBe(0.03);
   });

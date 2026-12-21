@@ -128,7 +128,7 @@ export function MarketPicker({ markets, current, onPick, onClose }: { markets: R
                         <TokenIcon symbol={r.symbol} />
                         <b>{r.symbol}-PERP</b>
                         <small>{r.maxLeverage}×</small>
-                        {(r.evalOnly || r.class === "compute") && <small className="tag" data-testid={`eval-${r.symbol}`}>Eval</small>}
+                        {(r.evalOnly || r.class === "compute" || r.class === "pre_ipo") && <small className="tag" data-testid={`eval-${r.symbol}`}>Eval</small>}
                         {v && !v.tradable && <small className="tag dn" title={closedText(v.tradableReason)} data-testid={`closed-${r.symbol}`}>Closed</small>}
                       </span>
                     </td>

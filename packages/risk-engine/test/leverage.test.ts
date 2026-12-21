@@ -12,8 +12,8 @@ import {
 } from "../src/index.js";
 
 describe("whitelist and caps", () => {
-  it("has 57 markets matching the rulebook (53 plus four GPU compute markets)", () => {
-    expect(WHITELIST).toHaveLength(57);
+  it("has 65 markets matching the rulebook (53 plus Compute and Pre-IPO)", () => {
+    expect(WHITELIST).toHaveLength(65);
     expect(isWhitelisted("SOL-PERP")).toBe(true);
     expect(isWhitelisted("xrp")).toBe(false);
     expect(isWhitelisted("ANTHROPIC")).toBe(false);
@@ -36,6 +36,16 @@ describe("whitelist and caps", () => {
     expect(leverageCap("B200")).toBe(3);
     expect(leverageCap("B300")).toBe(3);
     expect(assetClassOf("H100")).toBe("compute");
+    expect(leverageCap("OPENAI")).toBe(10);
+    expect(leverageCap("ANT")).toBe(10);
+    expect(leverageCap("CBRS")).toBe(10);
+    expect(leverageCap("UNITREE")).toBe(10);
+    expect(leverageCap("DEEPSEEK")).toBe(3);
+    expect(leverageCap("DATABRICKS")).toBe(3);
+    expect(leverageCap("PERPLEXITY")).toBe(3);
+    expect(leverageCap("COGNITION")).toBe(3);
+    expect(assetClassOf("OPENAI")).toBe("pre_ipo");
+    expect(normalizeSymbol("OPENAI-USD")).toBe("OPENAI");
     expect(leverageCap("EURUSD")).toBe(25);
     expect(leverageCap("GBPUSD")).toBe(25);
     expect(leverageCap("USDJPY")).toBe(25);

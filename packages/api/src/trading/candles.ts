@@ -3,7 +3,7 @@ import { TF_MS } from "./backtest.js";
 import { CgBudget, coingeckoCoinId, coingeckoKey, fetchCoingeckoBars } from "./coingecko.js";
 import { COINGECKO_ATTRIBUTION } from "./terms.js";
 import type { TradingStore } from "./store.js";
-import { isComputeSymbol, type MarketDataProvider } from "@garuda/market-data";
+import { isPolymarketEvalSymbol, type MarketDataProvider } from "@garuda/market-data";
 
 export interface CandleSeries {
   symbol: string;
@@ -131,13 +131,13 @@ export class CandleHub {
   }
 
   async get(symbol: string, timeframe: Timeframe, startIn: number, endIn: number): Promise<CandleSeries> {
-    const sym = symbol.trim().toUpperCase().replace(/-?PERP$/, "");
+    const sym = symbol.trim().toUpperCase().replace(/-PERP$/, "").replace(/-USD$/, "").replace(/PERP$/, "");
     // A range that ends "today" asks for the rest of the day, which has not happened. CoinGecko refuses a future `to`,
     // so clamp the end to now (to the minute, so repeated requests share a cache key) and keep start <= end.
     const nowMin = Math.floor(this.now() / 60_000) * 60_000;
     const end = Math.min(endIn, nowMin);
     const start = Math.min(startIn, end);
-    if (isComputeSymbol(sym)) return this.computeSeries(sym, timeframe, start, end);
+    if (isPolymarketEvalSymbol(sym)) return this.computeSeries(sym, timeframe, start, end);
     const phoenixKey = `phoenix:${sym}:${timeframe}:${start}:${end}`;
     const ttl = end < this.now() - 86_400_000 ? 6 * 3_600_000 : 60_000;
     let phoenix: CandleBar[] = [];

@@ -1,4 +1,4 @@
-import { isComputeSymbol, normalizeComputeSymbol } from "./compute.js";
+import { isPolymarketEvalSymbol, normalizePolymarketSymbol } from "./compute.js";
 import type { CandleTimeframe, MarketDataProvider, MarketInfo, MarketSnapshot } from "./types.js";
 
 export interface CompositeMarketDataOptions {
@@ -7,7 +7,7 @@ export interface CompositeMarketDataOptions {
 }
 
 /**
- * Routes Phoenix symbols to the Phoenix provider and GPU compute symbols to Polymarket.
+ * Routes Phoenix symbols to the Phoenix provider and Polymarket eval symbols (Compute, Pre-IPO) to Polymarket.
  * A failure on one venue does not change how the other venue is read.
  */
 export class CompositeMarketDataProvider implements MarketDataProvider {
@@ -34,11 +34,11 @@ export class CompositeMarketDataProvider implements MarketDataProvider {
   }
 
   private pick(symbol: string): MarketDataProvider {
-    return isComputeSymbol(symbol) ? this.opts.polymarket : this.opts.phoenix;
+    return isPolymarketEvalSymbol(symbol) ? this.opts.polymarket : this.opts.phoenix;
   }
 
   snapshot(symbol: string): Promise<MarketSnapshot> {
-    return this.pick(symbol).snapshot(isComputeSymbol(symbol) ? normalizeComputeSymbol(symbol) : symbol);
+    return this.pick(symbol).snapshot(isPolymarketEvalSymbol(symbol) ? normalizePolymarketSymbol(symbol) : symbol);
   }
 
   async listMarkets(): Promise<MarketInfo[]> {

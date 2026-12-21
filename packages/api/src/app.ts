@@ -493,7 +493,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     accountCaps: ACCOUNT_CAPS,
     circuitBreaker: CIRCUIT_BREAKER,
     leverageCapByClass: LEVERAGE_CAP_BY_CLASS,
-    markets: WHITELIST.map((symbol) => ({ symbol, class: assetClass(symbol), maxLeverage: leverageCap(symbol), ...(assetClass(symbol) === "compute" ? { evalOnly: true } : {}) })),
+    markets: WHITELIST.map((symbol) => ({ symbol, class: assetClass(symbol), maxLeverage: leverageCap(symbol), ...(assetClass(symbol) === "compute" || assetClass(symbol) === "pre_ipo" ? { evalOnly: true } : {}) })),
   }));
 
   // ------------------------------------------------------------ public market data (read-only)
@@ -501,7 +501,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const marketCacheMs = opts.marketCacheMs ?? 750;
   const snapCache = new Map<string, { at: number; p: Promise<MarketSnapshot> }>();
   const marketSymbol = (raw: string): string => {
-    const symbol = raw.trim().toUpperCase().replace(/-?PERP$/, "");
+    const symbol = raw.trim().toUpperCase().replace(/-PERP$/, "").replace(/-USD$/, "").replace(/PERP$/, "");
     if (!(WHITELIST as readonly string[]).includes(symbol)) throw new ServiceError(404, "unknown_market", `${raw} is not a Garuda market`);
     return symbol;
   };

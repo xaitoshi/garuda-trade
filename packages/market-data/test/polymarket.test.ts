@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CompositeMarketDataProvider, PolymarketPerpsProvider, ReplayProvider, isComputeSymbol, loadRecordedComputeMarkets, loadRecordedMarkets, loadRecordedPhoenixMarkets, type PolymarketPublicClient } from "../src/index.js";
+import { CompositeMarketDataProvider, PolymarketPerpsProvider, ReplayProvider, isComputeSymbol, isPolymarketEvalSymbol, loadRecordedComputeMarkets, loadRecordedMarkets, loadRecordedPhoenixMarkets, loadRecordedPreIpoMarkets, type PolymarketPublicClient } from "../src/index.js";
 
 function fakeClient(overrides: Partial<PolymarketPublicClient> = {}): PolymarketPublicClient {
   const instruments = [
@@ -42,6 +42,9 @@ describe("compute symbol routing", () => {
     expect(isComputeSymbol("h200-usd")).toBe(true);
     expect(isComputeSymbol("SOL")).toBe(false);
     expect(isComputeSymbol("GOLD")).toBe(false);
+    expect(isPolymarketEvalSymbol("OPENAI-USD")).toBe(true);
+    expect(isPolymarketEvalSymbol("ANT")).toBe(true);
+    expect(isComputeSymbol("OPENAI")).toBe(false);
   });
 });
 
@@ -122,7 +125,8 @@ describe("recorded compute fixtures", () => {
       expect(m.bids[0]![0]).toBeLessThan(m.asks[0]![0]);
       expect(m.markPrice).toBeGreaterThan(1);
     }
-    expect(loadRecordedMarkets().map((m) => m.symbol)).toEqual(expect.arrayContaining(["SOL", "H100"]));
+    expect(loadRecordedMarkets().map((m) => m.symbol)).toEqual(expect.arrayContaining(["SOL", "H100", "OPENAI"]));
+    expect(loadRecordedPreIpoMarkets().map((r) => r.symbol).sort()).toEqual(["ANT", "CBRS", "COGNITION", "DATABRICKS", "DEEPSEEK", "OPENAI", "PERPLEXITY", "UNITREE"]);
   });
 });
 

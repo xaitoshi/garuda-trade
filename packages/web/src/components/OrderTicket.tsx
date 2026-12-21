@@ -440,7 +440,7 @@ function BracketField({ testId, placeholder, ariaLabel, value, onChange, inputTe
 
 const REASONS: Record<string, string> = {
   market_not_whitelisted: "That market is not tradable on Garuda.",
-  eval_only_market: "GPU compute markets are evaluation only. Funded accounts stay on Phoenix.",
+  eval_only_market: "Compute and Pre-IPO markets are evaluation only. Funded accounts stay on Phoenix.",
   min_notional: "That order is below the $10 minimum notional.",
   feed_halted: "Trading in this market is halted: the price feed looks unhealthy.",
   stale_feed: "Market data is stale. Try again in a moment.",

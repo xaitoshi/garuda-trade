@@ -1,6 +1,6 @@
 /** Market whitelist (rulebook §13) and leverage caps (§12). The 2026-11-04 review, plus the Phoenix FX perps from `@garuda/rules`. */
 
-import { COMPUTE_LEVERAGE, COMPUTE_MARKETS as RULES_COMPUTE_MARKETS, FX_MARKETS as RULES_FX_MARKETS, FX_LEVERAGE, isComputeMarket } from "@garuda/rules";
+import { COMPUTE_LEVERAGE, COMPUTE_MARKETS as RULES_COMPUTE_MARKETS, FX_MARKETS as RULES_FX_MARKETS, FX_LEVERAGE, PRE_IPO_LEVERAGE_BY_SYMBOL, PRE_IPO_MARKETS as RULES_PRE_IPO_MARKETS, isComputeMarket, isPolymarketEvalMarket, isPreIpoMarket } from "@garuda/rules";
 
 export type AssetClass =
   | "major_crypto"
@@ -11,7 +11,8 @@ export type AssetClass =
   | "commodity_major"
   | "commodity_other"
   | "fx"
-  | "compute";
+  | "compute"
+  | "pre_ipo";
 
 export const MAJOR_CRYPTO = ["BTC", "ETH", "SOL"] as const;
 export const OTHER_CRYPTO = [
@@ -29,7 +30,9 @@ export const COMMODITY_OTHER = ["COPPER"] as const;
 export const FX_MARKETS: readonly string[] = RULES_FX_MARKETS;
 /** Polymarket GPU-hour perps. Evaluation only. */
 export const COMPUTE_MARKETS: readonly string[] = RULES_COMPUTE_MARKETS;
-export { isComputeMarket };
+/** Polymarket AI Pre-IPO perps. Evaluation only. */
+export const PRE_IPO_MARKETS: readonly string[] = RULES_PRE_IPO_MARKETS;
+export { isComputeMarket, isPreIpoMarket, isPolymarketEvalMarket };
 
 /** Max leverage per asset class (x). The lower of this and Phoenix's own cap applies. */
 export const LEVERAGE_CAP_BY_CLASS: Record<AssetClass, number> = {
@@ -42,6 +45,7 @@ export const LEVERAGE_CAP_BY_CLASS: Record<AssetClass, number> = {
   commodity_other: 5,
   fx: FX_LEVERAGE,
   compute: COMPUTE_LEVERAGE,
+  pre_ipo: 10,
 };
 
 const CLASS_BY_SYMBOL = new Map<string, AssetClass>();
@@ -55,12 +59,13 @@ reg(COMMODITY_MAJOR, "commodity_major");
 reg(COMMODITY_OTHER, "commodity_other");
 reg(FX_MARKETS, "fx");
 reg(COMPUTE_MARKETS, "compute");
+reg(PRE_IPO_MARKETS, "pre_ipo");
 
 export const WHITELIST: readonly string[] = [...CLASS_BY_SYMBOL.keys()];
 
 /** "SOL-PERP", "sol" -> "SOL". */
 export function normalizeSymbol(symbol: string): string {
-  return symbol.trim().toUpperCase().replace(/-?PERP$/, "");
+  return symbol.trim().toUpperCase().replace(/-PERP$/, "").replace(/-USD$/, "").replace(/PERP$/, "");
 }
 
 export function isWhitelisted(symbol: string): boolean {
@@ -76,7 +81,7 @@ export function assetClassOf(symbol: string): AssetClass | undefined {
  * market order would lose about 9% of equity on the spread alone and breach the daily loss at once. 5x is a conservative
  * default pending Anthony's call (docs/prd/phoenix-fx-markets.md).
  */
-export const LEVERAGE_CAP_BY_SYMBOL: Readonly<Record<string, number>> = { USDKRW: 5 };
+export const LEVERAGE_CAP_BY_SYMBOL: Readonly<Record<string, number>> = { USDKRW: 5, ...PRE_IPO_LEVERAGE_BY_SYMBOL };
 
 /**
  * Max |book mid − mark| / mark before a book is unfit to fill.

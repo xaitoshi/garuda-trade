@@ -57,4 +57,12 @@ export const TOKEN_ICONS: Record<string, string> = {
   H200: "H200.svg",
   B200: "B200.svg",
   B300: "B300.svg",
+  OPENAI: "OPENAI.svg",
+  ANT: "ANT.svg",
+  DEEPSEEK: "DEEPSEEK.svg",
+  DATABRICKS: "DATABRICKS.svg",
+  PERPLEXITY: "PERPLEXITY.svg",
+  COGNITION: "COGNITION.svg",
+  CBRS: "CBRS.svg",
+  UNITREE: "UNITREE.svg",
 };

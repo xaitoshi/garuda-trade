@@ -34,7 +34,7 @@ describe("FX in the market picker", () => {
   });
 
   it("keeps every class in exactly one group, and FX out of the others", () => {
-    const classes = ["major_crypto", "other_crypto", "equity", "index_sp500_nasdaq", "index_other", "commodity_major", "commodity_other", "fx", "compute"];
+    const classes = ["major_crypto", "other_crypto", "equity", "index_sp500_nasdaq", "index_other", "commodity_major", "commodity_other", "fx", "compute", "pre_ipo"];
     for (const c of classes) expect(GROUPS.filter((g) => g.test(c))).toHaveLength(1);
     expect(groupIdFor("fx")).toBe("fx");
     expect(groupIdFor("commodity_major")).toBe("commodities");

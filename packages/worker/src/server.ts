@@ -81,7 +81,7 @@ import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, k
 import { MainnetUsdcReceiver, assertMainnetCluster, mainnetCheckoutConfig, saleConfigSafe } from "./launch-env.js";
 import { openDb } from "@garuda/db";
 import { payoutPolicyFromEnv } from "@garuda/risk-engine";
-import { CachedProvider, CompositeMarketDataProvider, PhoenixSdkProvider, PolymarketPerpsProvider, PollingFeed, ReplayProvider, loadRecordedComputeMarkets, loadRecordedPhoenixMarkets, type MarketDataProvider } from "@garuda/market-data";
+import { CachedProvider, CompositeMarketDataProvider, PhoenixSdkProvider, PolymarketPerpsProvider, PollingFeed, ReplayProvider, loadRecordedPhoenixMarkets, loadRecordedPolymarketMarkets, type MarketDataProvider } from "@garuda/market-data";
 import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
 import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
 import { InMemoryPointsStore, PgPointsStore, PointsService, type PointsStore } from "@garuda/api";
@@ -109,10 +109,10 @@ if (!(await phoenix.ping())) {
 }
 let polymarket: MarketDataProvider = new PolymarketPerpsProvider();
 if (!(await polymarket.ping())) {
-  console.warn("[garuda] Polymarket Perps unreachable, falling back to RECORDED compute books. Compute prices will not move.");
-  polymarket = new ReplayProvider(loadRecordedComputeMarkets(), { name: "polymarket-replay" });
+  console.warn("[garuda] Polymarket Perps unreachable, falling back to RECORDED compute and Pre-IPO books. Those prices will not move.");
+  polymarket = new ReplayProvider(loadRecordedPolymarketMarkets(), { name: "polymarket-replay" });
 }
-// Phoenix symbols stay on Phoenix; H100/H200/B200/B300 route to Polymarket. One cache for worker + HTTP.
+// Phoenix symbols stay on Phoenix; Compute and Pre-IPO route to Polymarket. One cache for worker + HTTP.
 let market: MarketDataProvider = new CachedProvider(new CompositeMarketDataProvider({ phoenix, polymarket }));
 
 let store: ChallengeStore = new InMemoryChallengeStore();

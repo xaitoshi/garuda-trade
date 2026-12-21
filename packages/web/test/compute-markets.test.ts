@@ -27,3 +27,26 @@ describe("GPU compute markets in the terminal", () => {
     for (const s of ["H100", "H200", "B200", "B300"]) expect(TOKEN_ICONS[s]).toBe(s + ".svg");
   });
 });
+
+describe("AI Pre-IPO markets in the terminal", () => {
+  it("prints each name at the Polymarket price decimals", () => {
+    expect(px(1400.2, "OPENAI")).toBe("1,400.2");
+    expect(px(143.988, "ANT")).toBe("143.988");
+    expect(px(281.04, "DEEPSEEK")).toBe("281.04");
+    expect(priceDecimals("OPENAI-USD")).toBe(1);
+    expect(priceDecimals("UNITREE")).toBe(3);
+  });
+
+  it("has a Pre-IPO group and venue quantity steps", () => {
+    const g = GROUPS.find((x) => x.id === "pre_ipo")!;
+    expect(g.label).toBe("Pre-IPO");
+    expect(g.test("pre_ipo")).toBe(true);
+    expect(g.test("equity")).toBe(false);
+    expect(groupIdFor("pre_ipo")).toBe("pre_ipo");
+    expect(sizeStep(1400.2, "OPENAI")).toBe(0.00001);
+    expect(sizeStep(143.988, "ANT")).toBe(0.001);
+    expect(sizeStep(281.04, "DEEPSEEK")).toBe(0.0001);
+    expect(roundSize(1.234567, 1400.2, "OPENAI")).toBe(1.23456);
+    for (const s of ["OPENAI", "ANT", "DEEPSEEK", "DATABRICKS", "PERPLEXITY", "COGNITION", "CBRS", "UNITREE"]) expect(TOKEN_ICONS[s]).toBe(s + ".svg");
+  });
+});

@@ -4,6 +4,8 @@ import {
   FUNDED_LIVE_MARKETS,
   COMPUTE_MARKETS,
   isComputeMarket,
+  PRE_IPO_MARKETS,
+  isPreIpoMarket,
   PAYOUT_ECONOMICS,
   RULES_VERSION,
   SOURCE_URL,
@@ -50,6 +52,9 @@ describe("published rules", () => {
     expect(COMPUTE_MARKETS).toEqual(["H100", "H200", "B200", "B300"]);
     expect(isComputeMarket("H100-USD")).toBe(true);
     expect(FUNDED_LIVE_MARKETS as readonly string[]).not.toContain("H100");
+    expect(PRE_IPO_MARKETS).toEqual(["OPENAI", "ANT", "DEEPSEEK", "DATABRICKS", "PERPLEXITY", "COGNITION", "CBRS", "UNITREE"]);
+    expect(isPreIpoMarket("ANT-USD")).toBe(true);
+    expect(FUNDED_LIVE_MARKETS as readonly string[]).not.toContain("OPENAI");
     expect(SOURCE_URL).toMatch(/packages\/rules\/src\/published\.ts$/);
     expect(RULES_VERSION).toBe("1.6.0");
     const doc = publishedRules();

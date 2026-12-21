@@ -131,6 +131,34 @@ export function isComputeMarket(symbol: string): boolean {
   return (COMPUTE_MARKETS as readonly string[]).includes(s);
 }
 
+/**
+ * Polymarket Perps AI Pre-IPO markets. Evaluation and demo only.
+ * Caps follow each instrument's Polymarket max leverage (docs/prd/polymarket-eval-markets.md).
+ */
+export const PRE_IPO_MARKETS = ["OPENAI", "ANT", "DEEPSEEK", "DATABRICKS", "PERPLEXITY", "COGNITION", "CBRS", "UNITREE"] as const;
+
+export const PRE_IPO_LEVERAGE_BY_SYMBOL: Readonly<Record<(typeof PRE_IPO_MARKETS)[number], number>> = {
+  OPENAI: 10,
+  ANT: 10,
+  DEEPSEEK: 3,
+  DATABRICKS: 3,
+  PERPLEXITY: 3,
+  COGNITION: 3,
+  CBRS: 10,
+  UNITREE: 10,
+};
+
+export const PRE_IPO_MIN_NOTIONAL_USD = 10;
+
+export function isPreIpoMarket(symbol: string): boolean {
+  const s = symbol.trim().toUpperCase().replace(/-?(PERP|USD)$/, "");
+  return (PRE_IPO_MARKETS as readonly string[]).includes(s);
+}
+
+export function isPolymarketEvalMarket(symbol: string): boolean {
+  return isComputeMarket(symbol) || isPreIpoMarket(symbol);
+}
+
 export const RULES_CHANGELOG: readonly { date: string; version: string; changes: readonly string[] }[] = [
   {
     date: "2026-12-18",

@@ -1,6 +1,6 @@
 import { createPublicClient, PerpsKlineInterval, type PerpsBook, type PerpsCandle, type PerpsInstrument, type PerpsPublicTrade, type PerpsTicker } from "@polymarket/client";
 import type { L2Book, Level } from "@garuda/sim-engine";
-import { COMPUTE_INSTRUMENTS, computeInstrument, isComputeSymbol, normalizeComputeSymbol } from "./compute.js";
+import { POLYMARKET_EVAL_INSTRUMENTS, isComputeSymbol, normalizeComputeSymbol, polymarketInstrument } from "./compute.js";
 import { TIMEFRAME_MS, type Candle, type CandleTimeframe, type MarketDataProvider, type MarketInfo, type MarketSnapshot, type MarketTrade } from "./types.js";
 
 export const POLYMARKET_PERPS_API = "https://api.perpetuals.polymarket.com";
@@ -54,7 +54,7 @@ function pageItems<T>(page: { items?: T[] } | T[]): T[] {
 }
 
 /**
- * Read-only Polymarket Perps data for the four GPU compute markets.
+ * Read-only Polymarket Perps data for evaluation-only Compute and Pre-IPO markets.
  * Uses the official `@polymarket/client` public client. No keys, no orders.
  */
 export class PolymarketPerpsProvider implements MarketDataProvider {
@@ -94,8 +94,8 @@ export class PolymarketPerpsProvider implements MarketDataProvider {
 
   async snapshot(symbolIn: string): Promise<MarketSnapshot> {
     const symbol = normalizeComputeSymbol(symbolIn);
-    const spec = computeInstrument(symbol);
-    if (!spec) throw new Error(`polymarket: ${symbolIn} is not a compute market`);
+    const spec = polymarketInstrument(symbol);
+    if (!spec) throw new Error(`polymarket: ${symbolIn} is not a Garuda Polymarket eval market`);
     try {
       const [book, ticker, instruments] = await Promise.all([
         this.client.fetchPerpsBook({ instrumentId: spec.instrumentId, depth: 100 }),
@@ -138,7 +138,7 @@ export class PolymarketPerpsProvider implements MarketDataProvider {
     } catch {
       instruments = this.instruments?.byId ?? new Map();
     }
-    return COMPUTE_INSTRUMENTS.map((spec) => {
+    return POLYMARKET_EVAL_INSTRUMENTS.map((spec) => {
       const inst = instruments.get(spec.instrumentId);
       const st = this.tradable(inst);
       return {
@@ -152,8 +152,8 @@ export class PolymarketPerpsProvider implements MarketDataProvider {
 
   async candles(symbolIn: string, timeframe: CandleTimeframe, limit: number) {
     const symbol = normalizeComputeSymbol(symbolIn);
-    const spec = computeInstrument(symbol);
-    if (!spec) throw new Error(`polymarket: ${symbolIn} is not a compute market`);
+    const spec = polymarketInstrument(symbol);
+    if (!spec) throw new Error(`polymarket: ${symbolIn} is not a Garuda Polymarket eval market`);
     const end = this.now();
     const start = end - TIMEFRAME_MS[timeframe] * Math.max(limit, 1);
     const candles = await this.candlesRange(symbol, timeframe, start, end);
@@ -162,8 +162,8 @@ export class PolymarketPerpsProvider implements MarketDataProvider {
 
   async candlesRange(symbolIn: string, timeframe: CandleTimeframe | "1m" | "30m", start: number, end: number): Promise<Candle[]> {
     const symbol = normalizeComputeSymbol(symbolIn);
-    const spec = computeInstrument(symbol);
-    if (!spec) throw new Error(`polymarket: ${symbolIn} is not a compute market`);
+    const spec = polymarketInstrument(symbol);
+    if (!spec) throw new Error(`polymarket: ${symbolIn} is not a Garuda Polymarket eval market`);
     if (timeframe === "30m") {
       const raw = await this.candlesRange(symbol, "15m", start, end);
       return aggregate(raw, 1_800_000);
@@ -191,8 +191,8 @@ export class PolymarketPerpsProvider implements MarketDataProvider {
 
   async recentTrades(symbolIn: string, limit: number) {
     const symbol = normalizeComputeSymbol(symbolIn);
-    const spec = computeInstrument(symbol);
-    if (!spec) throw new Error(`polymarket: ${symbolIn} is not a compute market`);
+    const spec = polymarketInstrument(symbol);
+    if (!spec) throw new Error(`polymarket: ${symbolIn} is not a Garuda Polymarket eval market`);
     const page = await this.client.listPerpsTrades({ instrumentId: spec.instrumentId }).firstPage();
     const trades: MarketTrade[] = pageItems(page)
       .map((t) => ({
@@ -243,4 +243,4 @@ function aggregate(bars: Candle[], bucketMs: number): Candle[] {
   return out;
 }
 
-export { isComputeSymbol };
+export { isComputeSymbol, isPolymarketEvalSymbol } from "./compute.js";

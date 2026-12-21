@@ -17,6 +17,7 @@ const CLASS_LABEL: Record<string, string> = {
   commodity_other: "Other commodities",
   fx: "EURUSD, GBPUSD, USDJPY, USDKRW, USDCHF, USDCAD and AUDUSD",
   compute: "H100, H200, B200 and B300 (evaluation only)",
+  pre_ipo: "OPENAI, ANT, DEEPSEEK, DATABRICKS, PERPLEXITY, COGNITION, CBRS and UNITREE (evaluation only)",
 };
 
 const FALLBACK_TIERS = TIERS;
@@ -217,7 +218,7 @@ export function ChallengeMarkets() {
     <Shell
       kicker="Markets"
       title="Tradeable markets."
-      lead="Garuda lists Phoenix markets that pass the liquidity filter, plus GPU compute perps for evaluation only. This list is the whitelist the app enforces, not a guess."
+      lead="Garuda lists Phoenix markets that pass the liquidity filter, plus Polymarket Compute and Pre-IPO perps for evaluation only. This list is the whitelist the app enforces, not a guess."
     >
       {!rules && <p>Loading the live market list.</p>}
       {rules && markets.length === 0 && <p>No markets were returned by the rules endpoint.</p>}
@@ -243,7 +244,7 @@ export function ChallengeMarkets() {
       <h2>How listing works</h2>
       <ul>
         <li>Only whitelisted markets can be opened. Reduce only stays available if you already hold a position.</li>
-        <li>H100, H200, B200 and B300 are evaluation-only GPU-hour markets. Funded accounts stay on Phoenix.</li>
+        <li>Compute and Pre-IPO markets are evaluation only. Funded accounts stay on Phoenix.</li>
         <li>Equity and commodity markets may be hold and reduce only while Phoenix marks them closed or after hours.</li>
         <li>A live circuit breaker can pause new orders when the spread or book depth is too thin. Risk checks continue.</li>
       </ul>

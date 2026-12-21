@@ -23,6 +23,6 @@ describe("funded routing allowlist for the Phoenix FX markets", () => {
 
   it("does not route GPU compute markets on the default funded allowlist", () => {
     const cfg = fundedLiveConfigFromEnv({});
-    for (const s of ["H100", "H200", "B200", "B300"]) expect(cfg.markets).not.toContain(s);
+    for (const s of ["H100", "H200", "B200", "B300", "OPENAI", "ANT", "DEEPSEEK", "DATABRICKS", "PERPLEXITY", "COGNITION", "CBRS", "UNITREE"]) expect(cfg.markets).not.toContain(s);
   });
 });

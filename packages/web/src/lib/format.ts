@@ -10,10 +10,16 @@ export const num = (n: number, d = 2): string => n.toLocaleString("en-US", { min
  * USDCHF 0.87016, USDCAD 1.44432, AUDUSD 0.64246).
  * Every other market keeps the magnitude rule in px().
  */
-const FX_DECIMALS: Record<string, number> = { EURUSD: 5, GBPUSD: 5, USDJPY: 3, USDKRW: 2, USDCHF: 5, USDCAD: 5, AUDUSD: 5, H100: 3, H200: 3, B200: 3, B300: 3 };
+const FX_DECIMALS: Record<string, number> = {
+  EURUSD: 5, GBPUSD: 5, USDJPY: 3, USDKRW: 2, USDCHF: 5, USDCAD: 5, AUDUSD: 5,
+  H100: 3, H200: 3, B200: 3, B300: 3,
+  OPENAI: 1, ANT: 3, DEEPSEEK: 2, DATABRICKS: 2, PERPLEXITY: 2, COGNITION: 2, CBRS: 2, UNITREE: 3,
+};
 
-/** Fixed price decimals for a market that has them (the FX pairs), else undefined. "EURUSD-PERP" works too. */
-export const priceDecimals = (symbol?: string): number | undefined => (symbol ? FX_DECIMALS[symbol.trim().toUpperCase().replace(/-?PERP$/, "")] : undefined);
+const normPxSymbol = (symbol: string) => symbol.trim().toUpperCase().replace(/-PERP$/, "").replace(/-USD$/, "").replace(/PERP$/, "");
+
+/** Fixed price decimals for a market that has them (FX, Compute, Pre-IPO), else undefined. "EURUSD-PERP" and "OPENAI-USD" work too. */
+export const priceDecimals = (symbol?: string): number | undefined => (symbol ? FX_DECIMALS[normPxSymbol(symbol)] : undefined);
 
 /** Price with precision that fits its magnitude (BTC 2dp, SOL 2dp, small caps more). Pass the symbol for FX: EURUSD 5dp, USDJPY 3dp. */
 export const px = (n: number, symbol?: string): string => {
