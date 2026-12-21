@@ -51,6 +51,7 @@ import { miniappOrigin } from "./farcaster/manifest.js";
 import { MemorySocialStore, type SocialStore } from "./social/store.js";
 import { SocialService, type SocialLimits } from "./social/service.js";
 import { registerSocialRoutes } from "./social/routes.js";
+import { MemoryWalletProfileStore, WalletProfileService, type WalletProfileStore } from "./wallet-profile.js";
 
 const tierEnum = z.enum(TIER_IDS as [string, ...string[]]);
 
@@ -267,6 +268,8 @@ export interface AppOptions {
   notifications?: FarcasterRouteOpts["notifications"];
   /** Garuda Social (docs/prd/garuda-social.md, Phase 1). Defaults to memory. Handles are shared with the mini app. */
   social?: { store?: SocialStore; limits?: SocialLimits };
+  /** Wallet contact email (docs/prd/wallet-profile-email.md). Defaults to memory. */
+  walletProfiles?: WalletProfileStore;
 }
 
 /** True only when MINIAPP_TRADING_ENABLED is `1` or `true`. Anything else, including unset, is off. */
@@ -1023,6 +1026,22 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (!w) throw new ServiceError(401, "unauthorized", "Sign in first");
     return w;
   };
+
+  const walletProfiles = new WalletProfileService(
+    opts.walletProfiles ?? new MemoryWalletProfileStore(),
+    now,
+    opts.early ? { byWallet: (wallet) => opts.early!.store.byWallet(wallet) } : undefined,
+  );
+  const emailBody = z.object({ email: z.string().max(320).nullable() }).strict();
+  app.get("/account/email", async (req, reply) => {
+    reply.header("cache-control", "no-store");
+    return walletProfiles.get(me(req));
+  });
+  app.put("/account/email", async (req) => {
+    const body = emailBody.parse(req.body ?? {});
+    return walletProfiles.save(me(req), body.email);
+  });
+  app.post("/account/email/dismiss", async (req) => walletProfiles.dismiss(me(req)));
 
   if (opts.traffic) {
     const traffic = opts.traffic;
