@@ -12,6 +12,7 @@ import { useSession } from "../lib/session";
 import { tierDisplayName } from "../lib/knight";
 import type { ChallengeState } from "../lib/types";
 import { ChartStyleToggle } from "./ChartStyleToggle";
+import { EmailField } from "./EmailField";
 
 const PAPER_TIERS = [
   ["pixel_knight", "Pixel Knight"],
@@ -204,6 +205,12 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
           Get capital
           <small>Squire $5k · Knight $10k · Paladin $15k · Ascended $25k</small>
         </Link>
+
+        <section className="acct-sec" data-testid="account-email">
+          <h3>Email</h3>
+          <p className="mute">Payout alerts, breach warnings, and early-bird drops. Only you can see this address.</p>
+          <EmailField id="menu-email" />
+        </section>
 
         <section className="acct-sec" data-testid="account-chart-style">
           <h3>Chart style</h3>

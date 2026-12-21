@@ -284,6 +284,16 @@ button.wallet{cursor:pointer}
 .chart-style button{font:12px Inter,sans-serif;color:var(--mute);background:transparent;border:0;border-radius:999px;padding:5px 10px;cursor:pointer}
 .chart-style button.on{color:#16120e;background:var(--fire)}
 .chart-style.compact button{padding:4px 8px;font-size:11px}
+.email-prompt-back{position:fixed;inset:0;z-index:720;background:rgba(0,0,0,.62);display:grid;place-items:center;padding:16px}
+.email-prompt{width:min(420px,100%);background:#141518;border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:20px;display:grid;gap:12px;color:var(--bone,#f4f1ea);box-shadow:0 28px 80px #000a}
+.email-prompt h2{margin:0;font-family:var(--display,"Geist Pixel Circle",ui-monospace,monospace);font-weight:400;letter-spacing:-1px;font-size:28px}
+.email-prompt p{margin:0;color:var(--mute,#9a9a9d);font-size:14px;line-height:1.45}
+.email-prompt label,.email-field label{display:grid;gap:6px;font-size:13px;color:var(--mute,#9a9a9d)}
+.email-prompt input,.email-field input{width:100%;box-sizing:border-box;background:#0d0e10;color:var(--bone,#f4f1ea);border:1px solid var(--line,#3b3c40);border-radius:10px;padding:10px 12px;font:inherit}
+.email-prompt-actions,.email-field-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.email-prompt-err,.email-field-err{margin:0;color:#ff8a7a;font-size:13px}
+.email-field{display:grid;gap:8px}
+.so-settings-email{margin-top:12px}
 .acct-wallet{border-top:1px solid var(--line);padding-top:12px}
 .acct-switch{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .acct-disconnect{width:100%}

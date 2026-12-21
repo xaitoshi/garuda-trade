@@ -5,6 +5,7 @@ import { API_URL } from "../lib/config";
 import { tierDisplayName } from "../lib/knight";
 import { useSession } from "../lib/session";
 import { ChartStyleToggle } from "../components/ChartStyleToggle";
+import { EmailField } from "../components/EmailField";
 import {
   ago,
   farcasterIntent,
@@ -865,6 +866,9 @@ export function SocialProfile() {
                 <div className="so-settings-row">
                   <span>Chart style</span>
                   <ChartStyleToggle compact />
+                </div>
+                <div className="so-settings-email">
+                  <EmailField id="profile-email" />
                 </div>
               </section>
             )}

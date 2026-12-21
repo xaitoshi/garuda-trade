@@ -70,6 +70,9 @@ import {
   MemorySocialStore,
   PgSocialStore,
   type SocialStore,
+  MemoryWalletProfileStore,
+  PgWalletProfileStore,
+  type WalletProfileStore,
   type TraderStore,
   InMemoryNotificationStore,
   PgNotificationStore,
@@ -135,6 +138,7 @@ let trafficStore: TrafficStore = new InMemoryTrafficStore();
 let traderStore: TraderStore = new InMemoryTraderStore();
 let notificationStore: NotificationStore = new InMemoryNotificationStore();
 let socialStore: SocialStore = new MemorySocialStore();
+let walletProfileStore: WalletProfileStore = new MemoryWalletProfileStore();
 let storage = "memory (state is lost on restart: set DATABASE_URL)";
 let closeDb: () => Promise<void> = async () => {};
 if (env.DATABASE_URL) {
@@ -159,6 +163,7 @@ if (env.DATABASE_URL) {
   traderStore = new PgTraderStore(db);
   notificationStore = new PgNotificationStore(db);
   socialStore = new PgSocialStore(db);
+  walletProfileStore = new PgWalletProfileStore(db);
   closeDb = () => db.close();
   storage = "postgres";
 }
@@ -536,6 +541,7 @@ const app = buildApp({
   traders: traderStore,
   notifications: notificationStore,
   social: { store: socialStore },
+  walletProfiles: walletProfileStore,
   miniapp: { origin: miniappOrigin(env, `http://localhost:${port}`) },
   service,
   purchases,

@@ -84,6 +84,10 @@ export const api = {
   privyLogin: (accessToken: string, wallet?: string, ref?: { code: string; capturedAt?: number }) =>
     post<{ token: string; wallet: string; expiresAt: number; embedded: boolean }>("/auth/privy", { accessToken, wallet, ref: ref?.code, capturedAt: ref?.capturedAt }),
   logout: () => post<{ ok: true }>("/auth/logout"),
+  /** Owner-only contact email. Never returned by public Social or leaderboard routes. */
+  accountEmail: () => call<{ email: string | null; promptDismissed: boolean; emailUpdatedAt: number | null }>("/account/email"),
+  saveAccountEmail: (email: string | null) => call<{ email: string | null; promptDismissed: boolean; emailUpdatedAt: number | null }>("/account/email", { method: "PUT", body: { email } }),
+  dismissAccountEmailPrompt: () => post<{ email: string | null; promptDismissed: boolean; emailUpdatedAt: number | null }>("/account/email/dismiss"),
 
   challenges: () => call<{ challenges: ChallengeState[] }>("/challenges").then((r) => r.challenges),
   challenge: (id: string) => call<ChallengeState>(`/challenges/${id}`),
