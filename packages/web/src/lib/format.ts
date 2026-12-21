@@ -10,7 +10,7 @@ export const num = (n: number, d = 2): string => n.toLocaleString("en-US", { min
  * USDCHF 0.87016, USDCAD 1.44432, AUDUSD 0.64246).
  * Every other market keeps the magnitude rule in px().
  */
-const FX_DECIMALS: Record<string, number> = { EURUSD: 5, GBPUSD: 5, USDJPY: 3, USDKRW: 2, USDCHF: 5, USDCAD: 5, AUDUSD: 5 };
+const FX_DECIMALS: Record<string, number> = { EURUSD: 5, GBPUSD: 5, USDJPY: 3, USDKRW: 2, USDCHF: 5, USDCAD: 5, AUDUSD: 5, H100: 3, H200: 3, B200: 3, B300: 3 };
 
 /** Fixed price decimals for a market that has them (the FX pairs), else undefined. "EURUSD-PERP" works too. */
 export const priceDecimals = (symbol?: string): number | undefined => (symbol ? FX_DECIMALS[symbol.trim().toUpperCase().replace(/-?PERP$/, "")] : undefined);
@@ -28,7 +28,9 @@ export function closedText(reason?: string): string {
   if (r === "after_hours") return "Closed: outside trading hours. FX and commodities pause on weekends and between sessions.";
   if (r.startsWith("session_")) return "Closed: the trading session is not open. FX and commodities pause on weekends and between sessions.";
   if (r === "market_paused") return "Paused: Phoenix has paused this market.";
-  if (r === "unknown_market") return "Closed: Phoenix does not list this market right now.";
+  if (r === "unknown_market") return "Closed: the venue does not list this market right now.";
+  if (r === "close_only") return "Closed: this market is close-only. Reduce an open position if you have one.";
+  if (r === "not_open") return "Closed: this market is not open yet.";
   return r ? `Closed: ${r.replace(/_/g, " ")}` : "Market closed";
 }
 

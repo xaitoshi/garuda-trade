@@ -12,8 +12,8 @@ import {
 } from "../src/index.js";
 
 describe("whitelist and caps", () => {
-  it("has 53 markets matching the rulebook (49 plus the four Phoenix FX pairs listed 2026-12-15)", () => {
-    expect(WHITELIST).toHaveLength(53);
+  it("has 57 markets matching the rulebook (53 plus four GPU compute markets)", () => {
+    expect(WHITELIST).toHaveLength(57);
     expect(isWhitelisted("SOL-PERP")).toBe(true);
     expect(isWhitelisted("xrp")).toBe(false);
     expect(isWhitelisted("ANTHROPIC")).toBe(false);
@@ -31,6 +31,11 @@ describe("whitelist and caps", () => {
     expect(leverageCap("GOLD")).toBe(8);
     expect(leverageCap("WTIOIL")).toBe(8);
     expect(leverageCap("COPPER")).toBe(5);
+    expect(leverageCap("H100")).toBe(3);
+    expect(leverageCap("H200")).toBe(3);
+    expect(leverageCap("B200")).toBe(3);
+    expect(leverageCap("B300")).toBe(3);
+    expect(assetClassOf("H100")).toBe("compute");
     expect(leverageCap("EURUSD")).toBe(25);
     expect(leverageCap("GBPUSD")).toBe(25);
     expect(leverageCap("USDJPY")).toBe(25);

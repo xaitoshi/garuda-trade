@@ -38,7 +38,7 @@ export function ClosePosition({ c, p, initial, fees, onClose, onDone }: {
 
   const buy = p.side === "short"; // closing a short buys it back
   const limit = Number(price) || 0;
-  const size = pct !== null ? roundSize((p.size * pct) / 100, p.markPrice) || (pct === 100 ? p.size : 0) : Number(sizeStr) || 0;
+  const size = pct !== null ? roundSize((p.size * pct) / 100, p.markPrice, p.symbol) || (pct === 100 ? p.size : 0) : Number(sizeStr) || 0;
   const qty = pct === 100 ? p.size : Math.min(size, p.size);
   const ref$ = type === "limit" ? limit : p.markPrice;
   const value = qty * ref$;

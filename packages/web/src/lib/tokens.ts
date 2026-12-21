@@ -53,4 +53,8 @@ export const TOKEN_ICONS: Record<string, string> = {
   USDCHF: "USDCHF.svg",
   USDCAD: "USDCAD.svg",
   AUDUSD: "AUDUSD.svg",
+  H100: "H100.svg",
+  H200: "H200.svg",
+  B200: "B200.svg",
+  B300: "B300.svg",
 };

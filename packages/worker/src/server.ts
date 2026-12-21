@@ -81,7 +81,7 @@ import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, k
 import { MainnetUsdcReceiver, assertMainnetCluster, mainnetCheckoutConfig, saleConfigSafe } from "./launch-env.js";
 import { openDb } from "@garuda/db";
 import { payoutPolicyFromEnv } from "@garuda/risk-engine";
-import { CachedProvider, PhoenixSdkProvider, PollingFeed, ReplayProvider, loadRecordedMarkets, type MarketDataProvider } from "@garuda/market-data";
+import { CachedProvider, CompositeMarketDataProvider, PhoenixSdkProvider, PolymarketPerpsProvider, PollingFeed, ReplayProvider, loadRecordedComputeMarkets, loadRecordedPhoenixMarkets, type MarketDataProvider } from "@garuda/market-data";
 import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
 import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
 import { InMemoryPointsStore, PgPointsStore, PointsService, type PointsStore } from "@garuda/api";
@@ -102,13 +102,18 @@ if (Boolean(privyAppId) !== Boolean(privySecret)) {
 }
 const privy = privyAppId && privySecret ? new PrivyServerVerifier({ appId: privyAppId, appSecret: privySecret }) : undefined;
 
-let market: MarketDataProvider = new PhoenixSdkProvider();
-if (!(await market.ping())) {
+let phoenix: MarketDataProvider = new PhoenixSdkProvider();
+if (!(await phoenix.ping())) {
   console.warn("[garuda] Phoenix unreachable, falling back to RECORDED books (replay). Prices will not move.");
-  market = new ReplayProvider(loadRecordedMarkets());
+  phoenix = new ReplayProvider(loadRecordedPhoenixMarkets());
 }
-// one shared, de-duplicated upstream for the worker and every HTTP caller (Phoenix rate-limits per IP)
-market = new CachedProvider(market);
+let polymarket: MarketDataProvider = new PolymarketPerpsProvider();
+if (!(await polymarket.ping())) {
+  console.warn("[garuda] Polymarket Perps unreachable, falling back to RECORDED compute books. Compute prices will not move.");
+  polymarket = new ReplayProvider(loadRecordedComputeMarkets(), { name: "polymarket-replay" });
+}
+// Phoenix symbols stay on Phoenix; H100/H200/B200/B300 route to Polymarket. One cache for worker + HTTP.
+let market: MarketDataProvider = new CachedProvider(new CompositeMarketDataProvider({ phoenix, polymarket }));
 
 let store: ChallengeStore = new InMemoryChallengeStore();
 let authStore: AuthStore = new InMemoryAuthStore();

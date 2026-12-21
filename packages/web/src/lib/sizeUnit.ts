@@ -66,8 +66,8 @@ export function sizePrice(kind: "market" | "limit" | "stop", mark: number, limit
   return mark > 0 ? mark : 0;
 }
 
-export function stepDecimals(price: number): number {
-  const step = sizeStep(price);
+export function stepDecimals(price: number, symbol?: string): number {
+  const step = sizeStep(price, symbol);
   return Math.max(0, Math.round(-Math.log10(step)));
 }
 
@@ -87,13 +87,13 @@ export function formatSizeInput(n: number, decimals: number): string {
 export function baseFromUsd(usdAmount: number, quotedPrice: number, symbol: string): number {
   const per = usdPerBase(symbol, quotedPrice);
   if (!(usdAmount > 0) || !(per > 0) || !(quotedPrice > 0) || !Number.isFinite(usdAmount)) return 0;
-  let base = roundSize(usdAmount / per, quotedPrice);
-  const step = sizeStep(quotedPrice);
+  let base = roundSize(usdAmount / per, quotedPrice, symbol);
+  const step = sizeStep(quotedPrice, symbol);
   let guard = 0;
   while (base > 0 && base * per > usdAmount + 1e-6 && guard < 4) {
     const next = base - step;
     if (!(next > 0)) return 0;
-    base = roundSize(next, quotedPrice);
+    base = roundSize(next, quotedPrice, symbol);
     guard++;
   }
   return base > 0 ? base : 0;
@@ -107,5 +107,5 @@ export function convertSizeInput(value: string, from: SizeUnit, to: SizeUnit, qu
   if (!(n > 0) || !(quotedPrice > 0)) return value;
   if (to === "usd") return formatSizeInput(n * usdPerBase(symbol, quotedPrice), 2);
   const base = baseFromUsd(n, quotedPrice, symbol);
-  return base > 0 ? formatSizeInput(base, stepDecimals(quotedPrice)) : "0";
+  return base > 0 ? formatSizeInput(base, stepDecimals(quotedPrice, symbol)) : "0";
 }

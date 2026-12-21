@@ -116,6 +116,21 @@ export const FX_MARKETS = [...FUNDED_LIVE_MARKETS, "USDKRW", "USDCHF", "USDCAD",
 
 export const FX_LEVERAGE = 25;
 
+/**
+ * Polymarket Perps GPU-hour markets. Evaluation and demo only: they are not Phoenix markets and
+ * must never be added to FUNDED_LIVE_MARKETS (docs/prd/polymarket-compute-markets.md).
+ */
+export const COMPUTE_MARKETS = ["H100", "H200", "B200", "B300"] as const;
+
+export const COMPUTE_LEVERAGE = 3;
+
+export const COMPUTE_MIN_NOTIONAL_USD = 10;
+
+export function isComputeMarket(symbol: string): boolean {
+  const s = symbol.trim().toUpperCase().replace(/-?(PERP|USD)$/, "");
+  return (COMPUTE_MARKETS as readonly string[]).includes(s);
+}
+
 export const RULES_CHANGELOG: readonly { date: string; version: string; changes: readonly string[] }[] = [
   {
     date: "2026-12-18",

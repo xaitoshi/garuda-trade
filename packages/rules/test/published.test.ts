@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   COMMON_RULES,
   FUNDED_LIVE_MARKETS,
+  COMPUTE_MARKETS,
+  isComputeMarket,
   PAYOUT_ECONOMICS,
   RULES_VERSION,
   SOURCE_URL,
@@ -45,6 +47,9 @@ describe("published rules", () => {
 
   it("publishes the FX allowlist, a source URL and a dated changelog", () => {
     expect(FUNDED_LIVE_MARKETS).toEqual(["EURUSD", "GBPUSD", "USDJPY"]);
+    expect(COMPUTE_MARKETS).toEqual(["H100", "H200", "B200", "B300"]);
+    expect(isComputeMarket("H100-USD")).toBe(true);
+    expect(FUNDED_LIVE_MARKETS as readonly string[]).not.toContain("H100");
     expect(SOURCE_URL).toMatch(/packages\/rules\/src\/published\.ts$/);
     expect(RULES_VERSION).toBe("1.6.0");
     const doc = publishedRules();

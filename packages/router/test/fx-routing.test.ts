@@ -20,4 +20,9 @@ describe("funded routing allowlist for the Phoenix FX markets", () => {
     expect(fundedLiveConfigFromEnv({}).markets).not.toContain("USDKRW");
     expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_MARKETS: "EURUSD,GBPUSD,USDJPY,usdkrw-perp,USDCHF,USDCAD,AUDUSD" }).markets).toEqual(["EURUSD", "GBPUSD", "USDJPY", "USDKRW", "USDCHF", "USDCAD", "AUDUSD"]);
   });
+
+  it("does not route GPU compute markets on the default funded allowlist", () => {
+    const cfg = fundedLiveConfigFromEnv({});
+    for (const s of ["H100", "H200", "B200", "B300"]) expect(cfg.markets).not.toContain(s);
+  });
 });

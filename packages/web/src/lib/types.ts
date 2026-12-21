@@ -247,7 +247,7 @@ export interface Rules {
   pathToFunded?: { minTradingDays: number; bestDayMaxShare: number; riskReview: "auto" | "manual"; riskReviewTarget: string; payoutWaitingPeriodDays: number };
   tiers: Record<TierId, TierSpec>;
   fees: { takerFeeRate: number; makerFeeRate: number };
-  markets: { symbol: string; class: string; maxLeverage: number }[];
+  markets: { symbol: string; class: string; maxLeverage: number; evalOnly?: boolean }[];
   revive: { discount: number; maxPerKnight: number; cooldownHours: number };
   /** Funded scaling ladder and rule (absent on older servers). */
   scaling?: ScalingRules;

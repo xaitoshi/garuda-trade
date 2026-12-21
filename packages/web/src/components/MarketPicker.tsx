@@ -24,7 +24,7 @@ export function TokenIcon({ symbol, size = 26 }: { symbol: string; size?: number
   );
 }
 
-type Row = { symbol: string; class: string; maxLeverage: number };
+type Row = { symbol: string; class: string; maxLeverage: number; evalOnly?: boolean };
 
 /** The market strip button: token, symbol, leverage badge and a chevron, opening the markets dialog. */
 export function MarketButton({ symbol, maxLeverage, onOpen }: { symbol: string; maxLeverage?: number; onOpen: () => void }) {
@@ -128,6 +128,7 @@ export function MarketPicker({ markets, current, onPick, onClose }: { markets: R
                         <TokenIcon symbol={r.symbol} />
                         <b>{r.symbol}-PERP</b>
                         <small>{r.maxLeverage}×</small>
+                        {(r.evalOnly || r.class === "compute") && <small className="tag" data-testid={`eval-${r.symbol}`}>Eval</small>}
                         {v && !v.tradable && <small className="tag dn" title={closedText(v.tradableReason)} data-testid={`closed-${r.symbol}`}>Closed</small>}
                       </span>
                     </td>

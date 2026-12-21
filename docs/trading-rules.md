@@ -289,6 +289,7 @@ Leverage is applied automatically and cannot be changed by the trader. Using max
 | Other commodities perpetuals | COPPER | 5x |
 | FX perpetuals | EURUSD, GBPUSD, USDJPY, USDCHF, USDCAD, AUDUSD | 25x |
 | FX perpetual, wide book | USDKRW | 5x |
+| GPU compute perpetuals (evaluation only) | H100, H200, B200, B300 | 3x |
 
 The Brent row in Propr has no Phoenix equivalent. **(Garuda-specific mapping)**
 

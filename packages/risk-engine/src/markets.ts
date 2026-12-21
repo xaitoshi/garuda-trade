@@ -1,6 +1,6 @@
 /** Market whitelist (rulebook §13) and leverage caps (§12). The 2026-11-04 review, plus the Phoenix FX perps from `@garuda/rules`. */
 
-import { FX_MARKETS as RULES_FX_MARKETS, FX_LEVERAGE } from "@garuda/rules";
+import { COMPUTE_LEVERAGE, COMPUTE_MARKETS as RULES_COMPUTE_MARKETS, FX_MARKETS as RULES_FX_MARKETS, FX_LEVERAGE, isComputeMarket } from "@garuda/rules";
 
 export type AssetClass =
   | "major_crypto"
@@ -10,7 +10,8 @@ export type AssetClass =
   | "index_other"
   | "commodity_major"
   | "commodity_other"
-  | "fx";
+  | "fx"
+  | "compute";
 
 export const MAJOR_CRYPTO = ["BTC", "ETH", "SOL"] as const;
 export const OTHER_CRYPTO = [
@@ -26,6 +27,9 @@ export const COMMODITY_MAJOR = ["GOLD", "SILVER", "WTIOIL"] as const;
 export const COMMODITY_OTHER = ["COPPER"] as const;
 /** The Phoenix FX perps: EURUSD, GBPUSD, USDJPY, USDKRW, USDCHF, USDCAD, AUDUSD. 25x is the cap the rulebook reserved for FX. */
 export const FX_MARKETS: readonly string[] = RULES_FX_MARKETS;
+/** Polymarket GPU-hour perps. Evaluation only. */
+export const COMPUTE_MARKETS: readonly string[] = RULES_COMPUTE_MARKETS;
+export { isComputeMarket };
 
 /** Max leverage per asset class (x). The lower of this and Phoenix's own cap applies. */
 export const LEVERAGE_CAP_BY_CLASS: Record<AssetClass, number> = {
@@ -37,6 +41,7 @@ export const LEVERAGE_CAP_BY_CLASS: Record<AssetClass, number> = {
   commodity_major: 8,
   commodity_other: 5,
   fx: FX_LEVERAGE,
+  compute: COMPUTE_LEVERAGE,
 };
 
 const CLASS_BY_SYMBOL = new Map<string, AssetClass>();
@@ -49,6 +54,7 @@ reg(INDEX_OTHER, "index_other");
 reg(COMMODITY_MAJOR, "commodity_major");
 reg(COMMODITY_OTHER, "commodity_other");
 reg(FX_MARKETS, "fx");
+reg(COMPUTE_MARKETS, "compute");
 
 export const WHITELIST: readonly string[] = [...CLASS_BY_SYMBOL.keys()];
 

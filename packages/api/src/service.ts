@@ -22,6 +22,8 @@ import {
   fundedProgress,
   fillsToCombat,
   isWhitelisted,
+  isComputeMarket,
+  COMPUTE_MIN_NOTIONAL_USD,
   leverageCap,
   limitsForTier,
   maxOrderSize,
@@ -1237,6 +1239,9 @@ export class ChallengeService {
 
     const holdsPosition = ch.account.positionSize(symbol) !== 0;
     if (!isWhitelisted(symbol) && !(reduceOnly && holdsPosition)) return this.reject(ch, "market_not_whitelisted");
+    if (isComputeMarket(symbol) && ch.stage === "funded" && ch.tier !== "demo" && !(reduceOnly && holdsPosition)) {
+      return this.reject(ch, "eval_only_market");
+    }
 
     const t = this.now();
     let snap = snaps.get(symbol);
@@ -1265,6 +1270,9 @@ export class ChallengeService {
       if (spreadBps > CIRCUIT_BREAKER.maxSpreadBps) return this.reject(ch, "circuit_breaker:spread");
       const depth = depthWithin(input.side === "buy" ? snap.book.asks : snap.book.bids, mid, input.side);
       if (depth < CIRCUIT_BREAKER.minSideDepthUsd) return this.reject(ch, "circuit_breaker:depth");
+      if (isComputeMarket(symbol) && input.size * snap.markPrice + 1e-9 < COMPUTE_MIN_NOTIONAL_USD) {
+        return this.reject(ch, "min_notional");
+      }
     }
 
     // Check the leverage against equity right AFTER the fill: a taker order walks the book (slippage from the mark)

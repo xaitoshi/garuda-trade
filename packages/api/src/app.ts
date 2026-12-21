@@ -493,7 +493,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     accountCaps: ACCOUNT_CAPS,
     circuitBreaker: CIRCUIT_BREAKER,
     leverageCapByClass: LEVERAGE_CAP_BY_CLASS,
-    markets: WHITELIST.map((symbol) => ({ symbol, class: assetClass(symbol), maxLeverage: leverageCap(symbol) })),
+    markets: WHITELIST.map((symbol) => ({ symbol, class: assetClass(symbol), maxLeverage: leverageCap(symbol), ...(assetClass(symbol) === "compute" ? { evalOnly: true } : {}) })),
   }));
 
   // ------------------------------------------------------------ public market data (read-only)

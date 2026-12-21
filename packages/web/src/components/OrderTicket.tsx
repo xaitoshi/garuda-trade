@@ -59,7 +59,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   const entry = sizePrice(tab, mark, limit, trigger);
   // USD mode floors to the step at the entry price and never exceeds the typed dollars.
   // Base mode floors at the mark, which is what submit already did.
-  const size = unit === "usd" ? baseFromUsd(typed, entry, symbol) : roundSize(typed, mark);
+  const size = unit === "usd" ? baseFromUsd(typed, entry, symbol) : roundSize(typed, mark, symbol);
   const notional = size * entry;
   const taker = rules?.fees.takerFeeRate ?? 0.00035;
   const maker = rules?.fees.makerFeeRate ?? 0.00005;
@@ -92,13 +92,13 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   };
   const setSizeByPct = (p: number) => {
     setPct(p);
-    showBase(sizeForPct(p, c.account.equity, leverage, mark), unit);
+    showBase(sizeForPct(p, c.account.equity, leverage, mark, symbol), unit);
   };
   const setLeverage = (l: number) => {
     if (readLeverageLock(symbol) != null) return;
     const next = resolveTicketLeverage(l, undefined, cap);
     setLev(next);
-    if (pct !== null) showBase(sizeForPct(pct, c.account.equity, next, mark), unit);
+    if (pct !== null) showBase(sizeForPct(pct, c.account.equity, next, mark, symbol), unit);
   };
   const toggleLock = () => {
     if (locked) {
@@ -111,9 +111,9 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   };
   const switchUnit = (next: SizeUnit) => {
     if (next === unit) return;
-    if (pct !== null) showBase(sizeForPct(pct, c.account.equity, leverage, mark), next);
+    if (pct !== null) showBase(sizeForPct(pct, c.account.equity, leverage, mark, symbol), next);
     else if (next === "usd") setSizeStr(priceForUnit > 0 && size > 0 ? formatSizeInput(size * usdPerBase(symbol, priceForUnit), 2) : typed > 0 ? "0" : "");
-    else setSizeStr(size > 0 ? formatSizeInput(size, stepDecimals(priceForUnit > 0 ? priceForUnit : mark)) : typed > 0 ? "0" : "");
+    else setSizeStr(size > 0 ? formatSizeInput(size, stepDecimals(priceForUnit > 0 ? priceForUnit : mark, symbol)) : typed > 0 ? "0" : "");
     setUnit(next);
     writeSizeUnit(next);
   };
@@ -127,7 +127,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
     if (sizedAt.current.leverage === leverage && sizedAt.current.pair === pair) return;
     sizedAt.current = { leverage, pair };
     if (pct === null) return;
-    showBase(sizeForPct(pct, c.account.equity, leverage, mark), unit);
+    showBase(sizeForPct(pct, c.account.equity, leverage, mark, symbol), unit);
   }, [leverage, pair, m?.symbol, mark, pct, unit, c.account.equity]);
 
   const tp = Number(tpStr) || 0;
@@ -413,11 +413,11 @@ function sizeEquiv(unit: SizeUnit, size: number, entry: number, mark: number, sy
   if (unit === "usd" && !(entry > 0)) return "Waiting for a price";
   if (!(size > 0)) {
     const stepPrice = unit === "usd" ? entry : mark > 0 ? mark : entry;
-    const step = sizeStep(stepPrice);
-    const label = formatSizeInput(step, stepDecimals(stepPrice)) || String(step);
+    const step = sizeStep(stepPrice, symbol);
+    const label = formatSizeInput(step, stepDecimals(stepPrice, symbol)) || String(step);
     return `Below the minimum size (${label} ${baseUnitLabel(symbol)})`;
   }
-  if (unit === "usd") return `≈ ${num(size, stepDecimals(entry))} ${baseUnitLabel(symbol)}`;
+  if (unit === "usd") return `≈ ${num(size, stepDecimals(entry, symbol))} ${baseUnitLabel(symbol)}`;
   return `≈ ${usd(size * usdPerBase(symbol, entry > 0 ? entry : mark), 2)}`;
 }
 
@@ -440,6 +440,8 @@ function BracketField({ testId, placeholder, ariaLabel, value, onChange, inputTe
 
 const REASONS: Record<string, string> = {
   market_not_whitelisted: "That market is not tradable on Garuda.",
+  eval_only_market: "GPU compute markets are evaluation only. Funded accounts stay on Phoenix.",
+  min_notional: "That order is below the $10 minimum notional.",
   feed_halted: "Trading in this market is halted: the price feed looks unhealthy.",
   stale_feed: "Market data is stale. Try again in a moment.",
   stale_book: "The order book is too old to fill against. Try again in a moment.",

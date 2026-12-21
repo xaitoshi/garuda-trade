@@ -13,7 +13,7 @@ export interface MarketSnapshot {
   tradableReason?: string;
   /** ms epoch the snapshot was assembled locally. */
   fetchedAt: number;
-  source: "phoenix-live" | "replay" | "synthetic";
+  source: "phoenix-live" | "polymarket-perps" | "replay" | "synthetic";
   /** Phoenix slot of the book, when known. */
   slot?: number;
 }
@@ -56,9 +56,9 @@ export interface MarketDataProvider {
   snapshot(symbol: string): Promise<MarketSnapshot>;
   listMarkets(): Promise<MarketInfo[]>;
   /** Price history for charts. Optional: providers without history return nothing and the UI draws from live marks. */
-  candles?(symbol: string, timeframe: CandleTimeframe, limit: number): Promise<{ candles: Candle[]; source: "phoenix-live" | "synthetic" }>;
+  candles?(symbol: string, timeframe: CandleTimeframe, limit: number): Promise<{ candles: Candle[]; source: "phoenix-live" | "polymarket-perps" | "synthetic" }>;
   /** Recent public trades on the market, newest first. Optional. */
-  recentTrades?(symbol: string, limit: number): Promise<{ trades: MarketTrade[]; source: "phoenix-live" | "synthetic" }>;
+  recentTrades?(symbol: string, limit: number): Promise<{ trades: MarketTrade[]; source: "phoenix-live" | "polymarket-perps" | "synthetic" }>;
   /** Returns true if the upstream is reachable. Never throws. */
   ping(): Promise<boolean>;
   close(): Promise<void>;

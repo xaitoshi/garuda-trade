@@ -100,6 +100,13 @@ export class ReplayProvider implements MarketDataProvider {
     return { candles, source: "synthetic" as const };
   }
 
+  async candlesRange(symbol: string, timeframe: CandleTimeframe | "1m" | "30m", start: number, end: number) {
+    const tf = timeframe === "1m" || timeframe === "30m" ? "5m" : timeframe;
+    const limit = Math.min(1000, Math.max(10, Math.ceil((end - start) / TIMEFRAME_MS[tf]) + 2));
+    const r = await this.candles(symbol, tf, limit);
+    return r.candles.filter((c) => c.time >= start && c.time <= end + TIMEFRAME_MS[tf]);
+  }
+
   /** SYNTHETIC tape around the current mark so the Recent Trades view has something offline. Labelled synthetic. */
   async recentTrades(symbol: string, limit: number) {
     const m = this.markets.get(symbol);

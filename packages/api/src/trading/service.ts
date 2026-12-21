@@ -92,7 +92,7 @@ export class TradingService {
     this.market = opts.market;
     this.challenges = opts.challenges;
     this.now = opts.now ?? Date.now;
-    this.candles = opts.candles ?? new CandleHub({ store: opts.store, env: opts.env, now: this.now });
+    this.candles = opts.candles ?? new CandleHub({ store: opts.store, env: opts.env, now: this.now, market: opts.market });
     this.onKeyUsed = opts.onKeyUsed;
   }
 

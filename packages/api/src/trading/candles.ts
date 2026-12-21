@@ -3,12 +3,13 @@ import { TF_MS } from "./backtest.js";
 import { CgBudget, coingeckoCoinId, coingeckoKey, fetchCoingeckoBars } from "./coingecko.js";
 import { COINGECKO_ATTRIBUTION } from "./terms.js";
 import type { TradingStore } from "./store.js";
+import { isComputeSymbol, type MarketDataProvider } from "@garuda/market-data";
 
 export interface CandleSeries {
   symbol: string;
   timeframe: Timeframe;
   candles: CandleBar[];
-  sources: ("phoenix" | "coingecko")[];
+  sources: ("phoenix" | "coingecko" | "polymarket")[];
   attribution?: string;
   note?: string;
   fetchedAt: number;
@@ -88,6 +89,7 @@ export interface CandleHubOptions {
   now?: () => number;
   phoenixBase?: string;
   maxRpm?: number;
+  market?: MarketDataProvider;
 }
 
 /**
@@ -135,6 +137,7 @@ export class CandleHub {
     const nowMin = Math.floor(this.now() / 60_000) * 60_000;
     const end = Math.min(endIn, nowMin);
     const start = Math.min(startIn, end);
+    if (isComputeSymbol(sym)) return this.computeSeries(sym, timeframe, start, end);
     const phoenixKey = `phoenix:${sym}:${timeframe}:${start}:${end}`;
     const ttl = end < this.now() - 86_400_000 ? 6 * 3_600_000 : 60_000;
     let phoenix: CandleBar[] = [];
@@ -196,6 +199,30 @@ export class CandleHub {
       sources: sources.length ? sources : phoenix.length ? ["phoenix"] : [],
       attribution: usedCg ? COINGECKO_ATTRIBUTION : undefined,
       note: notes.length ? notes.join(" ") : undefined,
+      fetchedAt: this.now(),
+    };
+  }
+
+  private async computeSeries(symbol: string, timeframe: Timeframe, start: number, end: number): Promise<CandleSeries> {
+    const market = this.opts.market as (MarketDataProvider & { candlesRange?: (s: string, tf: Timeframe, start: number, end: number) => Promise<CandleBar[] | undefined> }) | undefined;
+    let candles: CandleBar[] = [];
+    try {
+      const ranged = await market?.candlesRange?.(symbol, timeframe, start, end);
+      if (ranged?.length) candles = ranged.filter((b) => b.time >= start && b.time <= end + TF_MS[timeframe]);
+      else if (market?.candles && (timeframe === "5m" || timeframe === "15m" || timeframe === "1h" || timeframe === "4h" || timeframe === "1d")) {
+        const limit = Math.min(1000, Math.max(10, Math.ceil((end - start) / TF_MS[timeframe]) + 2));
+        const r = await market.candles(symbol, timeframe, limit);
+        candles = r.candles.filter((b) => b.time >= start && b.time <= end + TF_MS[timeframe]);
+      }
+    } catch {
+      candles = [];
+    }
+    return {
+      symbol,
+      timeframe,
+      candles,
+      sources: candles.length ? ["polymarket"] : [],
+      note: candles.length ? "This market uses Polymarket Perps candles." : "No Polymarket candles for that range.",
       fetchedAt: this.now(),
     };
   }

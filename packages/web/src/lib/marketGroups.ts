@@ -3,6 +3,7 @@ export const GROUPS: { id: string; label: string; test: (c: string) => boolean }
   { id: "crypto", label: "Crypto", test: (c) => c.endsWith("crypto") },
   { id: "stocks", label: "Stocks", test: (c) => c === "equity" || c.startsWith("index") },
   { id: "fx", label: "FX", test: (c) => c === "fx" },
+  { id: "compute", label: "Compute", test: (c) => c === "compute" },
   { id: "commodities", label: "Commodities", test: (c) => c.startsWith("commodity") },
 ];
 
