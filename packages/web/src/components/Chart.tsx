@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type UTCTimestamp } from "lightweight-charts";
+import { CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, type IChartApi, type IPriceLine, type ISeriesApi, type MouseEventParams, type Time, type UTCTimestamp } from "lightweight-charts";
 import { formatBracketUsd, tagPnl, type BracketSide, type ChartBracket } from "../lib/bracketPnl";
+import { useChartTheme, type ChartTheme } from "../lib/chartTheme";
+import { asciiHeaderParts, formatAsciiHover, paintAscii, paintDotted, sizeCanvas, THEME_BG } from "../lib/chartThemePaint";
 import { bracketDragPreview, bracketRejectMessage, entryBracketSideOk, positionBracketPriceOk, type BracketKind } from "../lib/dragBracket";
 import { evalTargetPlacement } from "../lib/evalPassTarget";
 import type { Candle } from "../lib/types";
@@ -62,7 +64,7 @@ const t = (ms: number) => Math.floor(ms / 1000) as UTCTimestamp;
  * `onNeedMore` is called when the user scrolls close to the oldest bar; when the parent then supplies a longer history
  * (older bars prepended) the view stays where it was instead of jumping.
  */
-export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], guides = [], position, onCancelOrder, onMoveOrder, onPlacePositionBracket, onClosePosition, onReversePosition, positionAction = null, onSetEntryBracket, onBracketReject, fmt = (p: number) => p.toFixed(2), precision, fontFamily = "Inter, system-ui, sans-serif", fontSize = 11 }: {
+export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], guides = [], position, onCancelOrder, onMoveOrder, onPlacePositionBracket, onClosePosition, onReversePosition, positionAction = null, onSetEntryBracket, onBracketReject, fmt = (p: number) => p.toFixed(2), precision, fontFamily = "Inter, system-ui, sans-serif", fontSize = 11, symbol, mark, change }: {
   candles: Candle[];
   marks: PriceMark[];
   resetKey: string;
@@ -93,12 +95,28 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   /** Desk passes the pixel face. The main terminal keeps Inter. */
   fontFamily?: string;
   fontSize?: number;
+  /** ASCII header: live market, mark, and signed change. */
+  symbol?: string;
+  mark?: number;
+  change?: number;
 }) {
+  const theme = useChartTheme();
   const host = useRef<HTMLDivElement>(null);
+  const layer = useRef<HTMLCanvasElement>(null);
   const chart = useRef<IChartApi | null>(null);
   const cs = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const vol = useRef<ISeriesApi<"Histogram"> | null>(null);
   const ma = useRef<ISeriesApi<"Line"> | null>(null);
+  const candlesRef = useRef(candles);
+  candlesRef.current = candles;
+  const themeRef = useRef(theme);
+  themeRef.current = theme;
+  const markRef = useRef(mark);
+  markRef.current = mark;
+  const fmtRef = useRef(fmt);
+  fmtRef.current = fmt;
+  const hoverRef = useRef<{ time: number; price: number; x: number; y: number } | null>(null);
+  const [asciiHover, setAsciiHover] = useState<{ time: number; price: number; x: number; y: number } | null>(null);
   const lines = useRef<IPriceLine[]>([]);
   const fitted = useRef<string>("");
   const first = useRef<number | null>(null);
@@ -159,11 +177,54 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
         const arm = drag.current?.kind === "arm" ? drag.current : null;
         if (arm?.moved) place(PREVIEW_TAG, arm.price);
       }
+      try {
+        paintThemeLayer();
+      } catch {
+        /* overlay tags still follow the price scale if a theme frame fails */
+      }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
   }, []);
+
+  const paintThemeLayer = () => {
+    const mode = themeRef.current;
+    const canvas = layer.current;
+    const c = chart.current;
+    const series = cs.current;
+    const volume = vol.current;
+    if (!canvas || !c || !series || !volume) return;
+    if (mode === "default") {
+      canvas.style.visibility = "hidden";
+      return;
+    }
+    const pane = c.paneSize();
+    const ctx = sizeCanvas(canvas, pane.width, pane.height, window.devicePixelRatio || 1);
+    if (!ctx) return;
+    canvas.style.visibility = "visible";
+    const input = {
+      ctx,
+      paneW: pane.width,
+      paneH: pane.height,
+      candles: candlesRef.current,
+      xOf: (timeMs: number) => {
+        const x = c.timeScale().timeToCoordinate(t(timeMs));
+        return x === null ? null : Number(x);
+      },
+      yOf: (price: number) => {
+        const y = series.priceToCoordinate(price);
+        return y === null ? null : Number(y);
+      },
+      volYOf: (v: number) => {
+        const y = volume.priceToCoordinate(v);
+        return y === null ? null : Number(y);
+      },
+      livePrice: markRef.current ?? candlesRef.current[candlesRef.current.length - 1]?.close ?? null,
+    };
+    if (mode === "dotted") paintDotted(input);
+    else paintAscii(input);
+  };
   const pointerPrice = (clientY: number) => {
     const r = host.current?.getBoundingClientRect();
     const s = cs.current;
@@ -266,6 +327,24 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       c.timeScale().subscribeVisibleLogicalRangeChange((r) => {
         if (r && r.from < 10) more.current?.();
       });
+      const onCrosshair = (param: MouseEventParams<Time>) => {
+        if (themeRef.current !== "ascii" || !param.point || param.time === undefined) {
+          if (hoverRef.current) {
+            hoverRef.current = null;
+            setAsciiHover(null);
+          }
+          return;
+        }
+        const timeMs = typeof param.time === "number" ? param.time * 1000 : Date.parse(String(param.time));
+        const bar = candlesRef.current.find((k) => t(k.time) === param.time) ?? candlesRef.current.find((k) => Math.floor(k.time / 1000) === param.time);
+        const mapped = cs.current && param.point ? cs.current.coordinateToPrice(param.point.y) : null;
+        const price = bar?.close ?? (mapped === null || mapped === undefined ? markRef.current ?? 0 : Number(mapped));
+        if (!(price > 0) || !Number.isFinite(timeMs)) return;
+        const next = { time: timeMs, price, x: param.point.x, y: param.point.y };
+        hoverRef.current = next;
+        setAsciiHover(next);
+      };
+      c.subscribeCrosshairMove(onCrosshair);
       setChartEpoch((n) => n + 1);
     };
     // A chart tab can paint at 0×0. Hold the library until the box has a real size, then follow it.
@@ -310,7 +389,8 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     const view = grew ? ts?.getVisibleRange() : null;
     first.current = candles[0]!.time;
     cs.current.setData(candles.map((k) => ({ time: t(k.time), open: k.open, high: k.high, low: k.low, close: k.close })));
-    vol.current.setData(candles.map((k) => ({ time: t(k.time), value: k.volume, color: k.close >= k.open ? "rgba(60,227,98,.28)" : "rgba(255,73,83,.28)" })));
+    const hideVol = themeRef.current !== "default";
+    vol.current.setData(candles.map((k) => ({ time: t(k.time), value: k.volume, color: hideVol ? "rgba(0,0,0,0)" : k.close >= k.open ? "rgba(60,227,98,.28)" : "rgba(255,73,83,.28)" })));
     ma.current.setData(sma(candles, 10).map((p) => ({ time: t(p.time), value: p.value })));
     if (host.current) host.current.dataset.candles = String(candles.length);
     if (fitted.current !== resetKey) {
@@ -339,6 +419,14 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       .map((m) => s.createPriceLine({ price: m.price, color: m.color, lineWidth: 1, lineStyle: m.dashed === false ? LineStyle.Solid : LineStyle.Dashed, axisLabelVisible: true, title: m.title }));
   }, [marks, candles.length, chartEpoch]);
 
+  useEffect(() => {
+    applyChartTheme(theme, chart.current, cs.current, vol.current, ma.current, candlesRef.current);
+    if (theme !== "ascii") {
+      hoverRef.current = null;
+      setAsciiHover(null);
+    }
+  }, [theme, chartEpoch, candles]);
+
   const armButton = (spec: Omit<ArmDrag, "kind" | "pointer" | "startY" | "price" | "moved">, testId: string) => (
     <button
       type="button"
@@ -355,9 +443,24 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     </button>
   );
 
+  const header = theme === "ascii" && symbol && mark && mark > 0 ? asciiHeaderParts(symbol, mark, change, fmt) : null;
+
   return (
-    <div className="chart-wrap" style={{ position: "relative", height }}>
+    <div className="chart-wrap" style={{ position: "relative", height }} data-chart-theme={theme}>
       <div ref={host} className="chart-host" style={{ height }} data-testid="price-chart" />
+      <canvas ref={layer} className="chart-theme-layer" data-testid="chart-theme-layer" aria-hidden />
+      {header && (
+        <div className="chart-ascii-head" data-testid="chart-ascii-head">
+          <span>{header.tag}</span>
+          <b>{header.price}</b>
+          {header.change && <em className={header.up ? "up" : "dn"}>{header.change}</em>}
+        </div>
+      )}
+      {theme === "ascii" && asciiHover && (
+        <div className="chart-ascii-tip" data-testid="chart-ascii-tip" style={{ left: Math.max(8, asciiHover.x + 12), top: Math.max(8, asciiHover.y - 28) }}>
+          {formatAsciiHover(asciiHover.time, asciiHover.price, fmt)}
+        </div>
+      )}
       {(orders.length > 0 || guides.length > 0 || position || arming) && (
         <div className="chart-orders" ref={ordersBox}>
           {guides.map((g) => (
@@ -469,4 +572,33 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       )}
     </div>
   );
+}
+
+const CLEAR = "rgba(0,0,0,0)";
+
+function applyChartTheme(
+  theme: ChartTheme,
+  chart: IChartApi | null,
+  cs: ISeriesApi<"Candlestick"> | null,
+  vol: ISeriesApi<"Histogram"> | null,
+  ma: ISeriesApi<"Line"> | null,
+  candles: Candle[],
+): void {
+  if (!chart || !cs || !vol || !ma) return;
+  const hide = theme !== "default";
+  chart.applyOptions({
+    layout: { background: { type: ColorType.Solid, color: hide ? THEME_BG : "transparent" } },
+    grid: { vertLines: { visible: false }, horzLines: { visible: !hide, color: hide ? "transparent" : "#ffffff0a" } },
+  });
+  cs.applyOptions(hide
+    ? { upColor: CLEAR, downColor: CLEAR, borderVisible: false, wickUpColor: CLEAR, wickDownColor: CLEAR, priceLineVisible: false }
+    : { upColor: GREEN, downColor: RED, borderVisible: true, borderUpColor: GREEN, borderDownColor: RED, wickUpColor: GREEN, wickDownColor: RED, priceLineVisible: true });
+  ma.applyOptions({ visible: !hide });
+  if (candles.length) {
+    vol.setData(candles.map((k) => ({
+      time: t(k.time),
+      value: k.volume,
+      color: hide ? CLEAR : k.close >= k.open ? "rgba(60,227,98,.28)" : "rgba(255,73,83,.28)",
+    })));
+  }
 }

@@ -280,6 +280,10 @@ button.wallet{cursor:pointer}
 .acct-tiers{display:flex;flex-wrap:wrap;gap:6px}
 .acct-tiers button{font:12px Inter,sans-serif;color:var(--mute);background:#18191b;border:1px solid var(--line);border-radius:999px;padding:5px 9px;cursor:pointer}
 .acct-tiers button.on{color:#16120e;background:var(--fire);border-color:var(--fire)}
+.chart-style{display:inline-flex;padding:3px;border:1px solid var(--line);border-radius:999px;background:#18191b;gap:2px}
+.chart-style button{font:12px Inter,sans-serif;color:var(--mute);background:transparent;border:0;border-radius:999px;padding:5px 10px;cursor:pointer}
+.chart-style button.on{color:#16120e;background:var(--fire)}
+.chart-style.compact button{padding:4px 8px;font-size:11px}
 .acct-wallet{border-top:1px solid var(--line);padding-top:12px}
 .acct-switch{display:flex;flex-direction:column;gap:6px;margin-top:10px}
 .acct-disconnect{width:100%}

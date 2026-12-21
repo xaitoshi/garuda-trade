@@ -128,6 +128,9 @@
 .so-statline{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:6px}
 .so-statline b{font-weight:700}
 .so-scope{font-size:12px;margin-top:8px}
+.so-settings{margin-top:14px;padding:12px;border:1px solid var(--so-line);border-radius:14px}
+.so-settings h2{margin:0 0 10px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--so-mute, #9a9a9d)}
+.so-settings-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:14px}
 .so-accounts{display:grid;gap:8px;margin-top:12px}
 .so-account{border:1px solid var(--so-line);border-radius:12px;padding:10px 12px;background:var(--so-panel);color:var(--so-ink)}
 .so-account-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px;font-size:13px;color:var(--so-ink)}

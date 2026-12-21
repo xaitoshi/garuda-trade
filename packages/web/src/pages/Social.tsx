@@ -4,6 +4,7 @@ import { errorText } from "../lib/api";
 import { API_URL } from "../lib/config";
 import { tierDisplayName } from "../lib/knight";
 import { useSession } from "../lib/session";
+import { ChartStyleToggle } from "../components/ChartStyleToggle";
 import {
   ago,
   farcasterIntent,
@@ -858,6 +859,15 @@ export function SocialProfile() {
             <div className="so-scope so-mute">
               {s.scope === "all" ? "Stats from all paid Garuda accounts." : "Stats from publicly listed Garuda accounts."} {s.closedTrades} closed trades{s.ratedTrades < s.closedTrades ? `, ${s.ratedTrades} with a stop (avg RR uses these)` : ""}.
             </div>
+            {p.viewer?.self && (
+              <section className="so-settings" data-testid="profile-settings">
+                <h2>Profile settings</h2>
+                <div className="so-settings-row">
+                  <span>Chart style</span>
+                  <ChartStyleToggle compact />
+                </div>
+              </section>
+            )}
           </section>
         )}
         <div className="so-tabs so-tabs-dark" role="tablist">

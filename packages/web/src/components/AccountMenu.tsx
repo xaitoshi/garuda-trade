@@ -11,6 +11,7 @@ import { shortAddr, usd } from "../lib/format";
 import { useSession } from "../lib/session";
 import { tierDisplayName } from "../lib/knight";
 import type { ChallengeState } from "../lib/types";
+import { ChartStyleToggle } from "./ChartStyleToggle";
 
 const PAPER_TIERS = [
   ["pixel_knight", "Pixel Knight"],
@@ -203,6 +204,12 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
           Get capital
           <small>Squire $5k · Knight $10k · Paladin $15k · Ascended $25k</small>
         </Link>
+
+        <section className="acct-sec" data-testid="account-chart-style">
+          <h3>Chart style</h3>
+          <p className="mute">Default is the candlestick chart. Dotted is the LED pane. ASCII is the monochrome density chart.</p>
+          <ChartStyleToggle />
+        </section>
 
         <section className="acct-sec" data-testid="account-barracks">
           <h3>Barracks</h3>
