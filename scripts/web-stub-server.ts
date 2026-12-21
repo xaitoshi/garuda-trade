@@ -23,6 +23,9 @@ import {
   InMemoryWaitlistStore,
   MemoryReferralStore,
   MemoryTradingStore,
+  MemoryJournalStore,
+  closedTradesOf,
+  autoFlagsFor,
   MemoryAgentStore,
   AgentService,
   PayoutService,
@@ -75,6 +78,7 @@ const purchases = new PurchaseService({
   },
 });
 const trading = new TradingService({ store: new MemoryTradingStore(), market, challenges: service });
+const journalStore = new MemoryJournalStore();
 const agents = new AgentService(new MemoryAgentStore(), trading, service);
 trading.onKeyUsed = (key) => agents.markKeyUsed(key);
 const chat = new ChatService({
@@ -122,6 +126,7 @@ const app = buildApp({
   // any origin: wallets (Phantom, Solflare) refuse a sign-in message whose domain is not the page's host, and the stub
   // is opened from localhost, a LAN address or a tunnel
   auth: stubAuth,
+  journal: { store: journalStore },
   adminToken: process.env.GARUDA_ADMIN_TOKEN,
   health: () => ({
     storage: "memory",
@@ -177,13 +182,81 @@ async function ensureOpenTrade(wallet: string) {
   await openLong(account.id, 2500);
 }
 
+/** Stub journal: realistic closed trades so every journal surface can be previewed without a live book. */
+async function ensureJournal(wallet: string) {
+  const held = await service.store.list({ wallet });
+  if (held.some((c) => c.account.fills.some((f) => f.closedSize > 0))) return;
+  const existing = held.find((c) => c.tier !== "demo" && c.risk.status === "active");
+  const account = existing ?? (await service.create({ tier: "knight", wallet, knight: "Lady Ember" }, { paid: paid() }));
+  const trade = async (symbol: string, usd: number, move: number, side: "buy" | "sell", stop: boolean) => {
+    const size = await notional(symbol, usd);
+    const mark = (await market.snapshot(symbol)).markPrice;
+    const stopLoss = stop ? +(side === "buy" ? mark * 0.985 : mark * 1.015).toFixed(symbol === "BTC" ? 1 : 2) : undefined;
+    const opened = await service.placeOrder(account.id, { symbol, side, size, type: "market", ...(stopLoss ? { stopLoss } : {}) });
+    if (!opened.accepted) throw new Error(`journal seed open rejected: ${opened.reason}`);
+    setLevel(symbol, (level.get(symbol) ?? 0) + move);
+    await service.tick(account.id);
+    const closed = await service.placeOrder(account.id, { symbol, side: side === "buy" ? "sell" : "buy", size, type: "market", reduceOnly: true });
+    if (!closed.accepted) throw new Error(`journal seed close rejected: ${closed.reason}`);
+    setLevel(symbol, 0);
+  };
+  await trade("SOL", 1800, 0.014, "buy", true);
+  skewMs += 24 * 3_600_000;
+  await trade("ETH", 2200, -0.012, "buy", false);
+  skewMs += 4 * 60_000;
+  await trade("SOL", 3600, -0.008, "buy", false);
+  skewMs += 24 * 3_600_000;
+  await trade("BTC", 2800, 0.006, "sell", true);
+  skewMs += 24 * 3_600_000;
+  await trade("SOL", 1500, 0.009, "buy", true);
+  skewMs += 24 * 3_600_000;
+  await trade("ETH", 1600, -0.007, "sell", true);
+  for (const s of SYMS) setLevel(s, 0);
+  const ch = (await service.store.get(account.id))!;
+  const trades = closedTradesOf(ch);
+  const flags = autoFlagsFor(trades);
+  const tag = async (i: number, setup: string[], thesis: string, note: string) => {
+    const t = trades[i];
+    if (!t) return;
+    const now = Date.now() + skewMs;
+    await journalStore.upsert({
+      id: `jnl_stub_${i}`,
+      wallet,
+      challengeId: t.challengeId,
+      tradeRef: t.tradeRef,
+      symbol: t.symbol,
+      side: t.side,
+      entryPrice: t.entryPrice,
+      exitPrice: t.exitPrice,
+      size: t.size,
+      realizedPnl: t.realizedPnl,
+      openedAt: t.openedAt,
+      closedAt: t.closedAt,
+      thesis,
+      setupTags: setup,
+      mistakeTags: [],
+      autoFlags: flags.get(t.tradeRef) ?? [],
+      note,
+      createdAt: now,
+      updatedAt: now,
+    });
+  };
+  await tag(0, ["Breakout"], "SOL reclaimed the open.", "Held to the first target.");
+  await tag(1, ["Impulse"], "Chased ETH without a stop.", "No SL. Cut it late.");
+  await tag(3, ["Trend"], "BTC fade with a stop.", "Trend held.");
+}
+
 app.addHook("preHandler", async (req) => {
   const path = req.url.split("?")[0] ?? "";
-  if (req.method !== "GET" || (path !== "/social/me/attachable" && path !== "/social/me" && !path.startsWith("/social/profiles/"))) return;
+  const socialHit = req.method === "GET" && (path === "/social/me/attachable" || path === "/social/me" || path.startsWith("/social/profiles/"));
+  const journalHit = path === "/journal" || path.startsWith("/journal/");
+  if (!socialHit && !journalHit) return;
   const header = req.headers.authorization;
   const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
   const session = token ? await stubAuth.authenticate(token).catch(() => undefined) : undefined;
-  if (session?.wallet) await ensureOpenTrade(session.wallet);
+  if (!session?.wallet) return;
+  if (socialHit) await ensureOpenTrade(session.wallet);
+  if (journalHit) await ensureJournal(session.wallet);
 });
 
 // Move one symbol's stub price (fraction of the recording, e.g. 0.01 = +1%). Screens only; the stub has no real market.
@@ -196,6 +269,10 @@ app.post<{ Body: { symbol?: string; move?: number } }>("/dev/level", async (req,
 
 app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>("/dev/seed", async (req, reply) => {
   const { wallet, challengeId, scenario } = req.body ?? {};
+  if (scenario === "journal" && wallet) {
+    await ensureJournal(wallet);
+    return reply.send({ ok: true });
+  }
   if (scenario === "history" && challengeId) {
     const trade = async (symbol: string, usd: number, move: number, side: "buy" | "sell") => {
       const size = await notional(symbol, usd);

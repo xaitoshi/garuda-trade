@@ -11,8 +11,9 @@ import { useSession } from "../lib/session";
 import { clock, num, pctSigned, px, usd, usdSigned } from "../lib/format";
 import { canShareToSocial, socialAttachHref } from "../lib/social";
 import { reverseNotice } from "../lib/positionActions";
+import { JournalPanel } from "./JournalPanel";
 
-type Tab = "positions" | "orders" | "history" | "balances";
+type Tab = "positions" | "orders" | "history" | "journal" | "balances";
 
 export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeState; onState: (s: ChallengeState) => void; reload: () => Promise<void>; onNotice?: (note: { ok: boolean; text: string }) => void }) {
   const [tab, setTab] = useState<Tab>("positions");
@@ -93,6 +94,9 @@ export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeS
         </button>
         <button className={tab === "history" ? "on" : ""} onClick={() => setTab("history")}>
           History
+        </button>
+        <button className={tab === "journal" ? "on" : ""} onClick={() => setTab("journal")} data-testid="journal-tab">
+          Journal
         </button>
         <button className={tab === "balances" ? "on" : ""} onClick={() => setTab("balances")}>
           Balances
@@ -267,6 +271,7 @@ export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeS
             </tbody>
           </table>
         )}
+        {tab === "journal" && <JournalPanel challengeId={c.id} refreshKey={c.recentFills.length + c.positions.length} />}
         {tab === "balances" && (
           <table>
             <tbody>

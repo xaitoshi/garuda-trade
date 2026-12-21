@@ -8,6 +8,7 @@ import { formatBracketPct, formatBracketUsd, ticketBracketEstimate, ticketEntryP
 import { closedText, num, px, usd } from "../lib/format";
 import type { ChallengeState, MarketView, Rules } from "../lib/types";
 import { Lock } from "./Art";
+import { journal } from "../lib/journal";
 
 type Tab = "market" | "limit" | "stop";
 
@@ -31,6 +32,8 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   const [levOpen, setLevOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [thesisOpen, setThesisOpen] = useState(false);
+  const [thesis, setThesis] = useState("");
 
   // a price picked in the order book becomes a limit order at that price
   useEffect(() => {
@@ -167,6 +170,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
       if (!res.accepted) {
         setMsg({ ok: false, text: reasonText(res.reason) });
       } else {
+        if (thesis.trim()) void journal.pendingThesis(c.id, symbol, thesis.trim()).catch(() => undefined);
         let text = res.fills.length ? `Filled ${num(res.fills.reduce((a, f) => a + f.size, 0), 4)} ${symbol} @ ${px(res.avgPrice ?? mark, symbol)}` : tab === "stop" ? `Stop set: triggers at ${px(trigger, symbol)}` : "Limit order resting on the book";
         // the server places the TP (reduce-only limit) and SL (reduce-only stop) for whatever fills, now or later
         const prot = [withTp && `TP ${px(tp, symbol)}`, withSl && `SL ${px(sl, symbol)}`].filter(Boolean).join(", ");
@@ -367,6 +371,14 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
             {slBad && <div className="dn note">Stop loss must be {long ? "below" : "above"} your entry.</div>}
           </>
         )}
+        <div className="tk-thesis">
+          <button type="button" className="tk-thesis-tog" data-testid="thesis-toggle" onClick={() => setThesisOpen((v) => !v)}>
+            {thesisOpen ? "Thesis" : "+ Thesis"}
+          </button>
+          {thesisOpen && (
+            <input value={thesis} onChange={(e) => setThesis(e.target.value)} maxLength={280} placeholder="Why this trade?" data-testid="thesis-input" />
+          )}
+        </div>
         <button type="button" className="btn btn-fire tk-submit" disabled={!canSubmit} onClick={() => void submit()} data-testid="submit-order">
           {busy ? "Placing..." : dead ? "Challenge is not live" : untradable ? "Market closed" : `${label} ${symbol}`}
         </button>

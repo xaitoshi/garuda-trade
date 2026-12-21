@@ -29,6 +29,8 @@ import { MarketFavorites, MarketStats } from "../components/MarketFavorites";
 import { BookPanel, type BookView } from "../components/BookPanel";
 import { readBookOpen, writeBookOpen } from "../lib/bookPref";
 import { PositionsPanel } from "../components/Positions";
+import { JournalToast } from "../components/JournalToast";
+import { journal, type JournalEntry } from "../lib/journal";
 import { CombatLog } from "../components/CombatLog";
 import { PathToFundedPanel } from "../components/PathToFunded";
 import { Ascension } from "./Ascension";
@@ -262,6 +264,22 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   }, [c, symbol, m?.mark, pos?.markPrice]);
   const [orderErr, setOrderErr] = useState<string | null>(null);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [journalToast, setJournalToast] = useState<JournalEntry | null>(null);
+  const prevPos = useRef<string[]>(c.positions.map((p) => p.symbol));
+  useEffect(() => {
+    const now = c.positions.map((p) => p.symbol);
+    const closed = prevPos.current.filter((s) => !now.includes(s));
+    prevPos.current = now;
+    if (closed.length === 0) return;
+    const symbol = closed[0]!;
+    void journal
+      .list({ challengeId: c.id, symbol })
+      .then((r) => {
+        const latest = r.entries[0];
+        if (latest) setJournalToast(latest);
+      })
+      .catch(() => undefined);
+  }, [c.id, c.positions]);
   const [positionAction, setPositionAction] = useState<"close" | "reverse" | null>(null);
   const positionLock = useRef(false);
   const showToast = (note: { ok: boolean; text: string }) => {
@@ -568,6 +586,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         <PositionsPanel c={c} onState={onState} reload={reload} onNotice={showToast} />
         <CombatLog entries={c.combatLog} />
       </div>
+      {journalToast && <JournalToast entry={journalToast} onClose={() => setJournalToast(null)} />}
       {/* Desktop keeps the meter cards. The desk opens the same numbers from the strip. */}
       {!desk && <PathToFundedPanel c={c} />}
     </main>

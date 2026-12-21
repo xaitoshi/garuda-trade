@@ -70,6 +70,9 @@ import {
   MemorySocialStore,
   PgSocialStore,
   type SocialStore,
+  MemoryJournalStore,
+  PgJournalStore,
+  type JournalStore,
   type TraderStore,
   InMemoryNotificationStore,
   PgNotificationStore,
@@ -130,6 +133,7 @@ let trafficStore: TrafficStore = new InMemoryTrafficStore();
 let traderStore: TraderStore = new InMemoryTraderStore();
 let notificationStore: NotificationStore = new InMemoryNotificationStore();
 let socialStore: SocialStore = new MemorySocialStore();
+let journalStore: JournalStore = new MemoryJournalStore();
 let storage = "memory (state is lost on restart: set DATABASE_URL)";
 let closeDb: () => Promise<void> = async () => {};
 if (env.DATABASE_URL) {
@@ -154,6 +158,7 @@ if (env.DATABASE_URL) {
   traderStore = new PgTraderStore(db);
   notificationStore = new PgNotificationStore(db);
   socialStore = new PgSocialStore(db);
+  journalStore = new PgJournalStore(db);
   closeDb = () => db.close();
   storage = "postgres";
 }
@@ -531,6 +536,7 @@ const app = buildApp({
   traders: traderStore,
   notifications: notificationStore,
   social: { store: socialStore },
+  journal: { store: journalStore },
   miniapp: { origin: miniappOrigin(env, `http://localhost:${port}`) },
   service,
   purchases,

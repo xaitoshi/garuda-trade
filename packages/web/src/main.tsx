@@ -13,6 +13,7 @@ import "./sandbox.css";
 import "./agents.css";
 import "./ceremony.css";
 import "./social.css";
+import "./journal.css";
 import "./landing-dots.css";
 import "./miniapp.css";
 import { App } from "./App";

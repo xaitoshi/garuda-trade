@@ -51,6 +51,7 @@ import { miniappOrigin } from "./farcaster/manifest.js";
 import { MemorySocialStore, type SocialStore } from "./social/store.js";
 import { SocialService, type SocialLimits } from "./social/service.js";
 import { registerSocialRoutes } from "./social/routes.js";
+import { JournalService, MemoryJournalStore, registerJournalRoutes, type JournalStore } from "./journal/index.js";
 
 const tierEnum = z.enum(TIER_IDS as [string, ...string[]]);
 
@@ -267,6 +268,8 @@ export interface AppOptions {
   notifications?: FarcasterRouteOpts["notifications"];
   /** Garuda Social (docs/prd/garuda-social.md, Phase 1). Defaults to memory. Handles are shared with the mini app. */
   social?: { store?: SocialStore; limits?: SocialLimits };
+  /** Private trade journal (docs/prd/trade-journal.md). Defaults to memory. */
+  journal?: { store?: JournalStore };
 }
 
 /** True only when MINIAPP_TRADING_ENABLED is `1` or `true`. Anything else, including unset, is off. */
@@ -323,7 +326,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       reply.header("Vary", "Origin");
       reply.header("Access-Control-Expose-Headers", "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining");
       if (req.method === "OPTIONS") {
-        reply.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+        reply.header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
         reply.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Garuda-Account");
         reply.header("Access-Control-Max-Age", 600);
         return reply.status(204).send();
@@ -366,7 +369,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("preHandler", async (req, reply) => {
     if (!auth) return;
     const path = req.url.split("?")[0]!;
-    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/claim/prepare" || path === "/claim/submit" || path === "/claim/confirm" || path === "/points" || path === "/account" || path.startsWith("/account/");
+    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/claim/prepare" || path === "/claim/submit" || path === "/claim/confirm" || path === "/points" || path === "/account" || path.startsWith("/account/") || path === "/journal" || path.startsWith("/journal/");
     if (!isAccountRoute) return;
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
@@ -1176,6 +1179,24 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       if (!token) return undefined;
       const session = await auth.authenticate(token).catch(() => undefined);
       return session?.wallet;
+    },
+  });
+
+  const journal = new JournalService({
+    store: opts.journal?.store ?? new MemoryJournalStore(),
+    challenges: svc.store,
+    now,
+  });
+  registerJournalRoutes(app, {
+    journal,
+    viewer: async (req) => {
+      if (!auth) {
+        const fromHook = walletOf.get(req);
+        if (fromHook) return fromHook;
+        const h = req.headers["x-garuda-wallet"];
+        return typeof h === "string" && h.length > 0 ? h : undefined;
+      }
+      return walletOf.get(req);
     },
   });
 

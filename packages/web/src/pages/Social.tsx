@@ -5,6 +5,7 @@ import { API_URL } from "../lib/config";
 import { tierDisplayName } from "../lib/knight";
 import { useSession } from "../lib/session";
 import { ChartStyleToggle } from "../components/ChartStyleToggle";
+import { JournalReview } from "../components/JournalReview";
 import {
   ago,
   farcasterIntent,
@@ -368,8 +369,11 @@ function JoinCard({ onJoined }: { onJoined: () => void }) {
   );
 }
 
-function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a thought", prefill, onPrefillDone }: { me: Me; onPosted: (p: Post) => void; parentId?: string; placeholder?: string; prefill?: AttachPrefill | null; onPrefillDone?: () => void }) {
-  const [body, setBody] = useState("");
+function Composer({ me, onPosted, parentId, placeholder = "Share a trade or a thought", prefill, recap, onPrefillDone }: { me: Me; onPosted: (p: Post) => void; parentId?: string; placeholder?: string; prefill?: AttachPrefill | null; recap?: string | null; onPrefillDone?: () => void }) {
+  const [body, setBody] = useState(recap ?? "");
+  useEffect(() => {
+    if (recap) setBody(recap);
+  }, [recap]);
   const [card, setCard] = useState<{ input: CardInput; view: SocialCard } | null>(null);
   const [picking, setPicking] = useState(false);
   const [options, setOptions] = useState<{ trades: AttachableTrade[]; liveTrades: AttachableLiveTrade[]; payouts: PayoutCard[] } | null>(null);
@@ -641,6 +645,7 @@ export function SocialFeed() {
   const { me, reload } = useMe();
   const [params, setParams] = useSearchParams();
   const rawAttach = params.get("attach");
+  const recap = params.get("recap");
   // Left-nav "Post" links to /social?compose=1: focus the composer.
   const wantCompose = params.get("compose") === "1";
   useEffect(() => {
@@ -652,7 +657,7 @@ export function SocialFeed() {
     }
   }, [wantCompose, me?.joined]);
   const prefill = useMemo(() => parseAttachParam(rawAttach), [rawAttach]);
-  const clearPrefill = () => setParams((p) => { const n = new URLSearchParams(p); n.delete("attach"); return n; }, { replace: true });
+  const clearPrefill = () => setParams((p) => { const n = new URLSearchParams(p); n.delete("attach"); n.delete("recap"); return n; }, { replace: true });
   const [tab, setTab] = useState<FeedTab>("for-you");
   const [items, setItems] = useState<Post[]>([]);
   const [next, setNext] = useState<string | null>(null);
@@ -704,7 +709,7 @@ export function SocialFeed() {
           ))}
         </div>
         {signedIn && me && !me.joined && <JoinCard onJoined={reload} />}
-        {signedIn && me?.joined && <Composer me={me} prefill={prefill} onPrefillDone={clearPrefill} onPosted={(p) => setItems((x) => [p, ...x])} />}
+        {signedIn && me?.joined && <Composer me={me} prefill={prefill} recap={recap} onPrefillDone={clearPrefill} onPosted={(p) => setItems((x) => [p, ...x])} />}
         {prefill && !(signedIn && me?.joined) && (
           <div className="so-prefill-hint so-mute" data-testid="prefill-hint">
             Your trade will be attached once you {signedIn ? "pick a handle and join" : "sign in"}.
@@ -726,7 +731,7 @@ export function SocialFeed() {
   );
 }
 
-type ProfileTab = "posts" | "trades" | "payouts";
+type ProfileTab = "posts" | "trades" | "payouts" | "journal";
 
 export function SocialProfile() {
   const { handle = "" } = useParams();
@@ -871,15 +876,18 @@ export function SocialProfile() {
           </section>
         )}
         <div className="so-tabs so-tabs-dark" role="tablist">
-          {(["posts", "trades", "payouts"] as ProfileTab[]).map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)}>
+          {((p?.viewer?.self ? ["posts", "trades", "payouts", "journal"] : ["posts", "trades", "payouts"]) as ProfileTab[]).map((t) => (
+            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "on" : ""} onClick={() => setTab(t)} data-testid={t === "journal" ? "journal-profile-tab" : undefined}>
               {t[0]!.toUpperCase() + t.slice(1)}
+              {t === "journal" && <span className="jnl-lock" title="Only you can see this journal">Private</span>}
             </button>
           ))}
         </div>
         {tab === "posts" && (posts === null ? <div className="so-empty">Loading…</div> : <PostList items={posts} setItems={(f) => setPosts((x) => f(x ?? []))} empty="No posts yet." />)}
         {tab === "trades" && (trades === null ? <div className="so-empty">Loading…</div> : trades.length === 0 ? <div className="so-empty">No closed trades to show.</div> : <div className="so-cards">{trades.map((t) => <TradeCardView key={`${t.accountId ?? ""}:${t.id}:${t.ts}`} c={t} />)}</div>)}
         {tab === "payouts" && (payouts === null ? <div className="so-empty">Loading…</div> : payouts.length === 0 ? <div className="so-empty" data-testid="payouts-empty">No payouts yet. Paid payouts show here once they settle.</div> : <div className="so-cards">{payouts.map((c) => <PayoutCardView key={c.id} c={c} />)}</div>)}
+        {tab === "journal" && p?.viewer?.self && <JournalReview />}
+        {tab === "journal" && p && !p.viewer?.self && <div className="so-empty">This journal is private.</div>}
     </SocialShell>
   );
 }
