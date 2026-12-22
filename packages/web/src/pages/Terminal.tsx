@@ -10,7 +10,7 @@ import { applyTick, breachPrice, changePct } from "../lib/trade";
 import { num, px, pctSigned, usd } from "../lib/format";
 import { knightView } from "../lib/knight";
 import { CANDLE_TF, TF_MS, TF_BARS } from "../lib/timeframes";
-import type { ChallengeState } from "../lib/types";
+import type { Candle, ChallengeState } from "../lib/types";
 import { Gate, Notice } from "../components/Gate";
 import { HudTiles } from "../components/Hud";
 import { DeskStatusBar } from "../components/DeskStatusBar";
@@ -25,6 +25,8 @@ import { BookPanel, type BookView } from "../components/BookPanel";
 import { PositionsPanel } from "../components/Positions";
 import { CombatLog } from "../components/CombatLog";
 import { PathToFundedPanel } from "../components/PathToFunded";
+import { EchoesOverlay } from "../components/EchoesOverlay";
+import { echoesCandleLimit } from "../lib/echoes";
 import { Ascension } from "./Ascension";
 import { PageSkeleton } from "../components/Skeleton";
 
@@ -170,6 +172,8 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   const [tf, setTf] = useState<(typeof CANDLE_TF)[number]>("1h");
   const [reviving, setReviving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [echoesOpen, setEchoesOpen] = useState(false);
+  const [echoBars, setEchoBars] = useState<Candle[]>([]);
 
   const market = usePoll(() => api.market(symbol, 14), POLL.marketMs, symbol);
   // history grows as the user scrolls back: 200 bars first, then more, up to the API's cap
@@ -193,6 +197,19 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   };
   const m = market.data;
   const live = useMemo(() => (shown && m ? applyTick(shown.candles, TF_MS[tf], m.mark, m.fetchedAt) : (shown?.candles ?? [])), [shown, m, tf]);
+  useEffect(() => {
+    if (!echoesOpen) return;
+    let gone = false;
+    void api.candles(symbol, tf, echoesCandleLimit(tf)).then((r) => {
+      if (!gone) setEchoBars(r.candles);
+    }).catch(() => {
+      if (!gone) setEchoBars([]);
+    });
+    return () => {
+      gone = true;
+    };
+  }, [echoesOpen, symbol, tf]);
+  const echoesCandles = echoBars.length >= live.length ? echoBars : live;
 
   const pos = c.positions.find((p) => p.symbol === symbol);
   const marks = useMemo<PriceMark[]>(() => {
@@ -325,6 +342,15 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                     {t}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  className={`echoes-tog${echoesOpen ? " on" : ""}`}
+                  aria-pressed={echoesOpen}
+                  data-testid="echoes-toggle"
+                  onClick={() => setEchoesOpen((v) => !v)}
+                >
+                  Echoes
+                </button>
               </div>
             </div>
           </div>
@@ -346,6 +372,15 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                     {t}
                   </button>
                 ))}
+                <button
+                  type="button"
+                  className={`echoes-tog${echoesOpen ? " on" : ""}`}
+                  aria-pressed={echoesOpen}
+                  data-testid="echoes-toggle-m"
+                  onClick={() => setEchoesOpen((v) => !v)}
+                >
+                  Echoes
+                </button>
               </div>
                 <div className="ohlc">
                   {last && (
@@ -361,6 +396,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                 <div className="chart">
                   <ChartLoader loading={!got} />
                   <PriceChart candles={live} marks={marks} resetKey={histKey} onNeedMore={needMore} orders={chartOrders} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={px} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
+                  {echoesOpen && <EchoesOverlay candles={echoesCandles} symbol={symbol} timeframe={tf} onClose={() => setEchoesOpen(false)} />}
                 </div>
               </>
             )}

@@ -45,6 +45,17 @@ describe("public market routes (web app)", () => {
     expect(b.candles[59].time).toBeGreaterThan(b.candles[58].time);
     expect((await app.inject({ method: "GET", url: "/markets/ETH/candles?tf=2s" })).statusCode).toBe(400);
   });
+
+  it("lets 1h candles go past 1,000 bars for Echoes, and still caps 15m at 1,000", async () => {
+    const hour = (await app.inject({ method: "GET", url: "/markets/BTC/candles?tf=1h&limit=1500" })).json();
+    expect(hour.candles).toHaveLength(1500);
+    const cappedHour = (await app.inject({ method: "GET", url: "/markets/BTC/candles?tf=1h&limit=5000" })).json();
+    expect(cappedHour.candles).toHaveLength(2000);
+    const cappedFast = (await app.inject({ method: "GET", url: "/markets/BTC/candles?tf=15m&limit=1500" })).json();
+    expect(cappedFast.candles).toHaveLength(1000);
+    const chartDefault = (await app.inject({ method: "GET", url: "/markets/ETH/candles?tf=1h&limit=200" })).json();
+    expect(chartDefault.candles).toHaveLength(200);
+  });
 });
 
 describe("CORS", () => {
