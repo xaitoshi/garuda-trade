@@ -1,0 +1,51 @@
+{
+  "expo": {
+    "name": "Garuda",
+    "slug": "garuda-mobile",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "garuda",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#07080a",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "markets.garuda.mobile",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "markets.garuda.mobile",
+      "adaptiveIcon": {
+        "backgroundColor": "#07080a",
+        "foregroundImage": "./assets/images/android-icon-foreground.png",
+        "backgroundImage": "./assets/images/android-icon-background.png",
+        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "output": "static",
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      [
+        "expo-splash-screen",
+        {
+          "backgroundColor": "#07080a",
+          "image": "./assets/images/splash-icon.png",
+          "imageWidth": 180
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true
+    },
+    "extra": {
+      "garudaApiUrl": "https://garuda.markets/api"
+    }
+  }
+}

@@ -1,0 +1,48 @@
+import { useFonts } from "expo-font";
+import { DarkTheme, Stack, ThemeProvider } from "expo-router";
+import * as SplashScreen from "expo-splash-screen";
+import { StatusBar } from "expo-status-bar";
+import { useEffect } from "react";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
+import { SessionProvider } from "../lib/session";
+import { colors } from "../lib/theme";
+
+SplashScreen.preventAutoHideAsync();
+
+const theme = {
+  ...DarkTheme,
+  colors: {
+    ...DarkTheme.colors,
+    background: colors.bg,
+    card: colors.card,
+    text: colors.bone,
+    border: colors.hairline,
+    primary: colors.ember,
+  },
+};
+
+export default function RootLayout() {
+  const [loaded, error] = useFonts({
+    "GeistPixel-Circle": require("../../assets/fonts/GeistPixel-Circle.ttf"),
+  });
+
+  useEffect(() => {
+    if (loaded || error) void SplashScreen.hideAsync();
+  }, [loaded, error]);
+
+  if (!loaded && !error) return null;
+
+  return (
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bg }}>
+      <ThemeProvider value={theme}>
+        <SessionProvider>
+          <StatusBar style="light" />
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
+            <Stack.Screen name="(tabs)" />
+            <Stack.Screen name="index" />
+          </Stack>
+        </SessionProvider>
+      </ThemeProvider>
+    </GestureHandlerRootView>
+  );
+}
