@@ -29,7 +29,7 @@ interface Hit { id: number; side: "k" | "b"; amount: number; from: number }
 export function BattleSlot({ c, symbol }: { c: ChallengeState; symbol: string }) {
   const k = knightView(c);
   const r = c.risk;
-  // the knight dies at whichever floor is nearer: the daily loss line or the max drawdown line (equity based)
+  // HP follows the nearer floor. Daily loss locks the day; max drawdown is the hard breach.
   const dailyHp = 100 - Math.max(0, Math.min(1, r.dailyUsedPct)) * 100;
   const ddHp = 100 - Math.max(0, Math.min(1, r.drawdownUsedPct)) * 100;
   const ddBinds = r.drawdownRemaining < r.dailyRemaining;

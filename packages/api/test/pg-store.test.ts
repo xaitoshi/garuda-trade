@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { createTestDb, stopEmbeddedPostgres } from "@garuda/db";
 import { AuthService, PgAuthStore, PgChallengeStore, buildApp, ChallengeService } from "../src/index.js";
-import { HOUR, breach, makeRig, passEvaluation } from "./helpers.js";
+import { HOUR, breach, dailyLock, makeRig, passEvaluation } from "./helpers.js";
 import { bearer, newWallet, signIn } from "./http-helpers.js";
 
 afterAll(() => stopEmbeddedPostgres());
@@ -138,6 +138,21 @@ describe("PgChallengeStore", () => {
       expect(n).toBe(mem);
       const logs = (await r.t.db.query<{ n: number }>("SELECT count(*)::int AS n FROM combat_log WHERE challenge_id = $1", [c.id])).rows[0]!.n;
       expect(logs).toBeGreaterThan(0);
+    } finally {
+      await r.t.close();
+    }
+  });
+
+  it("persists a daily lock across a restart for the same UTC day", async () => {
+    const r = await rigWithDb();
+    try {
+      const k = await r.svc.create({ tier: "knight", knight: "Sir Lock", wallet: W });
+      await dailyLock(r, k.id);
+      const { svc2 } = await r.restart();
+      const again = await svc2.getState(k.id, { refresh: false });
+      expect(again.status).toBe("active");
+      expect(again.dailyLocked).toBe(true);
+      expect(again.positions).toHaveLength(0);
     } finally {
       await r.t.close();
     }

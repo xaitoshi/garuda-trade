@@ -515,6 +515,11 @@ export class TradingService {
   private async placePaper(actor: TradingActor, order: Omit<SimOrder, "ts"> & { symbol: string }) {
     const rt = await this.paperFor(actor);
     if (rt.risk.status !== "active") throw new ServiceError(409, "account_not_active", `Sandbox account is ${rt.risk.status}`);
+    rt.risk.syncDay(this.now());
+    if (!(order.reduceOnly ?? false) && rt.risk.dailyLocked) {
+      const unlockAt = new Date(rt.risk.dailyLockedUntil(this.now()) ?? this.now()).toISOString();
+      throw new ServiceError(403, "DAILY_LOSS_LOCKED", `Daily loss limit hit. Trading unlocks at 00:00 UTC (${unlockAt}).`, { unlockAt });
+    }
     const symbol = normalizeSymbol(order.symbol);
     if (!isWhitelisted(symbol) && !order.reduceOnly) throw new ServiceError(422, "market_not_whitelisted", `${symbol} is not on the Garuda list`);
     await this.markPaper(rt, symbol);
@@ -598,8 +603,23 @@ export class TradingService {
       flat: rt.account.positions.size === 0,
       gatesMet: progress.daysMet && progress.bestDay.ok,
     });
-    if (events.some((e) => e.type === "breach") && rt.account.positions.size > 0) {
+    if (events.some((e) => e.type === "breach" || e.type === "daily_lock")) {
       this.engine.closeAll(rt.account, this.paperBooks(rt, now), now);
+      rt.risk.syncFinal(rt.account.balance, rt.account.equity(), now);
+    }
+    if (events.some((e) => e.type === "daily_lock") && rt.risk.status === "active") {
+      const again = rt.risk.evaluate({
+        balance: rt.account.balance,
+        equity: rt.account.equity(),
+        now,
+        flat: rt.account.positions.size === 0,
+        gatesMet: false,
+      });
+      events.push(...again);
+      if (again.some((e) => e.type === "breach")) {
+        this.engine.closeAll(rt.account, this.paperBooks(rt, now), now);
+        rt.risk.syncFinal(rt.account.balance, rt.account.equity(), now);
+      }
     }
     return events;
   }

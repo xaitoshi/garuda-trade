@@ -299,6 +299,12 @@ export interface ChallengeState {
   demo: boolean;
   wallet?: string;
   status: RiskSnapshot["status"];
+  /** True while the 3% daily floor has been hit for the current UTC day. */
+  dailyLocked: boolean;
+  /** ISO timestamp of the next 00:00 UTC while daily-locked; otherwise null. */
+  dailyLockedUntil: string | null;
+  /** ISO timestamp of the next 00:00 UTC daily reset. Always present. */
+  nextDailyResetAt: string;
   /** Funded accounts only: active, dormant (90 days idle) or archived (365 days dormant). */
   lifecycle: Lifecycle;
   lastActivityAt: number;
@@ -1129,10 +1135,25 @@ export class ChallengeService {
       // the challenge is over: resting orders can never fill now, so they are cancelled rather than left hanging
       for (const o of ch.account.openOrders()) this.engine.cancel(ch.account, o.id, t);
     }
-    if (events.some((e) => e.type === "breach")) {
+    if (events.some((e) => e.type === "daily_lock" || e.type === "breach")) {
       const forced = this.engine.closeAll(ch.account, this.booksForClose(ch, t), t);
       combat.push(...this.logFills(ch, forced));
       ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
+    }
+    // Flatten slippage can still push equity through the static floor after a daily lock.
+    if (events.some((e) => e.type === "daily_lock") && ch.risk.status === "active") {
+      const flat = ch.account.positions.size === 0;
+      const again = ch.risk.evaluate({ balance: ch.account.balance, equity: ch.account.equity(), now: t, flat, gatesMet: false });
+      for (const e of again) combat.push(riskEventToCombat(ctx, e));
+      ch.combatLog.push(...again.map((e) => riskEventToCombat(ctx, e)));
+      ch.riskEvents.push(...again);
+      events.push(...again);
+      if (again.some((e) => e.type === "breach")) {
+        ch.breachAt = t;
+        const forced = this.engine.closeAll(ch.account, this.booksForClose(ch, t), t);
+        combat.push(...this.logFills(ch, forced));
+        ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
+      }
     }
     return { events, combat };
   }
@@ -1233,6 +1254,10 @@ export class ChallengeService {
     const snaps = await this.refresh(ch);
     if (ch.risk.status !== "active") {
       throw new ServiceError(409, "challenge_not_active", `challenge became ${ch.risk.status} before the order`);
+    }
+    if (!reduceOnly && ch.risk.dailyLocked) {
+      const unlockAt = new Date(ch.risk.dailyLockedUntil(this.now()) ?? this.now()).toISOString();
+      throw new ServiceError(403, "DAILY_LOSS_LOCKED", `Daily loss limit hit. Trading unlocks at 00:00 UTC (${unlockAt}).`, { unlockAt });
     }
 
     // Any order attempt is activity; a Dormant account wakes for free (rulebook section 18).
@@ -1391,8 +1416,8 @@ export class ChallengeService {
       });
     } catch (e) {
       // The close already filled. A breach discovered while opening the other side must not look like a successful reverse.
-      if (e instanceof ServiceError && e.code === "challenge_not_active") {
-        return this.reverseView(ch, symbol, { reason: "challenge_not_active", closed: true, fromSide, toSide, size });
+      if (e instanceof ServiceError && (e.code === "challenge_not_active" || e.code === "DAILY_LOSS_LOCKED")) {
+        return this.reverseView(ch, symbol, { reason: e.code === "DAILY_LOSS_LOCKED" ? "DAILY_LOSS_LOCKED" : "challenge_not_active", closed: true, fromSide, toSide, size });
       }
       throw e;
     }
@@ -2105,6 +2130,13 @@ export class ChallengeService {
     const equity = a.equity();
     const gross = a.grossNotional();
     const snapNow = this.now();
+    // Unlock at 00:00 UTC even if no tick has landed yet, then snapshot.
+    const rolled = ch.risk.syncDay(snapNow);
+    if (rolled.length) {
+      const ctx = { knight: ch.knight, startingBalance: ch.account.startingBalance };
+      for (const e of rolled) ch.combatLog.push(riskEventToCombat(ctx, e));
+      ch.riskEvents.push(...rolled);
+    }
     // Keep the risk snapshot consistent with the ledger even between evaluations.
     const risk = ch.risk.snapshot(snapNow);
     return {
@@ -2118,6 +2150,9 @@ export class ChallengeService {
       demo: ch.tier === "demo",
       wallet: ch.wallet,
       status: ch.risk.status,
+      dailyLocked: risk.dailyLocked,
+      dailyLockedUntil: risk.dailyLockedUntil === null ? null : new Date(risk.dailyLockedUntil).toISOString(),
+      nextDailyResetAt: new Date(risk.nextDailyResetAt).toISOString(),
       lifecycle: ch.lifecycle,
       lastActivityAt: ch.lastActivityAt,
       dormantSince: ch.dormantSince,

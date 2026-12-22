@@ -179,10 +179,9 @@ export function ChallengeRules() {
       <ScalingTable table={scaling.table} />
       <h2>The two limits</h2>
       <ul>
-        <li>Daily loss is {daily} of your start of day balance, reset at 00:00 UTC, and checked against equity.</li>
-        <li>Max drawdown is {dd} of the starting balance. It is static and never trails.</li>
-        <li>If equity touches either floor, even for a moment, positions close and the account ends. The knight becomes Wounded.</li>
-        <li>You never owe trading losses. A breach only ends that account.</li>
+        <li>Daily loss is {daily} of your start of day balance, reset at 00:00 UTC, and checked against equity. Hitting it flattens open positions and locks new opens until 00:00 UTC. The account stays alive.</li>
+        <li>Max drawdown is {dd} of the starting balance. It is static and never trails. Hitting it is the hard breach: positions close and the knight becomes Wounded.</li>
+        <li>You never owe trading losses. A max-drawdown breach only ends that account.</li>
       </ul>
       <h2 id="api">Sandbox and API</h2>
       <p data-testid="rules-api">

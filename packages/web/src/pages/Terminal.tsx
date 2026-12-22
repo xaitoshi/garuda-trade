@@ -4,13 +4,13 @@ import { api, ApiError, errorText, isTransient } from "../lib/api";
 import { fundedTerminalUrl } from "../lib/desk";
 import { useTerminalHost } from "../lib/terminalHost";
 import { POLL } from "../lib/config";
-import { useMedia, usePoll } from "../lib/hooks";
+import { useMedia, useNow, usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { chartBracket } from "../lib/bracketPnl";
 import { bracketRejectMessage, entryAnchor, entryBracketSideOk, parsePendingId, pendingLines, positionBracketPriceOk } from "../lib/dragBracket";
 import { EVAL_TARGET_LABEL, evalPassTargetForAccount, evalTargetAccountFromChallenge, evalTargetTitle } from "../lib/evalPassTarget";
 import { applyTick, breachPrice, changePct } from "../lib/trade";
-import { closedText, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
+import { closedText, hms, msToUtcReset, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
 import { knightView, tierDisplayName } from "../lib/knight";
 import { CANDLE_TF, TF_MS, TF_BARS } from "../lib/timeframes";
 import type { ChallengeState } from "../lib/types";
@@ -177,6 +177,14 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     setSheet(true);
   };
   const mobile = useMedia("(max-width:820px)") || desk;
+  const now = useNow(1000);
+  const locked = Boolean(c.dailyLocked || c.risk.dailyLocked);
+  const unlockMs = msToUtcReset(now);
+  useEffect(() => {
+    if (!locked) return;
+    if (unlockMs > 0) return;
+    void reload();
+  }, [locked, unlockMs, reload]);
   // Side book only. Phones and the Farcaster desk already switch Chart / Order Book / Recent Trades, and that is left alone.
   const [bookOpen, setBookOpen] = useState(readBookOpen);
   const setBook = (open: boolean) => {
@@ -459,6 +467,13 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         </div>
       )}
       <LevelUpCelebration c={c} />
+      {locked && (
+        <div className="banner" data-testid="daily-lock-banner" title="Daily loss resets at 00:00 UTC. Hitting the 3% daily floor flattens open positions and locks trading until 00:00 UTC — your account stays alive unless you hit the 6% Max Drawdown.">
+          <span>
+            Daily loss limit hit — trading unlocks in <b className="mono">{hms(unlockMs)}</b> (00:00 UTC)
+          </span>
+        </div>
+      )}
       {desk && <DeskStatusBar c={c} />}
       <div className="t-top">
         <BattleSlot c={c} symbol={symbol} />

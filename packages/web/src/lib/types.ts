@@ -38,7 +38,7 @@ export interface Order {
 
 export interface CombatEntry {
   ts: number;
-  kind: "strike" | "scorch" | "advance" | "warning" | "breach" | "pass" | "dawn" | "tribute";
+  kind: "strike" | "scorch" | "advance" | "warning" | "breach" | "pass" | "dawn" | "tribute" | "lock";
   text: string;
   amount?: number;
 }
@@ -75,6 +75,9 @@ export interface Risk {
   targetProgressPct: number | null;
   profitLoss: number;
   msUntilReset: number;
+  dailyLocked?: boolean;
+  dailyLockedUntil?: number | null;
+  nextDailyResetAt?: number;
   breach?: Breach;
 }
 
@@ -99,6 +102,9 @@ export interface ChallengeState {
   demo: boolean;
   wallet?: string;
   status: Status;
+  dailyLocked?: boolean;
+  dailyLockedUntil?: string | null;
+  nextDailyResetAt?: string;
   lifecycle: Lifecycle;
   lastActivityAt: number;
   payoutsEnabled: boolean;
