@@ -354,7 +354,7 @@ export function Admin() {
                     <td>{usd(c.accountSize)}</td>
                     <td>{pct(c.closedProfitPct, 1)}</td>
                     <td>{c.tradingDays}</td>
-                    <td>{c.bestDayShare === null ? "—" : pct(c.bestDayShare, 0)}</td>
+                    <td>{c.tier === "pixel_knight" ? "None" : c.bestDayShare === null ? "—" : pct(c.bestDayShare, 0)}</td>
                     <td>{pct(c.drawdownUsedPct, 0)}</td>
                     <td>{when(c.passedAt)}</td>
                     <td>{when(c.claimedAt)}</td>

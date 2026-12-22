@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { CHALLENGE_FEES_USD, FakeUsdc } from "@garuda/chain";
-import { drawdownFloor, isScalingTier, targetEquity } from "@garuda/risk-engine";
+import { DEFAULT_PAYOUT_POLICY, drawdownFloor, isScalingTier, targetEquity } from "@garuda/risk-engine";
 import {
   ClaimCodeService,
   InMemoryClaimStore,
@@ -15,7 +15,7 @@ import {
   pixelKnightSaleConfig,
   type SaleConfig,
 } from "../src/index.js";
-import { makeRig, passEvaluation } from "./helpers.js";
+import { DAY, makeRig, passEvaluation } from "./helpers.js";
 import { WALLET_A, earn, makePayoutRig } from "./payout-helpers.js";
 
 const W = (i: number) => `Wallet${String(i).padStart(4, "0")}`.padEnd(44, "1");
@@ -151,5 +151,53 @@ describe("Pixel Knight codes and funded account", () => {
     expect(after.tier).toBe("pixel_knight");
     expect(after.account.startingBalance).toBe(1_000);
     expect(after.scaling).toBeNull();
+  });
+
+  it("passes eval and is payout-eligible with 100% of profit on a single day; Squire still enforces the best-day rule", async () => {
+    const r = makeRig();
+    const pk = await r.svc.create({ tier: "pixel_knight", wallet: WALLET_A, knight: "Pip" });
+    const size = Math.round((1_000 * 2400) / 25_000);
+    const trip = async (id: string, move: number, sz: number) => {
+      const b = await r.svc.placeOrder(id, { symbol: "SOL", side: "buy", size: sz, type: "market" });
+      if (!b.accepted) throw new Error(`buy rejected: ${b.reason}`);
+      r.market.setMove("SOL", move);
+      const s = await r.svc.placeOrder(id, { symbol: "SOL", side: "sell", size: sz, type: "market", reduceOnly: true });
+      r.market.setMove("SOL", 0);
+      if (!s.accepted) throw new Error(`sell rejected: ${s.reason}`);
+      return s.state;
+    };
+    let st = await trip(pk.id, 0.02, size);
+    r.clock.t += DAY;
+    st = await trip(pk.id, 0, size);
+    r.clock.t += DAY;
+    st = await trip(pk.id, 0, size);
+    expect(st.pathToFunded).toMatchObject({ targetMet: true, flat: true, daysMet: true });
+    expect(st.pathToFunded!.bestDay.share).toBeGreaterThan(0.99);
+    expect(st.pathToFunded!.bestDay.maxShare).toBe(1);
+    expect(st.pathToFunded!.bestDay.ok).toBe(true);
+    expect(st.status).toBe("passed");
+
+    const sq = await r.svc.create({ tier: "squire", wallet: WALLET_A, knight: "Sq" });
+    const sqSize = Math.round((5_000 * 2400) / 25_000);
+    let sqSt = await trip(sq.id, 0.02, sqSize);
+    r.clock.t += DAY;
+    sqSt = await trip(sq.id, 0, sqSize);
+    r.clock.t += DAY;
+    sqSt = await trip(sq.id, 0, sqSize);
+    expect(sqSt.pathToFunded).toMatchObject({ targetMet: true, flat: true, daysMet: true });
+    expect(sqSt.pathToFunded!.bestDay.ok).toBe(false);
+    expect(sqSt.status).toBe("active");
+
+    const pay = makePayoutRig({ deps: { payoutPolicy: DEFAULT_PAYOUT_POLICY } });
+    const fundedPk = await pay.svc.create({ tier: "pixel_knight", stage: "funded", wallet: WALLET_A, knight: "Pip" });
+    for (let i = 0; i < 8; i++) await earn(pay, fundedPk.id, { size: 8, move: 0.05 });
+    const pkQuote = await pay.svc.payoutQuote(fundedPk.id);
+    expect(pkQuote.eligible).toBe(true);
+    expect(pkQuote.reason).toBeUndefined();
+
+    const fundedSq = await pay.svc.create({ tier: "squire", stage: "funded", wallet: WALLET_A, knight: "Sq" });
+    for (let i = 0; i < 8; i++) await earn(pay, fundedSq.id, { size: 40, move: 0.05 });
+    const sqQuote = await pay.svc.payoutQuote(fundedSq.id);
+    expect(sqQuote).toMatchObject({ eligible: false, reason: "best_day_rule" });
   });
 });

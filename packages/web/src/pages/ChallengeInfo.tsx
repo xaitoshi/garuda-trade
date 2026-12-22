@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../lib/session";
 import { pct, usd } from "../lib/format";
-import { COMMON_RULES, SCALING_RULES, TIER_ORDER, TIERS } from "@garuda/rules";
+import { COMMON_RULES, SCALING_RULES, TIER_ORDER, TIERS, bestDayMaxShareForTier } from "@garuda/rules";
 import { fallbackScalingTable } from "../lib/knight";
 import type { Rules, TierSpec } from "../lib/types";
 
@@ -106,7 +106,7 @@ export function ChallengeRules() {
     <Shell
       kicker="Rules"
       title="Challenge rules."
-      lead="One step evaluation. Every tier is open to buy and the same percentages apply at every size. Meet the four Path to Funded requirements without breaking either equity limit, claim your funded account, then level it up."
+      lead="One step evaluation. Every tier is open to buy and the same percentages apply at every size. Meet the Path to Funded requirements without breaking either equity limit, claim your funded account, then level it up. Pixel Knight has no best-day rule."
     >
       <h2>Tiers</h2>
       <div className="table-scroll">
@@ -120,6 +120,7 @@ export function ChallengeRules() {
             <th>Daily loss</th>
             <th>Max drawdown</th>
             <th>Split</th>
+            <th>Best day</th>
             <th>Access</th>
           </tr>
         </thead>
@@ -136,6 +137,7 @@ export function ChallengeRules() {
                 <td>{daily}</td>
                 <td>{dd} static</td>
                 <td>{t.payouts ? split : "None"}</td>
+                <td>{bestDayMaxShareForTier(id) >= 1 ? "None" : best}</td>
                 <td>Open to all</td>
               </tr>
             );
@@ -146,19 +148,19 @@ export function ChallengeRules() {
       <h2>How a challenge works</h2>
       <ul>
         <li>Pay the fee in USDC, or start the free demo. Every paid challenge opens your challenge account with a knight of that tier: a Paladin challenge opens a Paladin account.</li>
-        <li>Pixel Knight passes into a funded $1,000 account. It keeps the 80% split and does not level up to Squire.</li>
+        <li>Pixel Knight passes into a funded $1,000 account. It keeps the 80% split, does not level up to Squire, and has no best-day consistency rule.</li>
         <li>There is no time limit. Trade until you meet every requirement below, or until a limit ends the account.</li>
       </ul>
       <h2 id="path-to-funded">Path to funded</h2>
-      <p>You pass when all four requirements are met at the same time. Passing does not change your knight's tier or level. It earns the right to claim a funded account at Lv.1 of the same tier.</p>
+      <p>You pass when every requirement for your tier is met at the same time. Passing does not change your knight's tier or level. It earns the right to claim a funded account at Lv.1 of the same tier. Pixel Knight skips the best day rule.</p>
       <ol className="ptf-rules" data-testid="path-to-funded-rules">
         <li><b>Profit target on closed trades.</b> Your closed balance must reach {target} above the starting balance. Open profit does not count, so a floating spike never passes.</li>
         <li><b>Be flat to pass.</b> Close every position. Garuda never closes positions for you on a pass.</li>
         <li><b>At least {minDays} trading days.</b> A UTC day counts when you open or close at least one position. The days do not need to be in a row, so hitting {target} on day one is not enough.</li>
-        <li><b>Best day rule.</b> Your best single UTC day can be at most {best} of the total profit from all your profitable days. Losing days are ignored. This never ends the account: if one day is too big, keep trading until the profit is spread out.</li>
-        <li><b>Claim your funded account.</b> Once 1 to 4 are met, press Claim. Nothing opens on its own.</li>
+        <li><b>Best day rule.</b> On Squire, Knight, Paladin, Ascended and Demo, your best single UTC day can be at most {best} of the total profit from all your profitable days. Losing days are ignored. This never ends the account: if one day is too big, keep trading until the profit is spread out. Pixel Knight has no best day rule.</li>
+        <li><b>Claim your funded account.</b> Once the pass requirements are met, press Claim. Nothing opens on its own.</li>
         <li><b>Risk review, about one business day.</b> Garuda checks for hedging across accounts or outside Garuda, collusion, feed or latency exploits, account sharing, and all in lottery style cycling. Approval opens the funded account. No identity documents are required.</li>
-        <li><b>First payout on demand.</b> Once funded and in profit, with every position closed, at least {usd(common.minPayoutUsd)} due to you, and the best day rule met for the payout cycle, request a payout. There is no waiting period.</li>
+        <li><b>First payout on demand.</b> Once funded and in profit, with every position closed and at least {usd(common.minPayoutUsd)} due to you, request a payout. Squire, Knight, Paladin and Ascended also need the best day rule met for the payout cycle. Pixel Knight does not. There is no waiting period.</li>
       </ol>
       <ul>
         <li>The funded account opens at Lv.1 of its tier, at the same starting balance, with no profit target, and stays bound to your knight. Challenge profit is never paid out or carried over.</li>
@@ -189,7 +191,7 @@ export function ChallengeRules() {
       <h2>Payouts and revive</h2>
       <ul>
         <li>Funded accounts keep {split} of profit, paid in USDC. The minimum payout is {usd(common.minPayoutUsd)}.</li>
-        <li>Requests up to $500 are approved automatically. Larger ones wait for review. All positions must be closed, the best day rule must hold since your last payout, and each payout sweeps the full profit.</li>
+        <li>Requests up to $500 are approved automatically. Larger ones wait for review. All positions must be closed, each payout sweeps the full profit, and Squire through Ascended also need the best day rule since the last payout. Pixel Knight has no best day rule.</li>
         <li>A Wounded knight can be revived at 20% off the same tier fee, up to 3 times, 24 hours after the breach. Revive starts a new challenge, not the old account.</li>
         <li>Demo has the same risk rules, no knight and no payouts.</li>
       </ul>
@@ -276,11 +278,11 @@ export function ChallengeFaq() {
     ],
     [
       "When do I get a funded account?",
-      `You pass when four things are true at once: your closed balance is up ${pct(common.profitTargetPct, 0)} (open profit does not count), you have no open positions, you traded on at least ${common.minTradingDays ?? 3} UTC days, and your best day is no more than ${pct(common.bestDayMaxShare ?? 0.5, 0)} of your profitable days. Then you claim the funded account and Garuda runs a risk review that takes about one business day. Approval opens the funded account at Lv.1 of your tier, at the same starting balance. No identity documents are required.`,
+      `You pass when these are true at once: your closed balance is up ${pct(common.profitTargetPct, 0)} (open profit does not count), you have no open positions, and you traded on at least ${common.minTradingDays ?? 3} UTC days. Squire, Knight, Paladin, Ascended and Demo also need the best day at no more than ${pct(common.bestDayMaxShare ?? 0.5, 0)} of profitable days. Pixel Knight has no best day rule. Then you claim the funded account and Garuda runs a risk review that takes about one business day. Approval opens the funded account at Lv.1 of your tier, at the same starting balance. No identity documents are required.`,
     ],
     [
       "Does passing pay me anything?",
-      `No. The challenge is the test, so challenge profit is never paid out or carried over. The ${pct(common.profitSplit, 0)} split applies to profit you make on the funded account, and you can request your first payout as soon as you are funded and in profit, with positions closed and the best day rule met. There is no waiting period.`,
+      `No. The challenge is the test, so challenge profit is never paid out or carried over. The ${pct(common.profitSplit, 0)} split applies to profit you make on the funded account, and you can request your first payout as soon as you are funded and in profit, with positions closed. Squire through Ascended also need the best day rule met. Pixel Knight does not. There is no waiting period.`,
     ],
     [
       "What is the difference between demo and paid?",
@@ -288,7 +290,7 @@ export function ChallengeFaq() {
     ],
     [
       "How do payouts work?",
-      `Funded accounts keep ${split} of profit, paid in USDC. The minimum payout is ${usd(min)}. Requests up to ${usd(auto)} are approved automatically; larger ones wait for review. All positions must be closed, the best day rule must hold since your last payout, and each payout sweeps the full profit and resets the balance to the account size.`,
+      `Funded accounts keep ${split} of profit, paid in USDC. The minimum payout is ${usd(min)}. Requests up to ${usd(auto)} are approved automatically; larger ones wait for review. All positions must be closed, each payout sweeps the full profit and resets the balance to the account size, and Squire through Ascended also need the best day rule since the last payout. Pixel Knight has no best day rule.`,
     ],
     [
       "How does my funded account grow?",

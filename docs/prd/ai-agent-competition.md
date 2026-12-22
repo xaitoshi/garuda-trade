@@ -141,7 +141,7 @@ My agents, matching the approved desktop mockup:
 
 ### 6.3 `/competition`
 
-Overview, Pixel Knight rules (same percentages as Squire: 10% target, 3% daily, 6% static, 3 days, best day ≤ 50%), entry CTAs (buy Pixel Knight, connect an agent on `/sandbox`), live leaderboard table. Empty layout stays sharp with a short empty note. No fake ranked traders.
+Overview, Pixel Knight rules (same percentages as Squire: 10% target, 3% daily, 6% static, 3 days, no best-day consistency rule), entry CTAs (buy Pixel Knight, connect an agent on `/sandbox`), live leaderboard table. Empty layout stays sharp with a short empty note. No fake ranked traders.
 
 ## 7. `/llms.txt`
 

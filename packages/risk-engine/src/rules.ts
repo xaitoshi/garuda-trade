@@ -29,11 +29,13 @@ export {
   TIER_IDS,
   TIER_ORDER,
   TIERS,
+  bestDayMaxShareForTier,
+  bestDayRuleEnabled,
   cents,
   publishedRules,
 } from "@garuda/rules";
 
-import { COMMON_RULES, TIERS, cents, type TierId } from "@garuda/rules";
+import { COMMON_RULES, TIERS, bestDayMaxShareForTier, cents, type TierId } from "@garuda/rules";
 
 export type Stage = "evaluation" | "funded";
 
@@ -45,7 +47,7 @@ export interface RiskLimits {
   profitTargetPct: number | null;
   /** Path to Funded (evaluation): minimum UTC trading days before a pass. */
   minTradingDays: number;
-  /** Path to Funded: best-day consistency share (soft gate on pass and on payouts). */
+  /** Path to Funded: best-day consistency share (soft gate on pass and on payouts). 1 or more disables the gate. */
   bestDayMaxShare: number;
   warningLevels: readonly number[];
 }
@@ -62,7 +64,7 @@ export function limitsForTier(tier: TierId, stage: Stage = "evaluation", size?: 
     maxDrawdownPct: COMMON_RULES.maxDrawdownPct,
     profitTargetPct: stage === "evaluation" ? COMMON_RULES.profitTargetPct : null,
     minTradingDays: COMMON_RULES.minTradingDays,
-    bestDayMaxShare: COMMON_RULES.bestDayMaxShare,
+    bestDayMaxShare: bestDayMaxShareForTier(tier),
     warningLevels: COMMON_RULES.warningLevels,
   };
 }

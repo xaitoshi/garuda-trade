@@ -117,7 +117,9 @@ export function DeskStatusBar({ c }: { c: ChallengeState }) {
           {p && (
             <>
               <div className="desk-row"><span>Trading days</span><b>{Math.min(p.tradingDays, p.minTradingDays)} / {p.minTradingDays}</b></div>
-              <div className="desk-row"><span>Best day</span><b>{p.bestDay.share === null ? "No profit yet" : `${pct(p.bestDay.share, 0)} of ${pct(p.bestDay.maxShare, 0)}`}</b></div>
+              {p.bestDay.maxShare < 1 && (
+                <div className="desk-row"><span>Best day</span><b>{p.bestDay.share === null ? "No profit yet" : `${pct(p.bestDay.share, 0)} of ${pct(p.bestDay.maxShare, 0)}`}</b></div>
+              )}
               <div className="desk-row"><span>Open positions</span><b>{p.flat ? "Flat" : `${p.openPositions} open`}</b></div>
             </>
           )}

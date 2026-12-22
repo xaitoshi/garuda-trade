@@ -589,6 +589,7 @@ export class TradingService {
       balance: rt.account.balance,
       openPositions: rt.account.positions.size,
       ledger,
+      bestDayMaxShare: rt.risk.limits.bestDayMaxShare,
     });
     const events = rt.risk.evaluate({
       balance: rt.account.balance,

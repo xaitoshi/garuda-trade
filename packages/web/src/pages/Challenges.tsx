@@ -9,7 +9,7 @@ import { useSession } from "../lib/session";
 import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
 import { eligibilityFor } from "../lib/eligibility";
 import { artKey, levelName, levelOfTier, randomKnightName, type ArtKey } from "../lib/knight";
-import { PAID_TIER_ORDER } from "@garuda/rules";
+import { PAID_TIER_ORDER, bestDayMaxShareForTier } from "@garuda/rules";
 import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../lib/tierFacts";
 import { pct, shortAddr, usd } from "../lib/format";
 import { squireLaunch } from "../lib/squire";
@@ -208,7 +208,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
               dailyLossPct: common.dailyLossPct,
               profitSplit: common.profitSplit,
               minTradingDays: common.minTradingDays,
-              bestDayMaxShare: common.bestDayMaxShare,
+              bestDayMaxShare: bestDayMaxShareForTier(t),
               maxLeverage: maxPublishedLeverage(rules.markets),
             };
             const headlines = tierHeadlines(input);

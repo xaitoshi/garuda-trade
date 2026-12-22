@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { COMMON_RULES, TIERS, type TierId } from "@garuda/risk-engine";
+import { COMMON_RULES, TIERS, bestDayMaxShareForTier, type TierId } from "@garuda/risk-engine";
 import { ChallengeService, ServiceError } from "../service.js";
 import type { ApiKeyRecord } from "../trading/keys.js";
 import type { TradingService } from "../trading/service.js";
@@ -72,7 +72,7 @@ export class AgentService {
         dailyLossPct: COMMON_RULES.dailyLossPct,
         maxDrawdownPct: COMMON_RULES.maxDrawdownPct,
         minTradingDays: COMMON_RULES.minTradingDays,
-        bestDayMaxShare: COMMON_RULES.bestDayMaxShare,
+        bestDayMaxShare: bestDayMaxShareForTier("pixel_knight"),
       },
       entry: "Buy a Pixel Knight evaluation, create an agent on /sandbox, then enroll it. Enrolled accounts trade only through MCP or REST.",
     };

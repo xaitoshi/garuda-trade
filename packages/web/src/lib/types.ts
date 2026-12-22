@@ -244,7 +244,7 @@ export interface TierSpec {
 
 export interface Rules {
   common: { profitTargetPct: number; dailyLossPct: number; maxDrawdownPct: number; profitSplit: number; minPayoutUsd: number; minTradingDays?: number; bestDayMaxShare?: number };
-  pathToFunded?: { minTradingDays: number; bestDayMaxShare: number; riskReview: "auto" | "manual"; riskReviewTarget: string; payoutWaitingPeriodDays: number };
+  pathToFunded?: { minTradingDays: number; bestDayMaxShare: number; bestDayMaxShareByTier?: Partial<Record<TierId, number>>; riskReview: "auto" | "manual"; riskReviewTarget: string; payoutWaitingPeriodDays: number };
   tiers: Record<TierId, TierSpec>;
   fees: { takerFeeRate: number; makerFeeRate: number };
   markets: { symbol: string; class: string; maxLeverage: number; evalOnly?: boolean }[];

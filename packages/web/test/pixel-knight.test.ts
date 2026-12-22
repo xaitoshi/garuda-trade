@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COMMON_RULES, PAID_TIER_ORDER, TIER_ORDER, TIERS } from "@garuda/rules";
+import { COMMON_RULES, PAID_TIER_ORDER, TIER_ORDER, TIERS, bestDayMaxShareForTier } from "@garuda/rules";
 import { artKey, knightCardSrc, knightSrc, knightView, levelOfTier, tierDisplayName } from "../src/lib/knight";
 import { soldOutRefundMessage } from "../src/lib/usePurchase";
 import { demoVersusPaidCopy } from "../src/pages/ChallengeInfo";
@@ -41,5 +41,10 @@ describe("Pixel Knight on the web", () => {
     expect(soldOutRefundMessage("pixel_knight")).toBe("Pixel Knight sold out before your payment landed. Your payment is recorded and will be refunded to your wallet.");
     expect(soldOutRefundMessage("squire")).toMatch(/^Squire sold out/);
     expect(demoVersusPaidCopy({ demoSize: 5_000, pixelFee: 10, pixelSize: 1_000, squireFee: 39, squireSize: 5_000, ascendedFee: 200, ascendedSize: 25_000 })).toMatch(/\$10 for a \$1,000 Pixel Knight account, then \$39 for a \$5,000 Squire/);
+  });
+
+  it("has no best-day consistency rule, unlike Squire", () => {
+    expect(bestDayMaxShareForTier("pixel_knight")).toBe(1);
+    expect(bestDayMaxShareForTier("squire")).toBe(COMMON_RULES.bestDayMaxShare);
   });
 });

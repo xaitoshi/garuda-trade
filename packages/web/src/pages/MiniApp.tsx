@@ -171,7 +171,7 @@ export function MiniPayout({ id }: { id: string }) {
   );
 }
 
-type Eval = { closedProfit: number; targetProfit: number; flat: boolean; tradingDays: number; minTradingDays: number; bestDayShare: number | null; eligible: boolean };
+type Eval = { closedProfit: number; targetProfit: number; flat: boolean; tradingDays: number; minTradingDays: number; bestDayShare: number | null; bestDayMaxShare?: number; eligible: boolean };
 type Funded = { label: string; profitSinceLevel: number; profitTarget: number; payoutsSinceLevel: number; payoutsNeeded: number; atCap: boolean; nextLabel?: string };
 type Progress = { knight: string; tier: string; stageLabel: string; accountSize: number; evaluation?: Eval; funded?: Funded } | null;
 
@@ -190,7 +190,9 @@ export function MiniProgress({ id }: { id: string }) {
             <div className="rowline"><span>Closed profit</span><b>{usd(c.evaluation.closedProfit)} / {usd(c.evaluation.targetProfit).replace("+", "")}</b></div>
             <div className="rowline"><span>Flat</span><b>{c.evaluation.flat ? "Yes" : "No"}</b></div>
             <div className="rowline"><span>Trading days</span><b>{c.evaluation.tradingDays} / {c.evaluation.minTradingDays}</b></div>
-            <div className="rowline"><span>Best day</span><b>{c.evaluation.bestDayShare === null ? "—" : `${(c.evaluation.bestDayShare * 100).toFixed(1)}%`}</b></div>
+            {(c.evaluation.bestDayMaxShare ?? 0.5) < 1 && (
+              <div className="rowline"><span>Best day</span><b>{c.evaluation.bestDayShare === null ? "—" : `${(c.evaluation.bestDayShare * 100).toFixed(1)}%`}</b></div>
+            )}
             <div className="rowline"><span>Eligible</span><b>{c.evaluation.eligible ? "Yes" : "Not yet"}</b></div>
           </div>
         </>

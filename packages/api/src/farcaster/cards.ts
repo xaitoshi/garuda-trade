@@ -1,4 +1,4 @@
-import { correctionsFromAdjustments, dailyLedger, fundedProgress, isScalingTier, levelProgress, type FundedProgress } from "@garuda/risk-engine";
+import { correctionsFromAdjustments, dailyLedger, fundedProgress, isScalingTier, levelProgress, limitsForTier, type FundedProgress } from "@garuda/risk-engine";
 import type { Fill, Order } from "@garuda/sim-engine";
 import type { Challenge } from "../store.js";
 import type { Payout } from "../payouts.js";
@@ -86,6 +86,7 @@ export interface ProgressCard {
     daysMet: boolean;
     bestDayShare: number | null;
     bestDayMet: boolean;
+    bestDayMaxShare: number;
     eligible: boolean;
   };
   funded?: {
@@ -318,6 +319,7 @@ function evaluationView(c: Challenge): ProgressCard["evaluation"] {
     balance: c.account.balance,
     openPositions: c.account.positions.size,
     ledger: dailyLedger(c.account.fills, c.account.fundingPayments, undefined, correctionsFromAdjustments(c.account.adjustments)),
+    bestDayMaxShare: limitsForTier(c.tier, c.stage, c.account.startingBalance).bestDayMaxShare,
   });
   return {
     closedProfit: round2(progress.closedProfit),
@@ -329,6 +331,7 @@ function evaluationView(c: Challenge): ProgressCard["evaluation"] {
     daysMet: progress.daysMet,
     bestDayShare: progress.bestDay.share === null ? null : round2(progress.bestDay.share),
     bestDayMet: progress.bestDay.ok,
+    bestDayMaxShare: progress.bestDay.maxShare,
     eligible: progress.eligible,
   };
 }

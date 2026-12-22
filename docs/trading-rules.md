@@ -53,7 +53,7 @@ Choose your tier and pay the challenge fee in USDC. A knight NFT of that tier is
 Reach the profit target on closed trades over at least 3 trading days while staying within the drawdown limits. No time limit. **(Path to Funded, Section 9; in line with FTMO, OWNIT and HyroTrader)**
 
 ### Step 3: Pass
-Meet all four pass requirements (Section 9) without breaching any equity limit: closed profit target, flat book, 3 trading days, best-day rule. The challenge passes. Nothing is closed for you, and the knight's tier and level do not change. **(Path to Funded)**
+Meet the pass requirements (Section 9) without breaching any equity limit: closed profit target, flat book, 3 trading days, and (except Pixel Knight) the best-day rule. The challenge passes. Nothing is closed for you, and the knight's tier and level do not change. **(Path to Funded)**
 
 ### Step 4: Claim, then review
 Press Claim on the passed challenge. Garuda runs a risk review that takes about one business day. No identity documents are required. **(Path to Funded)**
@@ -61,7 +61,7 @@ Press Claim on the passed challenge. Garuda runs a risk review that takes about 
 ### Step 5: Get Funded
 On approval you receive a funded account at **Lv.1** of your tier, with the same starting balance and no profit target, bound to your knight. It then scales by level (Section 10A). Sign in with the wallet that holds the knight (Section 19), trade freely and request on-demand payouts. Challenge profit is never paid or carried over. **(mirrors Propr)**
 
-One-Step Challenge: Reach the 10% profit target on closed trades, end flat, trade on at least 3 UTC days and keep your best day at or under 50% of your profitable days, all while staying within the drawdown limits (3% daily loss, 6% max drawdown). There is no time limit. **(Path to Funded, Section 9)**
+One-Step Challenge: Reach the 10% profit target on closed trades, end flat, trade on at least 3 UTC days and, except on Pixel Knight, keep your best day at or under 50% of your profitable days, all while staying within the drawdown limits (3% daily loss, 6% max drawdown). There is no time limit. Pixel Knight has no best-day consistency rule. **(Path to Funded, Section 9)**
 
 ## 4. Definitions
 
@@ -79,7 +79,7 @@ One-Step Challenge: Reach the 10% profit target on closed trades, end flat, trad
 
 **Trading Day** A UTC day (00:00 to 24:00 UTC) on which at least one position was opened or closed. Adding to or trimming an open position alone does not count. **(Path to Funded)**
 
-**Best-Day Rule** Your best single UTC day's realized profit may be at most 50% of the sum of all your profitable days' realized profit. Losing days are ignored. **(Path to Funded; mirrors OWNIT's 50% consistency rule)**
+**Best-Day Rule** Your best single UTC day's realized profit may be at most 50% of the sum of all your profitable days' realized profit. Losing days are ignored. Pixel Knight has no best-day rule. **(Path to Funded; mirrors OWNIT's 50% consistency rule)**
 
 **Start-of-Day Balance (SOD)** Your balance snapshot at 00:00 UTC. **(mirrors Propr)**
 
@@ -329,7 +329,7 @@ The exact list of markets is determined by Phoenix's listings and the weekly rev
 
 | Rule | Status | Source |
 | --- | --- | --- |
-| Consistency rule | Only the best-day rule: best day at most 50% of profitable days. A soft gate on the pass and on payouts, never a breach (Section 9). | Path to Funded (mirrors OWNIT) |
+| Consistency rule | Only the best-day rule: best day at most 50% of profitable days. A soft gate on the pass and on payouts, never a breach (Section 9). Pixel Knight has no consistency rule. | Path to Funded (mirrors OWNIT) |
 | Minimum trading days | 3 UTC trading days to pass (Section 9). None on funded accounts. | Path to Funded (mirrors HyroTrader) |
 | Time limit | None on challenges. | mirrors Propr |
 | Profit cap | None. | mirrors Propr |

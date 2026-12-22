@@ -17,7 +17,7 @@ Garuda sells one paid tier on mainnet: Squire, $5,000, $39, capped at 100 (`squi
 | Place | After Demo, before Squire: `/challenges`, landing ("Challenges from $10"), admin tier filter, tier lists |
 | Account | $1,000 |
 | Fee | $10. Revive 20% off: $8 |
-| Rules | Same percentages as Squire (`COMMON_RULES`): 10% target ($100, closed balance, flat, no time limit), 3% daily loss ($30, start-of-day equity, 00:00 UTC), 6% static drawdown ($60, floor $940, never trails), 3 trading days, best day ≤ 50% of profitable days, same per-market leverage |
+| Rules | Same percentages as Squire (`COMMON_RULES`): 10% target ($100, closed balance, flat, no time limit), 3% daily loss ($30, start-of-day equity, 00:00 UTC), 6% static drawdown ($60, floor $940, never trails), 3 trading days, same per-market leverage. No best-day consistency rule. |
 | Wallet | 10 accounts per wallet per tier, 10 per checkout (existing caps) |
 | Pass | Funded $1,000, 80% split, $20 minimum payout. `isScalingTier` is false. It does not become Squire or any higher tier |
 | Cap | Own sale `pixel-knight`, 100 accounts. Squire's `squire-launch` counter is untouched. `/challenges` shows both remainders |
@@ -33,7 +33,7 @@ Garuda sells one paid tier on mainnet: Squire, $5,000, $39, capped at 100 (`squi
 
 `ScalingTier` excludes `demo` and `pixel_knight`. `isScalingTier("pixel_knight")` is false. `scalingTable()` stays Squire → Ascended. A funded Pixel Knight stores no level-up progress. A payout does not resize it.
 
-Rules version 1.6.0.
+Rules version 1.7.0.
 
 ### 3.2 Cap and checkout
 

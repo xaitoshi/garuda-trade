@@ -8,7 +8,7 @@ import { useMedia, usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { chartBracket } from "../lib/bracketPnl";
 import { bracketRejectMessage, entryAnchor, entryBracketSideOk, parsePendingId, pendingLines, positionBracketPriceOk } from "../lib/dragBracket";
-import { EVAL_TARGET_LABEL, EVAL_TARGET_TITLE, evalPassTargetForAccount, evalTargetAccountFromChallenge } from "../lib/evalPassTarget";
+import { EVAL_TARGET_LABEL, evalPassTargetForAccount, evalTargetAccountFromChallenge, evalTargetTitle } from "../lib/evalPassTarget";
 import { applyTick, breachPrice, changePct } from "../lib/trade";
 import { closedText, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
 import { knightView, tierDisplayName } from "../lib/knight";
@@ -258,7 +258,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   const evalGuides = useMemo<ChartGuide[]>(() => {
     const q = evalPassTargetForAccount(evalTargetAccountFromChallenge(c), symbol, m?.mark ?? pos?.markPrice);
     if (!q) return [];
-    return [{ id: "eval-target", price: q.price, label: EVAL_TARGET_LABEL, title: EVAL_TARGET_TITLE, pnl: q.gap }];
+    return [{ id: "eval-target", price: q.price, label: EVAL_TARGET_LABEL, title: evalTargetTitle(c.pathToFunded?.bestDay.maxShare), pnl: q.gap }];
   }, [c, symbol, m?.mark, pos?.markPrice]);
   const [orderErr, setOrderErr] = useState<string | null>(null);
   const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);

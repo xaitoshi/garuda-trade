@@ -1,6 +1,5 @@
 import { PHOENIX_FEES, type FeeSchedule } from "@garuda/sim-engine";
 import {
-  COMMON_RULES,
   RiskMonitor,
   assetClassOf,
   cents,
@@ -250,6 +249,7 @@ function consider(w: Working, ts: number, price: number): "ok" | "breach" | "pas
     balance: w.balance,
     openPositions: flat(w.pos.size) ? 0 : 1,
     ledger,
+    bestDayMaxShare: w.risk.limits.bestDayMaxShare,
   });
   if (!w.targetAt && progress.targetMet) w.targetAt = ts;
   if (!w.thirdDayAt && progress.daysMet) w.thirdDayAt = ts;
@@ -444,6 +444,7 @@ function finish(w: Working, input: { symbol: string; tier: TierId }, cost: CostM
     balance: w.balance,
     openPositions: flat(w.pos.size) ? 0 : 1,
     ledger,
+    bestDayMaxShare: w.risk.limits.bestDayMaxShare,
   });
   const breach = w.risk.state.breach;
   const dailyFailed = breach?.rule === "daily_loss" || breach?.alsoBreached === "daily_loss";
@@ -474,13 +475,15 @@ function finish(w: Working, input: { symbol: string; tier: TierId }, cost: CostM
     },
     {
       id: "best_day",
-      label: "Best day at most 50% of profitable days",
+      label: progress.bestDay.maxShare >= 1 ? "Best day rule (none)" : "Best day at most 50% of profitable days",
       passed: progress.bestDay.ok,
       at: progress.bestDay.bestDayKey ? Date.parse(`${progress.bestDay.bestDayKey}T00:00:00.000Z`) : undefined,
       detail:
-        share === null
-          ? "No profitable day yet."
-          : `Best day ${cents(progress.bestDay.bestDay)} is ${Math.round(share * 1000) / 10}% of ${cents(progress.bestDay.profitableTotal)} (max ${Math.round(COMMON_RULES.bestDayMaxShare * 100)}%).`,
+        progress.bestDay.maxShare >= 1
+          ? "This tier has no best-day consistency rule."
+          : share === null
+            ? "No profitable day yet."
+            : `Best day ${cents(progress.bestDay.bestDay)} is ${Math.round(share * 1000) / 10}% of ${cents(progress.bestDay.profitableTotal)} (max ${Math.round(progress.bestDay.maxShare * 100)}%).`,
     },
     {
       id: "daily_loss",

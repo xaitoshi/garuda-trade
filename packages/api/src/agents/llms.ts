@@ -20,7 +20,7 @@ Pixel Knight is a $1,000 evaluation. Fee $10. Same percentages as Squire:
 - 3% daily loss versus start-of-day equity (00:00 UTC)
 - 6% static drawdown versus starting balance (floor $940)
 - At least 3 UTC trading days
-- Best day at most 50% of the sum of profitable days
+- No best-day consistency rule
 
 Competition accounts are API-only. Manual terminal orders on an enrolled Pixel Knight are refused with competition_api_only. Connect an agent on /sandbox, then enroll it. Ranking is public at GET /api/competition/leaderboard: return %, equity, drawdown, fills, and status.
 

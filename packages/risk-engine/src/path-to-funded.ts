@@ -6,6 +6,7 @@ import { COMMON_RULES, targetEquity } from "./rules.js";
  *   2. the book is flat (no open positions),
  *   3. at least 3 UTC trading days (a day counts when a position is opened or closed),
  *   4. best-day rule: the best UTC day's realized profit <= 50% of the sum of the profitable days (losing days ignored).
+ *      A max share of 1 or more disables this gate (Pixel Knight).
  * Rules 3 and 4 are soft gates: missing them never breaches, the trader just keeps trading. The best-day rule also
  * gates funded payout requests (over the current payout cycle).
  */
@@ -117,7 +118,9 @@ export function bestDayCheck(dayPnl: Record<string, number>, maxShare: number = 
     }
   }
   const share = total > EPS ? best / total : null;
-  return { bestDay: best, bestDayKey: bestKey, profitableTotal: total, share, maxShare, ok: share !== null && share <= maxShare + 1e-9 };
+  // 1 or more disables the gate: a single profitable day (share 1) and a book with no profit yet both pass.
+  const ok = maxShare >= 1 ? true : share !== null && share <= maxShare + 1e-9;
+  return { bestDay: best, bestDayKey: bestKey, profitableTotal: total, share, maxShare, ok };
 }
 
 export interface FundedProgress {

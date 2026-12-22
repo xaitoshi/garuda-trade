@@ -256,6 +256,7 @@ describe("Path to Funded over HTTP", () => {
     expect(history.map((x) => x.claim.status).sort()).toEqual(["approved", "rejected"]);
     const rules = (await app.inject({ method: "GET", url: "/rules" })).json();
     expect(rules.pathToFunded).toMatchObject({ targetCounts: "closed_balance", mustBeFlat: true, minTradingDays: 3, bestDayMaxShare: 0.5, riskReview: "manual", payoutWaitingPeriodDays: 0 });
+    expect(rules.pathToFunded.bestDayMaxShareByTier).toMatchObject({ pixel_knight: 1, squire: 0.5, knight: 0.5 });
     expect(rules.pathToFunded).not.toHaveProperty("kyc");
   });
 

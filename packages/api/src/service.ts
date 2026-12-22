@@ -1548,7 +1548,10 @@ export class ChallengeService {
   }
 
   private quoteFor(ch: Challenge): PayoutQuote {
-    const share = this.payoutPolicy.bestDayMaxShare ?? COMMON_RULES.bestDayMaxShare;
+    const policyShare = this.payoutPolicy.bestDayMaxShare ?? COMMON_RULES.bestDayMaxShare;
+    // Pixel Knight (and any tier whose limits disable the gate) skips the best-day check even when the operator policy is 0.5.
+    // Other tiers keep the operator-tunable payout policy.
+    const share = ch.risk.limits.bestDayMaxShare >= 1 ? ch.risk.limits.bestDayMaxShare : policyShare;
     return quotePayout({
       startingBalance: ch.account.startingBalance,
       balance: ch.account.balance,
@@ -1617,7 +1620,7 @@ export class ChallengeService {
     if (ch.tier === "demo") throw new ServiceError(403, "demo_no_funded", "Demo has no funded stage");
     if (ch.stage !== "evaluation") throw new ServiceError(409, "not_an_evaluation", "Only a passed challenge can be claimed");
     if (ch.risk.status !== "passed") {
-      throw new ServiceError(409, "not_eligible", "Meet every Path to Funded requirement first: +10% closed, flat, 3 trading days, best-day rule", { pathToFunded: this.pathView(ch) });
+      throw new ServiceError(409, "not_eligible", ch.risk.limits.bestDayMaxShare >= 1 ? "Meet every Path to Funded requirement first: +10% closed, flat, 3 trading days" : "Meet every Path to Funded requirement first: +10% closed, flat, 3 trading days, best-day rule", { pathToFunded: this.pathView(ch) });
     }
     let holder = ch.wallet;
     if (this.knights && ch.knightId) {

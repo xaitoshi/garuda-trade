@@ -4,7 +4,7 @@
  * Source: docs/trading-rules.md. A change here is a changelog entry below.
  */
 
-export const RULES_VERSION = "1.6.0";
+export const RULES_VERSION = "1.7.0";
 
 export const SOURCE_URL = "https://github.com/xaitoshi/garuda-trade/blob/main/packages/rules/src/published.ts";
 
@@ -49,6 +49,17 @@ export const COMMON_RULES = {
   warningLevels: [0.5, 0.8] as const,
   resetHourUtc: 0,
 } as const;
+
+/**
+ * Best-day consistency share for a tier. 1 or more disables the gate on the pass and on payouts
+ * (see payout.ts). Pixel Knight has no consistency rule; every other tier keeps the 50% rulebook share.
+ */
+export function bestDayMaxShareForTier(tier: TierId): number {
+  return tier === "pixel_knight" ? 1 : COMMON_RULES.bestDayMaxShare;
+}
+
+/** True when the best-day consistency gate is on. */
+export const bestDayRuleEnabled = (maxShare: number): boolean => maxShare < 1;
 
 export const TIERS: Record<TierId, TierSpec> = {
   demo: { id: "demo", name: "Demo", accountSize: 5_000, fee: 0, reviveFee: 0, payouts: false },
@@ -161,6 +172,13 @@ export function isPolymarketEvalMarket(symbol: string): boolean {
 
 export const RULES_CHANGELOG: readonly { date: string; version: string; changes: readonly string[] }[] = [
   {
+    date: "2026-12-22",
+    version: "1.7.0",
+    changes: [
+      "Pixel Knight has no best-day consistency rule on the evaluation pass or on funded payouts. Squire, Knight, Paladin, Ascended and Demo keep best day at most 50%.",
+    ],
+  },
+  {
     date: "2026-12-18",
     version: "1.6.0",
     changes: [
@@ -268,6 +286,7 @@ export function publishedRules() {
     entity: ENTITY,
     common: COMMON_RULES,
     tiers: TIERS,
+    bestDayMaxShareByTier: Object.fromEntries(TIER_ORDER.map((tier) => [tier, bestDayMaxShareForTier(tier)])) as Record<TierId, number>,
     scaling: SCALING_RULES,
     ladder: scalingTable(),
     payoutEconomics: PAYOUT_ECONOMICS,
