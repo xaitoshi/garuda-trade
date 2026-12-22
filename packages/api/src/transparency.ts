@@ -1,4 +1,4 @@
-import { PAYOUT_ECONOMICS, publishedRules, type TierId } from "@garuda/risk-engine";
+import { PAYOUT_ECONOMICS, PHOENIX_FEE_RATES, publishedRules, type TierId } from "@garuda/risk-engine";
 import { API_TRADING_TERMS } from "./trading/terms.js";
 import type { Challenge } from "./store.js";
 import type { Payout } from "./payouts.js";
@@ -207,6 +207,7 @@ export function verifyDocument(input: { payouts: Payout[]; reserve: ReserveView;
     version: rules.version,
     source: rules.source,
     rules,
+    fees: PHOENIX_FEE_RATES,
     payoutEconomics: PAYOUT_ECONOMICS,
     changelog: rules.changelog,
     payouts: ledger,

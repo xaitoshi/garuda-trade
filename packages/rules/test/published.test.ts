@@ -7,6 +7,7 @@ import {
   PRE_IPO_MARKETS,
   isPreIpoMarket,
   PAYOUT_ECONOMICS,
+  PHOENIX_FEE_RATES,
   RULES_VERSION,
   SOURCE_URL,
   TIER_ORDER,
@@ -82,5 +83,10 @@ describe("published rules", () => {
     expect(bestDayMaxShareForTier("pixel_knight")).toBe(1);
     expect(bestDayMaxShareForTier("squire")).toBe(COMMON_RULES.bestDayMaxShare);
     expect(bestDayMaxShareForTier("knight")).toBe(0.5);
+  });
+
+  it("publishes Phoenix trading fees at cost", () => {
+    expect(PHOENIX_FEE_RATES).toEqual({ takerFeeRate: 0.00035, makerFeeRate: 0.00005 });
+    expect(publishedRules().fees).toEqual(PHOENIX_FEE_RATES);
   });
 });

@@ -249,6 +249,7 @@ describe("meta endpoints", () => {
     expect(r.markets).toHaveLength(65);
     expect(r.tiers.knight.fee).toBe(79);
     expect(r.common.dailyLossPct).toBe(0.03);
+    expect(r.fees).toEqual({ takerFeeRate: 0.00035, makerFeeRate: 0.00005 });
   });
 
   it("combat-log endpoint returns entries", async () => {

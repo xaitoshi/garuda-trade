@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PAYOUT_ECONOMICS, quotePayout } from "@garuda/risk-engine";
+import { PAYOUT_ECONOMICS, PHOENIX_FEE_RATES, quotePayout } from "@garuda/risk-engine";
 import { buildApp } from "../src/app.js";
 import { makeRig } from "./helpers.js";
 import type { FundedLivePort } from "../src/funded-live-port.js";
@@ -14,6 +14,9 @@ describe("public transparency", () => {
     const body = verify.json();
     expect(body.rules.version).toBe("1.8.0");
     expect(body.rules.common.profitSplit).toBe(0.8);
+    expect(body.fees).toEqual(PHOENIX_FEE_RATES);
+    expect(body.rules.fees).toEqual(PHOENIX_FEE_RATES);
+    expect(body.fees).toEqual({ takerFeeRate: 0.00035, makerFeeRate: 0.00005 });
     expect(body.payoutEconomics.reducesAccountEquity).toBe(true);
     expect(body.payoutEconomics.neverReducesEquity).toBe(false);
     expect(body.payouts).toEqual([]);

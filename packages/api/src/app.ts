@@ -17,8 +17,8 @@ import {
   WHITELIST,
   assetClassOf,
   leverageCap,
+  PHOENIX_FEE_RATES,
 } from "@garuda/risk-engine";
-import { PHOENIX_FEES } from "@garuda/sim-engine";
 import { ClaimError, claimServiceError, type ClaimCodeService } from "./claim-codes.js";
 import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
 import { WALLET_SORT_KEYS, listWallets } from "./admin-wallets.js";
@@ -468,7 +468,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     common: { ...COMMON_RULES, profitSplit: svc.payoutPolicy.split, minPayoutUsd: svc.payoutPolicy.minUsd },
     payouts: { split: svc.payoutPolicy.split, minUsd: svc.payoutPolicy.minUsd, autoApproveUpToUsd: svc.payoutPolicy.autoMaxUsd, enabled: Boolean(opts.payouts) },
     tiers: TIERS,
-    fees: PHOENIX_FEES,
+    fees: PHOENIX_FEE_RATES,
     revive: REVIVE_RULES,
     pathToFunded: {
       targetCounts: "closed_balance",

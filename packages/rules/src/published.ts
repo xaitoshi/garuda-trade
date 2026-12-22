@@ -304,5 +304,6 @@ export function publishedRules() {
     fundedLiveMarkets: FUNDED_LIVE_MARKETS,
     accountCaps: ACCOUNT_CAPS,
     revive: REVIVE_RULES,
+    fees: PHOENIX_FEE_RATES,
   };
 }

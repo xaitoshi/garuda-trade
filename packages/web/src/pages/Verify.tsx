@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { API_URL } from "../lib/config";
 import { api } from "../lib/api";
+import { tradingFeesVerifyLine, type FeeRates } from "../lib/tradingFees";
 
 type VerifyDoc = {
   entity?: { name?: string; site?: string; venue?: string };
@@ -14,7 +15,8 @@ type VerifyDoc = {
   reserve?: { address: string | null; balanceUsd: number | null; reason?: string; explorerUrl?: string | null };
   execution?: { evaluations: string; funded: string; fundedLiveRouting: string; subaccounts?: string };
   apiTrading?: string;
-  rules?: { common?: { dailyLossPct: number; maxDrawdownPct: number; profitTargetPct: number; profitSplit: number }; fundedLiveMarkets?: string[] };
+  fees?: FeeRates;
+  rules?: { common?: { dailyLossPct: number; maxDrawdownPct: number; profitTargetPct: number; profitSplit: number }; fundedLiveMarkets?: string[]; fees?: FeeRates };
 };
 
 export function Verify() {
@@ -41,6 +43,7 @@ export function Verify() {
               <li>Daily loss {pct(doc.rules?.common?.dailyLossPct)} — soft daily lock: flatten and pause until 00:00 UTC. The account stays alive.</li>
               <li>Max drawdown {pct(doc.rules?.common?.maxDrawdownPct)} static — hard breach. The account is wounded.</li>
               <li>Split {pct(doc.rules?.common?.profitSplit)}</li>
+              <li data-testid="verify-trading-fees">{tradingFeesVerifyLine(doc.rules?.fees ?? doc.fees)}</li>
               <li>Funded live markets {(doc.rules?.fundedLiveMarkets ?? []).join(", ") || "none"}</li>
             </ul>
             <p>{doc.payoutEconomics?.statement}</p>

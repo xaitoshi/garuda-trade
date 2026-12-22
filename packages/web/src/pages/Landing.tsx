@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../lib/session";
-import { COMMON_RULES, PAID_TIER_ORDER, TIERS } from "@garuda/rules";
+import { COMMON_RULES, PAID_TIER_ORDER, PHOENIX_FEE_RATES, TIERS } from "@garuda/rules";
 import { LEVELS, artKey, fallbackScalingTable } from "../lib/knight";
 import { pct, usd } from "../lib/format";
+import { tradingFeesFaqAnswer } from "../lib/tradingFees";
 import { XMarketsButton } from "../components/XMarkets";
 import { HeroFx } from "../components/HeroFx";
 import { DotNumber } from "../components/DotNumber";
@@ -216,6 +217,7 @@ export function Landing() {
             <details><summary>What if I fail?</summary><p>Hitting the {pct(c.dailyLossPct, 0)} daily loss flattens positions and pauses trading until 00:00 UTC. Hitting the {pct(c.maxDrawdownPct, 0)} max drawdown wounds the knight. Revive it at {pct(rules?.revive.discount ?? 0.2, 0)} off and retry.</p></details>
             <details><summary>How do payouts work?</summary><p>Funded accounts keep {pct(c.profitSplit, 0)} of profit, paid in USDC. Payouts are not switched on yet, so nothing can be withdrawn today.</p></details>
             <details><summary>Is this real money?</summary><p>Challenge accounts are simulated and fill against the live Phoenix orderbook. Challenge fees are paid in USDC.</p></details>
+            <details><summary>What are the trading fees?</summary><p>{tradingFeesFaqAnswer(rules?.fees ?? PHOENIX_FEE_RATES)}</p></details>
           </div>
         </div>
       </section>

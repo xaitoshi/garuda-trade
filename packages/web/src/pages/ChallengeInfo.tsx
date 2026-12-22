@@ -2,7 +2,8 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../lib/session";
 import { pct, usd } from "../lib/format";
-import { COMMON_RULES, SCALING_RULES, TIER_ORDER, TIERS, bestDayMaxShareForTier } from "@garuda/rules";
+import { COMMON_RULES, PHOENIX_FEE_RATES, SCALING_RULES, TIER_ORDER, TIERS, bestDayMaxShareForTier } from "@garuda/rules";
+import { tradingFeesFaqAnswer } from "../lib/tradingFees";
 import { fallbackScalingTable } from "../lib/knight";
 import type { Rules, TierSpec } from "../lib/types";
 
@@ -298,6 +299,10 @@ export function ChallengeFaq() {
     [
       "Is this live mainnet trading?",
       "Challenge accounts are simulated and fill against the live Phoenix order book. Fees and payouts use USDC on Solana. Every screen shows a simulated account badge.",
+    ],
+    [
+      "What are the trading fees?",
+      tradingFeesFaqAnswer(rules?.fees ?? PHOENIX_FEE_RATES),
     ],
     [
       "What does my knight do?",
