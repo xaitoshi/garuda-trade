@@ -1,9 +1,5 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import type { ChallengeState, LevelUpRecord } from "../lib/types";
-import { levelOfTier, tierLevelLabel } from "../lib/knight";
-import { usd } from "../lib/format";
-import { KnightImg, Spark } from "./Art";
 import { unseenCeremony, type Ceremony } from "../lib/ceremony";
 import { CeremonyOverlay } from "./Ceremony";
 import { api } from "../lib/api";
@@ -20,7 +16,21 @@ export function pendingCelebration(c: Pick<ChallengeState, "id" | "scaling">, se
   return last;
 }
 
-/** Level up and graduation celebration on the funded terminal. */
+function ceremonyFromLevelUp(c: ChallengeState, rec: LevelUpRecord, count: number): Ceremony {
+  return {
+    id: `level_up:${count}`,
+    kind: "level_up",
+    ts: rec.ts,
+    fromTier: rec.fromTier,
+    fromLevel: rec.fromLevel,
+    fromSize: rec.fromSize,
+    toTier: rec.toTier,
+    toLevel: rec.toLevel,
+    toSize: rec.toSize,
+  };
+}
+
+/** Funded and level-up celebration on the terminal. Eval unlock never opens this overlay. */
 export function LevelUpCelebration({ c }: { c: ChallengeState }) {
   const fresh = unseenCeremony(c.ceremonies as Ceremony[] | undefined);
   const [rec, setRec] = useState<LevelUpRecord | undefined>();
@@ -56,27 +66,5 @@ export function LevelUpCelebration({ c }: { c: ChallengeState }) {
     }
     setRec(undefined);
   };
-  const graduated = rec.toTier !== rec.fromTier;
-  // Portal to <body>: an animated/transformed page wrapper would otherwise turn position:fixed into page-relative.
-  return createPortal(
-    <div className="lvl-up" role="dialog" aria-label={graduated ? "Graduation" : "Level up"} data-testid="level-up" onClick={close}>
-      <div className="panel lvl-card dots" onClick={(e) => e.stopPropagation()}>
-        <Spark color="#ffc24a" size={22} style={{ position: "absolute", left: 30, top: 26 }} />
-        <Spark color="#8fd3ff" size={16} style={{ position: "absolute", right: 36, top: 44 }} />
-        <div className="eyebrow">{graduated ? "Graduation" : "Level up"}</div>
-        <h2 className="pt">{graduated ? `Welcome to ${tierLevelLabel(rec.toTier, rec.toLevel)}.` : `${tierLevelLabel(rec.toTier, rec.toLevel)}.`}</h2>
-        <div className="lvl-art">
-          <KnightImg level={levelOfTier(rec.toTier)} state="victory" size={150} alt="" />
-        </div>
-        <p className="mute">
-          {tierLevelLabel(rec.fromTier, rec.fromLevel)} {usd(rec.fromSize, rec.fromSize % 1 ? 2 : 0)} › {tierLevelLabel(rec.toTier, rec.toLevel)} {usd(rec.toSize, rec.toSize % 1 ? 2 : 0)}. Your drawdown floor and daily limit now follow the new size.
-          {graduated ? " Your knight took the new tier and art." : ""}
-        </p>
-        <button className="btn btn-fire" onClick={close} data-testid="level-up-ok">
-          Keep trading
-        </button>
-      </div>
-    </div>,
-    document.body,
-  );
+  return <CeremonyOverlay ceremony={ceremonyFromLevelUp(c, rec, count)} onClose={close} />;
 }

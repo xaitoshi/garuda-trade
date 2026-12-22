@@ -9,7 +9,7 @@ import { Gate } from "../components/Gate";
 import { KnightImg } from "../components/Art";
 import { PageSkeleton } from "../components/Skeleton";
 import { CeremonyOverlay } from "../components/Ceremony";
-import type { Ceremony } from "../lib/ceremony";
+import { replayableCeremony, type Ceremony } from "../lib/ceremony";
 
 export function Barracks() {
   return (
@@ -105,8 +105,8 @@ const stClass = (s: string) => (s === "dormant" || s === "archived" || s === "pa
 
 function Detail({ k }: { k: KnightCard }) {
   const v = knightView(k.c);
-  const [replay, setReplay] = useState<Ceremony | null>(null);
-  const ceremonies = (k.c.ceremonies ?? []) as Ceremony[];
+  const [replaying, setReplaying] = useState<Ceremony | null>(null);
+  const replay = replayableCeremony((k.c.ceremonies ?? []) as Ceremony[]);
   const wounded = k.status === "wounded";
   const notable = k.c.combatLog.filter((e) => ["advance", "warning", "breach", "pass"].includes(e.kind)).slice(-3).reverse();
   return (
@@ -158,8 +158,8 @@ function Detail({ k }: { k: KnightCard }) {
       </div>
       <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
         <span className="btn btn-ghost btn-sm" aria-disabled style={{ opacity: 0.6 }}>Marketplace · soon</span>
-        {ceremonies.length > 0 && (
-          <button className="btn btn-ghost btn-sm" type="button" onClick={() => setReplay(ceremonies[ceremonies.length - 1] ?? null)} data-testid="replay-ceremony">Replay</button>
+        {replay && (
+          <button className="btn btn-ghost btn-sm" type="button" onClick={() => setReplaying(replay)} data-testid="replay-ceremony">Replay</button>
         )}
         <button
           className="btn btn-ghost btn-sm"
@@ -174,7 +174,7 @@ function Detail({ k }: { k: KnightCard }) {
           <Link className="btn btn-fire btn-sm" style={{ flex: 1 }} to={`/terminal/${k.c.id}`} data-testid="detail-enter">Enter battle</Link>
         )}
       </div>
-      {replay && <CeremonyOverlay ceremony={replay} onClose={() => setReplay(null)} />}
+      {replaying && <CeremonyOverlay ceremony={replaying} onClose={() => setReplaying(null)} />}
     </div>
   );
 }

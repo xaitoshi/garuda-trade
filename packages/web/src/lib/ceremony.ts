@@ -40,6 +40,11 @@ export function publicTierLabel(tier: string, level?: number | null): string {
   return `${tier}${level ? ` Lv.${level}` : ""}`;
 }
 
+/** Funded and level-up only. Eval unlock / first terminal entry is not a ceremony. */
+export function isTransitionCeremony(c: Pick<Ceremony, "kind">): boolean {
+  return c.kind === "funded" || c.kind === "level_up";
+}
+
 export function ceremonyCopy(c: Ceremony): { eyebrow: string; from: string; to: string } {
   if (c.kind === "unlock") return { eyebrow: "Sworn", from: "Unsworn", to: "Squire" };
   if (c.kind === "funded") {
@@ -48,7 +53,7 @@ export function ceremonyCopy(c: Ceremony): { eyebrow: string; from: string; to: 
   }
   const graduated = c.fromTier !== c.toTier;
   return {
-    eyebrow: graduated ? "Graduation" : "Level up",
+    eyebrow: graduated ? "Graduation" : "Level Up",
     from: `${tierName(c.fromTier)} Lv.${c.fromLevel}`,
     to: `${tierName(c.toTier)} Lv.${c.toLevel}`,
   };
@@ -81,5 +86,15 @@ export const PREVIEW_CEREMONY: Ceremony = {
 };
 
 export function unseenCeremony(list: Ceremony[] | undefined): Ceremony | undefined {
-  return list?.find((c) => !c.seenAt);
+  return list?.find((c) => !c.seenAt && isTransitionCeremony(c));
+}
+
+/** Barracks replay: last funded or level-up. Unlock records stay in history and never play. */
+export function replayableCeremony(list: Ceremony[] | undefined): Ceremony | undefined {
+  if (!list?.length) return undefined;
+  for (let i = list.length - 1; i >= 0; i--) {
+    const c = list[i];
+    if (c && isTransitionCeremony(c)) return c;
+  }
+  return undefined;
 }

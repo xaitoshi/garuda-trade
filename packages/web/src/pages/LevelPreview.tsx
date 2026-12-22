@@ -3,16 +3,13 @@ import { useSearchParams } from "react-router-dom";
 import { CeremonyOverlay } from "../components/Ceremony";
 import { PREVIEW_CEREMONY, type Ceremony } from "../lib/ceremony";
 
-/** QA route. Renders a ceremony and writes nothing. */
+/** QA route. Renders a funded or level-up ceremony and writes nothing. Unlock is not a ceremony. */
 export function LevelPreview() {
   const [params] = useSearchParams();
   const [open, setOpen] = useState(true);
   const ceremony = useMemo<Ceremony>(() => {
     if (params.get("kind") === "funded") {
       return { ...PREVIEW_CEREMONY, id: "preview-funded", kind: "funded", fromTier: "squire", fromLevel: 0, fromSize: 5000, toTier: "squire", toLevel: 1, toSize: 5000 };
-    }
-    if (params.get("kind") === "unlock") {
-      return { ...PREVIEW_CEREMONY, id: "preview-unlock", kind: "unlock", fromTier: "none", fromLevel: 0, fromSize: 0, toTier: "squire", toLevel: 1, toSize: 5000 };
     }
     return PREVIEW_CEREMONY;
   }, [params]);
