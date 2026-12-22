@@ -38,7 +38,7 @@ export default function AccountsScreen() {
             }}
           >
             <Card style={selected ? styles.active : undefined}>
-              {selected ? <BattleArena account={c} symbol={symbol} /> : null}
+              {selected ? <BattleArena account={c} symbol={symbol} compact /> : null}
               {selected ? <View style={{ height: 12 }} /> : null}
               <View style={styles.head}>
                 <View style={{ flex: 1 }}>
@@ -82,7 +82,7 @@ export default function AccountsScreen() {
       })}
       <Btn
         label="Start a challenge on garuda.markets"
-        tone="ember"
+        tone="fire"
         onPress={() => {
           void tapMedium();
           void WebBrowser.openBrowserAsync(WEB_CHALLENGES);
@@ -93,12 +93,12 @@ export default function AccountsScreen() {
 }
 
 const styles = StyleSheet.create({
-  active: { borderColor: colors.ember },
+  active: { borderColor: "rgba(255,255,255,0.33)" },
   head: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", marginBottom: 6 },
   name: { color: colors.bone, fontSize: 22, fontFamily: fonts.pixel, letterSpacing: -0.4 },
   eq: { color: colors.bone, fontSize: 22, fontFamily: fonts.pixel, letterSpacing: -0.4 },
   pnl: { fontFamily: fonts.pixel, fontSize: 16 },
-  path: { color: colors.mute, fontFamily: fonts.pixel, fontSize: 12, letterSpacing: 0.8 },
+  path: { color: colors.mute, fontFamily: fonts.sans, fontSize: 12 },
   req: { flexDirection: "row", gap: 8, alignItems: "flex-start" },
   reqLabel: { color: colors.bone, fontWeight: "600" },
 });

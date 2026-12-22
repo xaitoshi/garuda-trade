@@ -34,14 +34,14 @@ export default function ProfileScreen() {
               void tapMedium();
               session.setDemoMode(on);
             }}
-            trackColor={{ true: colors.ember, false: colors.cardAlt }}
+            trackColor={{ true: colors.fire, false: colors.cardAlt }}
           />
         </View>
         <Mute>Paste a Garuda web session token, or the JSON from sessionStorage key garuda.session.</Mute>
         <Field value={paste} onChangeText={setPaste} placeholder="token or { token, wallet }" />
         <Btn
           label="Connect pasted session"
-          tone="ember"
+          tone="fire"
           onPress={() => {
             void (async () => {
               try {
@@ -112,6 +112,6 @@ export default function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  h: { color: colors.bone, fontSize: 14, fontFamily: fonts.pixel, letterSpacing: 0.8 },
+  h: { color: colors.bone, fontSize: 13, fontFamily: fonts.sansMed },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
 });

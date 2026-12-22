@@ -55,7 +55,7 @@ export default function MarketsScreen() {
                 </View>
                 <View style={{ alignItems: "flex-end" }}>
                   <Text style={styles.px}>{m.mark !== undefined ? px(m.mark, m.symbol) : "—"}</Text>
-                  <Text style={{ color: m.change24h === undefined ? colors.mute : up ? colors.profit : colors.loss, fontWeight: "600" }}>
+                  <Text style={{ color: m.change24h === undefined ? colors.mute : up ? colors.profit : colors.loss, fontFamily: fonts.sans, fontSize: 12 }}>
                     {m.change24h === undefined ? "—" : pctSigned(m.change24h)}
                   </Text>
                 </View>
@@ -70,13 +70,13 @@ export default function MarketsScreen() {
 
 const styles = StyleSheet.create({
   pills: { gap: 8, paddingVertical: 4 },
-  group: { color: colors.mute, fontSize: 12, letterSpacing: 1, fontFamily: fonts.pixel, marginTop: space.sm },
+  group: { color: colors.mute, fontSize: 12, fontFamily: fonts.sans, marginTop: space.sm },
   row: {
     minHeight: 64,
     backgroundColor: colors.card,
     borderColor: colors.hairline,
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 12,
     flexDirection: "row",

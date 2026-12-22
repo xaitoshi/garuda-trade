@@ -17,13 +17,16 @@ const theme = {
     card: colors.card,
     text: colors.bone,
     border: colors.hairline,
-    primary: colors.ember,
+    primary: colors.fire,
   },
 };
 
 export default function RootLayout() {
   const [loaded, error] = useFonts({
     "GeistPixel-Circle": require("../../assets/fonts/GeistPixel-Circle.ttf"),
+    Inter: require("../../assets/fonts/Inter-400.ttf"),
+    "Inter-Medium": require("../../assets/fonts/Inter-500.ttf"),
+    "Inter-SemiBold": require("../../assets/fonts/Inter-600.ttf"),
   });
 
   useEffect(() => {

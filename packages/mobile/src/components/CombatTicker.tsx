@@ -28,6 +28,6 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     gap: 4,
   },
-  kicker: { color: colors.mute, fontFamily: fonts.pixel, fontSize: 11, letterSpacing: 1.1 },
-  line: { color: colors.bone, fontSize: 13 },
+  kicker: { color: colors.mute, fontFamily: fonts.sans, fontSize: 12 },
+  line: { color: colors.bone, fontSize: 13, fontFamily: fonts.sans },
 });

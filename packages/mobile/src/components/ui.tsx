@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from "react";
-import { Animated, Platform, Pressable, StyleSheet, Text, TextInput, View, type TextStyle, type ViewStyle } from "react-native";
+import { Pressable, StyleSheet, Text, TextInput, View, type TextStyle, type ViewStyle } from "react-native";
 import { colors, fonts, radius, space } from "../lib/theme";
 
 export function Card({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
@@ -22,6 +21,7 @@ export function Mute({ children, style }: { children: React.ReactNode; style?: T
   return <Text style={[styles.mute, style]}>{children}</Text>;
 }
 
+/** Terminal chip: 8px radius, hairline, no capsule fill. */
 export function Pill({
   label,
   on,
@@ -32,49 +32,58 @@ export function Pill({
   onPress?: () => void;
 }) {
   return (
-    <Pressable onPress={onPress} style={[styles.pill, on ? styles.pillOn : null]}>
-      <Text style={[styles.pillText, on ? styles.pillTextOn : null]}>{label}</Text>
+    <Pressable onPress={onPress} style={[styles.chip, on ? styles.chipOn : null]}>
+      <Text style={[styles.chipText, on ? styles.chipTextOn : null]}>{label}</Text>
+      {on ? <View style={styles.dots}><View style={styles.dot} /><View style={styles.dot} /><View style={styles.dot} /></View> : null}
     </Pressable>
   );
 }
 
-export function Segmented({
-  options,
+export function SideToggle({
+  side,
+  onChange,
+}: {
+  side: "long" | "short";
+  onChange: (side: "long" | "short") => void;
+}) {
+  return (
+    <View style={styles.seg}>
+      <Pressable
+        onPress={() => onChange("long")}
+        style={[styles.segBtn, side === "long" ? styles.longOn : null]}
+      >
+        <Text style={[styles.segText, side === "long" ? { color: colors.profit } : null]}>Buy / Long</Text>
+      </Pressable>
+      <Pressable
+        onPress={() => onChange("short")}
+        style={[styles.segBtn, side === "short" ? styles.shortOn : null]}
+      >
+        <Text style={[styles.segText, side === "short" ? { color: colors.loss } : null]}>Sell / Short</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+export function OrderTabs({
   value,
   onChange,
 }: {
-  options: { id: string; label: string }[];
   value: string;
   onChange: (id: string) => void;
 }) {
-  const idx = Math.max(0, options.findIndex((o) => o.id === value));
-  const [width, setWidth] = useState(0);
-  const slide = useRef(new Animated.Value(idx)).current;
-  useEffect(() => {
-    Animated.spring(slide, { toValue: idx, useNativeDriver: Platform.OS !== "web", friction: 8, tension: 80 }).start();
-  }, [idx, slide]);
-  const slot = options.length && width ? (width - 8) / options.length : 0;
+  const tabs = [
+    { id: "limit", label: "Limit" },
+    { id: "market", label: "Market" },
+    { id: "stop", label: "Stop" },
+  ];
   return (
-    <View
-      style={styles.seg}
-      onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-    >
-      {slot > 0 ? (
-        <Animated.View
-          style={[
-            styles.segThumb,
-            {
-              width: slot,
-              transform: [{ translateX: Animated.multiply(slide, slot) }],
-            },
-          ]}
-        />
-      ) : null}
-      {options.map((o) => {
-        const on = o.id === value;
+    <View style={styles.tabs}>
+      {tabs.map((t) => {
+        const on = t.id === value;
         return (
-          <Pressable key={o.id} style={styles.segItem} onPress={() => onChange(o.id)}>
-            <Text style={[styles.segText, on ? styles.segTextOn : null]}>{o.label}</Text>
+          <Pressable key={t.id} onPress={() => onChange(t.id)} style={styles.tab}>
+            <Text style={[styles.tabText, on ? styles.tabTextOn : null]}>{t.label}</Text>
+            {on ? <View style={styles.dots}><View style={styles.dot} /><View style={styles.dot} /><View style={styles.dot} /></View> : <View style={{ height: 8 }} />}
           </Pressable>
         );
       })}
@@ -90,31 +99,17 @@ export function Btn({
 }: {
   label: string;
   onPress?: () => void;
-  tone?: "ghost" | "ember" | "profit" | "loss" | "bone";
+  tone?: "ghost" | "ember" | "profit" | "loss" | "bone" | "fire";
   disabled?: boolean;
 }) {
+  const fire = tone === "fire" || tone === "bone" || tone === "ember" || tone === "profit" || tone === "loss";
   return (
     <Pressable
       onPress={onPress}
       disabled={disabled}
-      style={[
-        styles.btn,
-        tone === "ember" ? styles.btnEmber : null,
-        tone === "profit" ? styles.btnProfit : null,
-        tone === "loss" ? styles.btnLoss : null,
-        tone === "bone" ? styles.btnBone : null,
-        disabled ? { opacity: 0.45 } : null,
-      ]}
+      style={[styles.btn, fire ? styles.btnFire : styles.btnGhost, disabled ? styles.btnOff : null]}
     >
-      <Text
-        style={[
-          styles.btnText,
-          tone === "ember" || tone === "profit" || tone === "loss" ? { color: colors.bgDeep } : null,
-          tone === "bone" ? { color: colors.bgDeep } : null,
-        ]}
-      >
-        {label}
-      </Text>
+      <Text style={[styles.btnText, fire && !disabled ? { color: colors.ink } : null, disabled ? { color: "#9296A3" } : null]}>{label}</Text>
     </Pressable>
   );
 }
@@ -135,7 +130,7 @@ export function Field({
       value={value}
       onChangeText={onChangeText}
       placeholder={placeholder}
-      placeholderTextColor={colors.dim}
+      placeholderTextColor="#6B6E76"
       keyboardType={keyboardType}
       autoCapitalize="none"
       autoCorrect={false}
@@ -152,67 +147,62 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     padding: space.lg,
   },
-  label: { color: colors.mute, fontSize: 12, letterSpacing: 1.2, fontFamily: fonts.pixel },
-  title: { color: colors.bone, fontSize: 32, fontFamily: fonts.pixel, letterSpacing: -0.5 },
+  label: { color: colors.mute, fontSize: 12, fontFamily: fonts.sans },
+  title: { color: colors.bone, fontSize: 32, fontFamily: fonts.pixel, letterSpacing: -1 },
   pixel: { color: colors.bone, fontFamily: fonts.pixel, letterSpacing: -0.4 },
-  mute: { color: colors.mute, fontSize: 13, lineHeight: 18 },
-  pill: {
+  mute: { color: colors.mute, fontSize: 13, lineHeight: 18, fontFamily: fonts.sans },
+  chip: {
+    height: 30,
+    paddingHorizontal: 10,
     borderWidth: 1,
-    borderColor: colors.hairline,
-    backgroundColor: colors.cardAlt,
-    borderRadius: radius.pill,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    minHeight: 36,
+    borderColor: colors.hairlineStrong,
+    backgroundColor: "rgba(255,255,255,0.02)",
+    borderRadius: radius.md,
     justifyContent: "center",
+    alignItems: "center",
   },
-  pillOn: { backgroundColor: colors.bone, borderColor: colors.bone },
-  pillText: { color: colors.mute, fontSize: 13, fontWeight: "600" },
-  pillTextOn: { color: colors.bgDeep },
+  chipOn: { borderColor: "rgba(255,255,255,0.25)", backgroundColor: "rgba(255,255,255,0.06)" },
+  chipText: { color: "#B9BBC5", fontSize: 12, fontFamily: fonts.sans },
+  chipTextOn: { color: colors.bone },
+  dots: { flexDirection: "row", gap: 4, marginTop: 3 },
+  dot: { width: 2, height: 2, borderRadius: 1, backgroundColor: colors.bone },
   seg: {
     flexDirection: "row",
-    backgroundColor: colors.cardAlt,
-    borderRadius: radius.pill,
+    gap: 5,
+    padding: 4,
     borderWidth: 1,
     borderColor: colors.hairline,
-    padding: 4,
-    position: "relative",
-    overflow: "hidden",
+    borderRadius: radius.lg,
+    backgroundColor: colors.raised,
   },
-  segThumb: {
-    position: "absolute",
-    top: 4,
-    left: 4,
-    bottom: 4,
-    borderRadius: radius.pill,
-    backgroundColor: colors.bone,
-  },
-  segItem: { flex: 1, minHeight: 36, alignItems: "center", justifyContent: "center", zIndex: 1 },
-  segText: { color: colors.mute, fontSize: 13, fontWeight: "600" },
-  segTextOn: { color: colors.bgDeep },
+  segBtn: { flex: 1, minHeight: 40, borderRadius: radius.sm, alignItems: "center", justifyContent: "center" },
+  longOn: { backgroundColor: "rgba(60,227,98,0.125)", borderWidth: 1, borderColor: "rgba(60,227,98,0.2)" },
+  shortOn: { backgroundColor: "rgba(255,73,83,0.125)", borderWidth: 1, borderColor: "rgba(255,73,83,0.2)" },
+  segText: { color: "#8B8E98", fontSize: 13, fontFamily: fonts.sansMed },
+  tabs: { flexDirection: "row", gap: 22, borderBottomWidth: 1, borderBottomColor: "rgba(255,255,255,0.035)" },
+  tab: { paddingTop: 6, paddingBottom: 8, alignItems: "center" },
+  tabText: { color: "#8B8E98", fontSize: 13, fontFamily: fonts.sans },
+  tabTextOn: { color: "#F1F1F4", fontFamily: fonts.sansMed },
   btn: {
-    minHeight: 48,
-    borderRadius: radius.md,
+    minHeight: 47,
+    borderRadius: radius.lg,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 16,
-    backgroundColor: colors.cardAlt,
-    borderWidth: 1,
-    borderColor: colors.hairline,
   },
-  btnEmber: { backgroundColor: colors.ember, borderColor: colors.ember },
-  btnProfit: { backgroundColor: colors.profit, borderColor: colors.profit },
-  btnLoss: { backgroundColor: colors.loss, borderColor: colors.loss },
-  btnBone: { backgroundColor: colors.bone, borderColor: colors.bone },
-  btnText: { color: colors.bone, fontWeight: "700", fontSize: 15 },
+  btnFire: { backgroundColor: colors.fire },
+  btnGhost: { backgroundColor: colors.raised },
+  btnOff: { backgroundColor: colors.emphasized, borderWidth: 1, borderColor: colors.field },
+  btnText: { color: "#EEEEEE", fontFamily: fonts.sansSemibold, fontSize: 13 },
   input: {
-    minHeight: 48,
-    borderRadius: radius.md,
+    minHeight: 44,
+    borderRadius: radius.lg,
     borderWidth: 1,
-    borderColor: colors.hairline,
-    backgroundColor: colors.bgDeep,
+    borderColor: colors.field,
+    backgroundColor: colors.raised,
     color: colors.bone,
     paddingHorizontal: 12,
     fontSize: 15,
+    fontFamily: fonts.sans,
   },
 });

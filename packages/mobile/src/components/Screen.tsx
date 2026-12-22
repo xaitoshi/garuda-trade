@@ -46,6 +46,6 @@ const styles = StyleSheet.create({
   brandRow: { flexDirection: "row", alignItems: "center", gap: 10 },
   logo: { width: 22, height: 36 },
   wordmark: { color: colors.bone, fontFamily: fonts.pixel, fontSize: 22, letterSpacing: 1.4 },
-  kicker: { color: colors.ember, fontFamily: fonts.pixel, fontSize: 12, letterSpacing: 1.4, marginTop: 8 },
-  screenTitle: { color: colors.bone, fontFamily: fonts.pixel, fontSize: 34, letterSpacing: -0.6 },
+  kicker: { color: colors.mute, fontFamily: fonts.sans, fontSize: 13, marginTop: 8 },
+  screenTitle: { color: colors.bone, fontFamily: fonts.pixel, fontSize: 34, letterSpacing: -1 },
 });

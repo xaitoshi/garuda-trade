@@ -6,10 +6,10 @@ import { tapSelect } from "../../lib/haptics";
 import { colors, fonts } from "../../lib/theme";
 
 const TABS = [
-  { name: "markets", label: "MKT" },
-  { name: "trade", label: "TRD" },
-  { name: "accounts", label: "ACT" },
-  { name: "profile", label: "YOU" },
+  { name: "markets", label: "Markets" },
+  { name: "trade", label: "Trade" },
+  { name: "accounts", label: "Barracks" },
+  { name: "profile", label: "Profile" },
 ] as const;
 
 function GarudaTabBar({
@@ -25,19 +25,11 @@ function GarudaTabBar({
   useEffect(() => {
     Animated.spring(slide, { toValue: state.index, useNativeDriver: Platform.OS !== "web", friction: 8, tension: 90 }).start();
   }, [slide, state.index]);
-  const slot = width ? (width - 12) / TABS.length : 0;
+  const slot = width ? width / TABS.length : 0;
 
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(10, insets.bottom) }]}>
-      <View style={styles.track} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
-        {slot > 0 ? (
-          <Animated.View
-            style={[
-              styles.thumb,
-              { width: slot, transform: [{ translateX: Animated.multiply(slide, slot) }] },
-            ]}
-          />
-        ) : null}
+    <View style={[styles.barWrap, { paddingBottom: Math.max(10, insets.bottom) }]}>
+      <View style={styles.bar} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
         {state.routes.map((route, i) => {
           const focused = state.index === i;
           const meta = TABS.find((t) => t.name === route.name);
@@ -54,6 +46,19 @@ function GarudaTabBar({
             </Pressable>
           );
         })}
+        {slot > 0 ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.dots,
+              { transform: [{ translateX: Animated.add(Animated.multiply(slide, slot), slot / 2 - 7) }] },
+            ]}
+          >
+            <View style={styles.dot} />
+            <View style={styles.dot} />
+            <View style={styles.dot} />
+          </Animated.View>
+        ) : null}
       </View>
     </View>
   );
@@ -77,31 +82,23 @@ export default function TabsLayout() {
 }
 
 const styles = StyleSheet.create({
-  bar: {
+  barWrap: {
     backgroundColor: colors.bgDeep,
-    borderTopWidth: 1,
-    borderTopColor: colors.hairline,
-    paddingHorizontal: 16,
-    paddingTop: 10,
+    paddingHorizontal: 12,
+    paddingTop: 8,
   },
-  track: {
+  bar: {
     flexDirection: "row",
-    backgroundColor: colors.cardAlt,
-    borderRadius: 999,
+    backgroundColor: "rgba(20,21,23,0.9)",
+    borderRadius: 26,
     borderWidth: 1,
-    borderColor: colors.hairline,
-    padding: 6,
+    borderColor: "rgba(255,255,255,0.09)",
+    paddingVertical: 8,
     position: "relative",
   },
-  thumb: {
-    position: "absolute",
-    top: 6,
-    left: 6,
-    bottom: 6,
-    borderRadius: 999,
-    backgroundColor: colors.bone,
-  },
-  item: { flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center", zIndex: 1 },
-  label: { color: colors.mute, fontFamily: fonts.pixel, fontSize: 13, letterSpacing: 0.8 },
-  labelOn: { color: colors.bgDeep },
+  item: { flex: 1, minHeight: 40, alignItems: "center", justifyContent: "center" },
+  label: { color: "#8B8E98", fontFamily: fonts.sansMed, fontSize: 11 },
+  labelOn: { color: colors.bone },
+  dots: { position: "absolute", bottom: 6, left: 0, flexDirection: "row", gap: 4 },
+  dot: { width: 3, height: 3, borderRadius: 1.5, backgroundColor: colors.bone },
 });
