@@ -131,14 +131,31 @@ export function EchoesOverlay({
     const h = stage.clientHeight;
     const padL = 10;
     const padR = 10;
-    const padT = 28;
+    const padT = 52;
     const padB = 16;
     const plotW = Math.max(1, w - padL - padR);
-    const xOf = (i: number) => padL + (i / (n - 1)) * plotW;
-    const closes = candles.map((c) => c.close);
+    const len = Math.max(1, win.endIdx - win.startIdx + 1);
+    const padBars = Math.max(36, len);
+    let visStart = Math.max(0, win.startIdx - padBars);
+    let visEnd = Math.min(n - 1, win.endIdx + Math.max(8, Math.floor(padBars / 3)));
+    if (visEnd - visStart < 80) visStart = Math.max(0, visEnd - 80);
+    const visN = Math.max(2, visEnd - visStart + 1);
+    const xOf = (i: number) => padL + ((i - visStart) / (visN - 1)) * plotW;
+    const closes = candles.slice(visStart, visEnd + 1).map((c) => c.close);
     const yOf = yScale(closes, h - padT - padB, 8);
-    return { w, h, padL, padT, padB, xOf, yOf: (i: number) => padT + yOf(closes[i]!), closes };
-  }, [candles, n]);
+    return {
+      w,
+      h,
+      padL,
+      padT,
+      padB,
+      visStart,
+      visEnd,
+      xOf,
+      yOf: (i: number) => padT + yOf(candles[i]!.close),
+      closes,
+    };
+  }, [candles, n, win.endIdx, win.startIdx]);
 
   const paintSelect = useCallback(() => {
     const canvas = canvasRef.current;
@@ -154,9 +171,45 @@ export function EchoesOverlay({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = "#0a0b0d";
     ctx.fillRect(0, 0, L.w, L.h);
-    const xs = candles.map((_, i) => L.xOf(i));
-    const ys = candles.map((_, i) => L.yOf(i));
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (let i = L.visStart; i <= L.visEnd; i++) {
+      xs.push(L.xOf(i));
+      ys.push(L.yOf(i));
+    }
     drawLine(ctx, xs, ys, "#ffffff55", 1.2);
+
+    // Full-history strip so match clusters stay visible at their historical dates.
+    const stripTop = 8;
+    const stripH = 28;
+    const stripPad = 10;
+    const stripW = L.w - stripPad * 2;
+    const allCloses = candles.map((c) => c.close);
+    const stripY = yScale(allCloses, stripH, 3);
+    ctx.fillStyle = "#00000066";
+    ctx.fillRect(stripPad, stripTop, stripW, stripH);
+    const sx = (i: number) => stripPad + (i / Math.max(1, n - 1)) * stripW;
+    drawLine(
+      ctx,
+      candles.map((_, i) => sx(i)),
+      candles.map((c) => stripTop + stripY(c.close)),
+      "#ffffff44",
+      1,
+    );
+    const sel0 = sx(win.startIdx);
+    const sel1 = sx(win.endIdx);
+    ctx.strokeStyle = BLUE;
+    ctx.strokeRect(sel0, stripTop, Math.max(2, sel1 - sel0), stripH);
+    search.matches.forEach((m) => {
+      const mid = Math.floor((m.startIdx + m.endIdx) / 2);
+      ctx.beginPath();
+      ctx.fillStyle = GREEN;
+      ctx.shadowColor = GREEN;
+      ctx.shadowBlur = 8;
+      ctx.arc(sx(mid), stripTop + stripH / 2, 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+    ctx.shadowBlur = 0;
 
     const x0 = L.xOf(win.startIdx);
     const x1 = L.xOf(win.endIdx);
@@ -173,14 +226,19 @@ export function EchoesOverlay({
 
     search.matches.forEach((m, idx) => {
       const active = hoverEcho.current === idx;
-      for (let i = m.startIdx; i <= m.endIdx; i += Math.max(1, Math.floor((m.endIdx - m.startIdx) / 8))) {
+      if (m.endIdx < L.visStart || m.startIdx > L.visEnd) return;
+      const a = Math.max(m.startIdx, L.visStart);
+      const b = Math.min(m.endIdx, L.visEnd);
+      ctx.fillStyle = active ? "#22c55e33" : "#22c55e18";
+      ctx.fillRect(L.xOf(a), L.padT - 8, Math.max(2, L.xOf(b) - L.xOf(a)), L.h - L.padT - L.padB + 12);
+      for (let i = a; i <= b; i += Math.max(1, Math.floor((b - a) / 8))) {
         const x = L.xOf(i);
         const y = L.yOf(i);
         ctx.beginPath();
         ctx.fillStyle = active ? GREEN : "#22c55eaa";
         ctx.shadowColor = GREEN;
         ctx.shadowBlur = active ? 12 : 7;
-        ctx.arc(x, y, active ? 3.2 : 2.2, 0, Math.PI * 2);
+        ctx.arc(x, y, active ? 3.2 : 2.4, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.shadowBlur = 0;
@@ -202,7 +260,7 @@ export function EchoesOverlay({
     const r = canvas.getBoundingClientRect();
     const x = clientX - r.left;
     const t = (x - L.padL) / Math.max(1, L.w - L.padL - 10);
-    return Math.max(0, Math.min(n - 1, Math.round(t * (n - 1))));
+    return Math.max(0, Math.min(n - 1, Math.round(L.visStart + t * (L.visEnd - L.visStart))));
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -295,7 +353,9 @@ export function EchoesOverlay({
     const particles: { x: number; y: number; tx: number; ty: number; c: string }[] = [];
     const pushCluster = (start: number, end: number, target: { x: number; y: number }, color: string) => {
       for (let i = start; i <= end; i += Math.max(1, Math.floor((end - start) / 10))) {
-        particles.push({ x: L.xOf(i), y: L.yOf(i), tx: target.x + (Math.random() - 0.5) * 24, ty: target.y + (Math.random() - 0.5) * 16, c: color });
+        const x = i < L.visStart || i > L.visEnd ? L.w * 0.5 : L.xOf(i);
+        const y = i < L.visStart || i > L.visEnd ? L.h * 0.5 : L.yOf(i);
+        particles.push({ x, y, tx: target.x + (Math.random() - 0.5) * 24, ty: target.y + (Math.random() - 0.5) * 16, c: color });
       }
     };
     pushCluster(win.startIdx, win.endIdx, targets[0]!, BLUE);

@@ -302,7 +302,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   }, [k.name]);
 
   return (
-    <main className={desk ? "pg-terminal is-desk" : "pg-terminal"} data-testid={desk ? "desk" : "terminal"}>
+    <main className={`${desk ? "pg-terminal is-desk" : "pg-terminal"}${echoesOpen ? " echoes-open" : ""}`} data-testid={desk ? "desk" : "terminal"}>
       {c.lifecycle !== "active" && (
         <div className="banner" data-testid="dormant-banner">
           <span>
@@ -396,12 +396,12 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                 <div className="chart">
                   <ChartLoader loading={!got} />
                   <PriceChart candles={live} marks={marks} resetKey={histKey} onNeedMore={needMore} orders={chartOrders} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={px} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
-                  {echoesOpen && <EchoesOverlay candles={echoesCandles} symbol={symbol} timeframe={tf} onClose={() => setEchoesOpen(false)} />}
                 </div>
               </>
             )}
           </div>
           {m && !m.tradable && <div className="banner" style={{ margin: 12 }}>{m.tradableReason ?? "Market closed"}</div>}
+          {echoesOpen && <EchoesOverlay candles={echoesCandles} symbol={symbol} timeframe={tf} onClose={() => setEchoesOpen(false)} />}
         </div>
         {!mobile && <BookPanel m={m} symbol={symbol} view={bookView} onView={setBookView} onPrice={pickPrice} />}
         <div className={`tk-wrap${sheet ? " open" : ""}`}>
