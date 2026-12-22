@@ -38,8 +38,8 @@ export function Verify() {
             <p><a href={doc.source} target="_blank" rel="noreferrer">Rule source</a></p>
             <ul>
               <li>Profit target {pct(doc.rules?.common?.profitTargetPct)}</li>
-              <li>Daily loss {pct(doc.rules?.common?.dailyLossPct)}</li>
-              <li>Max drawdown {pct(doc.rules?.common?.maxDrawdownPct)}</li>
+              <li>Daily loss {pct(doc.rules?.common?.dailyLossPct)} — soft daily lock: flatten and pause until 00:00 UTC. The account stays alive.</li>
+              <li>Max drawdown {pct(doc.rules?.common?.maxDrawdownPct)} static — hard breach. The account is wounded.</li>
               <li>Split {pct(doc.rules?.common?.profitSplit)}</li>
               <li>Funded live markets {(doc.rules?.fundedLiveMarkets ?? []).join(", ") || "none"}</li>
             </ul>

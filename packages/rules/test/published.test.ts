@@ -57,13 +57,14 @@ describe("published rules", () => {
     expect(isPreIpoMarket("ANT-USD")).toBe(true);
     expect(FUNDED_LIVE_MARKETS as readonly string[]).not.toContain("OPENAI");
     expect(SOURCE_URL).toMatch(/packages\/rules\/src\/published\.ts$/);
-    expect(RULES_VERSION).toBe("1.7.0");
+    expect(RULES_VERSION).toBe("1.8.0");
     const doc = publishedRules();
     expect(doc.changelog[0]?.date).toBe("2026-12-22");
-    expect(doc.changelog[0]?.version).toBe("1.7.0");
-    expect(doc.changelog[0]?.changes.join(" ")).toMatch(/Pixel Knight/);
+    expect(doc.changelog[0]?.version).toBe("1.8.0");
+    expect(doc.changelog[0]?.changes.join(" ")).toMatch(/soft daily lock/);
     expect(doc.changelog[0]?.changes.join(" ")).not.toMatch(/identity|KYC/i);
-    expect(doc.changelog.map((c) => c.date)).toEqual(["2026-12-22", "2026-12-18", "2026-12-02", "2026-12-02", "2026-11-30", "2026-11-11", "2026-11-11", "2026-11-04"]);
+    expect(doc.changelog.map((c) => c.date)).toEqual(["2026-12-22", "2026-12-22", "2026-12-18", "2026-12-02", "2026-12-02", "2026-11-30", "2026-11-11", "2026-11-11", "2026-11-04"]);
+    expect(COMMON_RULES.dailyLossSoftLock).toBe(true);
     expect(scalingTable().map((r) => r.tier)).toEqual(["squire", "knight", "paladin", "ascended"]);
   });
 

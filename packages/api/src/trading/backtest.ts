@@ -80,7 +80,7 @@ export interface BacktestTrade {
   liquidity: "taker" | "maker";
   realizedPnl: number;
   positionAfter: number;
-  reason: "market" | "limit" | "stop" | "target" | "breach";
+  reason: "market" | "limit" | "stop" | "target" | "breach" | "daily_lock";
 }
 
 export interface RuleVerdict {
@@ -182,6 +182,7 @@ interface Working {
   symbol: string;
   cost: CostModel;
   stopped: boolean;
+  dailyLockedAt?: number;
 }
 
 function markOf(bar: CandleBar, which: "open" | "high" | "low" | "close"): number {
@@ -264,6 +265,25 @@ function consider(w: Working, ts: number, price: number): "ok" | "breach" | "pas
     w.stopped = true;
     return "breach";
   }
+  if (events.some((e) => e.type === "daily_lock")) {
+    w.dailyLockedAt = ts;
+    if (!flat(w.pos.size)) {
+      const side = w.pos.size > 0 ? "sell" : "buy";
+      fillAt(w, ts, side, Math.abs(w.pos.size), price, "taker", "daily_lock");
+    }
+    w.risk.syncFinal(w.balance, equityAt(w, price), ts);
+    const again = w.risk.evaluate({
+      balance: w.balance,
+      equity: equityAt(w, price),
+      now: ts,
+      flat: flat(w.pos.size),
+      gatesMet: false,
+    });
+    if (again.some((e) => e.type === "breach")) {
+      w.stopped = true;
+      return "breach";
+    }
+  }
   if (events.some((e) => e.type === "pass")) {
     w.stopped = true;
     return "pass";
@@ -325,6 +345,14 @@ export function runBacktest(input: {
 
   const tryEnter = (order: SimOrder & { i: number }, ts: number, sidePrice: number, liquidity: "taker" | "maker"): boolean => {
     if (order.ifFlat && !flat(w.pos.size)) return false;
+    const reducingNow =
+      order.reduceOnly ||
+      (order.side === "sell" && w.pos.size > 0) ||
+      (order.side === "buy" && w.pos.size < 0);
+    if (w.risk.dailyLocked && !reducingNow) {
+      w.rejected.push({ ts, reason: "DAILY_LOSS_LOCKED" });
+      return false;
+    }
     let size = order.size;
     const reducing =
       order.reduceOnly ||
@@ -447,8 +475,8 @@ function finish(w: Working, input: { symbol: string; tier: TierId }, cost: CostM
     bestDayMaxShare: w.risk.limits.bestDayMaxShare,
   });
   const breach = w.risk.state.breach;
-  const dailyFailed = breach?.rule === "daily_loss" || breach?.alsoBreached === "daily_loss";
-  const ddFailed = breach?.rule === "max_drawdown" || breach?.alsoBreached === "max_drawdown";
+  const dailyFailed = w.dailyLockedAt !== undefined || breach?.alsoBreached === "daily_loss";
+  const ddFailed = breach?.rule === "max_drawdown";
   const end = w.curve.at(-1)?.time ?? w.risk.state.lastTs;
   const share = progress.bestDay.share;
   const rules: RuleVerdict[] = [
@@ -489,8 +517,8 @@ function finish(w: Working, input: { symbol: string; tier: TierId }, cost: CostM
       id: "daily_loss",
       label: "3% daily loss",
       passed: !dailyFailed,
-      at: dailyFailed ? breach?.ts : undefined,
-      detail: dailyFailed ? `Equity touched the daily floor at ${breach?.equity}.` : "Equity stayed above the daily floor.",
+      at: dailyFailed ? (w.dailyLockedAt ?? breach?.ts) : undefined,
+      detail: dailyFailed ? `Equity touched the daily floor${w.dailyLockedAt ? ` at ${new Date(w.dailyLockedAt).toISOString()}` : ""}. Positions flatten and trading pauses until 00:00 UTC.` : "Equity stayed above the daily floor.",
     },
     {
       id: "max_drawdown",
@@ -505,7 +533,7 @@ function finish(w: Working, input: { symbol: string; tier: TierId }, cost: CostM
   const summary = passed
     ? "Would have passed. Every Path to Funded rule held, and neither equity floor was touched."
     : breach
-      ? `Would have failed. ${breach.rule === "daily_loss" ? "Daily loss" : "Max drawdown"} was hit${breach.ts ? ` at ${new Date(breach.ts).toISOString()}` : ""}.`
+      ? `Would have failed. Max drawdown was hit${breach.ts ? ` at ${new Date(breach.ts).toISOString()}` : ""}.`
       : `Would not have passed. Still open: ${failedRule.join(", ")}.`;
   return {
     symbol: input.symbol,

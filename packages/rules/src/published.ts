@@ -4,7 +4,7 @@
  * Source: docs/trading-rules.md. A change here is a changelog entry below.
  */
 
-export const RULES_VERSION = "1.7.0";
+export const RULES_VERSION = "1.8.0";
 
 export const SOURCE_URL = "https://github.com/xaitoshi/garuda-trade/blob/main/packages/rules/src/published.ts";
 
@@ -35,9 +35,11 @@ export interface TierSpec {
 
 /** Targets, drawdowns, daily loss, split. One-step, static drawdown. */
 export const COMMON_RULES = {
-  /** 3% of start-of-day balance, measured on equity, resets 00:00 UTC. */
+  /** 3% of start-of-day balance, measured on equity, resets 00:00 UTC. Soft daily lock: flatten, cancel rests, pause opens until 00:00 UTC. The account stays alive. */
   dailyLossPct: 0.03,
-  /** Static, from the current account size, never trails. */
+  /** Hitting the daily floor locks trading until 00:00 UTC. It does not fail the account. */
+  dailyLossSoftLock: true,
+  /** Static, from the current account size, never trails. Sole hard breach: the account is wounded. */
   maxDrawdownPct: 0.06,
   /** 10% of starting balance, evaluation only, closed balance, no time limit. */
   profitTargetPct: 0.1,
@@ -171,6 +173,14 @@ export function isPolymarketEvalMarket(symbol: string): boolean {
 }
 
 export const RULES_CHANGELOG: readonly { date: string; version: string; changes: readonly string[] }[] = [
+  {
+    date: "2026-12-22",
+    version: "1.8.0",
+    changes: [
+      "Daily loss (3% of start-of-day balance, equity, 00:00 UTC) is a soft daily lock: open positions flatten, resting orders cancel, and new opens pause until 00:00 UTC. The account stays alive and resumes automatically at the reset.",
+      "Max drawdown (6% static) is the sole hard breach. Hitting it still wounds the account, including on the same tick as a daily-loss hit.",
+    ],
+  },
   {
     date: "2026-12-22",
     version: "1.7.0",

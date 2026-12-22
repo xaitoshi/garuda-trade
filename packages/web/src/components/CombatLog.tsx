@@ -10,8 +10,9 @@ const ICON: Record<CombatEntry["kind"], string> = {
   pass: "M8 1l2 5 5 .5-4 3.5 1.2 5L8 12.3 3.8 15 5 10 1 6.5 6 6z",
   dawn: "M8 1l2 5 5 .5-4 3.5 1.2 5L8 12.3 3.8 15 5 10 1 6.5 6 6z",
   tribute: "M8 1l2 5 5 .5-4 3.5 1.2 5L8 12.3 3.8 15 5 10 1 6.5 6 6z",
+  lock: "M5 7V5a3 3 0 016 0v2h1v7H4V7h1zm2 0h2V5a1 1 0 00-2 0v2z",
 };
-const COLOR: Record<CombatEntry["kind"], string> = { scorch: "#ff5f6d", strike: "#3ddc97", advance: "#ffc24a", warning: "#ffc24a", breach: "#ff5f6d", pass: "#3ddc97", dawn: "#bbb4fb", tribute: "#bbb4fb" };
+const COLOR: Record<CombatEntry["kind"], string> = { scorch: "#ff5f6d", strike: "#3ddc97", advance: "#ffc24a", warning: "#ffc24a", breach: "#ff5f6d", pass: "#3ddc97", dawn: "#bbb4fb", tribute: "#bbb4fb", lock: "#ffc24a" };
 const STROKE = new Set<CombatEntry["kind"]>(["strike", "warning"]);
 
 const AMOUNT = /[+-]?\$[\d,]+(?:\.\d+)?/;

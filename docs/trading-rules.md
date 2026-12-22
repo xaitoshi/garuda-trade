@@ -1,6 +1,6 @@
 # Garuda Trading Rules
 
-> **Version 1.1 (Path to Funded) · Drafted 2026-11-04 · Updated 2026-11-11 · Owner: xaitoshi**
+> **Version 1.8 (soft daily lock) · Drafted 2026-11-04 · Updated 2026-12-22 · Owner: xaitoshi**
 > Format and defaults follow Propr's Official Rulebook ([propr.xyz/rules](https://www.propr.xyz/rules), v1.0.5, fetched 2026-11-04). Every rule line is tagged **(mirrors Propr)** or **(Garuda-specific)**. Where Propr is silent the tag says so.
 > Tag key: **(mirrors Propr)** = same value and wording as Propr's Classic 1-Step. **(Garuda-specific)** = Garuda's own rule or a Phoenix-driven adaptation.
 
@@ -18,10 +18,10 @@ Phase 1 accounts are **simulated**: orders fill against the live Phoenix order b
 
 ### Your two equity limits
 
-Every account has two limits that stay live at all times: a maximum daily loss and a maximum drawdown. Both are checked against your equity, which counts open positions and floating P&L. If your equity hits or drops below either limit, the account is breached: open positions are closed and the account is closed. Your knight falls Wounded and can be revived (Section 17). You never owe trading losses; a breach only ends the account. Your dashboard shows both limits live. **(mirrors Propr; the Wounded and revive wording is Garuda-specific)**
+Every account has two limits that stay live at all times: a maximum daily loss and a maximum drawdown. Both are checked against your equity, which counts open positions and floating P&L. Hitting the 3% daily floor is a **soft daily lock**: open positions flatten, resting orders cancel, and new opens pause until 00:00 UTC. The account stays alive and resumes automatically at the reset. Hitting the 6% static max drawdown is the **hard breach**: the account is closed and your knight falls Wounded and can be revived (Section 17). You never owe trading losses. Your dashboard shows both limits live, with a countdown to the 00:00 UTC daily reset. **(Garuda-specific daily lock; max drawdown mirrors Propr Classic 1-Step static)**
 
-- Maximum daily loss: recalculated every day at 00:00 UTC from your balance, 3% below it. That figure is your equity limit for the next 24 hours. **(mirrors Propr, 1-Step)**
-- Maximum drawdown: a floor 6% below your starting balance. It is fixed and never moves. **(mirrors Propr, Classic 1-Step static)**
+- Maximum daily loss: recalculated every day at 00:00 UTC from your balance, 3% below it. That figure is your equity limit for the next 24 hours. A touch locks the day; it does not fail the account. **(Garuda-specific soft lock; the 3% / 00:00 UTC numbers mirror Propr, 1-Step)**
+- Maximum drawdown: a floor 6% below your starting balance. It is fixed and never moves. This is the only hard breach. **(mirrors Propr, Classic 1-Step static)**
 
 ## 2. Account Sizes & Challenge Fees
 
@@ -71,9 +71,11 @@ One-Step Challenge: Reach the 10% profit target on closed trades, end flat, trad
 
 **Mark Price** Unrealized P&L is valued at the Phoenix mark price for the market, not last trade or mid. **(Garuda-specific; Propr is silent)**
 
-**Equity Limit** A predefined equity level. If your account equity reaches or falls to this level, a breach is triggered. **(mirrors Propr)**
+**Equity Limit** A predefined equity level. If your account equity reaches or falls to the daily floor, a daily lock is triggered. If it reaches or falls to the max-drawdown floor, a hard breach is triggered. **(Garuda-specific daily lock)**
 
-**Breach** The automatic closure of all open positions and permanent termination of the account. A breached account cannot be recovered, reset or appealed. The knight becomes Wounded. **(mirrors Propr; Wounded is Garuda-specific)**
+**Daily lock** Hitting the 3% daily floor flattens open positions, cancels resting orders, and pauses new opens until 00:00 UTC. The account stays active and unlocks automatically at the reset. **(Garuda-specific)**
+
+**Breach** The automatic closure of all open positions and permanent termination of the account after the 6% static max drawdown is hit. A breached account cannot be recovered, reset or appealed. The knight becomes Wounded. **(mirrors Propr; Wounded is Garuda-specific)**
 
 **Profit Target** The account growth required to pass the challenge, as a percentage of the starting balance, measured on the closed balance. **(Path to Funded)**
 
@@ -94,7 +96,7 @@ Every Garuda account has two equity limits active at all times, in both the chal
 1. Maximum Daily Loss: the most equity you can lose in a single UTC day, as a percentage of your start-of-day balance, recalculated each day.
 2. Maximum Drawdown: an overall equity limit, static for all Garuda accounts.
 
-> **Important** If your equity reaches or falls below either equity limit at any point, the account is immediately and permanently breached. Both limits are equity-based, so they account for open and floating positions, not just closed trades. The effective floor at any moment is the higher of the two limits. **(mirrors Propr)**
+> **Important** Both limits are equity-based, so they account for open and floating positions, not just closed trades. If equity reaches the daily floor, the account is locked for the rest of the UTC day. If equity reaches the max-drawdown floor, the account is immediately and permanently breached. If both floors are hit on the same tick, max drawdown wins as the hard breach. **(Garuda-specific)**
 
 ## 6. Maximum Daily Loss
 
@@ -104,7 +106,8 @@ Every Garuda account has two equity limits active at all times, in both the chal
 | Basis | Start-of-day **balance** (realized), not equity | mirrors Propr v1.0.5 |
 | Reset time | 00:00 UTC daily | mirrors Propr |
 | Measured on | Equity, including floating P&L | mirrors Propr |
-| Grace period | None. A momentary touch breaches. | mirrors Propr |
+| Grace period | None. A momentary touch locks the day. | Garuda-specific |
+| On hit | Flatten positions, cancel resting orders, pause new opens until 00:00 UTC. Account stays alive. | Garuda-specific |
 
 Daily Loss Limit = 3% × Start-of-day Balance
 
@@ -115,6 +118,7 @@ Example: you open the day with a $25,000 balance. The limit is $750 and the floo
 - The dollar limit scales with your start-of-day balance: it shrinks as you draw down and grows as you bank realized profit. **(mirrors Propr)**
 - The snapshot uses the latest balance at 00:00 UTC. Floating P&L open at midnight is not in the snapshot but is in equity. **(mirrors Propr)**
 - Knight HP bar = remaining daily loss buffer; it refills each UTC day. **(Garuda-specific)**
+- The terminal shows a live countdown to 00:00 UTC. After a daily lock, trading unlocks automatically at that reset. **(Garuda-specific)**
 
 ## 7. Maximum Drawdown
 
@@ -142,7 +146,7 @@ Example: you have a $15,000 account. The limit is $14,100. You grow the account 
 
 ## 8. Breach Rules
 
-A breach occurs when the Garuda risk engine detects that an account's equity has reached or fallen below either equity limit. **(mirrors Propr)**
+A hard breach occurs when the Garuda risk engine detects that an account's equity has reached or fallen below the 6% static max-drawdown floor. Daily loss is a soft lock (Section 6), not a breach. **(Garuda-specific)**
 
 ### What Happens on Breach
 1. All open positions are immediately closed at the current book. **(mirrors Propr)**
@@ -153,7 +157,7 @@ A breach occurs when the Garuda risk engine detects that an account's equity has
 
 > **Important**
 > - Breaches are permanent for the account. There are no resets, appeals or exceptions. **(mirrors Propr)**
-> - There is no distinction between "soft" and "hard" breaches. **(mirrors Propr)**
+> - Daily loss is a soft daily lock. Max drawdown is the hard breach. **(Garuda-specific)**
 > - You do not need to close a trade for a breach to occur. **(mirrors Propr)**
 > - You are never liable for losses beyond your challenge fee. **(mirrors Propr)**
 > - To try again, revive your Wounded knight at a discount (Section 17) or buy a new challenge. **(Garuda-specific)**
@@ -192,7 +196,7 @@ After passing the challenge, claiming it and clearing the risk review (Section 9
 - ✓ Maximum daily loss (3% of start-of-day balance) **(mirrors Propr)**
 - ✓ Maximum drawdown (6% static) **(mirrors Propr)**
 - ✓ Equity-based enforcement on both limits **(mirrors Propr)**
-- ✓ Breach rules (permanent for the account) **(mirrors Propr)**
+- ✓ Daily loss soft lock until 00:00 UTC; max drawdown remains the hard breach **(Garuda-specific)**
 - ✓ Leverage caps, market whitelist and prohibited conduct **(mirrors Propr)**
 
 ### What Changes
@@ -478,7 +482,7 @@ By purchasing a Garuda challenge, you acknowledge and accept:
 | Parameter | Challenge | Funded |
 | --- | --- | --- |
 | Profit target | 10% of starting balance, closed profit only, flat to pass | None |
-| Max daily loss | 3% of start-of-day balance, resets 00:00 UTC | Same |
+| Max daily loss | 3% of start-of-day balance, resets 00:00 UTC. Soft lock: flatten and pause until reset. | Garuda-specific |
 | Max drawdown | 6% static from starting balance | Same |
 | Drawdown type | Equity-based, static | Same |
 | Leverage (BTC/ETH/SOL) | 10x | 10x |
@@ -497,7 +501,7 @@ By purchasing a Garuda challenge, you acknowledge and accept:
 | Best-day rule | Best day at most 50% of profitable days (soft gate on pass) | Same, per payout cycle (soft gate on payouts) |
 | Funded activation | Claim, then risk review (about 1 business day) | |
 | Inactivity | None | Dormant at 90 days, free reactivation |
-| Breach | Permanent for the account; knight Wounded | Same |
+| Breach | Max drawdown only. Permanent for the account; knight Wounded | Garuda-specific |
 | Scaling | N/A | Lv.1 at the challenge size; +1 level at 5% profit and 1 paid payout; Lv.3 graduates to the next tier; Ascended stays at $25k (max level) |
 | Revive | 20% off, current tier, 3 per knight, 24h cooldown | Revives into a challenge; re-funded at Lv.1 |
 | Caps | $200k evaluation / $300k funded aggregate | |

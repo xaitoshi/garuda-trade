@@ -179,7 +179,7 @@ describe("rule engine through the API", () => {
     expect((await state(fid))).toMatchObject({ stage: "funded", status: "active", pathToFunded: null });
   });
 
-  it("daily loss breach: warnings at 50/80%, then Wounded, positions closed, no more trading", async () => {
+  it("daily loss lock: warnings at 50/80%, then flatten, stay active, reject new opens", async () => {
     const { body: c } = await create();
     const sz = Math.round((c.account.startingBalance * 2400) / 25_000);
     await order(c.id, { symbol: "SOL", side: "buy", size: sz, type: "market" });
@@ -191,24 +191,31 @@ describe("rule engine through the API", () => {
     st = (await app.inject({ method: "POST", url: `/challenges/${c.id}/tick` })).json();
     expect(st.risk.dailyUsedPct).toBeGreaterThan(0.8);
     expect(st.status).toBe("active");
-    market.setMove("SOL", -0.006); // ~ -$1,300 > $750
+    market.setMove("SOL", -0.004); // through the 3% daily floor, still above 6% max drawdown
     st = (await app.inject({ method: "POST", url: `/challenges/${c.id}/tick` })).json();
-    expect(st.status).toBe("wounded");
-    expect(st.risk.breach).toMatchObject({ rule: "daily_loss" });
+    expect(st.status).toBe("active");
+    expect(st.dailyLocked).toBe(true);
+    expect(st.dailyLockedUntil).toMatch(/T00:00:00.000Z$/);
+    expect(st.nextDailyResetAt).toMatch(/T00:00:00.000Z$/);
     expect(st.positions).toHaveLength(0);
-    expect(st.combatLog.some((e: any) => /falls, Wounded/.test(e.text))).toBe(true);
-    expect((await order(c.id, { symbol: "SOL", side: "buy", size: 1, type: "market" })).status).toBe(409);
+    expect(st.combatLog.some((e: any) => /locked for the day/.test(e.text))).toBe(true);
+    const blocked = await order(c.id, { symbol: "SOL", side: "buy", size: 1, type: "market" });
+    expect(blocked.status).toBe(403);
+    expect(blocked.body.error).toBe("DAILY_LOSS_LOCKED");
+    expect(blocked.body.detail.unlockAt).toMatch(/T00:00:00.000Z$/);
   });
 
-  it("a breach caught by the pre-order refresh locks the challenge (409)", async () => {
+  it("a daily lock caught by the pre-order refresh rejects the open (403) and keeps the account active", async () => {
     const { body: c } = await create({ tier: "squire", knight: "Sir Oops" });
     const sz = Math.round((c.account.startingBalance * 900) / 10_000);
     await order(c.id, { symbol: "SOL", side: "buy", size: sz, type: "market" });
     market.setMove("SOL", -0.005);
     const r = await order(c.id, { symbol: "SOL", side: "buy", size: 1, type: "market" });
-    expect(r.status).toBe(409); // the refresh before the order breached the account
+    expect(r.status).toBe(403);
+    expect(r.body.error).toBe("DAILY_LOSS_LOCKED");
     const st = await state(c.id);
-    expect(st.status).toBe("wounded");
+    expect(st.status).toBe("active");
+    expect(st.dailyLocked).toBe(true);
   });
 
   it("UTC day rollover re-bases the daily limit on the banked balance and accrues funding", async () => {

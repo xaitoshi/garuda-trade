@@ -67,6 +67,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   const slip = m && size > 0 && tab === "market" ? estSlippagePct(m, side, size) : 0;
   const long = side === "buy";
   const live = c.status === "active" && c.lifecycle === "active";
+  const dailyLocked = Boolean(c.dailyLocked || c.risk.dailyLocked);
   const dead = !live;
   const untradable = m ? !m.tradable : false;
 
@@ -145,7 +146,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   const tpEst = ticketBracketEstimate({ side: bracketSide, entry: quote, exit: tp, size: orderedSize, wrongSide: tpBad, reduceOnly, blocked: stopBlocked });
   const slEst = ticketBracketEstimate({ side: bracketSide, entry: quote, exit: sl, size: orderedSize, wrongSide: slBad, reduceOnly, blocked: stopBlocked });
   const sizeBad = !(size > 0);
-  const canSubmit = !busy && !dead && !untradable && !sizeBad && !limitBad && !stopBad && !tpBad && !slBad && Boolean(m);
+  const canSubmit = !busy && !dead && !(dailyLocked && !reduceOnly) && !untradable && !sizeBad && !limitBad && !stopBad && !tpBad && !slBad && Boolean(m);
 
   async function submit() {
     setBusy(true);
@@ -368,8 +369,9 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
           </>
         )}
         <button type="button" className="btn btn-fire tk-submit" disabled={!canSubmit} onClick={() => void submit()} data-testid="submit-order">
-          {busy ? "Placing..." : dead ? "Challenge is not live" : untradable ? "Market closed" : `${label} ${symbol}`}
+          {busy ? "Placing..." : dead ? "Challenge is not live" : dailyLocked && !reduceOnly ? "Daily loss locked" : untradable ? "Market closed" : `${label} ${symbol}`}
         </button>
+        {dailyLocked && <div className="mute note" data-testid="ticket-daily-lock">Daily loss limit hit. New opens pause until 00:00 UTC. Reduce-only closes still work.</div>}
         {untradable && m?.tradableReason && <div className="mute note">{closedText(m.tradableReason)}</div>}
         {msg && (
           <div className={`note ${msg.ok ? "up" : "dn"}`} role="status" data-testid="order-msg">

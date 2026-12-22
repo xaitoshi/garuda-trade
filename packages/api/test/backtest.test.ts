@@ -125,7 +125,7 @@ describe("backtest rules", () => {
     expect(result.passed).toBe(false);
   });
 
-  it("fails daily loss when an adverse wick touches the 3% floor, and records when", () => {
+  it("locks daily loss when an adverse wick touches the 3% floor, and records when", () => {
     const t0 = Date.UTC(2026, 0, 1, 10);
     const t1 = t0 + 3_600_000;
     const result = run({
@@ -136,7 +136,7 @@ describe("backtest rules", () => {
     expect(daily.passed).toBe(false);
     expect(daily.at).toBe(t1);
     expect(result.rules.find((r) => r.id === "max_drawdown")?.passed).toBe(true);
-    expect(result.status).toBe("wounded");
+    expect(result.status).toBe("active");
     expect(result.passed).toBe(false);
   });
 

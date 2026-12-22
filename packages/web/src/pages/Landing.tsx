@@ -192,14 +192,14 @@ export function Landing() {
           <div className="pay-right">
             <div className="feed">
               <div className="feed-row"><div className="ic" aria-hidden>%</div><div><strong>Profit target</strong><small>To pass the evaluation</small></div><span className="amt">{pct(c.profitTargetPct, 0)}</span></div>
-              <div className="feed-row"><div className="ic" aria-hidden>&minus;</div><div><strong>Daily loss limit</strong><small>Of the start-of-day balance, UTC</small></div><span className="amt">{pct(c.dailyLossPct, 0)}</span></div>
-              <div className="feed-row"><div className="ic" aria-hidden>/</div><div><strong>Max drawdown</strong><small>Static, from the starting balance</small></div><span className="amt">{pct(c.maxDrawdownPct, 0)}</span></div>
+              <div className="feed-row"><div className="ic" aria-hidden>&minus;</div><div><strong>Daily loss limit</strong><small>Soft lock until 00:00 UTC. Account stays alive.</small></div><span className="amt">{pct(c.dailyLossPct, 0)}</span></div>
+              <div className="feed-row"><div className="ic" aria-hidden>/</div><div><strong>Max drawdown</strong><small>Static hard breach, from the starting balance</small></div><span className="amt">{pct(c.maxDrawdownPct, 0)}</span></div>
             </div>
             <div className="trust">
               <div><i aria-hidden>=</i><b>Plain numbers</b><span>Real PnL and limits, always visible.</span></div>
               <div><i aria-hidden>&lt;</i><b>Live book fills</b><span>Orders walk the real Phoenix orderbook.</span></div>
               <div><i aria-hidden>*</i><b>Onchain knights</b><span>Tier, level and status live on Solana.</span></div>
-              <div><i aria-hidden>!</i><b>Auto risk limits</b><span>Breach a limit and positions close.</span></div>
+              <div><i aria-hidden>!</i><b>Auto risk limits</b><span>Daily loss locks the day. Max drawdown ends the account.</span></div>
             </div>
           </div>
         </div>
@@ -213,7 +213,7 @@ export function Landing() {
             <details><summary>When do I get funded?</summary><p>Bank {pct(c.profitTargetPct, 0)} in closed profit, end flat, and trade on at least 3 days. Squire, Knight, Paladin and Ascended also keep the best day under half of profit. Pixel Knight has no best-day rule. Then claim and pass a risk review of about one business day. No identity documents are required.</p></details>
             <details><summary>What does the knight do?</summary><p>Every paid challenge opens your challenge account with a knight of that tier. Squire, Knight, Paladin and Ascended track a funded level and graduate with new art. Pixel Knight stays a $1,000 account. Rarity is cosmetic only.</p></details>
             <details><summary>How do I level up?</summary><p>On a funded Squire, Knight or Paladin, make {pct(rules?.scaling?.levelUpProfitPct ?? 0.05, 0)} of the current size in closed profit and get one payout paid. The account grows to the next level and the limits follow. Squire Lv.3 graduates to Knight Lv.1. Ascended is a single $25K level. Pixel Knight does not level up.</p></details>
-            <details><summary>What if I fail?</summary><p>Your knight is wounded. Revive it at {pct(rules?.revive.discount ?? 0.2, 0)} off and retry.</p></details>
+            <details><summary>What if I fail?</summary><p>Hitting the {pct(c.dailyLossPct, 0)} daily loss flattens positions and pauses trading until 00:00 UTC. Hitting the {pct(c.maxDrawdownPct, 0)} max drawdown wounds the knight. Revive it at {pct(rules?.revive.discount ?? 0.2, 0)} off and retry.</p></details>
             <details><summary>How do payouts work?</summary><p>Funded accounts keep {pct(c.profitSplit, 0)} of profit, paid in USDC. Payouts are not switched on yet, so nothing can be withdrawn today.</p></details>
             <details><summary>Is this real money?</summary><p>Challenge accounts are simulated and fill against the live Phoenix orderbook. Challenge fees are paid in USDC.</p></details>
           </div>

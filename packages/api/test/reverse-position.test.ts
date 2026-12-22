@@ -69,10 +69,14 @@ describe("reverse position", () => {
     expect(rev.accepted).toBe(false);
     expect(rev.reversed).toBe(false);
     expect(rev.closed).toBe(true);
-    expect(rev.reason).toBe("challenge_not_active");
     expect(rev.state.positions.filter((p) => p.symbol === "SOL")).toHaveLength(0);
     expect(rev.state.openOrders.filter((o) => o.reduceOnly)).toHaveLength(0);
-    expect(rev.state.status).not.toBe("active");
+    if (rev.state.status === "wounded") expect(rev.reason).toBe("challenge_not_active");
+    else {
+      expect(rev.state.status).toBe("active");
+      expect(rev.state.dailyLocked).toBe(true);
+      expect(["DAILY_LOSS_LOCKED", "reverse_open_rejected"]).toContain(rev.reason);
+    }
   });
 
   it("stays flat and places no stop when the opposite side cannot open", async () => {

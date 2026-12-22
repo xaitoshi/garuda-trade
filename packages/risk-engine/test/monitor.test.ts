@@ -33,7 +33,7 @@ describe("limits from the tier table", () => {
 });
 
 describe("daily loss", () => {
-  it("breaches on equity (floating loss) at or below the daily floor, no grace", () => {
+  it("locks the day on equity at or below the daily floor, no grace, and stays active", () => {
     const m = knight();
     expect(m.evaluate({ balance: 25_000, equity: 24_250.01, now: D1 })).toEqual([
       expect.objectContaining({ type: "warning", rule: "daily_loss", level: 0.5 }),
@@ -41,8 +41,36 @@ describe("daily loss", () => {
     ]);
     const e = m.evaluate({ balance: 25_000, equity: 24_250, now: D1 + 1000 });
     expect(e).toHaveLength(1);
-    expect(e[0]).toMatchObject({ type: "breach", rule: "daily_loss", floor: 24_250, equity: 24_250 });
-    expect(m.status).toBe("wounded");
+    expect(e[0]).toMatchObject({ type: "daily_lock", floor: 24_250, equity: 24_250, dayKey: "2026-11-04" });
+    expect(m.status).toBe("active");
+    expect(m.dailyLocked).toBe(true);
+    expect(m.snapshot(D1 + 1000).dailyLockedUntil).toBe(Date.UTC(2026, 10, 5));
+    expect(m.evaluate({ balance: 25_000, equity: 24_200, now: D1 + 2000 }).every((e) => e.type !== "daily_lock" && e.type !== "breach")).toBe(true);
+    expect(m.status).toBe("active");
+    expect(m.dailyLocked).toBe(true);
+  });
+
+  it("unlocks at the next 00:00 UTC, snapshots a new start-of-day balance, and can lock again", () => {
+    const m = knight();
+    m.evaluate({ balance: 25_000, equity: 24_250, now: D1 });
+    expect(m.dailyLocked).toBe(true);
+    m.evaluate({ balance: 24_250, equity: 24_250, now: D1 + 1 }); // flatten realized the loss
+    const next = Date.UTC(2026, 10, 5, 0, 0, 0);
+    const e = m.evaluate({ balance: 24_250, equity: 24_250, now: next });
+    expect(ev(e, "day_reset")[0]).toMatchObject({ startOfDayBalance: 24_250, wasDailyLocked: true });
+    expect(m.dailyLocked).toBe(false);
+    expect(m.status).toBe("active");
+    expect(m.dailyFloor).toBeCloseTo(23_522.5, 6);
+  });
+
+  it("hydrates a daily lock from persisted state for the same UTC day", () => {
+    const m = knight();
+    m.evaluate({ balance: 25_000, equity: 24_250, now: D1 });
+    const restored = new RiskMonitor({ limits: knightLimits, createdAt: D1, restore: structuredClone(m.state) as never });
+    expect(restored.dailyLocked).toBe(true);
+    expect(restored.status).toBe("active");
+    restored.syncDay(Date.UTC(2026, 10, 5, 0, 0, 1));
+    expect(restored.dailyLocked).toBe(false);
   });
 
   it("start-of-day basis is the BALANCE: it rolls at 00:00 UTC from the last evaluated balance", () => {
@@ -119,12 +147,14 @@ describe("static max drawdown", () => {
     expect(m.snapshot().breach?.rule).toBe("max_drawdown");
   });
 
-  it("reports both rules when one tick crosses both floors; the higher floor is the binding rule", () => {
+  it("reports max drawdown as the hard breach when one tick crosses both floors", () => {
     const m = knight();
     const e = m.evaluate({ balance: 25_000, equity: 23_000, now: D1 });
     const b = ev(e, "breach")[0] as Extract<RiskEvent, { type: "breach" }>;
-    expect(b.rule).toBe("daily_loss"); // 24,250 > 23,500
-    expect(b.alsoBreached).toBe("max_drawdown");
+    expect(b.rule).toBe("max_drawdown");
+    expect(b.alsoBreached).toBe("daily_loss");
+    expect(m.status).toBe("wounded");
+    expect(m.dailyLocked).toBe(false);
   });
 });
 
@@ -209,7 +239,7 @@ describe("profit target / pass", () => {
 describe("breach is terminal", () => {
   it("ignores later evaluations once wounded", () => {
     const m = knight();
-    m.evaluate({ balance: 25_000, equity: 24_000, now: D1 });
+    m.evaluate({ balance: 25_000, equity: 23_400, now: D1 });
     expect(m.status).toBe("wounded");
     expect(m.evaluate({ balance: 30_000, equity: 30_000, now: D1 + 5 })).toHaveLength(0);
     expect(m.status).toBe("wounded");
@@ -245,7 +275,7 @@ describe("payout rebase (rulebook section 11: the balance resets after a payout)
     expect(m.dailyFloor).toBeCloseTo(27_160, 6);
     // WITHOUT a rebase the swept balance would breach on the next evaluation
     const naive = new RiskMonitor({ limits: knightFundedLimits, createdAt: D1, restore: structuredClone(m.state) as never });
-    expect(naive.evaluate({ balance: 25_000, equity: 25_000, now: day2 + 1000 }).map((e) => e.type)).toContain("breach");
+    expect(naive.evaluate({ balance: 25_000, equity: 25_000, now: day2 + 1000 }).map((e) => e.type)).toContain("daily_lock");
     // with it, the account lives and its floors are the post-payout ones (static drawdown never moves)
     m.rebaseAfterPayout(25_000, 25_000, day2 + 1000, 3_000);
     expect(m.state.startOfDayBalance).toBe(25_000);
@@ -254,7 +284,9 @@ describe("payout rebase (rulebook section 11: the balance resets after a payout)
     expect(m.dailyFloor).toBeCloseTo(24_250, 6);
     expect(m.ddFloor).toBeCloseTo(23_500, 6);
     // and a real loss after the payout still breaches
-    expect(m.evaluate({ balance: 24_000, equity: 24_000, now: day2 + 3000 }).map((e) => e.type)).toContain("breach");
+    expect(m.evaluate({ balance: 24_000, equity: 24_000, now: day2 + 3000 }).map((e) => e.type)).toContain("daily_lock");
+    expect(m.status).toBe("active");
+    expect(m.evaluate({ balance: 23_400, equity: 23_400, now: day2 + 4000 }).map((e) => e.type)).toContain("breach");
   });
 
   it("a zero sweep leaves the start-of-day balance as it is", () => {
