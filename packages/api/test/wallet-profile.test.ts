@@ -161,6 +161,7 @@ async function world(kind: "memory" | "pg") {
     walletProfiles: profiles,
     early,
     rateLimits: false,
+    corsOrigins: ["https://garuda.markets"],
   });
   const tokens = { alice: await signIn(app, alice), bob: await signIn(app, bob) };
   return { app, alice, bob, tokens, earlyStore, close };
@@ -202,6 +203,24 @@ for (const kind of ["memory", "pg"] as const) {
 
         const cleared = await w.app.inject({ method: "PUT", url: "/account/email", headers: bearer(w.tokens.alice), payload: { email: null } });
         expect(cleared.json().email).toBeNull();
+      } finally {
+        await w.close();
+      }
+    });
+
+    it("answers the CORS preflight for PUT /account/email", async () => {
+      const w = await world(kind);
+      try {
+        const pre = await w.app.inject({
+          method: "OPTIONS",
+          url: "/account/email",
+          headers: { origin: "https://garuda.markets", "access-control-request-method": "PUT", "access-control-request-headers": "content-type,authorization" },
+        });
+        expect(pre.statusCode).toBe(204);
+        expect(pre.headers["access-control-allow-origin"]).toBe("https://garuda.markets");
+        expect(String(pre.headers["access-control-allow-methods"]).split(/,\s*/)).toContain("PUT");
+        const other = await w.app.inject({ method: "OPTIONS", url: "/account/email", headers: { origin: "https://evil.example", "access-control-request-method": "PUT" } });
+        expect(other.headers["access-control-allow-origin"]).toBeUndefined();
       } finally {
         await w.close();
       }

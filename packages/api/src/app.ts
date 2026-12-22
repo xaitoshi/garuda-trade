@@ -326,7 +326,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       reply.header("Vary", "Origin");
       reply.header("Access-Control-Expose-Headers", "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining");
       if (req.method === "OPTIONS") {
-        reply.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+        reply.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
         reply.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Garuda-Account");
         reply.header("Access-Control-Max-Age", 600);
         return reply.status(204).send();
