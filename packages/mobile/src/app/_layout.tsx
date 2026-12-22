@@ -13,7 +13,7 @@ const theme = {
   ...DarkTheme,
   colors: {
     ...DarkTheme.colors,
-    background: colors.bg,
+    background: colors.bgDeep,
     card: colors.card,
     text: colors.bone,
     border: colors.hairline,
@@ -33,11 +33,11 @@ export default function RootLayout() {
   if (!loaded && !error) return null;
 
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bg }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: colors.bgDeep }}>
       <ThemeProvider value={theme}>
         <SessionProvider>
           <StatusBar style="light" />
-          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg } }}>
+          <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bgDeep } }}>
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="index" />
           </Stack>

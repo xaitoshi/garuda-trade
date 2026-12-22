@@ -7,7 +7,7 @@
     "icon": "./assets/images/icon.png",
     "scheme": "garuda",
     "userInterfaceStyle": "dark",
-    "backgroundColor": "#07080a",
+    "backgroundColor": "#000000",
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "markets.garuda.mobile",
@@ -18,7 +18,7 @@
     "android": {
       "package": "markets.garuda.mobile",
       "adaptiveIcon": {
-        "backgroundColor": "#07080a",
+        "backgroundColor": "#000000",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -35,7 +35,7 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#07080a",
+          "backgroundColor": "#000000",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 180
         }

@@ -60,6 +60,16 @@ export const FALLBACK_MARKETS: MarketListItem[] = [
   { symbol: "SPY", class: "index_sp500_nasdaq", maxLeverage: 10, tradable: true },
 ].map((m) => ({ ...m, display: `${normSymbol(m.symbol)}-PERP` }));
 
+const FALLBACK_MARKS: Record<string, number> = {
+  BTC: 45000, ETH: 3200, SOL: 140, HYPE: 24, DOGE: 0.14,
+  H100: 2.4, H200: 3.1, B200: 4.2, OPENAI: 180, ANT: 12,
+  GOLD: 2650, EURUSD: 1.08, USDJPY: 157, AAPL: 228, NVDA: 138, SPY: 580,
+};
+
+export function withFallbackMarks(rows: MarketListItem[]): MarketListItem[] {
+  return rows.map((m) => (m.mark !== undefined ? m : { ...m, mark: FALLBACK_MARKS[m.symbol] }));
+}
+
 export function mergeMarketList(
   listed: { symbol: string; class?: string; maxLeverage?: number; tradable: boolean }[],
   rulesMarkets?: { symbol: string; class: string; maxLeverage: number }[],

@@ -1,6 +1,6 @@
 import { API_URL } from "./config";
+import { normalizeCandles } from "./fallbackCandles";
 import type {
-  Candle,
   ChallengeState,
   Health,
   MarketView,
@@ -90,8 +90,12 @@ export const api = {
   rules: () => call<Rules>("/rules", { auth: false }),
   v1Markets: () => call<V1Markets>("/v1/markets", { auth: false }),
   market: (symbol: string) => call<MarketView>(`/markets/${encodeURIComponent(symbol)}?depth=8`, { auth: false }),
-  candles: (symbol: string, tf: string, limit = 80) =>
-    call<{ candles: Candle[]; source: string }>(`/markets/${encodeURIComponent(symbol)}/candles?tf=${encodeURIComponent(tf)}&limit=${limit}`, { auth: false }),
+  candles: async (symbol: string, tf: string, limit = 80) => {
+    const raw = await call<unknown>(`/markets/${encodeURIComponent(symbol)}/candles?tf=${encodeURIComponent(tf)}&limit=${limit}`, { auth: false });
+    const candles = normalizeCandles(raw);
+    const source = raw && typeof raw === "object" && "source" in raw ? String((raw as { source?: string }).source ?? "live") : "live";
+    return { candles, source };
+  },
   challenges: () => call<{ challenges: ChallengeState[] }>("/challenges").then((r) => r.challenges),
   challenge: (id: string) => call<ChallengeState>(`/challenges/${id}`),
   createDemo: () => call<ChallengeState>("/challenges", { method: "POST", body: { tier: "demo" } }),

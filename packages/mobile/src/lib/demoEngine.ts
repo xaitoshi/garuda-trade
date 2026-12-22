@@ -1,5 +1,7 @@
+import { seedCombat } from "./battle";
+import { utcDayKey } from "./format";
 import { bestDayRequired } from "./path";
-import type { ChallengeState, PathToFunded, PlaceOrderBody, PlaceOrderResult, Position, TierId } from "./types";
+import type { ChallengeState, CombatEntry, PathToFunded, PlaceOrderBody, PlaceOrderResult, Position, TierId } from "./types";
 
 const FEE = 0.00035;
 
@@ -22,7 +24,12 @@ function emptyPath(start: number, tier: TierId): PathToFunded {
   };
 }
 
-function riskOf(start: number, balance: number, equity: number, sod: number) {
+function nextUtcReset(now = Date.now()): number {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
+}
+
+function riskOf(start: number, balance: number, equity: number, sod: number, locked: boolean) {
   const dailyLossLimit = sod * 0.03;
   const dailyFloor = sod - dailyLossLimit;
   const drawdownFloor = start * 0.94;
@@ -45,54 +52,105 @@ function riskOf(start: number, balance: number, equity: number, sod: number) {
     targetEquity: start * 1.1,
     targetProgressPct: Math.max(0, (balance - start) / (start * 0.1)),
     profitLoss: equity - start,
+    dailyLocked: locked,
+    dailyLockedUntil: locked ? nextUtcReset() : null,
+    nextDailyResetAt: nextUtcReset(),
   };
 }
 
-function refresh(state: ChallengeState): ChallengeState {
+function pushLog(state: ChallengeState, entry: CombatEntry): CombatEntry[] {
+  return [...(state.combatLog ?? []), entry].slice(-24);
+}
+
+function refresh(state: ChallengeState, now = Date.now()): ChallengeState {
+  const day = utcDayKey(now);
+  const prevDay = utcDayKey(typeof state.risk.nextDailyResetAt === "number" ? state.risk.nextDailyResetAt - 1 : now);
+  let sod = state.risk.startOfDayBalance;
+  let locked = Boolean(state.dailyLocked || state.risk.dailyLocked);
+  let combatLog = state.combatLog ?? seedCombat(state.knight, now);
+  if (day !== prevDay && locked) {
+    locked = false;
+    sod = state.account.balance;
+    combatLog = pushLog({ ...state, combatLog }, { ts: now, kind: "dawn", text: `${state.knight} · daily lock lifted at 00:00 UTC` });
+  } else if (day !== utcDayKey(now - 1) && !locked) {
+    sod = state.risk.startOfDayBalance;
+  }
+
   const unrealized = state.positions.reduce((s, p) => s + p.unrealizedPnl, 0);
   const equity = state.account.balance + unrealized;
   const gross = state.positions.reduce((s, p) => s + p.notional, 0);
+  const dailyFloor = sod * 0.97;
+  const ddFloor = state.account.startingBalance * 0.94;
+  let positions = state.positions;
+  let status = state.status;
+  if (equity <= ddFloor) {
+    status = "wounded";
+    locked = false;
+    positions = [];
+    combatLog = pushLog({ ...state, combatLog }, { ts: now, kind: "breach", text: `${state.knight} hit the 6% max drawdown · wounded` });
+  } else if (!locked && equity <= dailyFloor) {
+    locked = true;
+    positions = [];
+    combatLog = pushLog({ ...state, combatLog }, { ts: now, kind: "lock", text: `${state.knight} hit the 3% daily floor · locked until 00:00 UTC` });
+  }
+
   const path = state.pathToFunded
     ? {
         ...state.pathToFunded,
         closedProfit: state.account.balance - state.account.startingBalance,
         targetMet: state.account.balance >= state.pathToFunded.targetBalance,
-        openPositions: state.positions.length,
-        flat: state.positions.length === 0,
+        openPositions: positions.length,
+        flat: positions.length === 0,
         eligible:
           state.account.balance >= state.pathToFunded.targetBalance &&
-          state.positions.length === 0 &&
+          positions.length === 0 &&
           state.pathToFunded.daysMet &&
           (!bestDayRequired(state.pathToFunded, state.tier) || state.pathToFunded.bestDay.ok),
       }
     : null;
   return {
     ...state,
+    status,
+    dailyLocked: locked,
+    dailyLockedUntil: locked ? new Date(nextUtcReset(now)).toISOString() : null,
+    nextDailyResetAt: new Date(nextUtcReset(now)).toISOString(),
+    lifecycle: state.lifecycle ?? "active",
+    combatLog,
     pathToFunded: path,
+    positions,
     account: {
       ...state.account,
-      equity,
-      unrealizedPnl: unrealized,
-      grossNotional: gross,
-      requiredMargin: gross / 10,
-      effectiveLeverage: equity > 0 ? gross / equity : 0,
+      equity: positions.length ? equity : state.account.balance,
+      unrealizedPnl: positions.length ? unrealized : 0,
+      grossNotional: positions.length ? gross : 0,
+      requiredMargin: positions.length ? gross / 10 : 0,
+      effectiveLeverage: positions.length && equity > 0 ? gross / equity : 0,
     },
-    risk: riskOf(state.account.startingBalance, state.account.balance, equity, state.risk.startOfDayBalance),
+    risk: {
+      ...riskOf(state.account.startingBalance, state.account.balance, positions.length ? equity : state.account.balance, sod, locked),
+      status,
+    },
   };
 }
 
 export function createDemoAccount(tier: TierId = "demo", id?: string): ChallengeState {
-  const start = tier === "pixel_knight" ? 1_000 : tier === "demo" ? 5_000 : 5_000;
+  const start = tier === "pixel_knight" ? 1_000 : 5_000;
   const now = Date.now();
+  const knight = tier === "pixel_knight" ? "Pixel Knight" : "Demo Knight";
   return refresh({
     id: id ?? `demo-${tier}-${now}`,
     simulated: true,
     tier,
     stage: "evaluation",
-    knight: tier === "pixel_knight" ? "Pixel Knight" : "Demo Knight",
+    knight,
     demo: tier === "demo",
     status: "active",
+    dailyLocked: false,
+    dailyLockedUntil: null,
+    nextDailyResetAt: new Date(nextUtcReset(now)).toISOString(),
+    lifecycle: "active",
     pathToFunded: emptyPath(start, tier),
+    combatLog: seedCombat(knight, now),
     account: {
       startingBalance: start,
       balance: start,
@@ -105,7 +163,7 @@ export function createDemoAccount(tier: TierId = "demo", id?: string): Challenge
       requiredMargin: 0,
       effectiveLeverage: 0,
     },
-    risk: riskOf(start, start, start, start),
+    risk: riskOf(start, start, start, start, false),
     positions: [],
     openOrders: [],
   });
@@ -131,6 +189,10 @@ function signedSize(p: Position | undefined): number {
 }
 
 export function placeDemoOrder(state: ChallengeState, order: PlaceOrderBody, mark: number): PlaceOrderResult {
+  if (state.status !== "active") return { accepted: false, reason: "challenge_not_live", state };
+  if ((state.dailyLocked || state.risk.dailyLocked) && !order.reduceOnly) {
+    return { accepted: false, reason: "daily_loss_locked", state };
+  }
   if (!(mark > 0) || !(order.size > 0)) {
     return { accepted: false, reason: "invalid_order", state };
   }
@@ -147,13 +209,14 @@ export function placeDemoOrder(state: ChallengeState, order: PlaceOrderBody, mar
   let balance = state.account.balance - fee;
   let realized = state.account.realizedPnl;
   let feesPaid = state.account.feesPaid + fee;
+  let closedPnl = 0;
 
   if (existing && Math.sign(signed) !== 0 && Math.sign(delta) !== Math.sign(signed)) {
     const closed = Math.min(Math.abs(signed), Math.abs(delta));
     const dir = existing.side === "long" ? 1 : -1;
-    const pnl = (mark - existing.entryPrice) * closed * dir;
-    balance += pnl;
-    realized += pnl;
+    closedPnl = (mark - existing.entryPrice) * closed * dir;
+    balance += closedPnl;
+    realized += closedPnl;
   }
 
   let positions = state.positions.filter((p) => p.symbol !== order.symbol);
@@ -178,9 +241,27 @@ export function placeDemoOrder(state: ChallengeState, order: PlaceOrderBody, mar
   }
 
   const days = (state.pathToFunded?.tradingDays ?? 0) + (state.pathToFunded?.tradingDays ? 0 : 1);
+  const now = Date.now();
+  const log: CombatEntry =
+    closedPnl !== 0
+      ? {
+          ts: now,
+          kind: closedPnl > 0 ? "strike" : "scorch",
+          text:
+            closedPnl > 0
+              ? `${state.knight} strikes for +$${Math.abs(closedPnl).toFixed(0)} (${order.symbol} closed)`
+              : `Phoenix scorches ${state.knight} for -$${Math.abs(closedPnl).toFixed(0)} (${order.symbol} closed)`,
+          amount: closedPnl,
+        }
+      : {
+          ts: now,
+          kind: "advance",
+          text: `${state.knight} ${order.side === "buy" ? "longs" : "shorts"} ${order.symbol} · arena engaged`,
+        };
   const next = refresh({
     ...state,
     positions,
+    combatLog: pushLog(state, log),
     pathToFunded: state.pathToFunded
       ? { ...state.pathToFunded, tradingDays: Math.max(state.pathToFunded.tradingDays, days), daysMet: Math.max(state.pathToFunded.tradingDays, days) >= state.pathToFunded.minTradingDays }
       : state.pathToFunded,

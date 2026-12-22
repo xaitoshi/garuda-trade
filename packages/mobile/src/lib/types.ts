@@ -1,6 +1,7 @@
 export type TierId = "demo" | "pixel_knight" | "squire" | "knight" | "paladin" | "ascended";
 export type Status = "active" | "passed" | "wounded";
 export type Side = "buy" | "sell";
+export type Lifecycle = "active" | "dormant" | "archived";
 
 export interface Candle {
   time: number;
@@ -64,6 +65,13 @@ export interface Order {
   createdAt: number;
 }
 
+export interface CombatEntry {
+  ts: number;
+  kind: "strike" | "scorch" | "advance" | "warning" | "breach" | "pass" | "dawn" | "tribute" | "lock";
+  text: string;
+  amount?: number;
+}
+
 export interface BestDayCheck {
   bestDay: number;
   bestDayKey?: string;
@@ -105,6 +113,10 @@ export interface Risk {
   targetEquity: number | null;
   targetProgressPct: number | null;
   profitLoss: number;
+  dailyLocked?: boolean;
+  dailyLockedUntil?: number | string | null;
+  nextDailyResetAt?: number | string;
+  msUntilReset?: number;
 }
 
 export interface ChallengeState {
@@ -116,7 +128,12 @@ export interface ChallengeState {
   demo: boolean;
   wallet?: string;
   status: Status;
+  dailyLocked?: boolean;
+  dailyLockedUntil?: string | null;
+  nextDailyResetAt?: string;
+  lifecycle?: Lifecycle;
   pathToFunded?: PathToFunded | null;
+  combatLog?: CombatEntry[];
   account: {
     startingBalance: number;
     balance: number;

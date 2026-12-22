@@ -193,6 +193,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
           return res;
         }
         if (!account) throw new Error("No account selected");
+        if ((account.dailyLocked || account.risk.dailyLocked) && !body.reduceOnly) {
+          return { accepted: false, reason: "Daily loss locked until 00:00 UTC", state: account };
+        }
         const res = await api.placeOrder(account.id, body);
         if (res.state) setLiveAccounts((prev) => prev.map((a) => (a.id === res.state.id ? res.state : a)));
         return res;

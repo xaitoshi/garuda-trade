@@ -1,17 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { BattleArena } from "../../components/BattleArena";
+import { CombatTicker } from "../../components/CombatTicker";
+import { HealthBars } from "../../components/HealthBars";
 import { PriceChart } from "../../components/PriceChart";
-import { Screen } from "../../components/Screen";
-import { Btn, Card, Field, Label, Mute, Pill } from "../../components/ui";
+import { BrandHeader, Screen } from "../../components/Screen";
+import { Btn, Card, Field, Mute, Pill, Segmented } from "../../components/ui";
+import { usePoll } from "../../hooks/usePoll";
 import { api } from "../../lib/api";
+import { dailyLockedOf } from "../../lib/battle";
 import { POLL, TIMEFRAMES, type Timeframe } from "../../lib/config";
+import { fallbackCandles } from "../../lib/fallbackCandles";
 import { closedText, pctSigned, px, usd, usdSigned } from "../../lib/format";
 import { tapError, tapMedium, tapSuccess } from "../../lib/haptics";
 import { changePct } from "../../lib/markets";
 import { useSession } from "../../lib/session";
 import { colors, fonts } from "../../lib/theme";
 import { SIZE_PRESETS, clampLeverage, estimateLiq, marginFor, sizeForPct } from "../../lib/tradeMath";
-import { usePoll } from "../../hooks/usePoll";
 
 export default function TradeScreen() {
   const session = useSession();
@@ -29,10 +34,13 @@ export default function TradeScreen() {
 
   const market = usePoll(() => api.market(symbol), POLL.marketMs, symbol);
   const candles = usePoll(() => api.candles(symbol, tf, 80), POLL.chartMs, `${symbol}:${tf}`);
-  const mark = market.data?.mark;
+  const liveCandles = candles.data?.candles ?? [];
+  const chartCandles = liveCandles.length ? liveCandles : fallbackCandles(symbol);
+  const mark = market.data?.mark ?? chartCandles[chartCandles.length - 1]?.close;
   const maxLev = market.data?.maxLeverage ?? 10;
   const lev = clampLeverage(leverage, maxLev);
-  const change = candles.data && mark !== undefined ? changePct(candles.data.candles, mark, tf === "1d" ? 1 : tf === "4h" ? 6 : tf === "1h" ? 24 : 96) : undefined;
+  const change = chartCandles.length && mark !== undefined ? changePct(chartCandles, mark, tf === "1d" ? 1 : tf === "4h" ? 6 : tf === "1h" ? 24 : 96) : undefined;
+  const locked = dailyLockedOf(account);
 
   useEffect(() => {
     if (mark !== undefined) markPrices({ [symbol]: mark });
@@ -47,7 +55,7 @@ export default function TradeScreen() {
   const readOnly = !canTrade;
 
   const submit = async () => {
-    if (!mark || readOnly) return;
+    if (!mark || readOnly || locked) return;
     setBusy(true);
     setNotice(null);
     try {
@@ -84,7 +92,11 @@ export default function TradeScreen() {
 
   return (
     <Screen>
-      <Label>Trade {demoMode ? "· Demo" : signedIn ? "· Live session" : "· Read only"}</Label>
+      <BrandHeader kicker={demoMode ? "DEMO DESK" : signedIn ? "LIVE SESSION" : "READ ONLY"} title="TRADE" />
+      {account ? <BattleArena account={account} symbol={symbol} compact /> : null}
+      {account ? <HealthBars account={account} /> : null}
+      <CombatTicker account={account} />
+
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
         {symbols.map((s) => (
           <Pill key={s} label={s} on={s === symbol} onPress={() => setSymbol(s)} />
@@ -104,25 +116,26 @@ export default function TradeScreen() {
       </View>
       {market.data && !market.data.tradable ? <Mute>{closedText(market.data.tradableReason)}</Mute> : null}
 
-      <Card style={{ padding: 10, gap: 10 }}>
+      <Card style={{ padding: 10, gap: 10, backgroundColor: "#000" }}>
         <View style={styles.tfRow}>
           {TIMEFRAMES.map((t) => (
             <Pill key={t} label={t} on={tf === t} onPress={() => setTf(t)} />
           ))}
           <Pill label={chartMode === "candles" ? "Candles" : "Spark"} on onPress={() => setChartMode((m) => (m === "candles" ? "spark" : "candles"))} />
         </View>
-        <PriceChart candles={candles.data?.candles ?? []} mode={chartMode} />
+        <PriceChart candles={chartCandles} mode={chartMode} mark={mark} symbol={symbol} loading={candles.loading && !liveCandles.length} />
+        {!liveCandles.length ? <Mute>Showing preview candles until the live book answers.</Mute> : null}
       </Card>
 
       <Card style={{ gap: 12 }}>
-        <View style={styles.tfRow}>
-          <Pressable style={[styles.side, sideTab === "long" ? { backgroundColor: colors.profit } : null]} onPress={() => setSideTab("long")}>
-            <Text style={[styles.sideText, sideTab === "long" ? { color: colors.bgDeep } : null]}>Long</Text>
-          </Pressable>
-          <Pressable style={[styles.side, sideTab === "short" ? { backgroundColor: colors.loss } : null]} onPress={() => setSideTab("short")}>
-            <Text style={[styles.sideText, sideTab === "short" ? { color: colors.bgDeep } : null]}>Short</Text>
-          </Pressable>
-        </View>
+        <Segmented
+          options={[
+            { id: "long", label: "Long" },
+            { id: "short", label: "Short" },
+          ]}
+          value={sideTab}
+          onChange={(id) => setSideTab(id as "long" | "short")}
+        />
         <Mute>Size presets · {account ? `${usd(equity, 0)} equity` : "No account"}</Mute>
         <View style={styles.tfRow}>
           {SIZE_PRESETS.map((p) => (
@@ -131,11 +144,15 @@ export default function TradeScreen() {
         </View>
         <Mute>Leverage {lev}x / {maxLev}x max</Mute>
         <View style={styles.levRow}>
-          <Btn label="−" onPress={() => setLeverage((n) => clampLeverage(n - 1, maxLev))} />
+          <Pressable style={styles.levBtn} onPress={() => setLeverage((n) => clampLeverage(n - 1, maxLev))}>
+            <Text style={styles.levBtnText}>−</Text>
+          </Pressable>
           <View style={styles.levTrack}>
             <View style={[styles.levFill, { width: `${(lev / maxLev) * 100}%` }]} />
           </View>
-          <Btn label="+" onPress={() => setLeverage((n) => clampLeverage(n + 1, maxLev))} />
+          <Pressable style={styles.levBtn} onPress={() => setLeverage((n) => clampLeverage(n + 1, maxLev))}>
+            <Text style={styles.levBtnText}>+</Text>
+          </Pressable>
         </View>
         <View style={{ flexDirection: "row", gap: 8 }}>
           <View style={{ flex: 1 }}>
@@ -150,23 +167,30 @@ export default function TradeScreen() {
         <Mute>
           Size {size || "—"} · Notional {usd(notional, 0)} · Margin {usd(margin, 0)} · Est. liq {liq ? px(liq, symbol) : "—"}
         </Mute>
+        {locked ? (
+          <Mute>Daily loss limit hit. New opens pause until 00:00 UTC. Reduce-only closes still work.</Mute>
+        ) : null}
         {readOnly ? (
           <Mute>Sign in from Profile, or turn Demo Mode on, to send orders. Live checkout stays on garuda.markets.</Mute>
         ) : (
           <Btn
-            label={busy ? "Sending…" : sideTab === "long" ? `Long ${symbol}` : `Short ${symbol}`}
+            label={busy ? "Sending…" : locked ? "Daily loss locked" : sideTab === "long" ? `Long ${symbol}` : `Short ${symbol}`}
             tone={sideTab === "long" ? "profit" : "loss"}
-            disabled={busy || !mark || size <= 0 || market.data?.tradable === false}
+            disabled={busy || locked || !mark || size <= 0 || market.data?.tradable === false}
             onPress={() => void submit()}
           />
         )}
         {notice ? <Mute>{notice}</Mute> : null}
       </Card>
 
-      <View style={styles.tfRow}>
-        <Pill label="Open positions" on={bookTab === "positions"} onPress={() => setBookTab("positions")} />
-        <Pill label="Open orders" on={bookTab === "orders"} onPress={() => setBookTab("orders")} />
-      </View>
+      <Segmented
+        options={[
+          { id: "positions", label: "Positions" },
+          { id: "orders", label: "Orders" },
+        ]}
+        value={bookTab}
+        onChange={(id) => setBookTab(id as "positions" | "orders")}
+      />
       {bookTab === "positions" ? (
         positions.length === 0 ? (
           <Mute>No open positions.</Mute>
@@ -175,7 +199,7 @@ export default function TradeScreen() {
             <Card key={p.symbol} style={{ gap: 8 }}>
               <View style={styles.head}>
                 <Text style={styles.sym}>{p.symbol} {p.side}</Text>
-                <Text style={{ color: p.unrealizedPnl >= 0 ? colors.profit : colors.loss, fontWeight: "700" }}>{usdSigned(p.unrealizedPnl, 2)}</Text>
+                <Text style={{ color: p.unrealizedPnl >= 0 ? colors.profit : colors.loss, fontFamily: fonts.pixel, fontSize: 18 }}>{usdSigned(p.unrealizedPnl, 2)}</Text>
               </View>
               <Mute>
                 {p.size} @ {px(p.entryPrice, p.symbol)} · mark {px(p.markPrice, p.symbol)}
@@ -210,21 +234,21 @@ export default function TradeScreen() {
 
 const styles = StyleSheet.create({
   head: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end" },
-  sym: { color: colors.bone, fontSize: 22, fontWeight: "700", fontFamily: fonts.pixel },
-  mark: { color: colors.bone, fontSize: 22, fontWeight: "700" },
+  sym: { color: colors.bone, fontSize: 22, fontFamily: fonts.pixel, letterSpacing: -0.4 },
+  mark: { color: colors.bone, fontSize: 26, fontFamily: fonts.pixel, letterSpacing: -0.6 },
   tfRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" },
-  side: {
-    flex: 1,
-    minHeight: 48,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.cardAlt,
-    borderWidth: 1,
-    borderColor: colors.hairline,
-  },
-  sideText: { color: colors.bone, fontWeight: "800", fontSize: 16 },
   levRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   levTrack: { flex: 1, height: 10, borderRadius: 99, backgroundColor: colors.cardAlt, overflow: "hidden" },
   levFill: { height: 10, backgroundColor: colors.ember },
+  levBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: colors.hairline,
+    backgroundColor: colors.cardAlt,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  levBtnText: { color: colors.bone, fontSize: 22, fontFamily: fonts.pixel },
 });

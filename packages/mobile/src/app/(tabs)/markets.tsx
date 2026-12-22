@@ -1,8 +1,8 @@
 import { router } from "expo-router";
 import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import { Screen } from "../../components/Screen";
-import { Field, Label, Mute, Pill, Title } from "../../components/ui";
+import { BrandHeader, Screen } from "../../components/Screen";
+import { Field, Mute, Pill } from "../../components/ui";
 import { useMarketBoard } from "../../hooks/useMarketBoard";
 import { pctSigned, px } from "../../lib/format";
 import { tapLight } from "../../lib/haptics";
@@ -21,8 +21,7 @@ export default function MarketsScreen() {
 
   return (
     <Screen>
-      <Label>Garuda</Label>
-      <Title pixel>Markets</Title>
+      <BrandHeader kicker="PHOENIX PERPS" title="MARKETS" />
       <Mute>
         {source === "live" ? "Live Phoenix and eval books." : "Showing the fallback list until the API answers."}
         {demoMode ? " Demo Mode is on." : ""}
@@ -37,7 +36,7 @@ export default function MarketsScreen() {
       </ScrollView>
       {grouped.map((g) => (
         <View key={g.id} style={{ gap: 8 }}>
-          <Text style={styles.group}>{g.label}</Text>
+          <Text style={styles.group}>{g.label.toUpperCase()}</Text>
           {g.markets.map((m) => {
             const up = (m.change24h ?? 0) >= 0;
             return (
@@ -71,20 +70,20 @@ export default function MarketsScreen() {
 
 const styles = StyleSheet.create({
   pills: { gap: 8, paddingVertical: 4 },
-  group: { color: colors.mute, fontSize: 12, letterSpacing: 0.6, textTransform: "uppercase", marginTop: space.sm },
+  group: { color: colors.mute, fontSize: 12, letterSpacing: 1, fontFamily: fonts.pixel, marginTop: space.sm },
   row: {
     minHeight: 64,
     backgroundColor: colors.card,
     borderColor: colors.hairline,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 12,
     paddingHorizontal: 14,
     paddingVertical: 12,
     flexDirection: "row",
     alignItems: "center",
     gap: 12,
   },
-  sym: { color: colors.bone, fontSize: 17, fontWeight: "700", fontFamily: fonts.pixel },
+  sym: { color: colors.bone, fontSize: 18, fontFamily: fonts.pixel, letterSpacing: -0.3 },
   sub: { color: colors.mute, fontSize: 12, marginTop: 2 },
-  px: { color: colors.bone, fontSize: 16, fontWeight: "600" },
+  px: { color: colors.bone, fontSize: 18, fontFamily: fonts.pixel, letterSpacing: -0.4 },
 });

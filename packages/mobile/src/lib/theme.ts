@@ -1,16 +1,20 @@
 export const colors = {
-  bg: "#07080a",
+  bg: "#000000",
   bgDeep: "#000000",
-  card: "#111215",
-  cardAlt: "#16171b",
-  hairline: "rgba(255,255,255,0.09)",
-  bone: "#f4f1ea",
-  mute: "#8e9099",
-  dim: "#5c5e66",
-  ember: "#ff5a1f",
-  profit: "#22c55e",
-  loss: "#ef4444",
-  white: "#ffffff",
+  card: "#0A0A0A",
+  cardAlt: "#111112",
+  raised: "#1A1B1E",
+  hairline: "#1E1E1E",
+  hairlineStrong: "#2A2A2A",
+  bone: "#F4EFE6",
+  mute: "#979899",
+  dim: "#76787F",
+  ember: "#FF5A1F",
+  phoenix: "#F69F45",
+  profit: "#3CE362",
+  loss: "#FF4953",
+  white: "#FFFFFF",
+  knight: "#F1F1F4",
 } as const;
 
 export const space = {
@@ -24,7 +28,7 @@ export const space = {
 
 export const radius = {
   sm: 8,
-  md: 12,
+  md: 10,
   lg: 16,
   pill: 999,
 } as const;

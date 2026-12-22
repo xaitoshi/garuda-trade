@@ -35,6 +35,23 @@ export const shortAddr = (a: string): string => (a.length > 10 ? `${a.slice(0, 4
 
 export const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n));
 
+export function hms(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** Milliseconds until the next 00:00 UTC (the daily-loss reset). */
+export function msToUtcReset(now: number): number {
+  const d = new Date(now);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - now;
+}
+
+export function utcDayKey(now = Date.now()): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
 export const tierLabel = (tier: string): string => {
   if (tier === "pixel_knight") return "Pixel Knight";
   if (tier === "demo") return "Demo";

@@ -1,8 +1,8 @@
 import * as WebBrowser from "expo-web-browser";
 import { useState } from "react";
 import { StyleSheet, Switch, Text, View } from "react-native";
-import { Screen } from "../../components/Screen";
-import { Btn, Card, Field, Label, Mute, Title } from "../../components/ui";
+import { BrandHeader, Screen } from "../../components/Screen";
+import { Btn, Card, Field, Mute } from "../../components/ui";
 import { API_URL, WEB_SIGN_IN } from "../../lib/config";
 import { pct, shortAddr, tierLabel, usd } from "../../lib/format";
 import { tapMedium, tapSuccess } from "../../lib/haptics";
@@ -17,18 +17,17 @@ export default function ProfileScreen() {
 
   return (
     <Screen>
-      <Label>Profile</Label>
-      <Title pixel>Settings</Title>
+      <BrandHeader kicker="ACCOUNT" title="PROFILE" />
 
       <Card style={{ gap: 10 }}>
-        <Text style={styles.h}>Session</Text>
+        <Text style={styles.h}>SESSION</Text>
         <Mute>
           {session.signedIn
             ? `Signed in as ${session.wallet ? shortAddr(session.wallet) : "wallet session"}`
-            : "Not signed in. Demo Mode lets you explore every screen on the iOS Simulator."}
+            : "Not signed in. Demo Mode lets you explore every screen."}
         </Mute>
         <View style={styles.row}>
-          <Text style={styles.h}>Demo Mode</Text>
+          <Text style={styles.h}>DEMO MODE</Text>
           <Switch
             value={session.demoMode}
             onValueChange={(on) => {
@@ -68,12 +67,12 @@ export default function ProfileScreen() {
       </Card>
 
       <Card style={{ gap: 8 }}>
-        <Text style={styles.h}>Saved email</Text>
+        <Text style={styles.h}>SAVED EMAIL</Text>
         <Mute>{session.email ?? (session.signedIn ? "No email saved on this wallet yet." : "Sign in to load wallet email.")}</Mute>
       </Card>
 
       <Card style={{ gap: 8 }}>
-        <Text style={styles.h}>API environment</Text>
+        <Text style={styles.h}>API ENVIRONMENT</Text>
         <Mute>{API_URL}</Mute>
         <Mute>
           {session.health
@@ -85,16 +84,15 @@ export default function ProfileScreen() {
       </Card>
 
       <Card style={{ gap: 8 }}>
-        <Text style={styles.h}>Rules quick reference</Text>
+        <Text style={styles.h}>RULES V1.8.0</Text>
         {rules ? (
           <>
             <Mute>Profit target {pct(rules.common.profitTargetPct, 0)} · Daily loss {pct(rules.common.dailyLossPct, 0)} · Max DD {pct(rules.common.maxDrawdownPct, 0)}</Mute>
+            <Mute>Daily loss is a soft lock until 00:00 UTC. Max drawdown is a hard breach.</Mute>
             <Mute>Split {pct(rules.common.profitSplit, 0)} · Min payout {usd(rules.common.minPayoutUsd, 0)}</Mute>
             <Mute>Min trading days {rules.pathToFunded?.minTradingDays ?? rules.common.minTradingDays ?? 3}</Mute>
             <Mute>
-              Best day: Pixel Knight none
-              {rules.pathToFunded?.bestDayMaxShareByTier?.pixel_knight === 1 ? "" : ""}
-              {" · "}other tiers {pct(rules.pathToFunded?.bestDayMaxShare ?? rules.common.bestDayMaxShare ?? 0.5, 0)}
+              Best day: Pixel Knight none · other tiers {pct(rules.pathToFunded?.bestDayMaxShare ?? rules.common.bestDayMaxShare ?? 0.5, 0)}
             </Mute>
             {Object.values(rules.tiers).map((t) => (
               <Mute key={t.id}>
@@ -103,7 +101,10 @@ export default function ProfileScreen() {
             ))}
           </>
         ) : (
-          <Mute>Rules load from /api/rules when the API is reachable.</Mute>
+          <>
+            <Mute>Profit target 10% · Daily loss 3% soft lock · Max DD 6% hard breach</Mute>
+            <Mute>Daily lock resets at 00:00 UTC. Pixel Knight has no consistency rule.</Mute>
+          </>
         )}
       </Card>
     </Screen>
@@ -111,6 +112,6 @@ export default function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  h: { color: colors.bone, fontSize: 16, fontWeight: "700", fontFamily: fonts.pixel },
+  h: { color: colors.bone, fontSize: 14, fontFamily: fonts.pixel, letterSpacing: 0.8 },
   row: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
 });
