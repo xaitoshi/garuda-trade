@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { api, errorText } from "../lib/api";
 import { castClose } from "../lib/desk";
@@ -278,27 +279,29 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
           </table>
         )}
       </div>
-      {closedToast && (
-        <div className="share-toast" data-testid="close-share-toast" role="status">
-          <span>
-            Closed {closedToast.symbol}-PERP · <b className={closedToast.pnlUsd >= 0 ? "up" : "dn"}>{usdSigned(closedToast.pnlUsd, 2)}</b>
-          </span>
-          <button
-            type="button"
-            className="chip"
-            data-testid="close-share-card"
-            onClick={() => {
-              setShare(closedToast);
-              setClosedToast(null);
-            }}
-          >
-            Share card
-          </button>
-          <button type="button" className="share-toast-x" aria-label="Dismiss" onClick={() => setClosedToast(null)}>
-            ×
-          </button>
-        </div>
-      )}
+      {closedToast &&
+        createPortal(
+          <div className="share-toast" data-testid="close-share-toast" role="status">
+            <span>
+              Closed {closedToast.symbol}-PERP · <b className={closedToast.pnlUsd >= 0 ? "up" : "dn"}>{usdSigned(closedToast.pnlUsd, 2)}</b>
+            </span>
+            <button
+              type="button"
+              className="chip"
+              data-testid="close-share-card"
+              onClick={() => {
+                setShare(closedToast);
+                setClosedToast(null);
+              }}
+            >
+              Share card
+            </button>
+            <button type="button" className="share-toast-x" aria-label="Dismiss" onClick={() => setClosedToast(null)}>
+              ×
+            </button>
+          </div>,
+          document.body,
+        )}
       {share && <TradeShareModal trade={share} onClose={() => setShare(null)} />}
     </div>
   );

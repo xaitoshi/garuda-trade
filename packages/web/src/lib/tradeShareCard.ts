@@ -221,6 +221,23 @@ function loadImage(src: string): Promise<HTMLImageElement | undefined> {
   });
 }
 
+/** Animated SVGs can load and still paint nothing. Prefer a mark that actually draws pixels. */
+async function loadVisibleMark(): Promise<HTMLImageElement | undefined> {
+  for (const src of ["/logo-white.svg", "/brand/garuda-mark.svg", "/logo.svg"]) {
+    const img = await loadImage(src);
+    if (!img || !(img.naturalWidth > 0)) continue;
+    const probe = document.createElement("canvas");
+    probe.width = 32;
+    probe.height = 32;
+    const p = probe.getContext("2d");
+    if (!p) return img;
+    p.drawImage(img, 0, 0, 32, 32);
+    const data = p.getImageData(0, 0, 32, 32).data;
+    if (data.some((v, i) => i % 4 === 3 && v > 8)) return img;
+  }
+  return undefined;
+}
+
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, r);
@@ -279,13 +296,13 @@ export async function renderTradeShareCard(input: TradeShareInput, showUsd: bool
   const knight = await loadImage(input.knightArt);
   if (knight) {
     ctx.save();
-    ctx.globalAlpha = 0.34;
+    ctx.globalAlpha = 0.38;
     ctx.globalCompositeOperation = "lighten";
-    ctx.drawImage(knight, 620, 430, 430, 430);
+    ctx.drawImage(knight, 700, 168, 320, 320);
     ctx.restore();
   }
 
-  const mark = (await loadImage("/brand/garuda-mark.svg")) ?? (await loadImage("/logo-white.svg"));
+  const mark = await loadVisibleMark();
   if (mark) ctx.drawImage(mark, 64, 58, 42, 70);
   ctx.fillStyle = C.bone;
   ctx.font = `600 28px ${FONT}`;
@@ -345,7 +362,7 @@ export async function renderTradeShareCard(input: TradeShareInput, showUsd: bool
     const x = gridX + col * (cellW + 16);
     const y = gridY + row * (cellH + 16);
     roundRect(ctx, x, y, cellW, cellH, 16);
-    ctx.fillStyle = "rgba(255,255,255,.035)";
+    ctx.fillStyle = "rgba(12,13,16,.92)";
     ctx.fill();
     ctx.strokeStyle = "rgba(255,255,255,.08)";
     ctx.lineWidth = 1;

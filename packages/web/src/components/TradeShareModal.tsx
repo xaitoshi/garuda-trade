@@ -18,11 +18,9 @@ export function TradeShareModal({ trade, onClose }: { trade: TradeShareInput; on
   const [note, setNote] = useState<string | null>(null);
   const view = tradeShareView(trade, showUsd);
 
-  useEffect(() => {
-    const dlg = ref.current;
-    dlg?.showModal();
-    return () => dlg?.close();
-  }, []);
+  // Match the other terminal dialogs: show on mount, and do not close() in cleanup.
+  // StrictMode remounts would fire the dialog close event and immediately dismiss the modal.
+  useEffect(() => void ref.current?.showModal(), []);
 
   useEffect(() => {
     let gone = false;
