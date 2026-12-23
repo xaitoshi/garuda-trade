@@ -14,6 +14,7 @@ import {
 } from "../lib/echoes";
 import {
   ASCII_BLUE,
+  ASCII_BLUE_BRIGHT,
   ASCII_BONE,
   ASCII_EMBER,
   ASCII_FONT,
@@ -21,6 +22,8 @@ import {
   BOX,
   fitAsciiGrid,
   mirrorGrid,
+  plotBrailleXY,
+  plotGrid,
   selectFrameGrid,
   selectFrameMetrics,
   sparkGrid,
@@ -185,13 +188,20 @@ export function EchoesOverlay({
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = "#0a0b0d";
     ctx.fillRect(0, 0, L.w, L.h);
-    const xs: number[] = [];
-    const ys: number[] = [];
-    for (let i = L.visStart; i <= L.visEnd; i++) {
-      xs.push(L.xOf(i));
-      ys.push(L.yOf(i));
+    const leftXs: number[] = [];
+    const leftYs: number[] = [];
+    for (let i = L.visStart; i <= win.startIdx; i++) {
+      leftXs.push(L.xOf(i));
+      leftYs.push(L.yOf(i));
     }
-    drawLine(ctx, xs, ys, "#ffffff55", 1.2);
+    const rightXs: number[] = [];
+    const rightYs: number[] = [];
+    for (let i = win.endIdx; i <= L.visEnd; i++) {
+      rightXs.push(L.xOf(i));
+      rightYs.push(L.yOf(i));
+    }
+    drawLine(ctx, leftXs, leftYs, "#ffffff55", 1.2);
+    drawLine(ctx, rightXs, rightYs, "#ffffff55", 1.2);
 
     // Full-history strip so match clusters stay visible at their historical dates.
     const stripTop = 8;
@@ -243,11 +253,21 @@ export function EchoesOverlay({
     const metrics = selectFrameMetrics(x0, x1, frameTop, frameBot, cellW, cellH);
     const bars = win.endIdx - win.startIdx + 1;
     const frame = selectFrameGrid(metrics.cols, metrics.rows, bars);
+    const winW = Math.max(1, x1 - x0);
+    const winH = Math.max(1, frameBot - frameTop);
+    const lineCols = Math.max(2, Math.round(winW / cellW));
+    const lineRows = Math.max(2, Math.round(winH / cellH));
+    const winPts: { x: number; y: number }[] = [];
+    for (let i = win.startIdx; i <= win.endIdx; i++) {
+      winPts.push({ x: L.xOf(i) - x0, y: L.yOf(i) - frameTop });
+    }
+    const lineGrid = plotGrid(plotBrailleXY(winPts, winW, winH, lineCols, lineRows), ASCII_BLUE_BRIGHT);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, L.w, L.h);
     ctx.clip();
     drawAsciiGrid(ctx, frame, metrics.left, metrics.top, cellW, cellH);
+    drawAsciiGrid(ctx, lineGrid, x0, frameTop, winW / lineCols, winH / lineRows);
     ctx.restore();
 
     search.matches.forEach((m, idx) => {

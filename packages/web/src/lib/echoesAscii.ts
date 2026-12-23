@@ -6,6 +6,7 @@ import { echoSeriesDomain } from "./echoesChart";
 
 export const ASCII_FONT = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace';
 export const ASCII_BLUE = "#3b82f6";
+export const ASCII_BLUE_BRIGHT = "#60a5fa";
 export const ASCII_GREEN = "#22c55e";
 export const ASCII_EMBER = "#ff5a1f";
 export const ASCII_BONE = "#f4f1ea";
@@ -148,6 +149,48 @@ export function plotBraille(
   }
   const glyphs = bits.map((row) => row.map((b) => String.fromCharCode(BRAILLE_BASE + b)).join(""));
   return { cols: c, rows: r, glyphs, bits };
+}
+
+/**
+ * Rasterize already-scaled canvas points into braille.
+ * `points` are relative to the plot box so the first/last samples can sit on the box edges.
+ */
+export function plotBrailleXY(
+  points: readonly { x: number; y: number }[],
+  width: number,
+  height: number,
+  cols: number,
+  rows: number,
+): AsciiPlot {
+  const c = Math.max(1, cols);
+  const r = Math.max(1, rows);
+  const bits = Array.from({ length: r }, () => Array.from({ length: c }, () => 0));
+  const pxW = c * 2;
+  const pxH = r * 4;
+  const w = Math.max(1e-6, width);
+  const h = Math.max(1e-6, height);
+  const mapped = points
+    .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y))
+    .map((p) => ({
+      x: Math.max(0, Math.min(pxW - 1, Math.round((p.x / w) * (pxW - 1)))),
+      y: Math.max(0, Math.min(pxH - 1, Math.round((p.y / h) * (pxH - 1)))),
+    }));
+  for (let i = 0; i < mapped.length; i++) {
+    const cur = mapped[i]!;
+    if (i === 0) setDot(bits, cur.x, cur.y, c, r);
+    else {
+      const prev = mapped[i - 1]!;
+      bresenham(bits, prev.x, prev.y, cur.x, cur.y, c, r);
+    }
+  }
+  const glyphs = bits.map((row) => row.map((b) => String.fromCharCode(BRAILLE_BASE + b)).join(""));
+  return { cols: c, rows: r, glyphs, bits };
+}
+
+export function plotGrid(plot: AsciiPlot, color: string): AsciiGrid {
+  const grid = emptyGrid(plot.cols, plot.rows, color, " ");
+  paintPlot(grid, plot, color);
+  return grid;
 }
 
 export function paintPlot(grid: AsciiGrid, plot: AsciiPlot, color: string, x0 = 0, y0 = 0) {
@@ -304,13 +347,6 @@ export function selectFrameGrid(cols: number, rows: number, bars: number): Ascii
   const c = Math.max(4, cols);
   const r = Math.max(3, rows);
   const grid = emptyGrid(c, r, ASCII_BLUE, " ");
-  for (let y = 1; y < r - 1; y++) {
-    for (let x = 1; x < c - 1; x++) {
-      if ((x + y) % 2 === 0) {
-        grid[y]![x] = { ch: BOX.dot, color: "#3b82f655" };
-      }
-    }
-  }
   for (let x = 1; x < c - 1; x++) {
     grid[0]![x] = { ch: BOX.h, color: ASCII_BLUE };
     grid[r - 1]![x] = { ch: BOX.h, color: ASCII_BLUE };

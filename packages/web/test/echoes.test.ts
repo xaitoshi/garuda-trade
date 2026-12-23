@@ -26,6 +26,7 @@ import {
   gridToLines,
   mirrorGrid,
   plotBraille,
+  plotBrailleXY,
   selectFrameGrid,
   sparkGrid,
 } from "../src/lib/echoesAscii";
@@ -254,7 +255,38 @@ describe("echoes ASCII charts", () => {
     expect(lines[5]![0]).toBe(BOX.handleL);
     expect(lines[5]![27]).toBe(BOX.handleR);
     expect(lines.join("\n")).toContain(asciiBarLabel(48));
-    expect(lines.join("")).toContain(BOX.dot);
+    expect(lines.join("")).not.toContain(BOX.dot);
+    for (let y = 1; y < 9; y++) {
+      for (let x = 1; x < 27; x++) {
+        expect(grid[y]![x]!.ch).toBe(" ");
+      }
+    }
+  });
+
+  it("maps the in-window ASCII line onto the same fitted y-scale as the Select chart", () => {
+    const visible = [91240, 91880, 90510, 93120, 92440, 94010, 92880];
+    const yOf = echoYScale(visible, 400, 8);
+    const width = 200;
+    const height = 400;
+    const pts = visible.map((close, i) => ({
+      x: (i / (visible.length - 1)) * width,
+      y: yOf(close),
+    }));
+    const plot = plotBrailleXY(pts, width, height, 20, 16);
+    expect(plot.glyphs).toHaveLength(16);
+    expect(plot.bits[0]!.some((_, x) => plot.bits.some((row) => row[x]))).toBe(true);
+    const inkAt = (col: number) => plot.bits.flatMap((row, y) => (row[col] ? [y] : []));
+    expect(inkAt(0).length).toBeGreaterThan(0);
+    expect(inkAt(19).length).toBeGreaterThan(0);
+    const firstY = pts[0]!.y;
+    const lastY = pts[pts.length - 1]!.y;
+    const firstRow = Math.round((firstY / height) * (16 * 4 - 1) / 4);
+    const lastRow = Math.round((lastY / height) * (16 * 4 - 1) / 4);
+    expect(Math.min(...inkAt(0))).toBeLessThanOrEqual(firstRow + 1);
+    expect(Math.max(...inkAt(0))).toBeGreaterThanOrEqual(firstRow - 1);
+    expect(Math.min(...inkAt(19))).toBeLessThanOrEqual(lastRow + 1);
+    expect(Math.max(...inkAt(19))).toBeGreaterThanOrEqual(lastRow - 1);
+    expect(yOf(Math.min(...visible))).toBeGreaterThan(yOf(Math.max(...visible)));
   });
 
   it("colors spark cards bone on the match and green or ember on the forward path", () => {
