@@ -15,6 +15,20 @@ import {
   type EchoMatch,
 } from "../src/lib/echoes";
 import { echoSeriesDomain, echoYScale } from "../src/lib/echoesChart";
+import {
+  ASCII_BLUE,
+  ASCII_BONE,
+  ASCII_EMBER,
+  ASCII_GREEN,
+  BOX,
+  asciiBarLabel,
+  fitAsciiGrid,
+  gridToLines,
+  mirrorGrid,
+  plotBraille,
+  selectFrameGrid,
+  sparkGrid,
+} from "../src/lib/echoesAscii";
 
 function barsFrom(closes: number[], t0 = Date.UTC(2024, 0, 1)): EchoBar[] {
   return closes.map((close, i) => ({ time: t0 + i * 3_600_000, close }));
@@ -203,5 +217,91 @@ describe("echoes chart y-scale", () => {
     expect(markerYs[1]).toBe(lineYs[3]);
     expect(markerYs[2]).toBe(lineYs[5]);
     occupiesPlot(lineYs);
+  });
+});
+
+describe("echoes ASCII charts", () => {
+  function occupiedRows(bits: number[][]): number[] {
+    return bits.map((row, y) => (row.some((b) => b !== 0) ? y : -1)).filter((y) => y >= 0);
+  }
+
+  it("plots a rising series toward the top of the braille grid", () => {
+    const plot = plotBraille([0, 1, 2, 3, 4, 5], 12, 6);
+    expect(plot.glyphs).toHaveLength(6);
+    expect(plot.glyphs.every((line) => line.length === 12)).toBe(true);
+    const leftInk = plot.bits.flatMap((row, y) => (row[0] ? [y] : []));
+    const rightInk = plot.bits.flatMap((row, y) => (row[11] ? [y] : []));
+    expect(Math.min(...leftInk)).toBeGreaterThan(Math.min(...rightInk));
+    expect(occupiedRows(plot.bits).length).toBeGreaterThan(2);
+  });
+
+  it("plots a falling series toward the bottom of the braille grid", () => {
+    const plot = plotBraille([5, 4, 3, 2, 1, 0], 12, 6);
+    const leftInk = plot.bits.flatMap((row, y) => (row[0] ? [y] : []));
+    const rightInk = plot.bits.flatMap((row, y) => (row[11] ? [y] : []));
+    expect(Math.max(...rightInk)).toBeGreaterThan(Math.max(...leftInk));
+  });
+
+  it("builds an ASCII select frame with corners, handles, and a bar-count label", () => {
+    const grid = selectFrameGrid(28, 10, 48);
+    const lines = gridToLines(grid);
+    expect(lines).toHaveLength(10);
+    expect(lines.every((line) => line.length === 28)).toBe(true);
+    expect(lines[0]!.startsWith(BOX.tl)).toBe(true);
+    expect(lines[0]!.endsWith(BOX.tr)).toBe(true);
+    expect(lines[9]!.startsWith(BOX.bl)).toBe(true);
+    expect(lines[9]!.endsWith(BOX.br)).toBe(true);
+    expect(lines[5]![0]).toBe(BOX.handleL);
+    expect(lines[5]![27]).toBe(BOX.handleR);
+    expect(lines.join("\n")).toContain(asciiBarLabel(48));
+    expect(lines.join("")).toContain(BOX.dot);
+  });
+
+  it("colors spark cards bone on the match and green or ember on the forward path", () => {
+    const series = [0, 1.2, 0.4, 1.8, 2.4, 3.1, 2.2];
+    const up = sparkGrid(series, 16, 6, { color: ASCII_BONE, splitAt: 3, fwdColor: ASCII_GREEN });
+    const down = sparkGrid([0, 0.4, -0.2, -1.1, -2, -2.4], 16, 6, { color: ASCII_BONE, splitAt: 2, fwdColor: ASCII_EMBER });
+    const upColors = new Set(up.flat().filter((c) => c.ch !== " " && c.ch !== BOX.dot).map((c) => c.color));
+    const downColors = new Set(down.flat().filter((c) => c.ch !== " " && c.ch !== BOX.dot).map((c) => c.color));
+    expect(upColors.has(ASCII_BONE)).toBe(true);
+    expect(upColors.has(ASCII_GREEN)).toBe(true);
+    expect(downColors.has(ASCII_BONE)).toBe(true);
+    expect(downColors.has(ASCII_EMBER)).toBe(true);
+    expect(gridToLines(up).every((line) => line.length === 16)).toBe(true);
+  });
+
+  it("renders a Mirror grid with a divider, both titles, and blue/green series", () => {
+    const grid = mirrorGrid([0, 1, 0.4, 1.6], [0, 0.8, 0.2, 1.4], [1.4, 1.8, 2.2], 48, 12, {
+      forwardUp: true,
+      similarity: 0.91,
+      forwardReturn: "+2.2%",
+    });
+    const lines = gridToLines(grid);
+    expect(lines).toHaveLength(12);
+    expect(lines.every((line) => [...line].length === 48)).toBe(true);
+    expect(lines[0]).toContain("MATCHED WINDOW");
+    expect(lines[0]).toContain("WHAT HAPPENED NEXT");
+    const narrow = gridToLines(
+      mirrorGrid([0, 1, 0.4], [0, 0.8, 0.2], [0.2, -0.4], 24, 10, {
+        forwardUp: false,
+        similarity: 0.8,
+        forwardReturn: "-0.4%",
+      }),
+    );
+    expect(narrow.every((line) => [...line].length === 24)).toBe(true);
+    expect(narrow[0]).toContain("MATCHED");
+    expect(narrow[0]).toMatch(/NEXT/);
+    expect(lines.some((line) => line.includes(BOX.v) || line.includes("┼"))).toBe(true);
+    const colors = new Set(grid.flat().map((c) => c.color));
+    expect(colors.has(ASCII_BLUE)).toBe(true);
+    expect(colors.has(ASCII_GREEN)).toBe(true);
+    expect(lines[11]).toContain("91%");
+    expect(lines[11]).toContain("+2.2%");
+  });
+
+  it("fits ASCII grids to the canvas without collapsing below a readable minimum", () => {
+    expect(fitAsciiGrid(320, 120, 7, 12)).toEqual({ cols: 45, rows: 10 });
+    expect(fitAsciiGrid(20, 10, 7, 12).cols).toBeGreaterThanOrEqual(4);
+    expect(fitAsciiGrid(20, 10, 7, 12).rows).toBeGreaterThanOrEqual(3);
   });
 });

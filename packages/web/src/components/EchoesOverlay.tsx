@@ -12,15 +12,51 @@ import {
   type EchoMatch,
   type EchoesUiState,
 } from "../lib/echoes";
+import {
+  ASCII_BLUE,
+  ASCII_BONE,
+  ASCII_EMBER,
+  ASCII_FONT,
+  ASCII_GREEN,
+  BOX,
+  fitAsciiGrid,
+  mirrorGrid,
+  selectFrameGrid,
+  selectFrameMetrics,
+  sparkGrid,
+  type AsciiGrid,
+} from "../lib/echoesAscii";
 import { echoYScale } from "../lib/echoesChart";
 
-const BLUE = "#3b82f6";
-const GREEN = "#22c55e";
-const EMBER = "#ff5a1f";
-const BONE = "#f4f1ea";
-const MUTED = "#9a9ca6";
+const BLUE = ASCII_BLUE;
+const GREEN = ASCII_GREEN;
+const EMBER = ASCII_EMBER;
+const BONE = ASCII_BONE;
 
 type DragKind = "move" | "left" | "right";
+
+function measureAscii(ctx: CanvasRenderingContext2D, size: number) {
+  ctx.font = `${size}px ${ASCII_FONT}`;
+  ctx.textBaseline = "top";
+  ctx.textAlign = "left";
+  const cellW = Math.max(6, ctx.measureText("M").width);
+  const cellH = Math.max(size + 1, Math.ceil(size * 1.18));
+  return { cellW, cellH };
+}
+
+function drawAsciiGrid(ctx: CanvasRenderingContext2D, grid: AsciiGrid, x: number, y: number, cellW: number, cellH: number) {
+  ctx.textBaseline = "top";
+  ctx.textAlign = "left";
+  for (let r = 0; r < grid.length; r++) {
+    const row = grid[r]!;
+    for (let c = 0; c < row.length; c++) {
+      const cell = row[c]!;
+      if (!cell.ch || cell.ch === " ") continue;
+      ctx.fillStyle = cell.color;
+      ctx.fillText(cell.ch, x + c * cellW, y + r * cellH);
+    }
+  }
+}
 
 function drawLine(ctx: CanvasRenderingContext2D, xs: number[], ys: number[], color: string, width = 1.6) {
   if (xs.length < 2) return;
@@ -44,24 +80,12 @@ function paintSpark(canvas: HTMLCanvasElement, series: number[], color: string, 
   if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
-  if (series.length < 2) return;
-  const yOf = echoYScale(series, h, 8);
-  const xOf = (i: number) => 6 + (i / (series.length - 1)) * (w - 12);
-  const xs = series.map((_, i) => xOf(i));
-  const ys = series.map((v) => yOf(v));
-  if (splitAt !== undefined && splitAt > 0 && splitAt < series.length - 1) {
-    drawLine(ctx, xs.slice(0, splitAt + 1), ys.slice(0, splitAt + 1), color, 1.8);
-    drawLine(ctx, xs.slice(splitAt), ys.slice(splitAt), fwdColor ?? GREEN, 1.8);
-    ctx.strokeStyle = "#ffffff22";
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(xs[splitAt]!, 4);
-    ctx.lineTo(xs[splitAt]!, h - 4);
-    ctx.stroke();
-    ctx.setLineDash([]);
-  } else {
-    drawLine(ctx, xs, ys, color, 1.8);
-  }
+  if (series.length < 2 || w < 8 || h < 8) return;
+  const size = w < 220 ? 9 : 11;
+  const { cellW, cellH } = measureAscii(ctx, size);
+  const { cols, rows } = fitAsciiGrid(w - 4, h - 2, cellW, cellH);
+  const grid = sparkGrid(series, cols, rows, { color, splitAt, fwdColor });
+  drawAsciiGrid(ctx, grid, 2, 1, cellW, cellH);
 }
 
 export function EchoesOverlay({
@@ -188,8 +212,15 @@ export function EchoesOverlay({
     );
     const sel0 = sx(win.startIdx);
     const sel1 = sx(win.endIdx);
+    ctx.font = `10px ${ASCII_FONT}`;
+    ctx.fillStyle = BLUE;
+    ctx.textBaseline = "middle";
+    ctx.fillText(BOX.ltee, sel0 - 6, stripTop + stripH / 2);
+    ctx.fillText(BOX.rtee, sel1 + 1, stripTop + stripH / 2);
     ctx.strokeStyle = BLUE;
+    ctx.setLineDash([2, 3]);
     ctx.strokeRect(sel0, stripTop, Math.max(2, sel1 - sel0), stripH);
+    ctx.setLineDash([]);
     search.matches.forEach((m) => {
       const mid = Math.floor((m.startIdx + m.endIdx) / 2);
       ctx.beginPath();
@@ -203,16 +234,21 @@ export function EchoesOverlay({
 
     const x0 = L.xOf(win.startIdx);
     const x1 = L.xOf(win.endIdx);
-    ctx.fillStyle = "#3b82f622";
-    ctx.fillRect(x0, L.padT - 8, Math.max(2, x1 - x0), L.h - L.padT - L.padB + 12);
-    ctx.strokeStyle = BLUE;
-    ctx.lineWidth = 1.4;
-    ctx.setLineDash([5, 4]);
-    ctx.strokeRect(x0, L.padT - 8, Math.max(2, x1 - x0), L.h - L.padT - L.padB + 12);
-    ctx.setLineDash([]);
-    ctx.fillStyle = BLUE;
-    ctx.fillRect(x0 - 3, L.h / 2 - 10, 6, 20);
-    ctx.fillRect(x1 - 3, L.h / 2 - 10, 6, 20);
+    const frameTop = L.padT - 8;
+    const frameBot = L.h - L.padB + 4;
+    ctx.fillStyle = "#3b82f614";
+    ctx.fillRect(x0, frameTop, Math.max(2, x1 - x0), frameBot - frameTop);
+    const size = L.w < 420 ? 9 : 11;
+    const { cellW, cellH } = measureAscii(ctx, size);
+    const metrics = selectFrameMetrics(x0, x1, frameTop, frameBot, cellW, cellH);
+    const bars = win.endIdx - win.startIdx + 1;
+    const frame = selectFrameGrid(metrics.cols, metrics.rows, bars);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, L.w, L.h);
+    ctx.clip();
+    drawAsciiGrid(ctx, frame, metrics.left, metrics.top, cellW, cellH);
+    ctx.restore();
 
     search.matches.forEach((m, idx) => {
       const active = hoverEcho.current === idx;
@@ -238,9 +274,15 @@ export function EchoesOverlay({
   useEffect(() => {
     if (ui.phase !== "select") return;
     paintSelect();
+    const stage = stageRef.current;
     const onResize = () => paintSelect();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const ro = stage ? new ResizeObserver(onResize) : null;
+    if (stage && ro) ro.observe(stage);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      ro?.disconnect();
+    };
   }, [paintSelect, ui.phase]);
 
   const idxFromX = (clientX: number) => {
@@ -431,7 +473,7 @@ export function EchoesOverlay({
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerUp}
             />
-            <div className="echoes-hint">Selected window in blue. Closest historical matches glow green.</div>
+            <div className="echoes-hint">{BOX.tl}{BOX.h} blue window · green matches {BOX.h}{BOX.tr}</div>
           </>
         ) : ui.phase === "fly" ? (
           <canvas ref={flyRef} className="echoes-canvas" data-testid="echoes-fly" />
@@ -473,6 +515,11 @@ function formatDay(ts?: number) {
   return new Date(ts).toLocaleDateString("en-US", { month: "short", day: "2-digit", timeZone: "UTC" });
 }
 
+function formatCardRange(start: string, end: string) {
+  const short = (s: string) => s.replace(/, \d{4}$/, "");
+  return `${short(start)} – ${short(end)}`;
+}
+
 function EchoGrid({
   reference,
   matches,
@@ -492,10 +539,11 @@ function EchoGrid({
     <div className="echoes-grid" data-testid="echoes-grid">
       <div className="echoes-card ref" data-testid="echoes-card-ref">
         <header>
-          <b>Your window</b>
-          <span>{windowLabel}</span>
+          <b>{BOX.tl}{BOX.h} YOUR WINDOW</b>
+          <span>{BOX.tr}</span>
         </header>
         <Spark series={reference} color={BLUE} />
+        <span className="echoes-card-ft">{BOX.bl}{BOX.h} {windowLabel} {BOX.h}{BOX.br}</span>
       </div>
       {matches.map((m, i) => {
         const series = [...m.matched, ...m.forward];
@@ -513,12 +561,14 @@ function EchoGrid({
           >
             <header>
               <b>
-                {m.startDate} – {m.endDate}
+                {BOX.tl}{BOX.h} {formatCardRange(m.startDate, m.endDate)}
               </b>
-              <span>{Math.round(m.similarity * 100)}%</span>
+              <span>{Math.round(m.similarity * 100)}% {BOX.tr}</span>
             </header>
-            <Spark series={series} color={lit ? (up ? GREEN : EMBER) : BONE} splitAt={m.matched.length - 1} fwdColor={up ? GREEN : EMBER} />
-            <span className={`ret ${up ? "up" : "dn"}`}>{formatSignedPct(m.forwardReturn)}</span>
+            <Spark series={series} color={BONE} splitAt={m.matched.length - 1} fwdColor={up ? GREEN : EMBER} />
+            <span className={`ret ${up ? "up" : "dn"}`}>
+              {BOX.bl}{BOX.h} {formatSignedPct(m.forwardReturn)} {BOX.h}{BOX.br}
+            </span>
           </button>
         );
       })}
@@ -529,9 +579,15 @@ function EchoGrid({
 function Spark({ series, color, splitAt, fwdColor }: { series: number[]; color: string; splitAt?: number; fwdColor?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
-    if (ref.current) paintSpark(ref.current, series, color, splitAt, fwdColor);
+    const canvas = ref.current;
+    if (!canvas) return;
+    const paint = () => paintSpark(canvas, series, color, splitAt, fwdColor);
+    paint();
+    const ro = new ResizeObserver(paint);
+    ro.observe(canvas);
+    return () => ro.disconnect();
   }, [series, color, splitAt, fwdColor]);
-  return <canvas ref={ref} />;
+  return <canvas ref={ref} className="echoes-ascii-plot" />;
 }
 
 function EchoMirror({ reference, match }: { reference: number[]; match?: EchoMatch }) {
@@ -550,68 +606,38 @@ function EchoMirror({ reference, match }: { reference: number[]; match?: EchoMat
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.fillStyle = "#000";
       ctx.fillRect(0, 0, w, h);
-      const echo = [...match.matched, ...match.forward];
-      const yOf = echoYScale([...reference, ...echo, 0], h, 28);
-      const mid = w * 0.5;
-      const xRef = (i: number) => 24 + (i / Math.max(1, reference.length - 1)) * (mid - 40);
-      const xEchoL = (i: number) => 24 + (i / Math.max(1, match.matched.length - 1)) * (mid - 40);
-      const xEchoR = (i: number) => mid + 16 + (i / Math.max(1, match.forward.length - 1)) * (w - mid - 40);
-      ctx.strokeStyle = "#ffffff18";
-      ctx.beginPath();
-      ctx.moveTo(mid, 16);
-      ctx.lineTo(mid, h - 16);
-      ctx.stroke();
-      ctx.strokeStyle = "#ffffff22";
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo(16, yOf(0));
-      ctx.lineTo(w - 16, yOf(0));
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = MUTED;
-      ctx.font = "11px Inter, sans-serif";
-      ctx.fillText("Matched window", 24, 18);
-      ctx.fillText("What happened next", mid + 16, 18);
-      ctx.fillText("0%", 8, yOf(0) - 4);
-      drawLine(
-        ctx,
-        reference.map((_, i) => xRef(i)),
-        reference.map((v) => yOf(v)),
-        BLUE,
-        2,
-      );
-      drawLine(
-        ctx,
-        match.matched.map((_, i) => xEchoL(i)),
-        match.matched.map((v) => yOf(v)),
-        GREEN,
-        2,
-      );
-      drawLine(
-        ctx,
-        match.forward.map((_, i) => xEchoR(i)),
-        match.forward.map((v) => yOf(v)),
-        match.forwardReturn >= 0 ? GREEN : EMBER,
-        2,
-      );
+      const size = w < 420 ? 9 : 12;
+      const { cellW, cellH } = measureAscii(ctx, size);
+      const { cols, rows } = fitAsciiGrid(w - 8, h - 8, cellW, cellH);
+      const grid = mirrorGrid(reference, match.matched, match.forward, cols, rows, {
+        forwardUp: match.forwardReturn >= 0,
+        similarity: match.similarity,
+        forwardReturn: formatSignedPct(match.forwardReturn),
+      });
+      drawAsciiGrid(ctx, grid, 4, 4, cellW, cellH);
     };
     paint();
     window.addEventListener("resize", paint);
-    return () => window.removeEventListener("resize", paint);
+    const ro = new ResizeObserver(paint);
+    ro.observe(canvas);
+    return () => {
+      window.removeEventListener("resize", paint);
+      ro.disconnect();
+    };
   }, [match, reference]);
 
   if (!match) return <div className="echoes-empty">No echo selected.</div>;
   return (
     <div className="echoes-mirror" data-testid="echoes-mirror">
-      <canvas ref={ref} />
+      <canvas ref={ref} className="echoes-ascii-plot" />
       <div className="echoes-legend">
         <span>
-          <i style={{ background: BLUE }} />
-          Your window
+          <i className="ascii" style={{ color: BLUE }}>{BOX.h}{BOX.h}</i>
+          YOUR WINDOW
         </span>
         <span>
-          <i style={{ background: GREEN }} />
-          Echo {match.startDate} – {match.endDate} · {Math.round(match.similarity * 100)}% · {formatSignedPct(match.forwardReturn)}
+          <i className="ascii" style={{ color: match.forwardReturn >= 0 ? GREEN : EMBER }}>{BOX.h}{BOX.h}</i>
+          ECHO {match.startDate} – {match.endDate} · {Math.round(match.similarity * 100)}% · {formatSignedPct(match.forwardReturn)}
         </span>
       </div>
     </div>
