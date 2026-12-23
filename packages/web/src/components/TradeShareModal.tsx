@@ -97,7 +97,7 @@ export function TradeShareModal({ trade, onClose }: { trade: TradeShareInput; on
               Download PNG
             </button>
             <button type="button" className="btn btn-ghost" onClick={() => void copy()} disabled={busy || !preview} data-testid="trade-share-copy">
-              {copied ? "Copied!" : "Copy image"}
+              {copied ? "Copied!" : "Copy Image"}
             </button>
             <a className="btn btn-ghost" href={xIntentUrl(view.tweetText)} target="_blank" rel="noreferrer" data-testid="trade-share-x">
               Share on X

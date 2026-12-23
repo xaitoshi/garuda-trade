@@ -323,7 +323,7 @@
 /* trade PnL share card */
 :root .share-modal{width:min(560px,calc(100vw - 24px));max-height:min(920px,calc(100vh - 32px))}
 :root .share-body{display:grid;gap:16px;padding:16px 18px 18px}
-:root .share-preview{display:grid;place-items:center;background:#0a0b0d;border:1px solid var(--edge);border-radius:12px;overflow:hidden;aspect-ratio:1}
+:root .share-preview{display:grid;place-items:center;background:#000;border:1px solid var(--edge);border-radius:12px;overflow:hidden;aspect-ratio:1}
 :root .share-preview img{width:100%;height:100%;object-fit:contain;display:block}
 :root .share-wait{color:#8b8e98;font-size:13px;padding:48px}
 :root .share-controls{display:grid;gap:12px}

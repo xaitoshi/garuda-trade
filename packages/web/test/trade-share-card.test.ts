@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   accountBadge,
+  asciiCharForLuma,
+  ASCENDED_KNIGHT_SRC,
+  formatShareRoe,
   closedFillSide,
   formatLeverage,
   isClosedTradeFill,
@@ -76,6 +79,17 @@ describe("trade ROE", () => {
 
   it("returns null when notional is missing", () => {
     expect(tradeRoe(70, 0)).toBeNull();
+  });
+});
+
+describe("ascii knight ramp", () => {
+  it("maps luminance onto the density ramp and uses the Ascended Knight asset", () => {
+    expect(asciiCharForLuma(0)).toBe(" ");
+    expect(asciiCharForLuma(1)).toBe("@");
+    expect(asciiCharForLuma(0.5)).toMatch(/[:=\-+*#]/);
+    expect(ASCENDED_KNIGHT_SRC).toBe("/art/knights/4-active.png");
+    expect(formatShareRoe(-0.0004)).toBe("+0.0%");
+    expect(formatShareRoe(0.032)).toBe("+3.2%");
   });
 });
 

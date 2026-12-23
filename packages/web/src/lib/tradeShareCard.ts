@@ -51,17 +51,22 @@ export interface TradeShareView {
 }
 
 const C = {
-  canvas: "#0a0b0d",
+  canvas: "#000000",
   bone: "#f4f4f5",
   mute: "#979899",
-  dim: "#76787f",
+  dim: "#8b8e98",
   line: "rgba(255,255,255,.12)",
   green: "#3ce362",
   red: "#ff4953",
   orange: "#ff5a1f",
 };
-const DISPLAY = `"Geist Pixel Circle", ui-monospace, monospace`;
-const FONT = "Inter, ui-sans-serif, system-ui, sans-serif";
+/** Geist Pixel Circle ships as a single 400 face. Every card label uses it. */
+const PIXEL = `"Geist Pixel Circle"`;
+const ASCII_FONT = `ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace`;
+export const ASCII_RAMP = " .:-=+*#%@";
+/** Ascended is knight art level 4. */
+export const ASCENDED_KNIGHT_SRC = "/art/knights/4-active.png";
+const PIXEL_SIZES = [20, 22, 28, 32, 36, 44, 52, 128];
 
 /** ROE = PnL / margin. Margin from an explicit figure, else notional / leverage. Missing leverage falls back to unlevered PnL / notional. */
 export function tradeRoe(pnl: number, notional: number, leverage?: number, margin?: number): number | null {
@@ -123,12 +128,27 @@ export function tradeShareFilename(symbol: string, side: TradeShareSide, status:
   return `garuda-${symbol.toLowerCase()}-${side}-${status}.png`;
 }
 
+/** Signed ROE for the card. Tiny moves stay "+0.0%" / "-0.0%" without a signed zero. */
+export function formatShareRoe(roe: number | null): string {
+  if (roe === null || !Number.isFinite(roe)) return "—";
+  const pct = roe * 100;
+  if (Math.abs(pct) < 0.05) return "+0.0%";
+  return pctSigned(roe, 1);
+}
+
+/** Map a 0..1 luminance onto the ASCII density ramp. */
+export function asciiCharForLuma(luma: number): string {
+  const t = Math.max(0, Math.min(1, luma));
+  const i = Math.min(ASCII_RAMP.length - 1, Math.floor(t * ASCII_RAMP.length));
+  return ASCII_RAMP[i]!;
+}
+
 export function tradeShareView(input: TradeShareInput, showUsd: boolean): TradeShareView {
   const market = `${input.symbol}-PERP`;
   const sideLabel = input.side === "long" ? "LONG" : "SHORT";
   const leverageLabel = formatLeverage(input.leverage);
   const statusLabel = input.status === "open" ? "OPEN" : "CLOSED";
-  const roeLabel = input.roe === null ? "—" : pctSigned(input.roe, 1);
+  const roeLabel = formatShareRoe(input.roe);
   const usdPnlLabel = showUsd ? usdSigned(input.pnlUsd, 2) : null;
   const sizeLabel = showUsd ? usd(input.notional, 2) : `${num(input.size, input.size >= 1 ? 2 : 4)} ${input.symbol}`;
   const tweetBits = [market, sideLabel];
@@ -243,8 +263,22 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.roundRect(x, y, w, h, r);
 }
 
+function pixelFont(size: number): string {
+  return `400 ${size}px ${PIXEL}`;
+}
+
+function fitPixel(ctx: CanvasRenderingContext2D, text: string, maxW: number, size: number): number {
+  let s = size;
+  ctx.font = pixelFont(s);
+  while (s > 16 && ctx.measureText(text).width > maxW) {
+    s -= 1;
+    ctx.font = pixelFont(s);
+  }
+  return s;
+}
+
 function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, fill: string, color: string): number {
-  ctx.font = `600 22px ${FONT}`;
+  ctx.font = pixelFont(22);
   const w = ctx.measureText(text).width + 28;
   const h = 40;
   roundRect(ctx, x, y, w, h, 10);
@@ -256,11 +290,109 @@ function pill(ctx: CanvasRenderingContext2D, text: string, x: number, y: number,
   return w;
 }
 
+async function drawAsciiKnight(ctx: CanvasRenderingContext2D, positive: boolean): Promise<void> {
+  const img = await loadImage(ASCENDED_KNIGHT_SRC);
+  if (!img || !(img.naturalWidth > 0)) return;
+
+  const cellW = 8;
+  const cellH = 12;
+  const cols = Math.ceil(TRADE_SHARE_SIZE / cellW);
+  const rows = Math.ceil(TRADE_SHARE_SIZE / cellH);
+  // Sample in card pixels so the square knight keeps its helmet and proportions.
+  const off = document.createElement("canvas");
+  off.width = TRADE_SHARE_SIZE;
+  off.height = TRADE_SHARE_SIZE;
+  const sample = off.getContext("2d", { willReadFrequently: true });
+  if (!sample) return;
+  sample.fillStyle = "#000";
+  sample.fillRect(0, 0, TRADE_SHARE_SIZE, TRADE_SHARE_SIZE);
+  sample.imageSmoothingEnabled = true;
+  sample.imageSmoothingQuality = "high";
+
+  const scale = Math.max(TRADE_SHARE_SIZE / img.naturalWidth, TRADE_SHARE_SIZE / img.naturalHeight);
+  const dw = img.naturalWidth * scale;
+  const dh = img.naturalHeight * scale;
+  const dx = (TRADE_SHARE_SIZE - dw) * 0.72;
+  const dy = 0;
+  sample.drawImage(img, dx, dy, dw, dh);
+
+  const data = sample.getImageData(0, 0, TRADE_SHARE_SIZE, TRADE_SHARE_SIZE).data;
+  const lumas = new Float32Array(cols * rows);
+  const lit: number[] = [];
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      let sum = 0;
+      let n = 0;
+      const x0 = x * cellW;
+      const y0 = y * cellH;
+      for (let py = y0; py < Math.min(TRADE_SHARE_SIZE, y0 + cellH); py++) {
+        for (let px = x0; px < Math.min(TRADE_SHARE_SIZE, x0 + cellW); px++) {
+          const p = (py * TRADE_SHARE_SIZE + px) * 4;
+          const a = data[p + 3]! / 255;
+          sum += ((0.2126 * data[p]! + 0.7152 * data[p + 1]! + 0.0722 * data[p + 2]!) / 255) * a;
+          n++;
+        }
+      }
+      const l = n ? sum / n : 0;
+      lumas[y * cols + x] = l;
+      if (l > 0.02) lit.push(l);
+    }
+  }
+  lit.sort((a, b) => a - b);
+  const lo = lit[Math.floor(lit.length * 0.08)] ?? 0.04;
+  const hi = lit[Math.floor(lit.length * 0.96)] ?? 0.35;
+  const span = Math.max(0.04, hi - lo);
+
+  const accent = positive ? [60, 227, 98] : [255, 73, 83];
+  ctx.save();
+  ctx.font = `11px ${ASCII_FONT}`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const raw = (lumas[y * cols + x]! - lo) / span;
+      const t = Math.pow(Math.max(0, Math.min(1, raw)), 0.62);
+      const ch = asciiCharForLuma(t);
+      if (ch === " ") continue;
+      const mix = 0.42 + t * 0.5;
+      const r = Math.round(210 * (1 - mix) + accent[0]! * mix);
+      const g = Math.round(214 * (1 - mix) + accent[1]! * mix);
+      const b = Math.round(216 * (1 - mix) + accent[2]! * mix);
+      ctx.fillStyle = `rgba(${r},${g},${b},${0.38 + t * 0.55})`;
+      ctx.fillText(ch, x * cellW, y * cellH);
+    }
+  }
+  ctx.restore();
+}
+
+function drawReadabilityScrim(ctx: CanvasRenderingContext2D): void {
+  const W = TRADE_SHARE_SIZE;
+  const left = ctx.createLinearGradient(0, 0, 640, 0);
+  left.addColorStop(0, "rgba(0,0,0,.72)");
+  left.addColorStop(0.38, "rgba(0,0,0,.42)");
+  left.addColorStop(0.72, "rgba(0,0,0,.12)");
+  left.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = left;
+  ctx.fillRect(0, 0, W, W);
+
+  const bottom = ctx.createLinearGradient(0, 540, 0, W);
+  bottom.addColorStop(0, "rgba(0,0,0,0)");
+  bottom.addColorStop(0.45, "rgba(0,0,0,.28)");
+  bottom.addColorStop(1, "rgba(0,0,0,.55)");
+  ctx.fillStyle = bottom;
+  ctx.fillRect(0, 0, W, W);
+
+  const vignette = ctx.createRadialGradient(W * 0.64, W * 0.36, 220, W * 0.5, W * 0.5, 780);
+  vignette.addColorStop(0, "rgba(0,0,0,0)");
+  vignette.addColorStop(1, "rgba(0,0,0,.38)");
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, W, W);
+}
+
 export async function renderTradeShareCard(input: TradeShareInput, showUsd: boolean): Promise<HTMLCanvasElement> {
   const view = tradeShareView(input, showUsd);
-  await Promise.all(
-    [`400 128px "Geist Pixel Circle"`, `600 28px Inter`, `500 22px Inter`, `400 20px Inter`].map((f) => document.fonts?.load(f).catch(() => undefined)),
-  );
+  await Promise.all(PIXEL_SIZES.map((size) => document.fonts?.load(pixelFont(size)).catch(() => undefined)));
+  if (document.fonts?.ready) await document.fonts.ready.catch(() => undefined);
 
   const cv = document.createElement("canvas");
   cv.width = TRADE_SHARE_SIZE;
@@ -272,44 +404,27 @@ export async function renderTradeShareCard(input: TradeShareInput, showUsd: bool
   ctx.fillStyle = C.canvas;
   ctx.fillRect(0, 0, W, W);
 
-  const glow = ctx.createRadialGradient(W * 0.78, 80, 20, W * 0.78, 80, 620);
-  glow.addColorStop(0, view.positive ? "rgba(60,227,98,.20)" : "rgba(255,73,83,.20)");
+  await drawAsciiKnight(ctx, view.positive);
+  drawReadabilityScrim(ctx);
+
+  const glow = ctx.createRadialGradient(W * 0.78, 90, 20, W * 0.78, 90, 560);
+  glow.addColorStop(0, view.positive ? "rgba(60,227,98,.16)" : "rgba(255,73,83,.16)");
   glow.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, W, W);
-
-  const fire = ctx.createRadialGradient(80, W - 40, 10, 80, W - 40, 420);
-  fire.addColorStop(0, "rgba(255,90,31,.12)");
-  fire.addColorStop(1, "rgba(0,0,0,0)");
-  ctx.fillStyle = fire;
-  ctx.fillRect(0, 0, W, W);
-
-  ctx.fillStyle = "rgba(255,255,255,.055)";
-  for (let x = 16; x < W; x += 18) {
-    for (let y = 16; y < W; y += 18) ctx.fillRect(x, y, 1.35, 1.35);
-  }
 
   ctx.strokeStyle = C.line;
   ctx.lineWidth = 2;
   ctx.strokeRect(28, 28, W - 56, W - 56);
 
-  const knight = await loadImage(input.knightArt);
-  if (knight) {
-    ctx.save();
-    ctx.globalAlpha = 0.38;
-    ctx.globalCompositeOperation = "lighten";
-    ctx.drawImage(knight, 700, 168, 320, 320);
-    ctx.restore();
-  }
-
   const mark = await loadVisibleMark();
   if (mark) ctx.drawImage(mark, 64, 58, 42, 70);
   ctx.fillStyle = C.bone;
-  ctx.font = `600 28px ${FONT}`;
+  ctx.font = pixelFont(28);
   ctx.textBaseline = "middle";
   ctx.fillText("GARUDA", 120, 94);
 
-  ctx.font = `600 20px ${FONT}`;
+  ctx.font = pixelFont(20);
   const badgeW = ctx.measureText(view.accountBadge).width + 28;
   roundRect(ctx, W - 64 - badgeW, 74, badgeW, 40, 10);
   ctx.fillStyle = "rgba(255,90,31,.12)";
@@ -321,7 +436,7 @@ export async function renderTradeShareCard(input: TradeShareInput, showUsd: bool
   ctx.fillText(view.accountBadge, W - 64 - badgeW + 14, 95);
 
   ctx.fillStyle = C.bone;
-  ctx.font = `600 52px ${FONT}`;
+  ctx.font = pixelFont(52);
   ctx.textBaseline = "alphabetic";
   ctx.fillText(view.market, 64, 210);
 
@@ -332,17 +447,17 @@ export async function renderTradeShareCard(input: TradeShareInput, showUsd: bool
   pill(ctx, view.statusLabel, px0, py, "rgba(255,90,31,.12)", C.orange);
 
   ctx.fillStyle = accent;
-  ctx.font = `400 128px ${DISPLAY}`;
+  ctx.font = pixelFont(128);
   ctx.textBaseline = "alphabetic";
   ctx.fillText(view.roeLabel, 60, 430);
 
   if (view.usdPnlLabel) {
     ctx.fillStyle = C.bone;
-    ctx.font = `600 44px ${FONT}`;
+    ctx.font = pixelFont(44);
     ctx.fillText(view.usdPnlLabel, 64, 492);
   } else {
     ctx.fillStyle = C.mute;
-    ctx.font = `500 22px ${FONT}`;
+    ctx.font = pixelFont(22);
     ctx.fillText("ROE", 64, 478);
   }
 
@@ -362,22 +477,22 @@ export async function renderTradeShareCard(input: TradeShareInput, showUsd: bool
     const x = gridX + col * (cellW + 16);
     const y = gridY + row * (cellH + 16);
     roundRect(ctx, x, y, cellW, cellH, 16);
-    ctx.fillStyle = "rgba(12,13,16,.92)";
+    ctx.fillStyle = "rgba(0,0,0,.86)";
     ctx.fill();
-    ctx.strokeStyle = "rgba(255,255,255,.08)";
+    ctx.strokeStyle = "rgba(255,255,255,.10)";
     ctx.lineWidth = 1;
     ctx.stroke();
-    ctx.fillStyle = C.dim;
-    ctx.font = `500 20px ${FONT}`;
+    ctx.fillStyle = "#c5c7ce";
+    ctx.font = pixelFont(20);
     ctx.textBaseline = "alphabetic";
     ctx.fillText(label, x + 28, y + 48);
     ctx.fillStyle = C.bone;
-    ctx.font = `600 32px ${FONT}`;
+    fitPixel(ctx, value, cellW - 56, 32);
     ctx.fillText(value, x + 28, y + 102);
   });
 
-  ctx.fillStyle = C.mute;
-  ctx.font = `500 22px ${FONT}`;
+  ctx.fillStyle = "#c5c7ce";
+  ctx.font = pixelFont(22);
   ctx.fillText("garuda.markets", 64, 1008);
 
   return cv;
