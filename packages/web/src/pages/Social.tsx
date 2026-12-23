@@ -38,7 +38,7 @@ import {
 } from "../lib/social";
 
 /**
- * Garuda Social, Phase 1 (docs/prd/garuda-social.md). Light feed, dark profile, as in the concept mockup.
+ * Garuda Social, Phase 1 (docs/prd/garuda-social.md). Same black canvas and Geist Pixel Circle display type as the rest of the site.
  * No Message button and no Copy trade in v1. Sharing opens X or Farcaster with the text filled in; Garuda never posts.
  */
 
@@ -622,9 +622,9 @@ function RightRail({ me }: { me: Me | null }) {
   );
 }
 
-function SocialShell({ theme, me, children, testId }: { theme: "light" | "dark"; me: Me | null; children: ReactNode; testId?: string }) {
+function SocialShell({ me, children, testId }: { me: Me | null; children: ReactNode; testId?: string }) {
   return (
-    <div className={`so-root so-${theme}`} data-testid={testId}>
+    <div className="so-root so-dark" data-testid={testId}>
       <div className="so-layout">
         <SideNav me={me} />
         <div className="so-col">{children}</div>
@@ -689,7 +689,7 @@ export function SocialFeed() {
     setNext(page.nextCursor);
   };
   return (
-    <SocialShell theme="light" me={me} testId="social-feed">
+    <SocialShell me={me} testId="social-feed">
         <header className="so-top">
           <span className="so-brand"><span className="so-brand-narrow">Garuda Social</span><span className="so-brand-wide">Home</span></span>
           <span className="so-top-right">
@@ -771,12 +771,12 @@ export function SocialProfile() {
   };
   if (missing) {
     return (
-      <SocialShell theme="dark" me={me}><div className="so-empty">No trader called @{handle}.</div></SocialShell>
+      <SocialShell me={me}><div className="so-empty">No trader called @{handle}.</div></SocialShell>
     );
   }
   const s = p?.stats;
   return (
-    <SocialShell theme="dark" me={me} testId="social-profile">
+    <SocialShell me={me} testId="social-profile">
         <div className="so-cover" aria-hidden />
         {p && s && (
           <section className="so-profile">
@@ -908,7 +908,7 @@ export function SocialPost() {
     return () => window.clearInterval(t);
   }, [liveOpen, id]);
   return (
-    <SocialShell theme="light" me={me}>
+    <SocialShell me={me}>
         <header className="so-top">
           <button className="so-link" onClick={() => navigate(-1)}>← Back</button>
           <span className="so-brand">Post</span>
@@ -941,7 +941,7 @@ export function SocialNotifications() {
     }).catch(() => setItems([]));
   }, [signedIn, reload]);
   return (
-    <SocialShell theme="light" me={me}>
+    <SocialShell me={me}>
         <header className="so-top"><span className="so-brand">Notifications</span><span /></header>
         {!signedIn && <div className="so-empty">Sign in to see notifications. <SignInButton /></div>}
         {signedIn && items === null && <div className="so-empty">Loading…</div>}
@@ -970,7 +970,7 @@ export function SocialSearch() {
     return () => clearTimeout(t);
   }, [term]);
   return (
-    <SocialShell theme="light" me={me}>
+    <SocialShell me={me}>
         <header className="so-top"><span className="so-brand">Search</span><span /></header>
         <input className="so-search" placeholder="Search handles" value={term} onChange={(e) => setTerm(e.target.value)} autoFocus />
         {items.map((a) => (
