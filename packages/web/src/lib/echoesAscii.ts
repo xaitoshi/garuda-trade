@@ -5,10 +5,11 @@
 import { echoSeriesDomain } from "./echoesChart";
 
 export const ASCII_FONT = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace';
-export const ASCII_BLUE = "#3b82f6";
-export const ASCII_BLUE_BRIGHT = "#60a5fa";
+export const ASCII_ORANGE = "#ff5a1f";
+export const ASCII_ORANGE_BRIGHT = "#ff8a3d";
 export const ASCII_GREEN = "#22c55e";
-export const ASCII_EMBER = "#ff5a1f";
+/** Falling / negative returns: Garuda red, kept distinct from the orange user window. */
+export const ASCII_EMBER = "#ff4953";
 export const ASCII_BONE = "#f4f1ea";
 export const ASCII_MUTED = "#9a9ca6";
 export const ASCII_DIM = "#ffffff38";
@@ -302,7 +303,7 @@ export function mirrorGrid(
   hLine(grid, 0, c - 1, 1, ASCII_DIM, BOX.dot);
 
   paintPlot(grid, plotBraille(matched, leftCols, plotRows, domain), ASCII_GREEN, 0, plotTop);
-  overlayPlot(grid, plotBraille(reference, leftCols, plotRows, domain), ASCII_BLUE, 0, plotTop);
+  overlayPlot(grid, plotBraille(reference, leftCols, plotRows, domain), ASCII_ORANGE, 0, plotTop);
   paintPlot(grid, plotBraille(forward, rightCols, plotRows, domain), opts.forwardUp ? ASCII_GREEN : ASCII_EMBER, mid + 1, plotTop);
 
   const { lo, hi } = echoSeriesDomain(domain);
@@ -346,26 +347,26 @@ export function selectFrameMetrics(x0: number, x1: number, top: number, bottom: 
 export function selectFrameGrid(cols: number, rows: number, bars: number): AsciiGrid {
   const c = Math.max(4, cols);
   const r = Math.max(3, rows);
-  const grid = emptyGrid(c, r, ASCII_BLUE, " ");
+  const grid = emptyGrid(c, r, ASCII_ORANGE, " ");
   for (let x = 1; x < c - 1; x++) {
-    grid[0]![x] = { ch: BOX.h, color: ASCII_BLUE };
-    grid[r - 1]![x] = { ch: BOX.h, color: ASCII_BLUE };
+    grid[0]![x] = { ch: BOX.h, color: ASCII_ORANGE };
+    grid[r - 1]![x] = { ch: BOX.h, color: ASCII_ORANGE };
   }
   for (let y = 1; y < r - 1; y++) {
-    grid[y]![0] = { ch: BOX.v, color: ASCII_BLUE };
-    grid[y]![c - 1] = { ch: BOX.v, color: ASCII_BLUE };
+    grid[y]![0] = { ch: BOX.v, color: ASCII_ORANGE };
+    grid[y]![c - 1] = { ch: BOX.v, color: ASCII_ORANGE };
   }
-  grid[0]![0] = { ch: BOX.tl, color: ASCII_BLUE };
-  grid[0]![c - 1] = { ch: BOX.tr, color: ASCII_BLUE };
-  grid[r - 1]![0] = { ch: BOX.bl, color: ASCII_BLUE };
-  grid[r - 1]![c - 1] = { ch: BOX.br, color: ASCII_BLUE };
+  grid[0]![0] = { ch: BOX.tl, color: ASCII_ORANGE };
+  grid[0]![c - 1] = { ch: BOX.tr, color: ASCII_ORANGE };
+  grid[r - 1]![0] = { ch: BOX.bl, color: ASCII_ORANGE };
+  grid[r - 1]![c - 1] = { ch: BOX.br, color: ASCII_ORANGE };
   const mid = Math.floor(r / 2);
-  grid[mid]![0] = { ch: BOX.handleL, color: ASCII_BLUE };
-  grid[mid]![c - 1] = { ch: BOX.handleR, color: ASCII_BLUE };
+  grid[mid]![0] = { ch: BOX.handleL, color: ASCII_ORANGE };
+  grid[mid]![c - 1] = { ch: BOX.handleR, color: ASCII_ORANGE };
   const label = asciiBarLabel(bars);
   if (label.length + 2 < c) {
     const x = Math.max(1, Math.floor((c - label.length) / 2));
-    writeText(grid, x, 0, label, ASCII_BLUE);
+    writeText(grid, x, 0, label, ASCII_ORANGE);
   }
   return grid;
 }

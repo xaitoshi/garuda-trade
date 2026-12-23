@@ -16,7 +16,7 @@ import {
 } from "../src/lib/echoes";
 import { echoSeriesDomain, echoYScale } from "../src/lib/echoesChart";
 import {
-  ASCII_BLUE,
+  ASCII_ORANGE,
   ASCII_BONE,
   ASCII_EMBER,
   ASCII_GREEN,
@@ -256,6 +256,8 @@ describe("echoes ASCII charts", () => {
     expect(lines[5]![27]).toBe(BOX.handleR);
     expect(lines.join("\n")).toContain(asciiBarLabel(48));
     expect(lines.join("")).not.toContain(BOX.dot);
+    expect(grid[0]![0]!.color).toBe(ASCII_ORANGE);
+    expect(grid[5]![0]!.color).toBe(ASCII_ORANGE);
     for (let y = 1; y < 9; y++) {
       for (let x = 1; x < 27; x++) {
         expect(grid[y]![x]!.ch).toBe(" ");
@@ -302,7 +304,7 @@ describe("echoes ASCII charts", () => {
     expect(gridToLines(up).every((line) => line.length === 16)).toBe(true);
   });
 
-  it("renders a Mirror grid with a divider, both titles, and blue/green series", () => {
+  it("renders a Mirror grid with a divider, both titles, and orange/green series", () => {
     const grid = mirrorGrid([0, 1, 0.4, 1.6], [0, 0.8, 0.2, 1.4], [1.4, 1.8, 2.2], 48, 12, {
       forwardUp: true,
       similarity: 0.91,
@@ -325,8 +327,17 @@ describe("echoes ASCII charts", () => {
     expect(narrow[0]).toMatch(/NEXT/);
     expect(lines.some((line) => line.includes(BOX.v) || line.includes("┼"))).toBe(true);
     const colors = new Set(grid.flat().map((c) => c.color));
-    expect(colors.has(ASCII_BLUE)).toBe(true);
+    expect(colors.has(ASCII_ORANGE)).toBe(true);
     expect(colors.has(ASCII_GREEN)).toBe(true);
+    const down = mirrorGrid([0, 1, 0.4, 1.6], [0, 0.8, 0.2, 1.4], [1.4, 0.2, -1.1], 48, 12, {
+      forwardUp: false,
+      similarity: 0.77,
+      forwardReturn: "-1.1%",
+    });
+    const downColors = new Set(down.flat().map((c) => c.color));
+    expect(downColors.has(ASCII_ORANGE)).toBe(true);
+    expect(downColors.has(ASCII_EMBER)).toBe(true);
+    expect(ASCII_EMBER).not.toBe(ASCII_ORANGE);
     expect(lines[11]).toContain("91%");
     expect(lines[11]).toContain("+2.2%");
   });

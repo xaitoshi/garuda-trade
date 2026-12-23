@@ -13,8 +13,8 @@ import {
   type EchoesUiState,
 } from "../lib/echoes";
 import {
-  ASCII_BLUE,
-  ASCII_BLUE_BRIGHT,
+  ASCII_ORANGE,
+  ASCII_ORANGE_BRIGHT,
   ASCII_BONE,
   ASCII_EMBER,
   ASCII_FONT,
@@ -31,7 +31,7 @@ import {
 } from "../lib/echoesAscii";
 import { echoYScale } from "../lib/echoesChart";
 
-const BLUE = ASCII_BLUE;
+const ORANGE = ASCII_ORANGE;
 const GREEN = ASCII_GREEN;
 const EMBER = ASCII_EMBER;
 const BONE = ASCII_BONE;
@@ -223,11 +223,11 @@ export function EchoesOverlay({
     const sel0 = sx(win.startIdx);
     const sel1 = sx(win.endIdx);
     ctx.font = `10px ${ASCII_FONT}`;
-    ctx.fillStyle = BLUE;
+    ctx.fillStyle = ORANGE;
     ctx.textBaseline = "middle";
     ctx.fillText(BOX.ltee, sel0 - 6, stripTop + stripH / 2);
     ctx.fillText(BOX.rtee, sel1 + 1, stripTop + stripH / 2);
-    ctx.strokeStyle = BLUE;
+    ctx.strokeStyle = ORANGE;
     ctx.setLineDash([2, 3]);
     ctx.strokeRect(sel0, stripTop, Math.max(2, sel1 - sel0), stripH);
     ctx.setLineDash([]);
@@ -246,7 +246,7 @@ export function EchoesOverlay({
     const x1 = L.xOf(win.endIdx);
     const frameTop = L.padT - 8;
     const frameBot = L.h - L.padB + 4;
-    ctx.fillStyle = "#3b82f614";
+    ctx.fillStyle = "#ff5a1f18";
     ctx.fillRect(x0, frameTop, Math.max(2, x1 - x0), frameBot - frameTop);
     const size = L.w < 420 ? 9 : 11;
     const { cellW, cellH } = measureAscii(ctx, size);
@@ -261,7 +261,7 @@ export function EchoesOverlay({
     for (let i = win.startIdx; i <= win.endIdx; i++) {
       winPts.push({ x: L.xOf(i) - x0, y: L.yOf(i) - frameTop });
     }
-    const lineGrid = plotGrid(plotBrailleXY(winPts, winW, winH, lineCols, lineRows), ASCII_BLUE_BRIGHT);
+    const lineGrid = plotGrid(plotBrailleXY(winPts, winW, winH, lineCols, lineRows), ASCII_ORANGE_BRIGHT);
     ctx.save();
     ctx.beginPath();
     ctx.rect(0, 0, L.w, L.h);
@@ -410,7 +410,7 @@ export function EchoesOverlay({
         particles.push({ x, y, tx: target.x + (Math.random() - 0.5) * 24, ty: target.y + (Math.random() - 0.5) * 16, c: color });
       }
     };
-    pushCluster(win.startIdx, win.endIdx, targets[0]!, BLUE);
+    pushCluster(win.startIdx, win.endIdx, targets[0]!, ORANGE);
     search.matches.forEach((m, i) => pushCluster(m.startIdx, m.endIdx, targets[i + 1] ?? targets[0]!, GREEN));
     const t0 = performance.now();
     const dur = 900;
@@ -493,7 +493,7 @@ export function EchoesOverlay({
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerUp}
             />
-            <div className="echoes-hint">{BOX.tl}{BOX.h} blue window · green matches {BOX.h}{BOX.tr}</div>
+            <div className="echoes-hint">{BOX.tl}{BOX.h} orange window · green matches {BOX.h}{BOX.tr}</div>
           </>
         ) : ui.phase === "fly" ? (
           <canvas ref={flyRef} className="echoes-canvas" data-testid="echoes-fly" />
@@ -562,7 +562,7 @@ function EchoGrid({
           <b>{BOX.tl}{BOX.h} YOUR WINDOW</b>
           <span>{BOX.tr}</span>
         </header>
-        <Spark series={reference} color={BLUE} />
+        <Spark series={reference} color={ORANGE} />
         <span className="echoes-card-ft">{BOX.bl}{BOX.h} {windowLabel} {BOX.h}{BOX.br}</span>
       </div>
       {matches.map((m, i) => {
@@ -652,7 +652,7 @@ function EchoMirror({ reference, match }: { reference: number[]; match?: EchoMat
       <canvas ref={ref} className="echoes-ascii-plot" />
       <div className="echoes-legend">
         <span>
-          <i className="ascii" style={{ color: BLUE }}>{BOX.h}{BOX.h}</i>
+          <i className="ascii" style={{ color: ORANGE }}>{BOX.h}{BOX.h}</i>
           YOUR WINDOW
         </span>
         <span>

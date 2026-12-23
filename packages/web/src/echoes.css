@@ -1,6 +1,6 @@
 /* Garuda Echoes: historical pattern matcher inside the terminal chart panel. */
 :root main.pg-terminal .tf .echoes-tog{flex:none;align-self:center;margin-left:8px;height:28px;padding:0 10px;border:1px solid var(--edge-strong);border-radius:8px;background:#ffffff08;color:#f4f1ea;font-size:12px;font-weight:500}
-:root main.pg-terminal .tf .echoes-tog.on{border-color:#3b82f6aa;background:#3b82f61a;color:#f4f1ea}
+:root main.pg-terminal .tf .echoes-tog.on{border-color:#ff5a1faa;background:#ff5a1f1a;color:#f4f1ea}
 :root main.pg-terminal .tf .echoes-tog:hover{background:#ffffff14;color:#fff}
 :root main.pg-terminal .cc{position:relative}
 :root main.pg-terminal.echoes-open .t-top{display:none}
@@ -22,10 +22,10 @@
 .echoes-stat small{display:block;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#9a9ca6}
 .echoes-stat b{display:block;margin-top:4px;font-family:"Geist Pixel Circle",ui-monospace,monospace;font-weight:400;font-size:18px;color:#f4f1ea}
 .echoes-stat b.up{color:#22c55e}
-.echoes-stat b.dn{color:#ff5a1f}
+.echoes-stat b.dn{color:#ff4953}
 .echoes-grid{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(2,minmax(0,1fr));gap:8px;height:100%;padding:10px;box-sizing:border-box}
 .echoes-card{position:relative;display:flex;flex-direction:column;min-height:0;min-width:0;padding:6px 8px 4px;border:1px solid #ffffff14;border-radius:8px;background:#000;color:inherit;text-align:left;cursor:pointer;overflow:hidden}
-.echoes-card.ref{border-color:#3b82f6aa;cursor:default}
+.echoes-card.ref{border-color:#ff5a1faa;cursor:default}
 .echoes-card:hover:not(.ref),.echoes-card.on{border-color:#22c55e88}
 .echoes-card header{display:flex;justify-content:space-between;gap:8px;font-size:11px;color:#9a9ca6;font-family:ui-monospace,Menlo,Consolas,monospace;min-width:0}
 .echoes-card header b{color:#f4f1ea;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:"Geist Pixel Circle",ui-monospace,monospace;min-width:0}
@@ -33,8 +33,8 @@
 .echoes-card header span{flex:none;white-space:nowrap;margin-left:auto}
 .echoes-card .ret{font-variant-numeric:tabular-nums;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;white-space:nowrap;overflow:hidden}
 .echoes-card .ret.up{color:#22c55e}
-.echoes-card .ret.dn{color:#ff5a1f}
-.echoes-card-ft{display:block;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#3b82f6aa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.echoes-card .ret.dn{color:#ff4953}
+.echoes-card-ft{display:block;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11px;color:#ff5a1faa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .echoes-card canvas,.echoes-ascii-plot{flex:1;width:100%;min-height:0;min-width:0}
 .echoes-mirror{display:flex;flex-direction:column;height:100%;padding:10px 12px 12px;min-width:0}
 .echoes-mirror canvas{flex:1;width:100%;min-height:0;border:1px solid #ffffff14;border-radius:8px;background:#000}
