@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { FundedLivePort } from "./funded-live-port.js";
 import { deriveKnightState, isKnightTier, isLive, type KnightHistoryRow, type KnightInfo, type KnightNft, type KnightTier, type MintKnightResult } from "@garuda/chain";
-import type { MarketDataProvider, MarketSnapshot } from "@garuda/market-data";
+import { bookFitForFill, type MarketDataProvider, type MarketSnapshot } from "@garuda/market-data";
 import {
   CIRCUIT_BREAKER,
   COMMON_RULES,
@@ -15,11 +15,17 @@ import {
   levelProgress,
   checkOrderLeverage,
   checkRevive,
+  bookMarkDivergenceLimit,
+  correctionsFromAdjustments,
   dailyLedger,
   demoRestartAt,
   fundedProgress,
   fillsToCombat,
   isWhitelisted,
+  isComputeMarket,
+  isPolymarketEvalMarket,
+  COMPUTE_MIN_NOTIONAL_USD,
+  PRE_IPO_MIN_NOTIONAL_USD,
   leverageCap,
   limitsForTier,
   maxOrderSize,
@@ -45,10 +51,15 @@ import {
   type TierId,
 } from "@garuda/risk-engine";
 import {
+  booksSafeToWalk,
+  checkBook,
+  DEFAULT_BOOK_MAX_AGE_MS,
   SimAccount,
   SimEngine,
+  type BookGuardOptions,
   type EngineOptions,
   type Fill,
+  type FillContext,
   type L2Book,
   type Order,
   type OrderRequest,
@@ -107,7 +118,21 @@ export class ServiceError extends Error {
   }
 }
 
+/** A pass or funded step on an evaluation (Garuda Points bonus, docs/prd/points.md). */
+export interface ChallengeMilestone {
+  kind: "pass" | "funded";
+  /** The evaluation that passed (the funded step is keyed on the evaluation too). */
+  challengeId: string;
+  wallet?: string;
+  tier: string;
+}
+
 export interface ServiceDeps {
+  /**
+   * Called when an evaluation passes and when its funded account opens. Fire and forget: it must not throw into the
+   * risk path. Listeners must be idempotent; reconcile via milestones() heals anything a crash dropped.
+   */
+  onMilestone?: (m: ChallengeMilestone) => void | Promise<void>;
   market: MarketDataProvider;
   store?: ChallengeStore;
   /** Challenge clock (ms). Injectable so demos/tests can simulate days. */
@@ -247,6 +272,19 @@ export interface PlaceOrderResult {
   state: ChallengeState;
 }
 
+/** One-shot flip: close the open position, then open the opposite side at the same base size. */
+export interface ReversePositionResult {
+  accepted: boolean;
+  reason?: string;
+  closed: boolean;
+  reversed: boolean;
+  symbol: string;
+  fromSide?: "long" | "short";
+  toSide?: "long" | "short";
+  size?: number;
+  state: ChallengeState;
+}
+
 export interface ChallengeState {
   id: string;
   simulated: true;
@@ -261,6 +299,12 @@ export interface ChallengeState {
   demo: boolean;
   wallet?: string;
   status: RiskSnapshot["status"];
+  /** True while the 3% daily floor has been hit for the current UTC day. */
+  dailyLocked: boolean;
+  /** ISO timestamp of the next 00:00 UTC while daily-locked; otherwise null. */
+  dailyLockedUntil: string | null;
+  /** ISO timestamp of the next 00:00 UTC daily reset. Always present. */
+  nextDailyResetAt: string;
   /** Funded accounts only: active, dormant (90 days idle) or archived (365 days dormant). */
   lifecycle: Lifecycle;
   lastActivityAt: number;
@@ -391,9 +435,11 @@ export class ChallengeService {
   private createChains = new Map<string, Promise<unknown>>();
   readonly fundedReview: "auto" | "manual";
   private readonly onFills?: (ev: FillsEvent) => void;
+  private readonly onMilestone?: (m: ChallengeMilestone) => void | Promise<void>;
   private readonly fundedLive?: () => FundedLivePort | undefined;
 
   constructor(deps: ServiceDeps) {
+    this.onMilestone = deps.onMilestone;
     this.onFills = deps.onFills;
     this.fundedLive = deps.fundedLive;
     this.market = deps.market;
@@ -408,6 +454,30 @@ export class ChallengeService {
     this.requirePayment = deps.requirePayment ?? false;
     this.payoutPolicy = deps.payoutPolicy ?? DEFAULT_PAYOUT_POLICY;
     this.fundedReview = deps.fundedReview ?? "auto";
+  }
+
+  /** Notify the milestone listener without ever failing the caller. */
+  private emitMilestone(m: ChallengeMilestone): void {
+    if (!this.onMilestone) return;
+    const log = (e: unknown) => console.error("[garuda-points] milestone " + m.kind + " " + m.challengeId + ": " + (e instanceof Error ? e.message : e));
+    try {
+      void Promise.resolve(this.onMilestone(m)).catch(log);
+    } catch (e) {
+      log(e);
+    }
+  }
+
+  /** Every pass and funded step so far (passed evaluations; funded when the claim was approved). For the points reconcile. */
+  async milestones(): Promise<ChallengeMilestone[]> {
+    const out: ChallengeMilestone[] = [];
+    const rows = (await this.store.summaries({ status: "passed" })).filter((r) => r.stage === "evaluation" && r.tier !== "demo");
+    for (const r of rows) {
+      const ch = await this.store.get(r.id);
+      if (!ch) continue;
+      out.push({ kind: "pass", challengeId: ch.id, wallet: ch.wallet, tier: ch.tier });
+      if (ch.claim?.status === "approved") out.push({ kind: "funded", challengeId: ch.id, wallet: ch.claim.wallet ?? ch.wallet, tier: ch.tier });
+    }
+    return out;
   }
 
   /** True when funded accounts may only open through an approved claim (the risk review is a manual step). */
@@ -486,12 +556,12 @@ export class ChallengeService {
   }
 
   /** Everything `create` checks that does not change anything (caps, knight ownership for funded): lets a checkout fail BEFORE the user pays. */
-  async assertCanCreate(input: CreateChallengeInput): Promise<void> {
+  async assertCanCreate(input: CreateChallengeInput, count = 1): Promise<void> {
     const spec = TIERS[input.tier];
     if (!spec || input.tier === "demo") throw new ServiceError(400, "unknown_tier");
     const stage = input.stage ?? "evaluation";
     if (stage === "funded" && this.claimGate) throw new ServiceError(403, "claim_required", "Funded accounts open through the Path to Funded claim");
-    await this.assertCanOpen({ tier: input.tier, stage, wallet: input.wallet });
+    await this.assertCanOpen({ tier: input.tier, stage, wallet: input.wallet, count });
     if (this.knights && input.wallet && stage === "funded") await this.verifyKnight(input);
   }
 
@@ -738,7 +808,8 @@ export class ChallengeService {
   }
 
   /** Account caps (rulebook section 20) and the Demo rules (one active per wallet, 1h restart after a breach). */
-  private async assertCanOpen(a: { tier: TierId; stage: Stage; wallet?: string }): Promise<void> {
+  /** `count`: how many accounts of this tier would open together (multi-account checkout). Default 1. */
+  private async assertCanOpen(a: { tier: TierId; stage: Stage; wallet?: string; count?: number }): Promise<void> {
     if (!a.wallet) return; // identity unknown: nothing to aggregate (the HTTP layer always supplies the signed-in wallet)
     const held = await this.store.summaries({ wallet: a.wallet });
     if (a.tier === "demo") {
@@ -749,7 +820,7 @@ export class ChallengeService {
       if (opens !== undefined) throw new ServiceError(429, "demo_cooldown", "A breached Demo restarts 1 hour after the breach", { availableAt: opens });
       return;
     }
-    const cap = checkAccountCaps({ held: held.map(toHeld), stage: a.stage, tier: a.tier });
+    const cap = checkAccountCaps({ held: held.map(toHeld), stage: a.stage, tier: a.tier, size: TIERS[a.tier].accountSize * (a.count ?? 1) });
     if (!cap.ok) {
       throw new ServiceError(403, cap.reason!, `Aggregate ${a.stage} account size would exceed $${cap.cap.toLocaleString("en-US")}`, cap);
     }
@@ -898,8 +969,9 @@ export class ChallengeService {
     ch.dataSource = results[0]?.[1].source ?? ch.dataSource;
     const newFills: Fill[] = [];
     for (const [sym, snap] of results) {
-      snaps.set(sym, snap);
-      newFills.push(...this.applySnapshot(ch, snap, t));
+      const applied = await this.applySnapshot(ch, snap, t);
+      snaps.set(sym, applied.snap);
+      newFills.push(...applied.fills);
     }
     this.logFills(ch, newFills);
     this.attachTakeProfits(ch, newFills);
@@ -909,10 +981,32 @@ export class ChallengeService {
   }
 
   /** Ingest one snapshot: marks, funding accrual, resting-order fills (leverage re-checked at fill time). */
-  private applySnapshot(ch: Challenge, snap: MarketSnapshot, t: number): Fill[] {
-    this.ingest(ch, snap);
-    this.engine.accrueFunding(ch.account, snap.symbol, snap.markPrice, snap.fundingRateHourly, t);
-    return this.engine.onBook(ch.account, snap.book, t, this.fillGate(ch, t));
+  private async applySnapshot(ch: Challenge, snap: MarketSnapshot, t: number): Promise<{ snap: MarketSnapshot; fills: Fill[] }> {
+    const guarded = await bookFitForFill(this.market, snap, t, this.bookOpts(snap.symbol));
+    const use = guarded.snap;
+    this.ingest(ch, use);
+    this.engine.accrueFunding(ch.account, use.symbol, use.markPrice, use.fundingRateHourly, t);
+    if (!guarded.check.ok) return { snap: use, fills: [] };
+    return { snap: use, fills: this.engine.onBook(ch.account, use.book, t, this.fillGate(ch, t), this.fillCtx(use)) };
+  }
+
+  private bookOpts(symbol: string): BookGuardOptions {
+    return { maxDivergence: bookMarkDivergenceLimit(symbol), maxBookAgeMs: DEFAULT_BOOK_MAX_AGE_MS };
+  }
+
+  private fillCtx(snap: { symbol: string; markPrice: number }): FillContext {
+    return { markPrice: snap.markPrice, ...this.bookOpts(snap.symbol) };
+  }
+
+  /** Live funded venue orders are priced by the venue. Every other fill walks our book and is guarded. */
+  private bookFillsAreSimulated(ch: Challenge): boolean {
+    const live = this.fundedLive?.();
+    const funded = ch.stage === "funded" && ch.tier !== "demo";
+    return !live || live.mode !== "live" || !funded;
+  }
+
+  private booksForClose(ch: Challenge, t: number): Map<string, L2Book> {
+    return booksSafeToWalk(ch.books, (s) => ch.account.markOf(s), t, (s) => this.bookOpts(s));
   }
 
   private ingest(ch: Challenge, snap: MarketSnapshot): void {
@@ -989,11 +1083,13 @@ export class ChallengeService {
       if (!book) continue;
       const ts = fills.find((f) => f.orderId === orderId)!.ts;
       const exit = o.side === "buy" ? "sell" : "buy";
+      const mark = ch.account.markOf(o.symbol);
+      const ctx = mark ? { markPrice: mark, ...this.bookOpts(o.symbol) } : undefined;
       if (o.takeProfit !== undefined) {
-        const tp = this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "limit", limitPrice: o.takeProfit, reduceOnly: true }, book, ts);
+        const tp = this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "limit", limitPrice: o.takeProfit, reduceOnly: true }, book, ts, ctx);
         if (tp.fills.length) this.logFills(ch, tp.fills);
       }
-      if (o.stopLoss !== undefined) this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "stop", triggerPrice: o.stopLoss, reduceOnly: true }, book, ts);
+      if (o.stopLoss !== undefined) this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "stop", triggerPrice: o.stopLoss, reduceOnly: true }, book, ts, ctx);
     }
   }
 
@@ -1033,15 +1129,31 @@ export class ChallengeService {
     ch.riskEvents.push(...events);
     if (events.some((e) => e.type === "breach")) ch.breachAt = t;
     if (events.some((e) => e.type === "pass")) {
+      if (ch.stage === "evaluation" && ch.tier !== "demo") this.emitMilestone({ kind: "pass", challengeId: ch.id, wallet: ch.wallet, tier: ch.tier });
       combat.push({ ts: t, kind: "dawn", text: `${ch.knight} may now claim a funded account. A risk review of about one business day follows the claim` });
       ch.combatLog.push(combat[combat.length - 1]!);
       // the challenge is over: resting orders can never fill now, so they are cancelled rather than left hanging
       for (const o of ch.account.openOrders()) this.engine.cancel(ch.account, o.id, t);
     }
-    if (events.some((e) => e.type === "breach")) {
-      const forced = this.engine.closeAll(ch.account, ch.books, t);
+    if (events.some((e) => e.type === "daily_lock" || e.type === "breach")) {
+      const forced = this.engine.closeAll(ch.account, this.booksForClose(ch, t), t);
       combat.push(...this.logFills(ch, forced));
       ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
+    }
+    // Flatten slippage can still push equity through the static floor after a daily lock.
+    if (events.some((e) => e.type === "daily_lock") && ch.risk.status === "active") {
+      const flat = ch.account.positions.size === 0;
+      const again = ch.risk.evaluate({ balance: ch.account.balance, equity: ch.account.equity(), now: t, flat, gatesMet: false });
+      for (const e of again) combat.push(riskEventToCombat(ctx, e));
+      ch.combatLog.push(...again.map((e) => riskEventToCombat(ctx, e)));
+      ch.riskEvents.push(...again);
+      events.push(...again);
+      if (again.some((e) => e.type === "breach")) {
+        ch.breachAt = t;
+        const forced = this.engine.closeAll(ch.account, this.booksForClose(ch, t), t);
+        combat.push(...this.logFills(ch, forced));
+        ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
+      }
     }
     return { events, combat };
   }
@@ -1066,7 +1178,7 @@ export class ChallengeService {
           const held = ch.books.get(snap.symbol);
           if (held && snap.book.ts < held.ts) return;
           const t = this.now();
-          const fills = this.applySnapshot(ch, snap, t);
+          const { fills } = await this.applySnapshot(ch, snap, t);
           this.logFills(ch, fills);
           this.attachTakeProfits(ch, fills);
           const risk = this.evaluateRisk(ch, t);
@@ -1098,7 +1210,8 @@ export class ChallengeService {
   ): Promise<OrderResult | { rejected: string }> {
     const live = this.fundedLive?.();
     const funded = ch.stage === "funded" && ch.tier !== "demo";
-    if (!live || live.mode === "disabled" || !funded) return this.engine.submit(ch.account, req, snap.book, t);
+    const ctx = this.fillCtx(snap);
+    if (!live || live.mode === "disabled" || !funded) return this.engine.submit(ch.account, req, snap.book, t, ctx);
     const key = clientOrderId?.trim() || `auto_${ch.id}_${ch.account.seq + 1}`;
     const intent = {
       challengeId: ch.id,
@@ -1115,7 +1228,7 @@ export class ChallengeService {
     };
     if (live.mode === "dry_run") {
       await live.recordDryRun(intent).catch(() => undefined);
-      return this.engine.submit(ch.account, req, snap.book, t);
+      return this.engine.submit(ch.account, req, snap.book, t, ctx);
     }
     if (req.type === "stop") return { rejected: "live_routing_stop_unsupported" };
     if (req.type !== "market" && req.type !== "limit") return { rejected: "live_routing_market_only" };
@@ -1142,6 +1255,10 @@ export class ChallengeService {
     if (ch.risk.status !== "active") {
       throw new ServiceError(409, "challenge_not_active", `challenge became ${ch.risk.status} before the order`);
     }
+    if (!reduceOnly && ch.risk.dailyLocked) {
+      const unlockAt = new Date(ch.risk.dailyLockedUntil(this.now()) ?? this.now()).toISOString();
+      throw new ServiceError(403, "DAILY_LOSS_LOCKED", `Daily loss limit hit. Trading unlocks at 00:00 UTC (${unlockAt}).`, { unlockAt });
+    }
 
     // Any order attempt is activity; a Dormant account wakes for free (rulebook section 18).
     ch.lastActivityAt = this.now();
@@ -1149,10 +1266,24 @@ export class ChallengeService {
 
     const holdsPosition = ch.account.positionSize(symbol) !== 0;
     if (!isWhitelisted(symbol) && !(reduceOnly && holdsPosition)) return this.reject(ch, "market_not_whitelisted");
+    if (isPolymarketEvalMarket(symbol) && ch.stage === "funded" && ch.tier !== "demo" && !(reduceOnly && holdsPosition)) {
+      return this.reject(ch, "eval_only_market");
+    }
 
-    const snap = snaps.get(symbol) ?? (await this.market.snapshot(symbol));
-    this.ingest(ch, snap);
     const t = this.now();
+    let snap = snaps.get(symbol);
+    if (!snap) {
+      const guarded = await bookFitForFill(this.market, await this.market.snapshot(symbol), t, this.bookOpts(symbol));
+      snap = guarded.snap;
+      if (input.type === "market" && this.bookFillsAreSimulated(ch) && !guarded.check.ok) {
+        this.ingest(ch, snap);
+        return this.reject(ch, guarded.check.reason ?? "book_mark_divergence");
+      }
+    } else if (input.type === "market" && this.bookFillsAreSimulated(ch)) {
+      const check = checkBook(snap.book, snap.markPrice, t, this.bookOpts(symbol));
+      if (!check.ok) return this.reject(ch, check.reason ?? "book_mark_divergence");
+    }
+    this.ingest(ch, snap);
 
     if (!reduceOnly) {
       if (this.haltedSymbols.has(symbol)) return this.reject(ch, "feed_halted");
@@ -1166,6 +1297,10 @@ export class ChallengeService {
       if (spreadBps > CIRCUIT_BREAKER.maxSpreadBps) return this.reject(ch, "circuit_breaker:spread");
       const depth = depthWithin(input.side === "buy" ? snap.book.asks : snap.book.bids, mid, input.side);
       if (depth < CIRCUIT_BREAKER.minSideDepthUsd) return this.reject(ch, "circuit_breaker:depth");
+      const minNotional = isComputeMarket(symbol) ? COMPUTE_MIN_NOTIONAL_USD : isPolymarketEvalMarket(symbol) ? PRE_IPO_MIN_NOTIONAL_USD : 0;
+      if (minNotional > 0 && input.size * snap.markPrice + 1e-9 < minNotional) {
+        return this.reject(ch, "min_notional");
+      }
     }
 
     // Check the leverage against equity right AFTER the fill: a taker order walks the book (slippage from the mark)
@@ -1189,14 +1324,11 @@ export class ChallengeService {
       triggerPrice: input.triggerPrice,
       reduceOnly,
       postOnly: input.postOnly,
+      stopLoss: !reduceOnly ? input.stopLoss : undefined,
     };
     const entryRef = input.type === "limit" ? input.limitPrice! : input.type === "stop" ? input.triggerPrice! : snap.markPrice;
-    if (input.takeProfit !== undefined && !reduceOnly) {
-      if (input.side === "buy" ? input.takeProfit <= entryRef : input.takeProfit >= entryRef) return this.reject(ch, "take_profit_wrong_side");
-    }
-    if (input.stopLoss !== undefined && !reduceOnly) {
-      if (input.side === "buy" ? input.stopLoss >= entryRef : input.stopLoss <= entryRef) return this.reject(ch, "stop_loss_wrong_side");
-    }
+    if (input.takeProfit !== undefined && !reduceOnly && bracketOnWrongSide(input.side, entryRef, "tp", input.takeProfit)) return this.reject(ch, "take_profit_wrong_side");
+    if (input.stopLoss !== undefined && !reduceOnly && bracketOnWrongSide(input.side, entryRef, "sl", input.stopLoss)) return this.reject(ch, "stop_loss_wrong_side");
     const liveNow = this.fundedLive?.();
     if (liveNow?.mode === "live" && ch.stage === "funded" && ch.tier !== "demo" && (input.takeProfit !== undefined || input.stopLoss !== undefined)) {
       return this.reject(ch, "live_routing_bracket_unsupported");
@@ -1226,6 +1358,83 @@ export class ChallengeService {
     };
   }
 
+  /**
+   * Close the open position on `market` and open the opposite side at the same base size.
+   * Reduce-only orders on that market are cancelled before the close, so an old stop cannot fire on the new side.
+   * `side` is the side the caller saw. A mismatch means a later reverse already ran, and this call does nothing.
+   */
+  async reversePosition(id: string, market: string, opts: { side?: "long" | "short" } = {}): Promise<ReversePositionResult> {
+    const ch = await this.get(id);
+    return this.mutate(ch, () => this.reversePositionInner(ch, market, opts.side));
+  }
+
+  private reverseView(ch: Challenge, symbol: string, extra: Partial<ReversePositionResult> = {}): ReversePositionResult {
+    return { accepted: false, closed: false, reversed: false, symbol, state: this.view(ch), ...extra };
+  }
+
+  private async reversePositionInner(ch: Challenge, market: string, expectSide?: "long" | "short"): Promise<ReversePositionResult> {
+    if (ch.lifecycle === "archived") throw new ServiceError(409, "account_archived", "Archived accounts cannot trade");
+    if (ch.risk.status !== "active") throw new ServiceError(409, "challenge_not_active", `challenge is ${ch.risk.status}`);
+    const symbol = normalizeSymbol(market);
+    await this.refresh(ch);
+    if (ch.risk.status !== "active") throw new ServiceError(409, "challenge_not_active", `challenge became ${ch.risk.status} before the reverse`);
+    const signed = ch.account.positionSize(symbol);
+    if (!(Math.abs(signed) > 1e-12)) return this.reverseView(ch, symbol, { reason: "no_position" });
+    const fromSide: "long" | "short" = signed > 0 ? "long" : "short";
+    if (expectSide && expectSide !== fromSide) return this.reverseView(ch, symbol, { reason: "position_changed", fromSide });
+    const size = Math.abs(signed);
+
+    // Drop the old direction's reduce-only rests before the close. A stop left behind would be the wrong side after the flip.
+    const t = this.now();
+    for (const o of ch.account.openOrders(symbol)) {
+      if (o.reduceOnly) this.engine.cancel(ch.account, o.id, t);
+    }
+
+    const closed = await this.placeOrderInner(ch, {
+      symbol,
+      side: fromSide === "long" ? "sell" : "buy",
+      size,
+      type: "market",
+      reduceOnly: true,
+    });
+    if (!closed.accepted) return this.reverseView(ch, symbol, { reason: closed.reason ?? "close_rejected", fromSide, size });
+    if (Math.abs(ch.account.positionSize(symbol)) > 1e-8) {
+      return this.reverseView(ch, symbol, { reason: "reverse_close_incomplete", closed: true, fromSide, size });
+    }
+    if (ch.risk.status !== "active") {
+      return this.reverseView(ch, symbol, { reason: "challenge_not_active", closed: true, fromSide, size });
+    }
+
+    const toSide: "long" | "short" = fromSide === "long" ? "short" : "long";
+    let opened: PlaceOrderResult;
+    try {
+      opened = await this.placeOrderInner(ch, {
+        symbol,
+        side: toSide === "long" ? "buy" : "sell",
+        size,
+        type: "market",
+      });
+    } catch (e) {
+      // The close already filled. A breach discovered while opening the other side must not look like a successful reverse.
+      if (e instanceof ServiceError && (e.code === "challenge_not_active" || e.code === "DAILY_LOSS_LOCKED")) {
+        return this.reverseView(ch, symbol, { reason: e.code === "DAILY_LOSS_LOCKED" ? "DAILY_LOSS_LOCKED" : "challenge_not_active", closed: true, fromSide, toSide, size });
+      }
+      throw e;
+    }
+    if (ch.risk.status !== "active") {
+      return this.reverseView(ch, symbol, { reason: "challenge_not_active", closed: true, fromSide, toSide, size });
+    }
+    if (!opened.accepted) {
+      return this.reverseView(ch, symbol, { reason: opened.reason ?? "reverse_open_rejected", closed: true, fromSide, toSide, size });
+    }
+    const nowSide = ch.account.positionSize(symbol);
+    const reversed = toSide === "long" ? nowSide > 1e-8 : nowSide < -1e-8;
+    if (!reversed) {
+      return this.reverseView(ch, symbol, { reason: "reverse_open_rejected", closed: true, fromSide, toSide, size });
+    }
+    return { accepted: true, closed: true, reversed: true, symbol, fromSide, toSide, size, state: this.view(ch) };
+  }
+
   async cancelOrder(id: string, orderId: string): Promise<Order> {
     const ch = await this.get(id);
     return this.mutate(ch, async () => {
@@ -1233,6 +1442,37 @@ export class ChallengeService {
       if (!o) throw new ServiceError(404, "order_not_found");
       return this.engine.cancel(ch.account, orderId, this.now())!;
     });
+  }
+
+  /**
+   * Write a take-profit and/or stop-loss onto a resting entry without replacing it.
+   * The prices stay on the order and `attachTakeProfits` places the reduce-only children as each fill arrives.
+   * A missing field is left alone. `null` clears that side. The order's price, size, and id do not change.
+   */
+  async setOrderBracket(id: string, orderId: string, input: { takeProfit?: number | null; stopLoss?: number | null }): Promise<PlaceOrderResult> {
+    const ch = await this.get(id);
+    return this.mutate(ch, async () => this.setOrderBracketInner(ch, orderId, input));
+  }
+
+  private async setOrderBracketInner(ch: Challenge, orderId: string, input: { takeProfit?: number | null; stopLoss?: number | null }): Promise<PlaceOrderResult> {
+    if (input.takeProfit === undefined && input.stopLoss === undefined) return this.reject(ch, "bracket_empty");
+    const order = ch.account.orders.get(orderId);
+    if (!order) throw new ServiceError(404, "order_not_found");
+    if (!ch.account.openOrders().some((o) => o.id === orderId)) return this.reject(ch, "order_not_open");
+    if (order.reduceOnly) return this.reject(ch, "bracket_reduce_only");
+    const entryRef = order.type === "limit" ? order.limitPrice : order.type === "stop" ? order.triggerPrice : undefined;
+    if (entryRef === undefined || !(entryRef > 0)) return this.reject(ch, "bracket_no_entry");
+    if (typeof input.takeProfit === "number" && bracketOnWrongSide(order.side, entryRef, "tp", input.takeProfit)) return this.reject(ch, "take_profit_wrong_side");
+    if (typeof input.stopLoss === "number" && bracketOnWrongSide(order.side, entryRef, "sl", input.stopLoss)) return this.reject(ch, "stop_loss_wrong_side");
+    const setting = typeof input.takeProfit === "number" || typeof input.stopLoss === "number";
+    const liveNow = this.fundedLive?.();
+    if (setting && liveNow?.mode === "live" && ch.stage === "funded" && ch.tier !== "demo") return this.reject(ch, "live_routing_bracket_unsupported");
+    if (input.takeProfit === null) delete order.takeProfit;
+    else if (typeof input.takeProfit === "number") order.takeProfit = input.takeProfit;
+    if (input.stopLoss === null) delete order.stopLoss;
+    else if (typeof input.stopLoss === "number") order.stopLoss = input.stopLoss;
+    order.updatedAt = this.now();
+    return { accepted: true, order, fills: [], events: [], combat: [], state: this.view(ch) };
   }
 
   // --------------------------------------------------------------- lifecycle
@@ -1297,7 +1537,7 @@ export class ChallengeService {
             ch.combatLog.push({ ts: at, kind: "dawn", text: `${ch.knight} falls dormant after ${DORMANCY.dormantAfterDays} idle days` });
           } else {
             ch.archivedAt = at;
-            const forced = this.engine.closeAll(ch.account, ch.books, at);
+            const forced = this.engine.closeAll(ch.account, this.booksForClose(ch, at), at);
             this.logFills(ch, forced);
             ch.risk.syncFinal(ch.account.balance, ch.account.equity(), at);
             ch.combatLog.push({ ts: at, kind: "dawn", text: `${ch.knight} is archived after ${DORMANCY.archiveAfterDays} dormant days` });
@@ -1333,7 +1573,10 @@ export class ChallengeService {
   }
 
   private quoteFor(ch: Challenge): PayoutQuote {
-    const share = this.payoutPolicy.bestDayMaxShare ?? COMMON_RULES.bestDayMaxShare;
+    const policyShare = this.payoutPolicy.bestDayMaxShare ?? COMMON_RULES.bestDayMaxShare;
+    // Pixel Knight (and any tier whose limits disable the gate) skips the best-day check even when the operator policy is 0.5.
+    // Other tiers keep the operator-tunable payout policy.
+    const share = ch.risk.limits.bestDayMaxShare >= 1 ? ch.risk.limits.bestDayMaxShare : policyShare;
     return quotePayout({
       startingBalance: ch.account.startingBalance,
       balance: ch.account.balance,
@@ -1357,7 +1600,7 @@ export class ChallengeService {
 
   /** Per-UTC-day realized P&L and trading days, from the ledger (fills and funding). */
   private ledgerOf(ch: Challenge, since?: number): DailyLedger {
-    return dailyLedger(ch.account.fills, ch.account.fundingPayments, since);
+    return dailyLedger(ch.account.fills, ch.account.fundingPayments, since, correctionsFromAdjustments(ch.account.adjustments));
   }
 
   /** Progress on the four Path to Funded pass requirements (rulebook section 9). */
@@ -1402,7 +1645,7 @@ export class ChallengeService {
     if (ch.tier === "demo") throw new ServiceError(403, "demo_no_funded", "Demo has no funded stage");
     if (ch.stage !== "evaluation") throw new ServiceError(409, "not_an_evaluation", "Only a passed challenge can be claimed");
     if (ch.risk.status !== "passed") {
-      throw new ServiceError(409, "not_eligible", "Meet every Path to Funded requirement first: +10% closed, flat, 3 trading days, best-day rule", { pathToFunded: this.pathView(ch) });
+      throw new ServiceError(409, "not_eligible", ch.risk.limits.bestDayMaxShare >= 1 ? "Meet every Path to Funded requirement first: +10% closed, flat, 3 trading days" : "Meet every Path to Funded requirement first: +10% closed, flat, 3 trading days, best-day rule", { pathToFunded: this.pathView(ch) });
     }
     let holder = ch.wallet;
     if (this.knights && ch.knightId) {
@@ -1480,6 +1723,7 @@ export class ChallengeService {
       ch.combatLog.push({ ts: t, kind: "dawn", text: `${ch.knight}'s funded account is live: ${usd(funded.account.startingBalance)}, 80% profit split` });
       await this.store.save(ch);
     });
+    this.emitMilestone({ kind: "funded", challengeId: ch.id, wallet: c.wallet ?? ch.wallet, tier: ch.tier });
     await this.fundedLive?.()?.assign?.({ challengeId: funded.id, accountSizeUsd: funded.account.startingBalance }).catch(() => undefined);
     return this.view(ch);
   }
@@ -1584,6 +1828,38 @@ export class ChallengeService {
     });
   }
 
+  /**
+   * Credit or debit an account for a fill that should not have stood. Append-only: the fills stay, and this row is
+   * replayed into the balance. The same reference cannot be applied twice. The PnL lands on `day`, not on a new
+   * trading day. Risk state is updated to the new equity; a wounded account is not reopened.
+   */
+  async applyTradeCorrection(
+    id: string,
+    input: { amount: number; day: string; reason: string; reference?: string },
+  ): Promise<{ applied: true; id: string; balance: number; state: ChallengeState }> {
+    const ch = await this.get(id);
+    return this.mutate(ch, async () => {
+      const day = input.day.trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new ServiceError(400, "bad_day", "day is a UTC date YYYY-MM-DD");
+      const ts = Date.parse(`${day}T12:00:00.000Z`);
+      if (!Number.isFinite(ts) || new Date(ts).toISOString().slice(0, 10) !== day) throw new ServiceError(400, "bad_day", "day is not a real UTC date");
+      if (!Number.isFinite(input.amount) || input.amount === 0) throw new ServiceError(400, "bad_amount", "amount is a non-zero number of USD");
+      const reason = input.reason.trim();
+      if (!reason || reason.length > 500) throw new ServiceError(400, "bad_reason", "A reason is required");
+      const reference = input.reference?.trim() ?? "";
+      if (reference.length > 200) throw new ServiceError(400, "bad_reference", "reference is too long");
+      const adjId = reference ? `trade_correction:${reference}` : `trade_correction:${randomUUID()}`;
+      if (ch.account.hasAdjustment(adjId)) throw new ServiceError(409, "correction_exists", "This correction was already applied");
+      const applied = ch.account.applyAdjustment({ id: adjId, kind: "trade_correction", amount: input.amount, ref: reference || adjId, ts, reason, day });
+      if (!applied) throw new ServiceError(409, "correction_exists", "This correction was already applied");
+      const t = this.now();
+      ch.combatLog.push({ ts: t, kind: "dawn", amount: input.amount, text: reason });
+      if (ch.risk.status === "active") this.evaluateRisk(ch, t);
+      else ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
+      return { applied: true, id: adjId, balance: ch.account.balance, state: this.view(ch) };
+    });
+  }
+
   /** Give a rejected payout's profit back (a positive ledger adjustment). Idempotent; a no-op when nothing was swept. */
   async payoutReverse(id: string, payoutId: string, sweepUsd: number): Promise<boolean> {
     const ch = await this.get(id);
@@ -1609,7 +1885,7 @@ export class ChallengeService {
     return this.mutate(ch, async () => {
       const t = this.now();
       if (a.note) ch.combatLog.push({ ts: t, kind: "tribute", text: a.note });
-      if (ch.stage === "funded" && ch.tier !== "demo") {
+      if (ch.stage === "funded" && isScalingTier(ch.tier)) {
         const sc = (ch.scaling ??= defaultScaling(ch.createdAt));
         if (a.requestedAt >= sc.levelSince && !sc.payoutsSinceLevel.includes(a.payoutId)) sc.payoutsSinceLevel.push(a.payoutId);
         await this.maybeLevelUp(ch, t);
@@ -1625,6 +1901,7 @@ export class ChallengeService {
     let n = 0;
     for (const f of ch.account.fills.slice(sc.fillsFrom ?? 0)) n += f.realizedPnl - f.fee;
     for (const p of ch.account.fundingPayments.slice(sc.fundingFrom ?? 0)) n -= p.amount;
+    for (const a of ch.account.adjustments) if (a.kind === "trade_correction" && a.ts >= (sc.levelSince ?? 0)) n += a.amount;
     return n;
   }
 
@@ -1714,7 +1991,7 @@ export class ChallengeService {
   async setListing(id: string, listing: { listed: boolean; showWallet: boolean }): Promise<ChallengeState> {
     const ch = await this.get(id);
     return this.mutate(ch, async () => {
-      ch.listing = { listed: listing.listed, showWallet: listing.listed && listing.showWallet, updatedAt: this.now() };
+      ch.listing = { listed: listing.listed, showWallet: listing.listed && listing.showWallet, updatedAt: this.now(), optedOut: !listing.listed };
       return this.view(ch);
     });
   }
@@ -1853,6 +2130,13 @@ export class ChallengeService {
     const equity = a.equity();
     const gross = a.grossNotional();
     const snapNow = this.now();
+    // Unlock at 00:00 UTC even if no tick has landed yet, then snapshot.
+    const rolled = ch.risk.syncDay(snapNow);
+    if (rolled.length) {
+      const ctx = { knight: ch.knight, startingBalance: ch.account.startingBalance };
+      for (const e of rolled) ch.combatLog.push(riskEventToCombat(ctx, e));
+      ch.riskEvents.push(...rolled);
+    }
     // Keep the risk snapshot consistent with the ledger even between evaluations.
     const risk = ch.risk.snapshot(snapNow);
     return {
@@ -1866,6 +2150,9 @@ export class ChallengeService {
       demo: ch.tier === "demo",
       wallet: ch.wallet,
       status: ch.risk.status,
+      dailyLocked: risk.dailyLocked,
+      dailyLockedUntil: risk.dailyLockedUntil === null ? null : new Date(risk.dailyLockedUntil).toISOString(),
+      nextDailyResetAt: new Date(risk.nextDailyResetAt).toISOString(),
       lifecycle: ch.lifecycle,
       lastActivityAt: ch.lastActivityAt,
       dormantSince: ch.dormantSince,
@@ -1915,3 +2202,10 @@ export class ChallengeService {
 }
 
 const toHeld = (s: ChallengeSummary): HeldAccount => ({ tier: s.tier, stage: s.stage, size: s.size, status: s.status, lifecycle: s.lifecycle });
+
+/** Buy take-profit sits above the entry; buy stop-loss sits below. Sell is the mirror. A bad price is the wrong side. */
+function bracketOnWrongSide(side: "buy" | "sell", entry: number, kind: "tp" | "sl", price: number): boolean {
+  if (!(entry > 0) || !(price > 0) || !Number.isFinite(price)) return true;
+  if (kind === "tp") return side === "buy" ? price <= entry : price >= entry;
+  return side === "buy" ? price >= entry : price <= entry;
+}

@@ -1,5 +1,5 @@
 // Shapes the web app reads from the Garuda API (see packages/api: ChallengeState, PaymentInstructions, ...).
-export type TierId = "demo" | "squire" | "knight" | "paladin" | "ascended";
+export type TierId = "demo" | "pixel_knight" | "squire" | "knight" | "paladin" | "ascended";
 export type Status = "active" | "passed" | "wounded";
 export type Lifecycle = "active" | "dormant" | "archived";
 
@@ -38,7 +38,7 @@ export interface Order {
 
 export interface CombatEntry {
   ts: number;
-  kind: "strike" | "scorch" | "advance" | "warning" | "breach" | "pass" | "dawn" | "tribute";
+  kind: "strike" | "scorch" | "advance" | "warning" | "breach" | "pass" | "dawn" | "tribute" | "lock";
   text: string;
   amount?: number;
 }
@@ -114,7 +114,7 @@ export interface ChallengeState {
   /** Funded accounts: funded level within the tier and progress to the next one. Null otherwise (absent on older servers). */
   scaling?: FundedScaling | null;
   ceremonies?: { id: string; kind: "unlock" | "funded" | "level_up"; ts: number; fromTier: string; fromLevel: number; fromSize: number; toTier: string; toLevel: number; toSize: number; seenAt?: number }[];
-  listing?: { listed: boolean; showWallet: boolean };
+  listing?: { listed: boolean; showWallet: boolean; optedOut?: boolean };
   reviveOf?: string;
   revivedBy?: string;
   scars: number;
@@ -175,7 +175,7 @@ export interface PathToFunded {
   next: "trade" | "claim" | "under_review" | "funded" | "rejected" | "none";
 }
 
-export type ScalingTier = Exclude<TierId, "demo">;
+export type ScalingTier = Exclude<TierId, "demo" | "pixel_knight">;
 
 export interface LevelUpRecord {
   ts: number;
@@ -228,6 +228,18 @@ export interface PlaceOrderResult {
   state: ChallengeState;
 }
 
+export interface ReversePositionResult {
+  accepted: boolean;
+  reason?: string;
+  closed: boolean;
+  reversed: boolean;
+  symbol: string;
+  fromSide?: "long" | "short";
+  toSide?: "long" | "short";
+  size?: number;
+  state: ChallengeState;
+}
+
 export interface TierSpec {
   id: TierId;
   name: string;
@@ -239,10 +251,10 @@ export interface TierSpec {
 
 export interface Rules {
   common: { profitTargetPct: number; dailyLossPct: number; maxDrawdownPct: number; profitSplit: number; minPayoutUsd: number; minTradingDays?: number; bestDayMaxShare?: number };
-  pathToFunded?: { minTradingDays: number; bestDayMaxShare: number; riskReview: "auto" | "manual"; riskReviewTarget: string; payoutWaitingPeriodDays: number };
+  pathToFunded?: { minTradingDays: number; bestDayMaxShare: number; bestDayMaxShareByTier?: Partial<Record<TierId, number>>; riskReview: "auto" | "manual"; riskReviewTarget: string; payoutWaitingPeriodDays: number };
   tiers: Record<TierId, TierSpec>;
   fees: { takerFeeRate: number; makerFeeRate: number };
-  markets: { symbol: string; class: string; maxLeverage: number }[];
+  markets: { symbol: string; class: string; maxLeverage: number; evalOnly?: boolean }[];
   revive: { discount: number; maxPerKnight: number; cooldownHours: number };
   /** Funded scaling ladder and rule (absent on older servers). */
   scaling?: ScalingRules;
@@ -321,6 +333,16 @@ export interface PaymentInstructions {
   reference: string;
   expiresAt: number;
   cluster: string;
+  /** Accounts this payment buys (multi-account checkout). Absent from older servers = 1. */
+  quantity?: number;
+  /** Fee per account. */
+  unitUsd?: number;
+  /** Discount code on this order. amountUsd is already net of discountUsd (taken once off the whole order). */
+  discountCode?: string;
+  discountUsd?: number;
+  /** Garuda Points taken off after the code. amountUsd is already net. */
+  pointsUsed?: number;
+  pointsUsd?: number;
 }
 
 export interface PaymentOrder {
@@ -336,6 +358,17 @@ export interface PaymentOrder {
   /** Mainnet knight mint, when the server is minting. Absent on the devnet path. */
   knightMint?: "pending" | "minted" | "failed";
   failure?: string;
+  /** Multi-account checkout: accounts in this order (absent = 1) and one entry per account. */
+  quantity?: number;
+  units?: { key: string; challengeId?: string; knightId?: string; knightMint?: "pending" | "minted" | "failed" }[];
+}
+
+export interface PurchaseAllowance {
+  tier: TierId;
+  maxPerCheckout: number;
+  perWallet: number;
+  held: number;
+  left: number;
 }
 
 export interface ConfirmOutcome {
@@ -450,4 +483,14 @@ export interface LaunchStatus {
     testSlot?: boolean;
   };
   waitlist: TierId[];
+  /** Pixel Knight's own 100-account cap. Absent on a server that only sells Squire. */
+  pixelKnight?: {
+    tier: TierId;
+    state: "prelaunch" | "open" | "sold_out" | "closed";
+    opensAt: number;
+    cap: number;
+    left: number;
+    sold: number;
+    checkout: boolean;
+  };
 }

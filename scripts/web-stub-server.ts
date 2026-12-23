@@ -9,6 +9,7 @@
  *   POST /dev/stub-pay  { orderId }                       registers a simulated USDC transfer for the quote
  *   POST /dev/seed      { wallet, scenario }              wounded | progress | passed | funded accounts for that wallet
  *   POST /dev/seed      { challengeId, scenario: "history" }  a few closed trades, for a fuller combat log
+ *   POST /dev/level     { symbol, move }                    set one stub price offset (screens)
  */
 import { randomBytes } from "node:crypto";
 import {
@@ -22,14 +23,23 @@ import {
   InMemoryWaitlistStore,
   MemoryReferralStore,
   MemoryTradingStore,
+  MemoryAgentStore,
+  AgentService,
   PayoutService,
+  InMemoryPointsStore,
   PaymentRequiredProvider,
+  PointsService,
   PurchaseService,
   ReferralService,
   SquireSale,
   TierWaitlist,
   TradingService,
+  ChatService,
+  MemoryChatStore,
+  HeuristicChatLlm,
+  chatConfigFromEnv,
   buildApp,
+  pixelKnightSaleConfig,
   saleConfigFromEnv,
 } from "@garuda/api";
 import { FakeKnights, FakePayoutExecutor, FakeUsdc } from "@garuda/chain";
@@ -42,7 +52,9 @@ let skewMs = 0;
 const market = new ReplayProvider(loadRecordedMarkets());
 const knights = new FakeKnights();
 const usdc = new FakeUsdc();
+const points = new PointsService(new InMemoryPointsStore(), () => Date.now() + skewMs);
 const service = new ChallengeService({
+  onMilestone: (m) => points.creditMilestone(m).then(() => undefined),
   market,
   store: new InMemoryChallengeStore(),
   now: () => Date.now() + skewMs,
@@ -57,22 +69,35 @@ const referrals = new ReferralService({ store: new MemoryReferralStore() });
 const purchases = new PurchaseService({
   service,
   usdc,
+  points,
   onFulfilled: async (o) => {
     await referrals.recordPurchase({ orderId: o.id, wallet: o.wallet, kind: o.kind, amountUsd: o.amountUsd });
   },
 });
 const trading = new TradingService({ store: new MemoryTradingStore(), market, challenges: service });
+const agents = new AgentService(new MemoryAgentStore(), trading, service);
+trading.onKeyUsed = (key) => agents.markKeyUsed(key);
+const chat = new ChatService({
+  trading,
+  store: new MemoryChatStore(),
+  config: { ...chatConfigFromEnv({}), enabled: true },
+  llm: new HeuristicChatLlm(),
+});
 const launchOn = process.env.STUB_LAUNCH === "1";
 const launch = launchOn
   ? (() => {
       const config = saleConfigFromEnv(process.env);
+      const slots = new InMemorySlotStore();
+      const checkout = process.env.STUB_CHECKOUT === "1";
       return {
-        sale: new SquireSale(config, new InMemorySlotStore(), false),
+        sale: new SquireSale(config, slots, checkout),
+        pixelKnight: new SquireSale(pixelKnightSaleConfig(config), slots, checkout),
         waitlist: new TierWaitlist(new InMemoryWaitlistStore(), config.waitlistTiers),
       };
     })()
   : undefined;
 const claimCodes = new ClaimCodeService(new InMemoryClaimStore(), service, () => Date.now() + skewMs);
+const stubAuth = new AuthService({ store: new InMemoryAuthStore(), domain: "garuda", allowedOrigins: "*" });
 // Payouts run for real through the service and ledger; only the USDC transfer is a fake (instant, no chain).
 // Same skewed clock as the service, so a payout requested now counts toward the funded level up (rulebook 10A).
 const payouts = new PayoutService({ service, executor: new FakePayoutExecutor({ name: "stub-treasury" }), now: () => Date.now() + skewMs });
@@ -86,14 +111,17 @@ const app = buildApp({
   purchases,
   payouts,
   trading,
+  agents,
+  chat,
   referrals,
   launch,
   claimCodes,
+  points,
   logger: false,
   corsOrigins: process.env.GARUDA_CORS_ORIGIN ? process.env.GARUDA_CORS_ORIGIN.split(",") : undefined,
   // any origin: wallets (Phantom, Solflare) refuse a sign-in message whose domain is not the page's host, and the stub
   // is opened from localhost, a LAN address or a tunnel
-  auth: new AuthService({ store: new InMemoryAuthStore(), domain: "garuda", allowedOrigins: "*" }),
+  auth: stubAuth,
   adminToken: process.env.GARUDA_ADMIN_TOKEN,
   health: () => ({
     storage: "memory",
@@ -139,6 +167,32 @@ async function openLong(id: string, usd: number) {
   const r = await service.placeOrder(id, { symbol: "SOL", side: "buy", size: await notional("SOL", usd), type: "market" });
   if (!r.accepted) throw new Error(`seed order rejected: ${r.reason}`);
 }
+
+/** Localhost social: give the signed-in wallet one open SOL long so Attach live trade has something to pick. */
+async function ensureOpenTrade(wallet: string) {
+  const held = await service.store.list({ wallet });
+  if (held.some((c) => c.tier !== "demo" && [...c.account.positions.values()].some((p) => Math.abs(p.size) > 0))) return;
+  const existing = held.find((c) => c.tier !== "demo" && c.risk.status === "active");
+  const account = existing ?? (await service.create({ tier: "knight", wallet, knight: "Lady Ember" }, { paid: paid() }));
+  await openLong(account.id, 2500);
+}
+
+app.addHook("preHandler", async (req) => {
+  const path = req.url.split("?")[0] ?? "";
+  if (req.method !== "GET" || (path !== "/social/me/attachable" && path !== "/social/me" && !path.startsWith("/social/profiles/"))) return;
+  const header = req.headers.authorization;
+  const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
+  const session = token ? await stubAuth.authenticate(token).catch(() => undefined) : undefined;
+  if (session?.wallet) await ensureOpenTrade(session.wallet);
+});
+
+// Move one symbol's stub price (fraction of the recording, e.g. 0.01 = +1%). Screens only; the stub has no real market.
+app.post<{ Body: { symbol?: string; move?: number } }>("/dev/level", async (req, reply) => {
+  const { symbol, move } = req.body ?? {};
+  if (!symbol || !SYMS.includes(symbol) || typeof move !== "number") return reply.code(400).send({ error: "symbol and move required" });
+  setLevel(symbol, move);
+  return reply.send({ ok: true });
+});
 
 app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>("/dev/seed", async (req, reply) => {
   const { wallet, challengeId, scenario } = req.body ?? {};
@@ -186,6 +240,16 @@ app.post<{ Body: { wallet?: string; challengeId?: string; scenario?: string } }>
     return reply.send({ ok: true });
   }
   if (!wallet) return reply.code(400).send({ error: "wallet required" });
+  if (scenario === "points") {
+    // Screens only: a points balance without buying (a stub adjustment row).
+    const pts = Number((req.body as { points?: number }).points ?? 1240);
+    await points.credit({ wallet, reason: "admin", points: pts, ref: "stub", key: "stub:" + wallet + ":" + Date.now() });
+    return reply.send({ ok: true, balance: (await points.balance(wallet)).balance });
+  }
+  if (scenario === "points-bonus") {
+    await points.credit({ wallet, reason: "pass", points: 975, ref: "stub", key: "stub-pass:" + wallet + ":" + Date.now() });
+    return reply.send({ ok: true });
+  }
   if (scenario === "wounded") {
     const c = await service.create({ tier: "squire", wallet, knight: "Sir Pudding" }, { paid: paid() });
     await openLong(c.id, 9000);

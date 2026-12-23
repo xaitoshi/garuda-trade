@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../lib/session";
-import { COMMON_RULES, TIERS } from "@garuda/rules";
-import { LEVELS, fallbackScalingTable } from "../lib/knight";
+import { COMMON_RULES, PAID_TIER_ORDER, TIERS } from "@garuda/rules";
+import { LEVELS, artKey, fallbackScalingTable } from "../lib/knight";
 import { pct, usd } from "../lib/format";
 import { XMarketsButton } from "../components/XMarkets";
 import { HeroFx } from "../components/HeroFx";
@@ -15,7 +15,7 @@ const LANDING_INK = "#000";
 /** Used until /rules answers, so the landing page never depends on the API being up. */
 const FALLBACK = {
   common: COMMON_RULES,
-  tiers: { squire: TIERS.squire, knight: TIERS.knight, paladin: TIERS.paladin, ascended: TIERS.ascended },
+  tiers: { pixel_knight: TIERS.pixel_knight, squire: TIERS.squire, knight: TIERS.knight, paladin: TIERS.paladin, ascended: TIERS.ascended },
 };
 const kfmt = (n: number) => `$${n % 1000 ? (n / 1000).toFixed(1) : Math.round(n / 1000)}k`;
 const SUB = ["Lv.3 graduates to Knight", "Lv.3 graduates to Paladin", "Lv.3 graduates to Ascended", "Max level at $25K"];
@@ -24,7 +24,7 @@ export function Landing() {
   const { rules } = useSession();
   const c = rules?.common ?? FALLBACK.common;
   const t = rules?.tiers ?? FALLBACK.tiers;
-  const paid = LEVELS.map((l) => ({ ...l, ...t[l.tier] }));
+  const paid = PAID_TIER_ORDER.map((tier) => ({ tier, art: artKey(tier), ...t[tier] }));
   const page = useRef<HTMLElement>(null);
   // phone: the tier cards are a swipe row with page dots under it
   const tiersRow = useRef<HTMLDivElement>(null);
@@ -75,7 +75,7 @@ export function Landing() {
             </span>
           </h1>
           <div className="cta-row">
-            <Link className="btn btn-fire" to="/early" data-testid="cta-early">You Are Early</Link>
+            <Link className="btn btn-fire" to="/challenges" data-testid="cta-challenge">Start your challenge</Link>
             <XMarketsButton />
           </div>
         </div>
@@ -95,7 +95,7 @@ export function Landing() {
       <div className="strip rv">
         <div><b><DotNumber value={pct(c.profitSplit, 0)} /></b><span>Profit split</span></div>
         <div><b>USDC</b><span>Fees</span></div>
-        <div><b><DotNumber value={usd(t.squire.fee)} /></b><span>Challenges from</span></div>
+        <div><b><DotNumber value={usd(t.pixel_knight.fee)} /></b><span>Challenges from</span></div>
         <div><b><DotNumber value={kfmt(t.ascended.accountSize)} /></b><span>Largest account</span></div>
       </div>
 
@@ -133,8 +133,8 @@ export function Landing() {
         </div>
         <div className="tiers rv" ref={tiersRow} onScroll={onTiersScroll}>
           {paid.map((p) => (
-            <article className="tier" data-lv={p.level} key={p.tier}>
-              <div className="tier-art"><img className="knight knight-fill" src={`/art/cards/${p.level}.png`} alt="" draggable={false} /></div>
+            <article className="tier" data-lv={p.art} key={p.tier}>
+              <div className="tier-art"><img className="knight knight-fill" src={`/art/cards/${p.art}.png`} alt="" draggable={false} /></div>
               <div className="tier-name">{p.name} Trial</div>
               <div className="tier-size"><DotNumber value={kfmt(p.accountSize)} /><span>account</span></div>
               <dl>
@@ -192,14 +192,14 @@ export function Landing() {
           <div className="pay-right">
             <div className="feed">
               <div className="feed-row"><div className="ic" aria-hidden>%</div><div><strong>Profit target</strong><small>To pass the evaluation</small></div><span className="amt">{pct(c.profitTargetPct, 0)}</span></div>
-              <div className="feed-row"><div className="ic" aria-hidden>&minus;</div><div><strong>Daily loss limit</strong><small>Of the start-of-day balance, UTC</small></div><span className="amt">{pct(c.dailyLossPct, 0)}</span></div>
-              <div className="feed-row"><div className="ic" aria-hidden>/</div><div><strong>Max drawdown</strong><small>Static, from the starting balance</small></div><span className="amt">{pct(c.maxDrawdownPct, 0)}</span></div>
+              <div className="feed-row"><div className="ic" aria-hidden>&minus;</div><div><strong>Daily loss limit</strong><small>Soft lock until 00:00 UTC. Account stays alive.</small></div><span className="amt">{pct(c.dailyLossPct, 0)}</span></div>
+              <div className="feed-row"><div className="ic" aria-hidden>/</div><div><strong>Max drawdown</strong><small>Static hard breach, from the starting balance</small></div><span className="amt">{pct(c.maxDrawdownPct, 0)}</span></div>
             </div>
             <div className="trust">
               <div><i aria-hidden>=</i><b>Plain numbers</b><span>Real PnL and limits, always visible.</span></div>
               <div><i aria-hidden>&lt;</i><b>Live book fills</b><span>Orders walk the real Phoenix orderbook.</span></div>
               <div><i aria-hidden>*</i><b>Onchain knights</b><span>Tier, level and status live on Solana.</span></div>
-              <div><i aria-hidden>!</i><b>Auto risk limits</b><span>Breach a limit and positions close.</span></div>
+              <div><i aria-hidden>!</i><b>Auto risk limits</b><span>Daily loss locks the day. Max drawdown ends the account.</span></div>
             </div>
           </div>
         </div>
@@ -210,10 +210,10 @@ export function Landing() {
           <div className="rv"><div className="eyebrow">FAQ</div><h2>Questions.</h2></div>
           <div className="faq rv">
             <details open><summary>What is Garuda?</summary><p>A gamified prop firm on Phoenix perps. Trade a challenge, fight the Phoenix, get funded.</p></details>
-            <details><summary>When do I get funded?</summary><p>Bank {pct(c.profitTargetPct, 0)} in closed profit, end flat, trade on at least 3 days, and keep your best day under half of your profit. Then claim and pass a risk review of about one business day. No identity documents are required.</p></details>
-            <details><summary>What does the knight do?</summary><p>Every paid challenge opens your challenge account with a knight of that tier. It tracks your funded level and graduates to the next tier with new art. Rarity is cosmetic only.</p></details>
-            <details><summary>How do I level up?</summary><p>On a funded account, make {pct(rules?.scaling?.levelUpProfitPct ?? 0.05, 0)} of the current size in closed profit and get one payout paid. The account grows to the next level and the limits follow. Squire Lv.3 graduates to Knight Lv.1. Ascended is a single $25K level, with no scaling above it.</p></details>
-            <details><summary>What if I fail?</summary><p>Your knight is wounded. Revive it at {pct(rules?.revive.discount ?? 0.2, 0)} off and retry.</p></details>
+            <details><summary>When do I get funded?</summary><p>Bank {pct(c.profitTargetPct, 0)} in closed profit, end flat, and trade on at least 3 days. Squire, Knight, Paladin and Ascended also keep the best day under half of profit. Pixel Knight has no best-day rule. Then claim and pass a risk review of about one business day. No identity documents are required.</p></details>
+            <details><summary>What does the knight do?</summary><p>Every paid challenge opens your challenge account with a knight of that tier. Squire, Knight, Paladin and Ascended track a funded level and graduate with new art. Pixel Knight stays a $1,000 account. Rarity is cosmetic only.</p></details>
+            <details><summary>How do I level up?</summary><p>On a funded Squire, Knight or Paladin, make {pct(rules?.scaling?.levelUpProfitPct ?? 0.05, 0)} of the current size in closed profit and get one payout paid. The account grows to the next level and the limits follow. Squire Lv.3 graduates to Knight Lv.1. Ascended is a single $25K level. Pixel Knight does not level up.</p></details>
+            <details><summary>What if I fail?</summary><p>Hitting the {pct(c.dailyLossPct, 0)} daily loss flattens positions and pauses trading until 00:00 UTC. Hitting the {pct(c.maxDrawdownPct, 0)} max drawdown wounds the knight. Revive it at {pct(rules?.revive.discount ?? 0.2, 0)} off and retry.</p></details>
             <details><summary>How do payouts work?</summary><p>Funded accounts keep {pct(c.profitSplit, 0)} of profit, paid in USDC. Payouts are not switched on yet, so nothing can be withdrawn today.</p></details>
             <details><summary>Is this real money?</summary><p>Challenge accounts are simulated and fill against the live Phoenix orderbook. Challenge fees are paid in USDC.</p></details>
           </div>
@@ -225,7 +225,7 @@ export function Landing() {
         <div className="cta-row rv">
           <Link className="btn btn-fire" to="/challenges">Start a challenge</Link>
           <XMarketsButton />
-          <span className="cta-note">From <b>{usd(t.squire.fee)}</b></span>
+          <span className="cta-note">From <b>{usd(t.pixel_knight.fee)}</b></span>
         </div>
       </section>
     </main>

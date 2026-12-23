@@ -31,7 +31,7 @@ export function tierFacts(t: TierFactInput): TierFact[] {
     { label: "Time limit", value: "None" },
   ];
   if (t.minTradingDays !== undefined) rows.push({ label: "Trading days", value: String(t.minTradingDays) });
-  if (t.bestDayMaxShare !== undefined) rows.push({ label: "Best day", value: pct(t.bestDayMaxShare, 0) });
+  if (t.bestDayMaxShare !== undefined) rows.push({ label: "Best day", value: t.bestDayMaxShare >= 1 ? "None" : pct(t.bestDayMaxShare, 0) });
   if (t.maxLeverage !== undefined && t.maxLeverage > 0) rows.push({ label: "Max leverage", value: `${t.maxLeverage}×` });
   return rows;
 }

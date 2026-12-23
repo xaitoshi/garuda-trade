@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { AffiliateDesk } from "../components/AffiliateDesk";
+import { AdminAccounts } from "../components/AdminAccounts";
+import { AdminShareStats } from "../components/AdminShareStats";
+import { AdminWallets } from "../components/AdminWallets";
+import { AdminTraffic } from "../components/AdminTraffic";
 import { API_URL } from "../lib/config";
 import { pct, usd } from "../lib/format";
 
@@ -17,7 +21,17 @@ async function downloadCsv(token: string) {
   URL.revokeObjectURL(url);
 }
 
-type CodeRow = { code: string; status: string; uses: number; maxUses: number; label?: string; expiresAt?: number };
+type CodeKind = "free_squire" | "usd_off" | "pct_off";
+type CodeRow = { code: string; status: string; uses: number; maxUses: number; label?: string; expiresAt?: number; kind?: CodeKind; value?: number };
+
+const KIND_LABEL: Record<CodeKind, string> = { free_squire: "Free Squire", usd_off: "$ off", pct_off: "% off" };
+
+/** "Free Squire", "$20 off" or "15% off". Rows from an older server have no kind: free Squire. */
+export function codeKindText(c: Pick<CodeRow, "kind" | "value">): string {
+  if (c.kind === "usd_off") return "$" + c.value + " off";
+  if (c.kind === "pct_off") return c.value + "% off";
+  return KIND_LABEL.free_squire;
+}
 type GradClaim = {
   challengeId: string;
   tier: string;
@@ -48,6 +62,14 @@ type FundedAccount = {
 };
 type Overview = {
   accountsByTier?: Record<string, number>;
+  challenges?: {
+    active: number;
+    activeByTier?: Record<string, number>;
+    passed: number;
+    failed: number;
+    fundedActive: number;
+    demoActive: number;
+  };
   codes?: { issued: number; unused: number; claimed: number; expired: number; revoked: number };
   payouts?: { count: number; totalUsd: number };
   fundedLive?: {
@@ -126,7 +148,7 @@ export function when(ts?: number): string {
   return new Date(ts).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
 
-type RefundDue = { id: string; wallet: string; amountUsd: number; paidBaseUnits?: string; signature?: string; failure?: string; createdAt: number };
+type RefundDue = { id: string; wallet: string; amountUsd: number; quantity?: number; paidBaseUnits?: string; signature?: string; failure?: string; createdAt: number };
 
 /** Mainnet Squire orders that took money but delivered nothing (paid after sell-out). Refund by hand, then record it here. */
 function RefundDesk({ token, onError }: { token: string; onError: (m: string) => void }) {
@@ -158,12 +180,13 @@ function RefundDesk({ token, onError }: { token: string; onError: (m: string) =>
   if (rows.length === 0) return <p className="mute" data-testid="refund-due-empty">No refunds owed.</p>;
   return (
     <table className="admin-table" data-testid="refund-due">
-      <thead><tr><th>Order</th><th>Wallet</th><th>Paid</th><th>Payment tx</th><th>Why</th><th>Refund tx</th><th /></tr></thead>
+      <thead><tr><th>Order</th><th>Wallet</th><th>Accounts</th><th>Paid</th><th>Payment tx</th><th>Why</th><th>Refund tx</th><th /></tr></thead>
       <tbody>
         {rows.map((o) => (
           <tr key={o.id}>
             <td className="mono">{o.id}</td>
             <td className="mono">{o.wallet}</td>
+            <td>{o.quantity ?? 1}</td>
             <td>{o.paidBaseUnits ? (Number(o.paidBaseUnits) / 1e6).toFixed(2) : o.amountUsd} USDC</td>
             <td className="mono">{o.signature ? <a href={`https://solscan.io/tx/${o.signature}`} target="_blank" rel="noreferrer">{o.signature.slice(0, 10)}…</a> : "—"}</td>
             <td>{o.failure ?? ""}</td>
@@ -184,6 +207,9 @@ export function Admin() {
   const [label, setLabel] = useState("");
   const [count, setCount] = useState(1);
   const [maxUses, setMaxUses] = useState(1);
+  const [kind, setKind] = useState<CodeKind>("free_squire");
+  const [value, setValue] = useState(20);
+  const [expires, setExpires] = useState("");
   const [claims, setClaims] = useState<GradClaim[]>([]);
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [airWallet, setAirWallet] = useState("");
@@ -208,10 +234,16 @@ export function Admin() {
     }
   };
 
+  // Coming back from an account page: the token is still in this tab, so reopen the desk without asking again.
+  useEffect(() => {
+    if (token) void load();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const generate = async () => {
     setErr(null);
     try {
-      await api.admin(token, "/admin/claim-codes", "POST", { count, maxUses, label: label || undefined });
+      const expiresAt = expires ? new Date(expires + "T23:59:59").getTime() : undefined;
+      await api.admin(token, "/admin/claim-codes", "POST", { count, maxUses, label: label || undefined, kind, ...(kind === "free_squire" ? {} : { value }), ...(expiresAt ? { expiresAt } : {}) });
       await load();
     } catch (e) {
       setErr(errorText(e));
@@ -274,14 +306,27 @@ export function Admin() {
       )}
       {overview && (
         <>
+          <AdminShareStats token={token} />
+          <AdminTraffic token={token} />
           <div className="admin-stats">
+            {overview.challenges && (
+              <div className="panel" style={{ padding: 12 }} data-testid="admin-active-challenges"><b>{overview.challenges.active}</b><span className="mute">active challenges</span></div>
+            )}
             {Object.entries(overview.accountsByTier ?? {}).map(([tier, n]) => (
               <div key={tier} className="panel" style={{ padding: 12 }}><b>{n}</b><span className="mute">{tier}</span></div>
             ))}
           </div>
+          {overview.challenges && (
+            <p className="mute" data-testid="admin-challenge-breakdown">
+              Active challenges by tier: {Object.entries(overview.challenges.activeByTier ?? {}).map(([t, n]) => `${t} ${n}`).join(", ") || "—"}.
+              {` Passed ${overview.challenges.passed} · Failed ${overview.challenges.failed} · Funded active ${overview.challenges.fundedActive} · Demo active ${overview.challenges.demoActive}.`}
+            </p>
+          )}
           <p>Codes issued {overview.codes?.issued ?? 0}, claimed {overview.codes?.claimed ?? 0}, unused {overview.codes?.unused ?? 0}.</p>
           <p>Payouts paid {overview.payouts?.count ?? 0} · ${overview.payouts?.totalUsd ?? 0}.</p>
           <p data-testid="admin-routing">Funded live routing: {overview.fundedLive?.mode}{overview.fundedLive?.halted ? " (halted)" : ""}{overview.fundedLive?.reason ? ` — ${overview.fundedLive.reason}` : ""}.</p>
+          <AdminAccounts token={token} onError={setErr} />
+          <AdminWallets token={token} onError={setErr} />
           <AffiliateDesk token={token} onError={setErr} />
           <div style={{ display: "flex", gap: 8, margin: "8px 0 16px", flexWrap: "wrap" }}>
             <button className="btn btn-ghost btn-sm" type="button" onClick={() => void halt("/admin/funded-live/halt")}>Halt new exposure</button>
@@ -309,7 +354,7 @@ export function Admin() {
                     <td>{usd(c.accountSize)}</td>
                     <td>{pct(c.closedProfitPct, 1)}</td>
                     <td>{c.tradingDays}</td>
-                    <td>{c.bestDayShare === null ? "—" : pct(c.bestDayShare, 0)}</td>
+                    <td>{c.tier === "pixel_knight" ? "None" : c.bestDayShare === null ? "—" : pct(c.bestDayShare, 0)}</td>
                     <td>{pct(c.drawdownUsedPct, 0)}</td>
                     <td>{when(c.passedAt)}</td>
                     <td>{when(c.claimedAt)}</td>
@@ -354,23 +399,47 @@ export function Admin() {
           </div>
           {airMsg && <p data-testid="airdrop-ok">{airMsg}</p>}
 
-          <h2>Squire codes</h2>
-          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
-            <input aria-label="How many" type="number" min={1} max={50} value={count} onChange={(e) => setCount(Number(e.target.value))} style={{ width: 80, padding: 8 }} />
-            <input aria-label="Max uses" type="number" min={1} max={1000} value={maxUses} onChange={(e) => setMaxUses(Number(e.target.value))} style={{ width: 80, padding: 8 }} />
-            <input aria-label="Label" value={label} placeholder="Label" onChange={(e) => setLabel(e.target.value)} style={{ padding: 8 }} />
+          <h2>Codes</h2>
+          <p className="mute">Free Squire codes open a $5,000 Squire. Discount codes take dollars or a percent off one checkout order on any paid tier.</p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0", alignItems: "flex-end" }}>
+            <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>Type
+              <select aria-label="Code type" value={kind} onChange={(e) => setKind(e.target.value as CodeKind)} style={{ padding: 8 }} data-testid="admin-kind">
+                <option value="free_squire">Free Squire</option>
+                <option value="usd_off">$ off</option>
+                <option value="pct_off">% off</option>
+              </select>
+            </label>
+            {kind !== "free_squire" && (
+              <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>{kind === "usd_off" ? "Dollars off" : "Percent off"}
+                <input aria-label="Discount value" type="number" min={kind === "usd_off" ? 0.01 : 1} max={kind === "usd_off" ? 10000 : 99} step={kind === "usd_off" ? 0.01 : 1} value={value} onChange={(e) => setValue(Number(e.target.value))} style={{ width: 100, padding: 8 }} data-testid="admin-value" />
+              </label>
+            )}
+            <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>How many
+              <input aria-label="How many" type="number" min={1} max={50} value={count} onChange={(e) => setCount(Number(e.target.value))} style={{ width: 80, padding: 8 }} />
+            </label>
+            <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>Max uses
+              <input aria-label="Max uses" type="number" min={1} max={1000} value={maxUses} onChange={(e) => setMaxUses(Number(e.target.value))} style={{ width: 80, padding: 8 }} data-testid="admin-maxuses" />
+            </label>
+            <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>Expires (optional)
+              <input aria-label="Expires" type="date" value={expires} onChange={(e) => setExpires(e.target.value)} style={{ padding: 8 }} data-testid="admin-expires" />
+            </label>
+            <label className="mute" style={{ display: "grid", gap: 4, fontSize: 12 }}>Label
+              <input aria-label="Label" value={label} placeholder="Label" onChange={(e) => setLabel(e.target.value)} style={{ padding: 8 }} data-testid="admin-label" />
+            </label>
             <button className="btn btn-fire btn-sm" type="button" onClick={() => void generate()} data-testid="admin-generate">Generate</button>
             <button className="btn btn-ghost btn-sm" type="button" onClick={() => void downloadCsv(token)}>CSV</button>
           </div>
           {err && <p className="dn">{err}</p>}
           <table className="verify-table">
-            <thead><tr><th>Code</th><th>Status</th><th>Uses</th><th>Label</th><th></th></tr></thead>
+            <thead><tr><th>Code</th><th>Type</th><th>Status</th><th>Uses</th><th>Expires</th><th>Label</th><th></th></tr></thead>
             <tbody>
               {codes.map((c) => (
                 <tr key={c.code}>
-                  <td><a href={`/claim?code=${c.code}`}>{c.code}</a></td>
+                  <td>{c.kind && c.kind !== "free_squire" ? <span className="mono">{c.code}</span> : <a href={`/claim?code=${c.code}`}>{c.code}</a>}</td>
+                  <td data-testid="code-kind">{codeKindText(c)}</td>
                   <td>{c.status}</td>
                   <td>{c.uses}/{c.maxUses}</td>
+                  <td>{c.expiresAt ? new Date(c.expiresAt).toISOString().slice(0, 10) : ""}</td>
                   <td>{c.label ?? ""}</td>
                   <td>{c.status !== "revoked" && <button type="button" className="btn btn-ghost btn-sm" onClick={() => void revoke(c.code)}>Revoke</button>}</td>
                 </tr>

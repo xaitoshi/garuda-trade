@@ -1,4 +1,5 @@
 import { SimAccount } from "./account.js";
+import { checkBook, warnBookMismatch, type FillContext } from "./book-guard.js";
 import {
   PHOENIX_FEES,
   type FeeSchedule,
@@ -84,7 +85,7 @@ export class SimEngine {
 
   // ---------------------------------------------------------------- orders
 
-  submit(account: SimAccount, req: OrderRequest, book: L2Book, now: number): OrderResult {
+  submit(account: SimAccount, req: OrderRequest, book: L2Book, now: number, ctx?: FillContext): OrderResult {
     const order: Order = {
       id: account.nextId("ord"),
       symbol: req.symbol,
@@ -96,6 +97,7 @@ export class SimEngine {
       triggerPrice: req.type === "stop" ? req.triggerPrice : undefined,
       reduceOnly: req.reduceOnly ?? false,
       postOnly: req.postOnly ?? false,
+      stopLoss: req.stopLoss,
       status: "open",
       createdAt: now,
       updatedAt: now,
@@ -117,12 +119,13 @@ export class SimEngine {
     if (req.type === "stop" && req.postOnly) return reject("post_only_stop");
 
     const m = mid(book);
-    if (m !== undefined) account.setMark(req.symbol, m);
+    const mark = ctx?.markPrice !== undefined && ctx.markPrice > 0 ? ctx.markPrice : m;
+    if (mark !== undefined) account.setMark(req.symbol, mark);
 
     // A stop rests until the mark reaches its trigger. One that would trigger at once is refused: that is a market order.
     if (req.type === "stop") {
-      if (m === undefined) return reject("no_liquidity");
-      if (req.side === "buy" ? m >= req.triggerPrice! : m <= req.triggerPrice!) return reject("stop_would_trigger");
+      if (!(mark !== undefined && mark > 0)) return reject("no_liquidity");
+      if (req.side === "buy" ? mark >= req.triggerPrice! : mark <= req.triggerPrice!) return reject("stop_would_trigger");
       if (order.reduceOnly) {
         const pos = account.positionSize(order.symbol);
         const reducible = req.side === "buy" ? Math.max(0, -pos) : Math.max(0, pos);
@@ -145,6 +148,17 @@ export class SimEngine {
     const crosses = (price: number) =>
       req.type === "market" ||
       (req.side === "buy" ? price <= req.limitPrice! + EPS : price >= req.limitPrice! - EPS);
+
+    // A supplied mark is the price of record. A book that disagrees with it, or is too old, is not walked.
+    if (ctx?.markPrice !== undefined && ctx.markPrice > 0 && (req.type === "market" || req.type === "limit")) {
+      const verdict = checkBook(book, ctx.markPrice, now, ctx);
+      if (!verdict.ok) {
+        warnBookMismatch({ symbol: book.symbol, mid: verdict.mid, mark: verdict.mark, ageMs: verdict.ageMs, reason: verdict.reason ?? "book_mark_divergence" }, now);
+        if (req.type === "market") return reject(verdict.reason ?? "book_mark_divergence");
+        order.updatedAt = now;
+        return { order, fills: [] };
+      }
+    }
 
     if (req.type === "limit" && req.postOnly) {
       const best = levels[0]?.[0];
@@ -174,8 +188,9 @@ export class SimEngine {
     }
     order.remaining = remaining;
     this.settleOrderStatus(order, fills.length > 0, req.type, remaining, now);
+    this.resizeFullStops(account, fills, now);
 
-    return { order, fills, ...this.execStats(fills, req.side, m) };
+    return { order, fills, ...this.execStats(fills, req.side, mark) };
   }
 
   cancel(account: SimAccount, orderId: string, now: number): Order | undefined {
@@ -192,9 +207,14 @@ export class SimEngine {
    * Feed a fresh book for a symbol: updates the mark (mid) and fills any resting limit orders
    * that the book now crosses. Fills execute at the order's limit price (maker fee).
    */
-  onBook(account: SimAccount, book: L2Book, now: number, gate?: RestingFillGate): Fill[] {
+  onBook(account: SimAccount, book: L2Book, now: number, gate?: RestingFillGate, ctx?: FillContext): Fill[] {
     const m = mid(book);
-    if (m !== undefined) account.setMark(book.symbol, m);
+    const mark = ctx?.markPrice !== undefined && ctx.markPrice > 0 ? ctx.markPrice : m;
+    if (mark !== undefined) account.setMark(book.symbol, mark);
+    const guarded = ctx?.markPrice !== undefined && ctx.markPrice > 0 ? checkBook(book, ctx.markPrice, now, ctx) : undefined;
+    if (guarded && !guarded.ok) {
+      warnBookMismatch({ symbol: book.symbol, mid: guarded.mid, mark: guarded.mark, ageMs: guarded.ageMs, reason: guarded.reason ?? "book_mark_divergence" }, now);
+    }
     const out: Fill[] = [];
     const used = this.usedOf(account, book);
     // With no position left, reduce-only orders have nothing to reduce: a TP that filled takes its SL with it.
@@ -207,16 +227,22 @@ export class SimEngine {
         o.updatedAt = now;
       }
     }
-    if (m !== undefined) {
+    if (mark !== undefined && !(guarded && !guarded.ok)) {
       for (const order of account.openOrders(book.symbol)) {
         if (order.type !== "stop" || order.triggerPrice === undefined) continue;
-        const hit = order.side === "buy" ? m >= order.triggerPrice : m <= order.triggerPrice;
+        const hit = order.side === "buy" ? mark >= order.triggerPrice : mark <= order.triggerPrice;
         if (hit) out.push(...this.triggerStop(account, order, book, used, now, gate));
       }
     }
+    if (guarded && !guarded.ok) return out;
     for (const order of account.openOrders(book.symbol)) {
       if (order.type !== "limit" || order.limitPrice === undefined) continue;
       const lp = order.limitPrice;
+      // A reduce-only limit is a take-profit: it triggers on the mark, then fills only if this book also trades there.
+      if (ctx?.markPrice !== undefined && ctx.markPrice > 0 && order.reduceOnly) {
+        const reached = order.side === "buy" ? ctx.markPrice <= lp : ctx.markPrice >= lp;
+        if (!reached) continue;
+      }
       const levels = order.side === "buy" ? book.asks : book.bids;
       let avail = 0;
       for (const [price, size] of levels) {
@@ -274,6 +300,7 @@ export class SimEngine {
       }
       order.updatedAt = now;
     }
+    this.resizeFullStops(account, out, now);
     return out;
   }
 
@@ -465,6 +492,7 @@ export class SimEngine {
       triggerPrice: req.triggerPrice,
       reduceOnly: req.reduceOnly ?? false,
       postOnly: false,
+      stopLoss: req.stopLoss,
       status: size > 0 ? "filled" : "rejected",
       ...(size > 0 ? {} : { rejectReason: "venue_no_fill" }),
       createdAt: now,
@@ -473,7 +501,34 @@ export class SimEngine {
     account.orders.set(order.id, order);
     if (!(size > 0) || !(exec.price > 0)) return { order, fills: [] };
     const fill = this.applyFill(account, order, size, exec.price, "taker", now, false);
+    this.resizeFullStops(account, [fill], now);
     return { order, fills: [fill], ...this.execStats([fill], req.side, exec.price) };
+  }
+
+  /**
+   * Adding to a position grows a single full-size stop with it.
+   * A partial stop, several staggered stops, or an add that carries its own stopLoss are left alone.
+   */
+  private resizeFullStops(account: SimAccount, fills: Fill[], now: number): void {
+    for (const fill of fills) {
+      if (fill.forced || fill.closedSize > EPS) continue;
+      const order = account.orders.get(fill.orderId);
+      if (!order || order.reduceOnly || order.stopLoss !== undefined) continue;
+      const signed = fill.side === "buy" ? fill.size : -fill.size;
+      const prev = fill.positionAfter - signed;
+      const prevSize = Math.abs(prev);
+      const newSize = Math.abs(fill.positionAfter);
+      if (!(prevSize > EPS) || !(newSize > prevSize + EPS)) continue;
+      if (Math.sign(prev) !== Math.sign(fill.positionAfter)) continue;
+      const exit = fill.positionAfter > 0 ? "sell" : "buy";
+      const stops = account.openOrders(fill.symbol).filter((o) => o.type === "stop" && o.reduceOnly && o.side === exit);
+      if (stops.length !== 1) continue;
+      const sl = stops[0]!;
+      if (sl.remaining < prevSize - 1e-8) continue;
+      sl.size = newSize;
+      sl.remaining = newSize;
+      sl.updatedAt = now;
+    }
   }
 
   /** Apply one execution to the position + ledger. Average-entry accounting, supports flips. */

@@ -4,7 +4,7 @@ export type RuleId = "daily_loss" | "max_drawdown";
 export type ChallengeStatus = "active" | "passed" | "wounded";
 
 export type RiskEvent =
-  | { type: "day_reset"; ts: number; dayKey: string; startOfDayBalance: number; dailyLossLimit: number; dailyFloor: number }
+  | { type: "day_reset"; ts: number; dayKey: string; startOfDayBalance: number; dailyLossLimit: number; dailyFloor: number; wasDailyLocked?: boolean }
   | {
       type: "warning";
       ts: number;
@@ -19,13 +19,21 @@ export type RiskEvent =
   | {
       type: "breach";
       ts: number;
-      /** Binding rule (the one with the higher floor). */
+      /** Hard breach is always max drawdown. Daily loss is a soft lock, not a breach. */
       rule: RuleId;
       alsoBreached?: RuleId;
       equity: number;
       floor: number;
       dailyFloor: number;
       drawdownFloor: number;
+    }
+  | {
+      type: "daily_lock";
+      ts: number;
+      dayKey: string;
+      equity: number;
+      floor: number;
+      unlockAt: number;
     }
   | { type: "pass"; ts: number; equity: number; targetEquity: number; balance?: number };
 
@@ -40,7 +48,7 @@ export interface RiskSnapshot {
   dailyLossLimit: number;
   dailyFloor: number;
   drawdownFloor: number;
-  /** max(dailyFloor, drawdownFloor): the live breach line. */
+  /** max(dailyFloor, drawdownFloor): the nearer of the two floors. Daily loss locks; max drawdown wounds. */
   effectiveFloor: number;
   /** 0..1+ share of the daily buffer consumed (knight HP bar = 1 - this). */
   dailyUsedPct: number;
@@ -56,6 +64,12 @@ export interface RiskSnapshot {
   targetProgressPct: number | null;
   profitLoss: number;
   msUntilReset: number;
+  /** True while this UTC day's 3% daily floor has been hit. Cleared at the next 00:00 UTC. */
+  dailyLocked: boolean;
+  /** Next 00:00 UTC while daily-locked; otherwise null. */
+  dailyLockedUntil: number | null;
+  /** Next 00:00 UTC. Always present. */
+  nextDailyResetAt: number;
   breach?: Extract<RiskEvent, { type: "breach" }>;
 }
 
@@ -69,6 +83,11 @@ export function msUntilNextReset(ts: number): number {
   const d = new Date(ts);
   const next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1);
   return next - ts;
+}
+
+/** Millisecond timestamp of the next 00:00 UTC after `ts` (or the following midnight if `ts` is already midnight). */
+export function nextUtcMidnightMs(ts: number): number {
+  return ts + msUntilNextReset(ts);
 }
 
 export interface RiskMonitorInit {
@@ -87,6 +106,8 @@ export interface RiskMonitorState {
   lastTs: number;
   /** Highest warning level already emitted per rule for the current "armed" cycle. */
   warned: Record<RuleId, number>;
+  /** UTC day key this account is daily-locked for. Null when unlocked. Survives restarts inside persisted monitor JSON. */
+  dailyLockedDayKey: string | null;
   breach?: Extract<RiskEvent, { type: "breach" }>;
 }
 
@@ -98,9 +119,10 @@ export interface RiskMonitorState {
  *  - daily floor  = start-of-day BALANCE x (1 - dailyLossPct); snapshot at 00:00 UTC from the last
  *    evaluated balance; measured against EQUITY.
  *  - static floor = starting balance x (1 - maxDrawdownPct); never moves.
- *  - effective floor = max(daily, static). equity <= effective floor => breach (no grace).
+ *  - max drawdown: equity <= static floor => hard breach (`wounded`). Checked first, even if daily loss also hit.
+ *  - daily loss: equity <= daily floor => soft lock for the rest of the UTC day. Status stays `active`.
  *  - pass (evaluation only), Path to Funded: CLOSED balance >= target AND flat book AND the caller's soft gates
- *    (minimum trading days, best-day rule) are met. Open profit never passes. Breach is checked first.
+ *    (minimum trading days, best-day rule) are met. Open profit never passes. Hard breach is checked first.
  *  - warnings at 50% / 80% of either buffer; re-armed once the buffer recovers below the level.
  */
 export class RiskMonitor {
@@ -118,8 +140,10 @@ export class RiskMonitor {
       lastEquity: start,
       lastTs: init.createdAt,
       warned: { daily_loss: 0, max_drawdown: 0 },
+      dailyLockedDayKey: null,
       ...init.restore,
     };
+    if (this.s.dailyLockedDayKey === undefined) this.s.dailyLockedDayKey = null;
   }
 
   get status(): ChallengeStatus {
@@ -147,6 +171,29 @@ export class RiskMonitor {
     return Math.max(this.dailyFloor, this.ddFloor);
   }
 
+  get dailyLocked(): boolean {
+    return this.s.status === "active" && this.s.dailyLockedDayKey === this.s.dayKey;
+  }
+
+  dailyLockedUntil(now: number = this.s.lastTs): number | null {
+    return this.dailyLocked ? nextUtcMidnightMs(now) : null;
+  }
+
+  nextDailyResetAt(now: number = this.s.lastTs): number {
+    return nextUtcMidnightMs(now);
+  }
+
+  /**
+   * Roll the UTC day if needed so a lock expires at 00:00 UTC even before the next risk tick.
+   * Does not evaluate floors. Callers that persist should save afterwards.
+   */
+  syncDay(now: number): RiskEvent[] {
+    const out: RiskEvent[] = [];
+    if (this.s.status !== "active") return out;
+    this.rollDay(now, out);
+    return out;
+  }
+
   get target(): number | null {
     return this.limits.profitTargetPct === null
       ? null
@@ -157,9 +204,11 @@ export class RiskMonitor {
   private rollDay(ts: number, out: RiskEvent[]): void {
     const key = utcDayKey(ts);
     if (key === this.s.dayKey) return;
+    const wasDailyLocked = this.s.dailyLockedDayKey === this.s.dayKey;
     this.s.dayKey = key;
     this.s.startOfDayBalance = this.s.lastBalance;
-    // New day = fresh daily buffer: re-arm daily warnings.
+    this.s.dailyLockedDayKey = null;
+    // New day = fresh daily buffer: re-arm daily warnings and lift yesterday's lock.
     this.s.warned.daily_loss = 0;
     out.push({
       type: "day_reset",
@@ -168,6 +217,7 @@ export class RiskMonitor {
       startOfDayBalance: this.s.startOfDayBalance,
       dailyLossLimit: this.dailyLossLimit,
       dailyFloor: this.dailyFloor,
+      wasDailyLocked,
     });
   }
 
@@ -195,19 +245,17 @@ export class RiskMonitor {
 
     this.rollDay(now, out);
 
-    // --- breach (checked before pass: a breach can never be undone by a same-tick pass)
+    // --- max drawdown hard breach first (wins even if daily loss is also hit on this tick)
     const dailyHit = equity <= this.dailyFloor + EPS;
     const ddHit = equity <= this.ddFloor + EPS;
-    if (dailyHit || ddHit) {
-      const dailyBinds = this.dailyFloor >= this.ddFloor;
-      const rule: RuleId = dailyHit && ddHit ? (dailyBinds ? "daily_loss" : "max_drawdown") : dailyHit ? "daily_loss" : "max_drawdown";
+    if (ddHit) {
       const ev: Extract<RiskEvent, { type: "breach" }> = {
         type: "breach",
         ts: now,
-        rule,
-        alsoBreached: dailyHit && ddHit ? (rule === "daily_loss" ? "max_drawdown" : "daily_loss") : undefined,
+        rule: "max_drawdown",
+        alsoBreached: dailyHit ? "daily_loss" : undefined,
         equity,
-        floor: rule === "daily_loss" ? this.dailyFloor : this.ddFloor,
+        floor: this.ddFloor,
         dailyFloor: this.dailyFloor,
         drawdownFloor: this.ddFloor,
       };
@@ -218,10 +266,25 @@ export class RiskMonitor {
       return out;
     }
 
-    // --- pass
+    // --- daily loss soft lock: flatten happens in the service; the account stays active
+    if (dailyHit && this.s.dailyLockedDayKey !== this.s.dayKey) {
+      this.s.dailyLockedDayKey = this.s.dayKey;
+      this.record(balance, equity, now);
+      out.push({
+        type: "daily_lock",
+        ts: now,
+        dayKey: this.s.dayKey,
+        equity,
+        floor: this.dailyFloor,
+        unlockAt: nextUtcMidnightMs(now),
+      });
+      return out;
+    }
+
+    // --- pass (not while daily-locked: opens are paused until 00:00 UTC)
     const target = this.target;
     const flat = input.flat ?? Math.abs(equity - balance) < 1e-6;
-    if (target !== null && balance >= target - EPS && flat && (input.gatesMet ?? true)) {
+    if (!this.dailyLocked && target !== null && balance >= target - EPS && flat && (input.gatesMet ?? true)) {
       this.s.status = "passed";
       this.record(balance, equity, now);
       out.push({ type: "pass", ts: now, equity, targetEquity: target, balance });
@@ -340,6 +403,9 @@ export class RiskMonitor {
       targetProgressPct: target === null ? null : Math.max(0, Math.min(1, (this.s.lastBalance - start) / (target - start))),
       profitLoss: equity - start,
       msUntilReset: msUntilNextReset(now),
+      dailyLocked: this.dailyLocked,
+      dailyLockedUntil: this.dailyLockedUntil(now),
+      nextDailyResetAt: this.nextDailyResetAt(now),
       breach: this.s.breach,
     };
   }

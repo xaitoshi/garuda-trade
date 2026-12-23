@@ -133,4 +133,19 @@ describe("balance adjustments (payout sweep and reversal)", () => {
     expect(back.adjustments).toHaveLength(3);
     expect(back.payoutsSwept()).toBe(250);
   });
+
+  it("a trade correction credits the balance, replays, and is not a payout", () => {
+    const acct = session();
+    const before = acct.balance;
+    const swept = acct.payoutsSwept();
+    expect(acct.applyAdjustment({ id: "trade_correction:ord_1", kind: "trade_correction", amount: 240.6379, ref: "ord_1", ts: T0, reason: "Balance correction", day: "2026-12-16" })).toBe(true);
+    expect(acct.applyAdjustment({ id: "trade_correction:ord_1", kind: "trade_correction", amount: 240.6379, ref: "ord_1", ts: T0 + 1, day: "2026-12-16" })).toBe(false);
+    expect(acct.balance).toBeCloseTo(before + 240.6379, 6);
+    expect(acct.payoutsSwept()).toBe(swept);
+    expect(acct.startingBalance).toBe(25_000);
+    const back = SimAccount.restore({ id: "led", startingBalance: 25_000, orders: [...acct.orders.values()], fills: acct.fills, fundingPayments: acct.fundingPayments, adjustments: acct.adjustments });
+    expect(back.balance).toBeCloseTo(acct.balance, 6);
+    expect(back.payoutsSwept()).toBe(swept);
+    expect(back.adjustments[0]).toMatchObject({ kind: "trade_correction", day: "2026-12-16", amount: 240.6379 });
+  });
 });

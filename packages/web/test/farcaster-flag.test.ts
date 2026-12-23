@@ -15,6 +15,8 @@ describe("farcaster wallet flag", () => {
     expect(usesFarcasterWallet("/m/start", { wallet: false, trading: false })).toBe(false);
     expect(usesFarcasterWallet("/challenges", { wallet: true, trading: true })).toBe(false);
     expect(usesFarcasterWallet("/m/desk", { wallet: false, trading: true })).toBe(true);
+    expect(usesFarcasterWallet("/m/desk/abc", { wallet: true, trading: true })).toBe(true);
+    expect(usesFarcasterWallet("/m/start", { wallet: true, trading: true })).toBe(true);
   });
 
   it("the Farcaster Solana provider module exports the component the flag mounts", async () => {

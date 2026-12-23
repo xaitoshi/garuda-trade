@@ -245,6 +245,130 @@ describe("referrals", () => {
     expect(row?.revokedAt).toBeTypeOf("number");
   });
 
+  it("renames a code, retires the old one, and keeps history on the same wallet", async () => {
+    const { app, usdc, referrals } = build();
+    const referrer = newWallet();
+    const buyer = newWallet();
+    const stranger = newWallet();
+    const tokenR = await signIn(app, referrer);
+    const claimed = await app.inject({ method: "POST", url: "/account/referral/code", headers: bearer(tokenR), payload: { code: "oldcode" } });
+    expect(claimed.json().code).toBe("OLDCODE");
+    expect((await app.inject({ method: "POST", url: "/referrals/click", payload: { code: "OLDCODE", visitorId: "visitor-a1" } })).json()).toEqual({ counted: true });
+    const tokenB = await signIn(app, buyer);
+    expect((await app.inject({ method: "POST", url: "/account/referral/bind", headers: bearer(tokenB), payload: { code: "OLDCODE" } })).json().bound).toBe(true);
+    const order = await buy(app, usdc, tokenB, buyer.address);
+
+    const renamed = await app.inject({
+      method: "POST",
+      url: `/admin/wallets/${encodeURIComponent(referrer.address)}/referral-code`,
+      headers: bearer(ADMIN),
+      payload: { code: "  phoenix1 " },
+    });
+    expect(renamed.statusCode).toBe(200);
+    expect(renamed.json().code).toMatchObject({ code: "PHOENIX1", wallet: referrer.address, previousCode: "OLDCODE" });
+
+    // The account menu renders this code and builds the share link from it.
+    const dash = await app.inject({ method: "GET", url: "/account/referral", headers: bearer(tokenR) });
+    expect(dash.statusCode).toBe(200);
+    expect(dash.json().code).toBe("PHOENIX1");
+    expect(dash.json().stats).toMatchObject({ clicks: 1, signups: 1, purchases: 1, earnedUsd: commissionUsd(order.amountUsd, 1000) });
+
+    const attr = await referrals.store.getAttribution(buyer.address);
+    expect(attr).toMatchObject({ code: "OLDCODE", referrerWallet: referrer.address });
+    const commission = (await referrals.store.commissionsForReferrer(referrer.address))[0];
+    expect(commission).toMatchObject({ code: "OLDCODE", referrerWallet: referrer.address, referredWallet: buyer.address });
+
+    const later = await referrals.recordPurchase({ orderId: "ord-after-rename", wallet: buyer.address, kind: "challenge", amountUsd: order.amountUsd });
+    expect(later).toMatchObject({ code: "OLDCODE", referrerWallet: referrer.address });
+    const afterPurchase = await app.inject({ method: "GET", url: "/account/referral", headers: bearer(tokenR) });
+    expect(afterPurchase.json().code).toBe("PHOENIX1");
+    expect(afterPurchase.json().stats.purchases).toBe(2);
+    expect(afterPurchase.json().stats.earnedUsd).toBe(commissionUsd(order.amountUsd, 1000) * 2);
+
+    const oldClick = await app.inject({ method: "POST", url: "/referrals/click", payload: { code: "OLDCODE", visitorId: "visitor-a2" } });
+    expect(oldClick.statusCode).toBe(404);
+    expect(oldClick.json().error).toBe("unknown_code");
+    const newbie = newWallet();
+    const tokenN = await signIn(app, newbie);
+    expect((await app.inject({ method: "POST", url: "/account/referral/bind", headers: bearer(tokenN), payload: { code: "oldcode" } })).json()).toMatchObject({ bound: false, reason: "unknown_code" });
+    expect((await app.inject({ method: "POST", url: "/admin/affiliates", headers: bearer(ADMIN), payload: { query: "OLDCODE", rateBps: 2000 } })).statusCode).toBe(404);
+
+    expect((await app.inject({ method: "POST", url: "/referrals/click", payload: { code: "phoenix1", visitorId: "visitor-a3" } })).json()).toEqual({ counted: true });
+    expect((await app.inject({ method: "POST", url: "/account/referral/bind", headers: bearer(tokenN), payload: { code: "PHOENIX1" } })).json()).toMatchObject({ bound: true, referrerWallet: referrer.address });
+    const carried = await app.inject({ method: "GET", url: "/account/referral", headers: bearer(tokenR) });
+    expect(carried.json()).toMatchObject({ code: "PHOENIX1", stats: { clicks: 2, signups: 2 } });
+
+    const second = await app.inject({
+      method: "POST",
+      url: `/admin/wallets/${encodeURIComponent(referrer.address)}/referral-code`,
+      headers: bearer(ADMIN),
+      payload: { code: "FINAL99" },
+    });
+    expect(second.statusCode).toBe(200);
+    expect(second.json().code).toMatchObject({ code: "FINAL99", previousCode: "PHOENIX1" });
+    expect((await app.inject({ method: "POST", url: "/referrals/click", payload: { code: "PHOENIX1", visitorId: "visitor-a4" } })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/account/referral", headers: bearer(tokenR) })).json()).toMatchObject({ code: "FINAL99", stats: { clicks: 2, signups: 2 } });
+
+    const tokenS = await signIn(app, stranger);
+    expect((await app.inject({ method: "POST", url: "/account/referral/code", headers: bearer(tokenS), payload: { code: "OLDCODE" } })).json().error).toBe("code_retired");
+    expect((await app.inject({ method: "POST", url: "/account/referral/code", headers: bearer(tokenS), payload: { code: "phoenix1" } })).json().error).toBe("code_retired");
+    expect((await app.inject({ method: "POST", url: "/account/referral/code", headers: bearer(tokenS), payload: { code: "FINAL99" } })).json().error).toBe("code_taken");
+    const noCode = await app.inject({
+      method: "POST",
+      url: `/admin/wallets/${encodeURIComponent(stranger.address)}/referral-code`,
+      headers: bearer(ADMIN),
+      payload: { code: "OTHER1" },
+    });
+    expect(noCode.statusCode).toBe(404);
+    expect(noCode.json().error).toBe("no_code");
+    expect((await app.inject({ method: "POST", url: "/account/referral/code", headers: bearer(tokenS), payload: { code: "OTHER1" } })).json().code).toBe("OTHER1");
+
+    const collide = await app.inject({
+      method: "POST",
+      url: `/admin/wallets/${encodeURIComponent(referrer.address)}/referral-code`,
+      headers: bearer(ADMIN),
+      payload: { code: "other1" },
+    });
+    expect(collide.statusCode).toBe(409);
+    expect(collide.json().error).toBe("code_taken");
+    const back = await app.inject({
+      method: "POST",
+      url: `/admin/wallets/${encodeURIComponent(referrer.address)}/referral-code`,
+      headers: bearer(ADMIN),
+      payload: { code: "oldcode" },
+    });
+    expect(back.statusCode).toBe(409);
+    expect(back.json().error).toBe("code_retired");
+    const same = await app.inject({
+      method: "POST",
+      url: `/admin/wallets/${encodeURIComponent(referrer.address)}/referral-code`,
+      headers: bearer(ADMIN),
+      payload: { code: "final99" },
+    });
+    expect(same.statusCode).toBe(409);
+    expect(same.json().error).toBe("same_code");
+    expect((await app.inject({ method: "POST", url: `/admin/wallets/${encodeURIComponent(referrer.address)}/referral-code`, headers: bearer(ADMIN), payload: { code: "no!" } })).json().error).toBe("bad_code");
+    expect((await app.inject({ method: "POST", url: `/admin/wallets/${encodeURIComponent(referrer.address)}/referral-code`, headers: bearer(ADMIN), payload: { code: "abc" } })).json().error).toBe("bad_code");
+    expect((await app.inject({ method: "POST", url: `/admin/wallets/${encodeURIComponent(referrer.address)}/referral-code`, headers: bearer(ADMIN), payload: { code: "x".repeat(17) } })).json().error).toBe("bad_code");
+    expect((await app.inject({ method: "POST", url: `/admin/wallets/${encodeURIComponent(newWallet().address)}/referral-code`, headers: bearer(ADMIN), payload: { code: "FRESH1" } })).json().error).toBe("no_code");
+    expect((await app.inject({ method: "POST", url: "/admin/wallets/not-a-wallet/referral-code", headers: bearer(ADMIN), payload: { code: "FRESH1" } })).json().error).toBe("invalid_wallet");
+    expect((await app.inject({ method: "POST", url: `/admin/wallets/${encodeURIComponent(referrer.address)}/referral-code`, headers: bearer(ADMIN), payload: {} })).statusCode).toBe(400);
+    expect((await app.inject({ method: "POST", url: `/admin/wallets/${encodeURIComponent(referrer.address)}/referral-code`, headers: bearer(ADMIN), payload: { code: "FINAL99", extra: 1 } })).statusCode).toBe(400);
+
+    const claimAgain = await app.inject({ method: "POST", url: "/account/referral/code", headers: bearer(tokenR), payload: { code: "SOMETHING" } });
+    expect(claimAgain.statusCode).toBe(200);
+    expect(claimAgain.json().code).toBe("FINAL99");
+    expect((await app.inject({ method: "GET", url: "/account/referral", headers: bearer(tokenR) })).json().code).toBe("FINAL99");
+
+    const renameUrl = `/admin/wallets/${encodeURIComponent(referrer.address)}/referral-code`;
+    expect((await app.inject({ method: "POST", url: renameUrl, payload: { code: "NOADMIN1" } })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: renameUrl, headers: { authorization: "Bearer nope" }, payload: { code: "NOADMIN1" } })).statusCode).toBe(401);
+    expect((await app.inject({ method: "POST", url: renameUrl, headers: bearer(tokenR), payload: { code: "NOADMIN1" } })).statusCode).toBe(401);
+    const open = buildApp({ service: makeRig().svc, referrals: new ReferralService(), rateLimits: false });
+    expect((await open.inject({ method: "POST", url: renameUrl, payload: { code: "NOADMIN1" } })).statusCode).toBe(404);
+    expect((await app.inject({ method: "GET", url: "/account/referral", headers: bearer(tokenR) })).json().code).toBe("FINAL99");
+  });
+
   it("round-trips a referral code and a commission in Postgres", async () => {
     const t = await createTestDb();
     try {
@@ -261,6 +385,29 @@ describe("referrals", () => {
       expect(again?.id).toBe(row?.id);
       const dash = await svc.dashboard("wallet-a");
       expect(dash.stats).toMatchObject({ clicks: 1, signups: 1, purchases: 1, earnedUsd: 3.9 });
+
+      const owner = newWallet().address;
+      const buyer = newWallet().address;
+      const other = newWallet().address;
+      await svc.claimCode(owner, "livecode");
+      await svc.click("LIVECODE", "visitor-pg2");
+      expect((await svc.bind(buyer, "livecode", 10)).bound).toBe(true);
+      await svc.recordPurchase({ orderId: "ord-2", wallet: buyer, kind: "challenge", amountUsd: 39 });
+      const renamed = await svc.renameCode(owner, "phoenix");
+      expect(renamed).toMatchObject({ code: "PHOENIX", wallet: owner, previousCode: "LIVECODE" });
+      const after = await svc.dashboard(owner);
+      expect(after.code).toBe("PHOENIX");
+      expect(after.stats).toMatchObject({ clicks: 1, signups: 1, purchases: 1, earnedUsd: 3.9 });
+      expect((await pg.getAttribution(buyer))?.code).toBe("LIVECODE");
+      await expect(svc.click("LIVECODE", "visitor-pg3")).rejects.toMatchObject({ code: "unknown_code" });
+      expect((await svc.bind(newWallet().address, "LIVECODE")).reason).toBe("unknown_code");
+      await expect(svc.claimCode(other, "livecode")).rejects.toMatchObject({ code: "code_retired" });
+      await svc.claimCode(other, "taken1");
+      await expect(svc.renameCode(owner, "taken1")).rejects.toMatchObject({ code: "code_taken" });
+      await expect(svc.renameCode(owner, "livecode")).rejects.toMatchObject({ code: "code_retired" });
+      expect((await pg.getCodeByWallet(owner))?.code).toBe("PHOENIX");
+      expect(await pg.listRetired()).toEqual([expect.objectContaining({ code: "LIVECODE", wallet: owner, replacedBy: "PHOENIX" })]);
+      expect((await svc.dashboard(owner)).stats).toMatchObject({ clicks: 1, signups: 1, purchases: 1, earnedUsd: 3.9 });
     } finally {
       await t.close();
     }

@@ -69,7 +69,7 @@ function PayoutsView() {
   return (
     <main className="pg-payouts" data-testid="payouts">
       <div className="banner" role="note">
-        <b>Devnet payouts.</b> Payouts are paid in test USDC on Solana devnet to the wallet you are signed in with. There are no identity checks, and no real money moves on this network.
+        <b>Payouts.</b> Payouts are paid in USDC on Solana to the wallet you're signed in with.
       </div>
       <div className="hdr">
         <div>
@@ -150,11 +150,11 @@ function PayoutsView() {
         <div className="panel tre">
           <div className="lbl">Your payouts</div>
           {histPending ? <div className="v"><Sk w={120} h={36} /></div> : <div className="v" data-testid="paid-total">{usd(totalPaid(all), 2)}</div>}
-          <div className="sl" style={{ marginBottom: 18 }}><span>Total paid to you</span><span>USDC (devnet)</span></div>
+          <div className="sl" style={{ marginBottom: 18 }}><span>Total paid to you</span><span>USDC</span></div>
           <div className="kr"><span>Paid</span><b>{all.filter((p) => p.status === "paid").length}</b></div>
           <div className="kr"><span>In progress</span><b>{all.filter((p) => p.status !== "paid" && p.status !== "rejected").length}</b></div>
           <div className="kr"><span>Rejected</span><b>{all.filter((p) => p.status === "rejected").length}</b></div>
-          <p className="dim note" style={{ marginTop: 10 }}>Sent from the Garuda treasury on Solana devnet. Click a transaction in the history to see it on the explorer.</p>
+          <p className="dim note" style={{ marginTop: 10 }}>Sent from the Garuda treasury on Solana. Click a transaction in the history to see it on the explorer.</p>
         </div>
       </div>
       <div className="panel">

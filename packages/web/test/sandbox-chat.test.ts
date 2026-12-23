@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError, type BacktestStats, type ParsedSpec } from "../src/lib/api";
 import { CHAT_EXAMPLES, CHAT_SOON, chatErrorText, exampleAt, ghostSuffix, specRows, statItems, suggestExamples } from "../src/lib/sandboxChat";
+import { parseStrategyPrompt, titleFromPrompt } from "../src/lib/strategyParse";
 
 const stats: BacktestStats = { startingBalance: 5000, endingBalance: 5123.45, pnl: 123.45, pnlPct: 2.47, roundTrips: 4, wins: 3, losses: 1, winRate: 0.75, fills: 8, fees: 12.3, maxDrawdown: 80.5, maxDrawdownPct: 1.6, funding: "unavailable", openPosition: false };
 
@@ -56,5 +57,14 @@ describe("sandbox chat helpers", () => {
     expect(ghostSuffix("Buy BTC")).toBe(CHAT_EXAMPLES[0].slice("Buy BTC".length));
     expect(ghostSuffix("zzz")).toBe("");
     expect(ghostSuffix("")).toBe("");
+  });
+
+  it("titles a chat from the first prompt and parses a follow-up stop", () => {
+    expect(titleFromPrompt("Buy BTC when RSI < 30, 2% stop, 4% take profit, last 90 days")).toMatch(/Buy BTC/);
+    const first = parseStrategyPrompt("Buy BTC when RSI < 30, 2% stop, last 90 days");
+    expect(first.symbol).toBe("BTC");
+    expect(first.template.stopLossPct).toBe(2);
+    const next = parseStrategyPrompt("add a 1% stop", { symbol: "BTC", timeframe: "1h", tier: "squire", lastDays: 90, template: { name: "rsi", entryBelow: 30, stopLossPct: 2 } });
+    expect(next.template.stopLossPct).toBe(1);
   });
 });

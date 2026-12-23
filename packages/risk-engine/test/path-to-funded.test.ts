@@ -11,6 +11,8 @@ describe("Path to Funded constants (rulebook section 9)", () => {
   it("one step: 10% target, 3% daily, 6% static, 80% split, $20 minimum, 3 trading days, 50% best day", () => {
     expect(COMMON_RULES).toMatchObject({ profitTargetPct: 0.1, dailyLossPct: 0.03, maxDrawdownPct: 0.06, profitSplit: 0.8, minPayoutUsd: 20, minTradingDays: 3, bestDayMaxShare: 0.5 });
     expect(limitsForTier("knight")).toMatchObject({ minTradingDays: 3, bestDayMaxShare: 0.5, profitTargetPct: 0.1 });
+    expect(limitsForTier("squire")).toMatchObject({ minTradingDays: 3, bestDayMaxShare: 0.5 });
+    expect(limitsForTier("pixel_knight")).toMatchObject({ minTradingDays: 3, bestDayMaxShare: 1, profitTargetPct: 0.1 });
     expect(limitsForTier("knight", "funded").profitTargetPct).toBeNull();
   });
   it("tiers: Squire $5K/$39, Knight $10K/$79, Paladin $15K/$119, Ascended $25K/$200", () => {
@@ -45,6 +47,16 @@ describe("rule 3: trading days", () => {
     expect(l.dayPnl["2026-11-04"]).toBeCloseTo(90, 8);
     expect(dailyLedger(fills, [], D1 + 2000).dayPnl).toEqual({ "2026-11-05": 40 });
   });
+  it("a trade correction lands on its UTC day and does not create a trading day", () => {
+    const fills = roundTrip(0, -206);
+    const bare = dailyLedger(fills);
+    const withCredit = dailyLedger(fills, [], undefined, [{ ts: D1 + 3 * 60 * 60 * 1000, amount: 240.6379, day: "2026-11-04" }]);
+    expect(withCredit.tradingDays).toEqual(bare.tradingDays);
+    expect(withCredit.dayPnl["2026-11-04"]).toBeCloseTo(bare.dayPnl["2026-11-04"]! + 240.6379, 6);
+    const only = dailyLedger([], [], undefined, [{ ts: Date.UTC(2026, 11, 16, 12), amount: 240.6379, day: "2026-12-16" }]);
+    expect(only.tradingDays).toEqual([]);
+    expect(only.dayPnl["2026-12-16"]).toBeCloseTo(240.6379, 6);
+  });
 });
 
 describe("rule 4: best-day rule", () => {
@@ -58,6 +70,10 @@ describe("rule 4: best-day rule", () => {
     expect(bestDayCheck({ a: 1000 }).ok).toBe(false);
     expect(bestDayCheck({}).share).toBeNull();
     expect(bestDayCheck({ a: -5 }).ok).toBe(false);
+  });
+  it("a max share of 1 disables the gate, including a 100% best day", () => {
+    expect(bestDayCheck({ a: 1000 }, 1)).toMatchObject({ share: 1, maxShare: 1, ok: true });
+    expect(bestDayCheck({}, 1).ok).toBe(true);
   });
 });
 
@@ -83,5 +99,27 @@ describe("fundedProgress: all four rules together", () => {
     expect(p.bestDay.ok).toBe(false);
     expect(p.bestDay.share).toBeCloseTo(900 / 1005, 8);
     expect(p.eligible).toBe(false);
+  });
+  it("Pixel Knight is eligible with 100% of profit on a single day", () => {
+    const oneDayProfit = dailyLedger([...roundTrip(0, 110), ...roundTrip(1, 0), ...roundTrip(2, 0)]);
+    const pixel = fundedProgress({
+      startingBalance: 1_000,
+      openPositions: 0,
+      balance: 1_110,
+      ledger: oneDayProfit,
+      bestDayMaxShare: limitsForTier("pixel_knight").bestDayMaxShare,
+    });
+    expect(pixel.bestDay.share).toBe(1);
+    expect(pixel.bestDay.ok).toBe(true);
+    expect(pixel.eligible).toBe(true);
+    const squire = fundedProgress({
+      startingBalance: 5_000,
+      openPositions: 0,
+      balance: 5_510,
+      ledger: dailyLedger([...roundTrip(0, 510), ...roundTrip(1, 0), ...roundTrip(2, 0)]),
+      bestDayMaxShare: limitsForTier("squire").bestDayMaxShare,
+    });
+    expect(squire.bestDay.ok).toBe(false);
+    expect(squire.eligible).toBe(false);
   });
 });

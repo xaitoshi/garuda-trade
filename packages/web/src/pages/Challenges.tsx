@@ -1,32 +1,41 @@
 import type { FormEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { api, errorText } from "../lib/api";
+import { useConnection } from "@solana/wallet-adapter-react";
+import { api, ApiError, errorText } from "../lib/api";
+import { CLAIM_STEP_TEXT, claimWithKnight, type ClaimStep } from "../lib/claimMint";
 import { usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
 import { eligibilityFor } from "../lib/eligibility";
-import { LEVELS, randomKnightName, type KnightLevel } from "../lib/knight";
+import { artKey, levelName, levelOfTier, randomKnightName, type ArtKey } from "../lib/knight";
+import { PAID_TIER_ORDER, bestDayMaxShareForTier } from "@garuda/rules";
 import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../lib/tierFacts";
 import { pct, shortAddr, usd } from "../lib/format";
 import { squireLaunch } from "../lib/squire";
+import { MAX_PER_CHECKOUT, clampQuantity, maxQuantity, quantityLabel, totalUsd } from "../lib/quantity";
+import { checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, isWalletAlreadyClaimed, normaliseCode, type CodeCheck } from "../lib/claimCode";
 import { CONFIRMING_LABEL, checkoutExplorerUrl, checkoutNetworkLabel, knightMintLabel, showConfirmingSpinner, type KnightMintStatus } from "../lib/checkoutTransition";
-import type { Health, PaymentInstructions, Rules, TierId, TierSpec } from "../lib/types";
+import type { Health, PaymentInstructions, PurchaseAllowance, Rules, TierId, TierSpec } from "../lib/types";
 import { Check, KnightImg, Lock, Logo, Spark } from "../components/Art";
 import { CheckoutTransition, ConfirmDots } from "../components/CheckoutTransition";
 import { WalletButton } from "../components/TopBar";
 import { PageSkeleton } from "../components/Skeleton";
+import { DotStar } from "../components/DotStar";
+import { earnFor, formatPoints, pointsUsdText, previewPoints, usePoints } from "../lib/points";
 
 export { opensLabel, squireLaunch } from "../lib/squire";
 
-const TINT: Record<string, string> = { demo: "188,182,184", squire: "217,211,212", knight: "143,133,255", paladin: "90,190,255", ascended: "255,150,30" };
-const PAID: TierId[] = ["squire", "knight", "paladin", "ascended"];
+const TINT: Record<string, string> = { demo: "188,182,184", pixel_knight: "92,214,168", squire: "217,211,212", knight: "143,133,255", paladin: "90,190,255", ascended: "255,150,30" };
+const PAID: TierId[] = [...PAID_TIER_ORDER];
 
-const lvl = (t: TierId): KnightLevel => (LEVELS.findIndex((l) => l.tier === t) + 1) as KnightLevel;
+const lvl = (t: TierId): ArtKey => (t === "demo" ? 1 : artKey(t));
+const tierTitle = (t: TierId): string => (t === "pixel_knight" ? "Pixel Knight" : t === "demo" ? "Demo" : levelName(levelOfTier(t)));
 
 export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } = {}) {
   const mini = surface === "mini";
-  const { rules, signedIn, health, connected, wallet: address, walletLabel } = useSession();
+  const { rules, signedIn, health, connected, wallet: address, walletLabel, paySigner } = useSession();
+  const { connection } = useConnection();
   const [params] = useSearchParams();
   const nav = useNavigate();
   // The free Demo card sits with the paid tiers on the Challenges tab (there is no separate Demo tab any more).
@@ -40,6 +49,8 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const wl = new Set<TierId>(launch?.waitlist ?? []);
   const sq = launch?.squire;
   const sqView = sq ? squireLaunch(sq) : undefined;
+  const pk = launch?.pixelKnight;
+  const pkView = pk ? squireLaunch(pk) : undefined;
   const cardsRef = useRef<HTMLDivElement>(null);
   // A ?tier= link to a waitlisted tier opens its waitlist form instead of checkout.
   useEffect(() => {
@@ -51,15 +62,35 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   }, [sel, launch]); // eslint-disable-line react-hooks/exhaustive-deps
   const [name, setName] = useState(() => randomKnightName());
   const [agree, setAgree] = useState(false);
-  const [minted, setMinted] = useState<{ challengeId: string; tier: TierId; name: string } | null>(null);
+  const [minted, setMinted] = useState<{ challengeId: string; tier: TierId; name: string; count: number } | null>(null);
+  const [qty, setQty] = useState(1);
   const [paid, setPaid] = useState<PaidCheckout | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoErr, setDemoErr] = useState<string | null>(null);
   const buy = usePurchase();
+  // "Have a code?": a Squire claim code applied to this checkout (docs/prd/checkout-claim-code.md).
+  const [appliedCode, setAppliedCode] = useState<CodeCheck | null>(null);
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimErr, setClaimErr] = useState<string | null>(null);
+  const [claimStep, setClaimStep] = useState<ClaimStep | null>(null);
   const payRef = useRef<HTMLDivElement>(null);
+  // Garuda Points (docs/prd/points.md): the balance and the "Use points" toggle. The server prices the order.
+  const pts = usePoints(address, signedIn);
+  const [usePts, setUsePts] = useState(false);
 
   const list = usePoll(() => api.challenges(), 15_000, "ch-list", signedIn);
   const wounded = (list.data ?? []).filter((c) => c.status === "wounded");
+  // What the wallet may still buy of the selected tier (per-wallet cap). Older servers have no route: ignore.
+  const [allowance, setAllowance] = useState<PurchaseAllowance | null>(null);
+  useEffect(() => {
+    setAllowance(null);
+    if (!signedIn || !sel || sel === "demo") return;
+    let live = true;
+    api.purchaseAllowance(sel).then((a) => live && setAllowance(a), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [signedIn, sel, address, minted]);
 
   useEffect(() => {
     if (sel && payRef.current) payRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -68,9 +99,16 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   if (!rules) return <PageSkeleton kind="cards" />;
   const tiers = rules.tiers;
   const common = rules.common;
-  const saleBlocked = sel === "squire" && sq !== undefined && !sqView?.open;
+  const saleBlocked = (sel === "squire" && sq !== undefined && !sqView?.open) || (sel === "pixel_knight" && pk !== undefined && !pkView?.open);
   const chosen = sel && sel !== "demo" && !wl.has(sel) && !saleBlocked ? tiers[sel] : undefined;
   const elig = chosen ? eligibilityFor(chosen.id) : undefined;
+  const saleLeft = chosen?.id === "squire" && sq && !sq.testSlot ? sq.left : chosen?.id === "pixel_knight" && pk ? pk.left : undefined;
+  const maxQty = maxQuantity({ saleLeft, walletLeft: allowance?.tier === chosen?.id ? allowance?.left : undefined });
+  const codeBox = codeBoxFor(chosen?.id) && !minted;
+  // A free Squire code opens one account for $0. A discount code keeps the quantity and takes money off the whole order.
+  const codeApplied = codeBox && appliedCode !== null && !isDiscountCode(appliedCode);
+  const discountCode = codeBox && isDiscountCode(appliedCode) ? appliedCode : null;
+  const quantity = checkoutQuantity(clampQuantity(qty, maxQty), codeApplied);
 
   async function startDemo() {
     setDemoBusy(true);
@@ -88,6 +126,9 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     setMinted(null);
     setPaid(null);
     buy.reset();
+    setQty(1);
+    setAppliedCode(null);
+    setClaimErr(null);
     setSel(t);
   }
 
@@ -97,14 +138,56 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     try {
       const quoteBox: { current: PaymentInstructions | null } = { current: null };
       const order = await buy.run(async () => {
-        const q = await api.quoteChallenge(chosen.id, knightName);
+        const q = await api.quoteChallenge(chosen.id, knightName, undefined, quantity, discountCode?.code, usePts && (pts.view?.balance ?? 0) > 0);
         quoteBox.current = q;
         return q;
       });
-      setPaid({ amountUsd: order.amountUsd, signature: order.signature, cluster: quoteBox.current?.cluster, knightMint: order.knightMint });
-      setMinted({ challengeId: order.challengeId ?? "", tier: chosen.id, name: knightName ?? "Sir Unnamed" });
+      const count = order.quantity ?? quoteBox.current?.quantity ?? 1;
+      setPaid({ amountUsd: order.amountUsd, signature: order.signature, cluster: quoteBox.current?.cluster, knightMint: order.knightMint, quantity: count, discountCode: quoteBox.current?.discountCode, discountUsd: quoteBox.current?.discountUsd, pointsUsed: quoteBox.current?.pointsUsed, pointsUsd: quoteBox.current?.pointsUsd, pointsEarned: earnFor(order.amountUsd) });
+      setUsePts(false);
+      void pts.refresh();
+      setMinted({ challengeId: order.challengeId ?? "", tier: chosen.id, name: knightName ?? "Sir Unnamed", count });
     } catch {
       /* buy.error shows it */
+    }
+  }
+
+  // The quantity changed while a discount code is applied: ask the server for the new price (the code may not fit any more).
+  async function recheckCode(q: number) {
+    if (!chosen || !discountCode) return;
+    setClaimBusy(true);
+    setClaimErr(null);
+    try {
+      setAppliedCode(await api.checkCode(discountCode.code, chosen.id, q));
+    } catch (e) {
+      setClaimErr(codeErrorText(e));
+      setAppliedCode(null);
+    } finally {
+      setClaimBusy(false);
+    }
+  }
+
+  async function claimWithCode() {
+    if (!chosen || chosen.id !== "squire" || !appliedCode) return;
+    const knightName = name.trim().slice(0, 24) || undefined;
+    setClaimBusy(true);
+    setClaimErr(null);
+    try {
+      // The wallet signs the knight mint and pays only the Solana network fee and rent ($0 USDC): docs/prd/claim-knight-mint.md.
+      const out = await claimWithKnight(appliedCode.code, knightName, "squire", { signer: paySigner, connection }, setClaimStep);
+      setPaid({ amountUsd: 0, quantity: 1, code: appliedCode.code, cluster: out.cluster, signature: out.signature, ...(out.asset ? { knightMint: "minted" as const } : {}) });
+      setMinted({ challengeId: out.state.id, tier: "squire", name: out.state.knight || knightName || "Squire", count: 1 });
+    } catch (e) {
+      // A code problem clears the applied code; a wallet problem (declined, no SOL) keeps it so the user can retry.
+      if (e instanceof ApiError) {
+        setClaimErr(codeErrorText(e));
+        if (e.reason || isWalletAlreadyClaimed(e)) setAppliedCode(null);
+      } else {
+        setClaimErr(errorText(e));
+      }
+    } finally {
+      setClaimBusy(false);
+      setClaimStep(null);
     }
   }
 
@@ -125,14 +208,15 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
               dailyLossPct: common.dailyLossPct,
               profitSplit: common.profitSplit,
               minTradingDays: common.minTradingDays,
-              bestDayMaxShare: common.bestDayMaxShare,
+              bestDayMaxShare: bestDayMaxShareForTier(t),
               maxLeverage: maxPublishedLeverage(rules.markets),
             };
             const headlines = tierHeadlines(input);
             const facts = tierFacts(input);
             const open = openTier === t;
             const waiting = wl.has(t);
-            const squireClosed = t === "squire" && sq !== undefined && sqView && !sqView.open;
+            const capped = t === "squire" ? sqView : t === "pixel_knight" ? pkView : undefined;
+            const saleClosed = capped !== undefined && !capped.open;
             return (
               <article key={t} className={`knight-row${open ? " open" : ""}`} data-testid={`knight-card-${t}`} data-open={open ? "true" : "false"}>
                 <button type="button" className="knight-sum" aria-expanded={open} onClick={() => setOpenTier(open ? null : t)}>
@@ -154,8 +238,8 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
                     {waiting ? (
                       <Link className="btn btn-fire" to="/challenges">Open on garuda.markets</Link>
                     ) : (
-                      <button type="button" className="btn btn-fire" disabled={Boolean(squireClosed)} onClick={() => choose(t)} data-testid={`mini-buy-${t}`}>
-                        {squireClosed ? sqView?.btn : sel === t ? "Checkout below" : "Buy"}
+                      <button type="button" className="btn btn-fire" disabled={saleClosed} onClick={() => choose(t)} data-testid={`mini-buy-${t}`}>
+                        {saleClosed ? capped?.btn : sel === t ? "Checkout below" : "Buy"}
                       </button>
                     )}
                   </div>
@@ -221,7 +305,9 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
           {PAID.map((t) => {
               const spec = tiers[t];
               const e = eligibilityFor(t);
-              const note = `Opens your ${spec.name} challenge account. Funded at ${spec.name} Lv.1`;
+              const note = t === "pixel_knight"
+                ? "Opens your Pixel Knight challenge account. Funded at $1,000. Does not level up."
+                : `Opens your ${spec.name} challenge account. Funded at ${spec.name} Lv.1`;
               if (wl.has(t)) {
                 return (
                   <TierCard key={t} id={t} spec={spec} rules={rules} pill={{ kind: "", text: "Waitlist" }} note={note} btn="Join waitlist" selected={wlOpen === t} onPick={() => setWlOpen(t)}>
@@ -229,10 +315,11 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
                   </TierCard>
                 );
               }
-              if (t === "squire" && sq && sqView) {
-                const l = sqView;
+              const capped = t === "squire" && sq && sqView ? { state: sq.state, view: sqView } : t === "pixel_knight" && pk && pkView ? { state: pk.state, view: pkView } : undefined;
+              if (capped) {
+                const l = capped.view;
                 return (
-                  <TierCard key={t} id={t} spec={spec} rules={rules} pill={{ kind: sq.state === "open" ? "ok" : "", text: l.pill }} note={note} btn={l.btn} selected={sel === t} disabled={!l.open}
+                  <TierCard key={t} id={t} spec={spec} rules={rules} pill={{ kind: capped.state === "open" ? "ok" : "", text: l.pill }} note={note} btn={l.btn} selected={sel === t} disabled={!l.open}
                     onPick={l.open ? () => choose(t) : undefined} />
                 );
               }
@@ -271,17 +358,37 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
               setName={setName}
               agree={agree}
               setAgree={setAgree}
-              onPay={() => void pay()}
+              onPay={() => void (codeApplied ? claimWithCode() : pay())}
+              code={{
+                show: codeBox,
+                applied: codeBox ? appliedCode : null,
+                tier: chosen?.id ?? "squire",
+                quantity,
+                onApply: (c) => setAppliedCode(c),
+                onRemove: () => { setAppliedCode(null); setClaimErr(null); },
+                busy: claimBusy,
+                busyText: claimStep ? CLAIM_STEP_TEXT[claimStep] : undefined,
+                error: claimErr,
+              }}
+              points={{
+                show: Boolean(chosen) && !codeApplied && signedIn && pts.view !== null,
+                balance: pts.view?.balance ?? 0,
+                on: usePts,
+                setOn: setUsePts,
+              }}
               buy={buy}
               done={Boolean(minted)}
               walletName={walletLabel ?? undefined}
               address={address ?? undefined}
               signedIn={connectedOk}
               chain={health?.chain}
-              mainnet={Boolean(sq?.checkout)}
+              mainnet={Boolean(sq?.checkout || pk?.checkout)}
               paid={paid}
               tierName={chosen?.name ?? (minted ? tiers[minted.tier].name : undefined)}
               knightName={minted?.name ?? name}
+              quantity={quantity}
+              maxQuantity={maxQty}
+              setQuantity={(n) => { const next = clampQuantity(n, maxQty); setQty(next); if (discountCode && next !== quantity) void recheckCode(next); }}
             />
             <Reveal tier={minted?.tier ?? chosen?.id} minted={minted} rules={rules} name={name} spec={chosen} />
           </div>
@@ -368,14 +475,14 @@ function DevnetNote({ chain }: { chain: Health["chain"] }) {
   const sol = chain.solFaucet ?? "https://faucet.solana.com";
   return (
     <aside className="devnet-note" data-testid="devnet-note">
-      <b>Solana devnet · test USDC</b>
-      <p>Fees are test USDC on Solana devnet, paid from Phantom, Solflare, or Backpack. Set the wallet to Devnet before you sign. No real dollars move.</p>
+      <b>Solana · USDC</b>
+      <p>Fees are paid in USDC on Solana from Phantom, Solflare, or Backpack.</p>
       {chain.usdcFaucet ? (
-        <p>Get test USDC from the <a href={chain.usdcFaucet} target="_blank" rel="noreferrer">Circle devnet faucet</a>. Mint {short}.</p>
+        <p>Get USDC from the <a href={chain.usdcFaucet} target="_blank" rel="noreferrer">Circle faucet</a>. Mint {short}.</p>
       ) : (
-        <p>This server uses its own test mint ({short}), not Circle USDC. An admin can airdrop it from the admin desk. The Circle faucet will not credit this mint.</p>
+        <p>This server uses its own mint ({short}), not Circle USDC. An admin can airdrop it from the admin desk. The Circle faucet will not credit this mint.</p>
       )}
-      <p>You also need a little devnet SOL for the network fee. <a href={sol} target="_blank" rel="noreferrer">Solana devnet faucet</a>.</p>
+      <p>You also need a little SOL for the network fee. <a href={sol} target="_blank" rel="noreferrer">Solana faucet</a>.</p>
     </aside>
   );
 }
@@ -389,9 +496,20 @@ const Row = ({ k, v }: { k: string; v: string }) => (
 
 type PaidCheckout = {
   amountUsd: number;
+  /** Accounts bought (multi-account checkout). */
+  quantity?: number;
   signature?: string;
   cluster?: string;
   knightMint?: KnightMintStatus;
+  /** Set when a claim code opened the account for $0. */
+  code?: string;
+  /** Set when a discount code took money off. amountUsd is already net. */
+  discountCode?: string;
+  discountUsd?: number;
+  /** Garuda Points used on this order, and earned by it. */
+  pointsUsed?: number;
+  pointsUsd?: number;
+  pointsEarned?: number;
 };
 
 function chainCluster(chain: unknown): string | null {
@@ -403,8 +521,7 @@ function PayNotes({ chain, mainnet }: { chain: unknown; mainnet?: boolean }) {
   return (
     <>
       {net === "stub" && <div className="dim note mono" style={{ marginTop: 10 }}>Stub server: the payment is simulated, no wallet transfer happens.</div>}
-      {mainnet && <p className="devnet-note" data-testid="mainnet-pay-note" style={{ marginTop: 12 }}>Solana mainnet. Real USDC. Set your wallet to Mainnet before you pay.</p>}
-      {net && net !== "stub" && <p className="devnet-note" data-testid="devnet-pay-note" style={{ marginTop: 12 }}>Solana {net}. Test USDC only. Set your wallet to Devnet before you pay.</p>}
+      {net && net !== "stub" && <p className="devnet-note" data-testid="devnet-pay-note" style={{ marginTop: 12 }}>Paid in USDC on Solana.</p>}
     </>
   );
 }
@@ -418,8 +535,8 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
       <div className="pay-ok">
         <span className="pay-tick" aria-hidden><Check /></span>
         <div>
-          <h3>Payment confirmed</h3>
-          <p className="mute">{knightName ? `${knightName} · ` : ""}{tierName} Trial</p>
+          <h3>{paid.code ? "Code redeemed" : "Payment confirmed"}</h3>
+          <p className="mute" data-testid="receipt-what">{knightName ? `${knightName} · ` : ""}{quantityLabel(`${tierName} Trial`, paid.quantity ?? 1)}</p>
         </div>
       </div>
       <div className="pay-amt">
@@ -428,7 +545,20 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
       </div>
       <div className="line"><span>Status</span><b><i className="pay-status-dot" aria-hidden />Confirmed</b></div>
       <div className="line"><span>Network</span><b>{checkoutNetworkLabel(paid.cluster)}</b></div>
-      <div className="line"><span>Tx</span><b className="mono">{paid.signature ? shortAddr(paid.signature) : "—"}</b></div>
+      {paid.discountCode && paid.discountUsd ? (
+        <div className="line" data-testid="receipt-discount"><span>Code <span className="mono">{paid.discountCode}</span></span><b className="up">-{usd(paid.discountUsd, 2)}</b></div>
+      ) : null}
+      {paid.pointsUsed ? (
+        <div className="line pts-line" data-testid="receipt-points"><span>Points ({formatPoints(paid.pointsUsed)})</span><b>-{usd(paid.pointsUsd ?? paid.pointsUsed / 100, 2)}</b></div>
+      ) : null}
+      {paid.pointsEarned ? (
+        <div className="line pts-line" data-testid="receipt-earned"><span>Points earned</span><b>+{formatPoints(paid.pointsEarned)}</b></div>
+      ) : null}
+      {paid.code ? (
+        <div className="line" data-testid="receipt-code"><span>Claim code</span><b className="mono">{paid.code}</b></div>
+      ) : (
+        <div className="line"><span>Tx</span><b className="mono">{paid.signature ? shortAddr(paid.signature) : "—"}</b></div>
+      )}
       {mint && <div className="line" data-testid="knight-mint"><span>Knight</span><b>{mint}</b></div>}
       {explorer && (
         <a className="btn btn-fire" style={{ width: "100%", marginTop: 18 }} href={explorer} target="_blank" rel="noreferrer" data-testid="view-explorer">
@@ -440,17 +570,141 @@ function PayReceipt({ paid, tierName, knightName, chain, mainnet }: { paid: Paid
   );
 }
 
-function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName }: {
+type PointsProps = { show: boolean; balance: number; on: boolean; setOn: (v: boolean) => void };
+
+/** Checkout points: the dotted star, the balance and a "Use points" switch. Points cover up to 50% after any code. */
+function PointsBox({ balance, on, used, pulse, disabled, onToggle, earn }: { balance: number; on: boolean; used: number; pulse: number; disabled: boolean; onToggle: (v: boolean) => void; earn: number }) {
+  const has = balance > 0;
+  return (
+    <div className={"pts-box" + (on && used > 0 ? " on" : "")} data-testid="points-box" data-state={on && used > 0 ? "applied" : has ? "available" : "empty"}>
+      <DotStar size={34} cols={11} pulse={pulse} dim={!has} />
+      <div className="pts-txt">
+        <b data-testid="points-box-balance">{formatPoints(balance)} pts <span className="mute" style={{ fontWeight: 400 }}>({pointsUsdText(balance)})</span></b>
+        <span data-testid="points-box-note">{on && used > 0 ? formatPoints(used) + " pts off this order" : has ? "Covers up to 50% of the order. Stacks with codes." : earn > 0 ? "This order earns " + formatPoints(earn) + " pts." : "Earn 10% back on every account."}</span>
+      </div>
+      <label className="pts-switch">
+        <input type="checkbox" role="switch" checked={on && has} disabled={disabled || !has} onChange={(e) => onToggle(e.target.checked)} data-testid="points-toggle" aria-label="Use points" />
+        <u />
+        <span>Use points</span>
+      </label>
+    </div>
+  );
+}
+
+type CodeProps = {
+  show: boolean;
+  applied: CodeCheck | null;
+  tier: TierId;
+  quantity: number;
+  onApply: (c: CodeCheck) => void;
+  onRemove: () => void;
+  busy: boolean;
+  /** Claim step shown on the button while the knight mint runs. */
+  busyText?: string;
+  error: string | null;
+};
+
+/** "Have a code?" on every paid tier. Apply validates with POST /claim/check and opens nothing. */
+function CodeBox({ applied, tier, quantity, onApply, onRemove, busy, error, signedIn, disabled }: Omit<CodeProps, "show"> & { signedIn: boolean; disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  // A redeem that failed after Apply (code ran out meanwhile) clears the applied code; reopen so the error shows.
+  useEffect(() => {
+    if (error) setOpen(true);
+  }, [error]);
+  async function apply(ev?: FormEvent) {
+    ev?.preventDefault();
+    const code = normaliseCode(value);
+    if (!code) {
+      setErr("Enter a code.");
+      return;
+    }
+    setChecking(true);
+    setErr(null);
+    try {
+      const out = await api.checkCode(code, tier, quantity);
+      onApply(out);
+      setValue("");
+    } catch (e) {
+      setErr(codeErrorText(e));
+    } finally {
+      setChecking(false);
+    }
+  }
+  const shown = err ?? error;
+  if (applied) {
+    return (
+      <div className="code-box applied" data-testid="code-box" data-state="applied">
+        <div className="code-ok" data-testid="code-applied">
+          <Check />{" "}
+          {isDiscountCode(applied)
+            ? <span data-testid="code-applied-text">Code <b className="mono">{applied.code}</b> applied: {discountSummary(applied)}.</span>
+            : <span data-testid="code-applied-text">Code <b className="mono">{applied.code}</b> applied: your Squire challenge is free.</span>}
+        </div>
+        <button type="button" className="code-link" onClick={() => { onRemove(); setOpen(false); }} disabled={busy || disabled} data-testid="code-remove">Remove</button>
+      </div>
+    );
+  }
+  if (!open && !shown) {
+    return (
+      <div className="code-box" data-testid="code-box" data-state="closed">
+        <button type="button" className="code-link" onClick={() => setOpen(true)} disabled={disabled} data-testid="code-open">Have a code?</button>
+      </div>
+    );
+  }
+  return (
+    <div className="code-box" data-testid="code-box" data-state={shown ? "error" : "open"}>
+      <form className="code-row" onSubmit={(e) => void apply(e)}>
+        <input
+          value={value}
+          onChange={(e) => { setValue(e.target.value); setErr(null); }}
+          placeholder="Enter code"
+          aria-label="Code"
+          autoCapitalize="characters"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={32}
+          disabled={checking || busy || disabled}
+          aria-invalid={shown ? true : undefined}
+          data-testid="code-input"
+        />
+        <button type="submit" className="btn btn-ghost btn-sm" disabled={checking || busy || disabled || !signedIn || !value.trim()} data-testid="code-apply">
+          {checking ? "Checking..." : "Apply"}
+        </button>
+      </form>
+      {!signedIn && <div className="mute note" data-testid="code-signin">Sign in to use a code.</div>}
+      {shown && <div className="dn note code-error" role="alert" data-testid="code-error">{shown}</div>}
+    </div>
+  );
+}
+
+function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName, quantity, maxQuantity: maxQty, setQuantity, code, points }: {
   chosen: TierSpec | undefined; name: string; setName: (s: string) => void; agree: boolean; setAgree: (b: boolean) => void; onPay: () => void;
   buy: ReturnType<typeof usePurchase>; done: boolean; walletName?: string; address?: string; signedIn: boolean; chain: unknown; mainnet?: boolean;
-  paid: PaidCheckout | null; tierName?: string; knightName: string;
+  paid: PaidCheckout | null; tierName?: string; knightName: string; quantity: number; maxQuantity: number; setQuantity: (n: number) => void;
+  code: CodeProps;
+  points: PointsProps;
 }) {
   const [revealed, setRevealed] = useState(false);
   useEffect(() => {
     if (!done) setRevealed(false);
   }, [done]);
-  const fee = buy.quote?.amountUsd ?? chosen?.fee ?? 0;
-  const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done;
+  // The server's quote wins, but only while it is for the quantity on screen (a failed try can leave an old quote).
+  const quoted = buy.quote && (buy.quote.quantity ?? 1) === quantity ? buy.quote.amountUsd : undefined;
+  const applied = code.show ? code.applied : null;
+  const codeApplied = Boolean(applied && !isDiscountCode(applied)); // free Squire code
+  const discount = isDiscountCode(applied) && applied.quantity === quantity ? applied : null;
+  const afterCode = codeApplied ? 0 : discount ? discount.totalUsd : chosen ? totalUsd(chosen.fee, quantity) : 0;
+  // Points come off after the code, capped at 50% (the server clamps the same way and its quote wins).
+  const pp = previewPoints(afterCode, points.balance, points.show && points.on && !codeApplied && !done);
+  const quoteFits = buy.quote && Boolean(buy.quote.pointsUsed) === pp.pointsUsed > 0 ? quoted : undefined;
+  const fee = codeApplied ? 0 : quoteFits ?? pp.totalUsd;
+  const [pulse, setPulse] = useState(0);
+  const lockQty = done || buy.busy || codeApplied || code.busy;
+  const lockAll = done || buy.busy || code.busy;
+  const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done && !code.busy;
   const confirming = showConfirmingSpinner(buy.step, done, revealed);
   return (
     <CheckoutTransition className="panel co" data-testid="pay-panel" confirmed={done} onReveal={() => setRevealed(true)}>
@@ -472,17 +726,35 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
               <label className="nm-field">
                 <span className="lbl">Name your knight</span>
                 <span className="nm-row">
-                  <input value={name} maxLength={24} onChange={(e) => setName(e.target.value)} disabled={done || buy.busy} data-testid="knight-name" />
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setName(randomKnightName())} disabled={done || buy.busy} aria-label="Random name">Roll</button>
+                  <input value={name} maxLength={24} onChange={(e) => setName(e.target.value)} disabled={lockAll} data-testid="knight-name" />
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setName(randomKnightName())} disabled={lockAll} aria-label="Random name">Roll</button>
                 </span>
               </label>
-              <div className="line"><span>{chosen.name} Trial · {usd(chosen.accountSize / 1000)}k</span><b>{usd(chosen.fee, 2)}</b></div>
-              <div className="line"><span>Network fee</span><b>~$0.01 in SOL</b></div>
-              <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b>{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>USDC</span></b></div>
-              <div className="line"><span>You receive</span><b>{usd(chosen.accountSize / 1000)}k challenge account</b></div>
+              <div className="line qty-line" data-testid="qty-line">
+                <span>Accounts <span className="mute" style={{ fontSize: 12 }}>{codeApplied ? "(a code opens 1 account)" : `(max ${maxQty < MAX_PER_CHECKOUT ? `${maxQty} for you` : MAX_PER_CHECKOUT})`}</span></span>
+                <span className="qty-step" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+                  <button type="button" className="btn btn-ghost btn-sm" aria-label="One fewer account" onClick={() => setQuantity(quantity - 1)} disabled={lockQty || quantity <= 1} data-testid="qty-minus">−</button>
+                  <b className="mono" data-testid="qty-value" aria-live="polite" style={{ minWidth: 20, textAlign: "center" }}>{quantity}</b>
+                  <button type="button" className="btn btn-ghost btn-sm" aria-label="One more account" onClick={() => setQuantity(quantity + 1)} disabled={lockQty || quantity >= maxQty} data-testid="qty-plus">+</button>
+                </span>
+              </div>
+              <div className="line"><span>{quantityLabel(`${chosen.name} Trial`, quantity)} · {usd(chosen.accountSize / 1000)}k</span><b data-testid="line-price">{codeApplied ? <><s className="mute" style={{ fontWeight: 400, marginRight: 6 }}>{usd(chosen.fee, 2)}</s>{usd(0, 2)}</> : usd(chosen.fee * quantity, 2)}</b></div>
+              {pp.pointsUsed > 0 && <div className="line pts-line" data-testid="points-line"><span>Points <span className="mute">({formatPoints(pp.pointsUsed)})</span></span><b>-{usd(pp.pointsUsd, 2)}</b></div>}
+              {discount && <div className="line" data-testid="discount-line"><span>Code <span className="mono">{discount.code}</span></span><b className="up">-{usd(discount.discountUsd, 2)}</b></div>}
+              <div className="line"><span>Network fee</span><b data-testid="network-fee">{codeApplied ? "Network fee + knight rent in SOL" : "~$0.01 in SOL"}</b></div>
+              <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b data-testid="pay-total">{(codeApplied || discount || pp.pointsUsed > 0) && <s className="mute" style={{ fontSize: 14, fontWeight: 400, marginRight: 6 }} data-testid="list-struck">{usd(discount ? discount.listUsd : chosen.fee, 2)}</s>}{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>{codeApplied ? "with code" : "USDC"}</span></b></div>
+              <div className="line"><span>You receive</span><b>{quantity > 1 ? `${quantity} × ${usd(chosen.accountSize / 1000)}k challenge accounts` : `${usd(chosen.accountSize / 1000)}k challenge account`}</b></div>
+              {points.show && !codeApplied && earnFor(fee) > 0 && <div className="line pts-line" data-testid="points-earn-line"><span>Points you earn</span><b>+{formatPoints(earnFor(fee))}</b></div>}
             </>
           ) : (
             <p className="mute" style={{ margin: "6px 0 18px" }}>Pick a trial above. Fees are paid in USDC; your challenge account opens once the payment confirms.</p>
+          )}
+          {code.show && chosen && (
+            <CodeBox applied={applied} tier={code.tier} quantity={quantity} onApply={code.onApply} onRemove={code.onRemove} busy={code.busy} error={code.error} signedIn={signedIn} disabled={done || buy.busy} />
+          )}
+          {points.show && chosen && (
+            <PointsBox balance={points.balance} on={points.on} used={pp.pointsUsed} pulse={pulse} disabled={lockAll}
+              onToggle={(v) => { points.setOn(v); if (v) setPulse((n) => n + 1); }} earn={earnFor(fee)} />
           )}
           <label className="cb">
             <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} data-testid="agree" />
@@ -490,19 +762,20 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
             <span>I accept the Terms and understand this is a simulated account.</span>
           </label>
           <button className={`btn btn-fire${confirming ? " is-confirming" : ""}`} style={{ width: "100%" }} disabled={!can} onClick={onPay} data-testid="pay-btn" aria-busy={confirming || undefined}>
-            {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : buy.busy ? STEP_TEXT[buy.step] : done ? "Paid" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
+            {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : code.busy ? code.busyText ?? "Claiming..." : buy.busy ? STEP_TEXT[buy.step] : done ? (paid?.code ? "Claimed" : "Paid") : codeApplied ? "Claim free Squire" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
           </button>
-          <PayNotes chain={chain} mainnet={mainnet} />
-          {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in (email or wallet) to pay.</div>}
-          {buy.error && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{buy.error}</div>}
+          {!codeApplied && !(done && paid?.code) && <PayNotes chain={chain} mainnet={mainnet} />}
+          {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in (email or wallet) to {codeApplied ? "claim" : "pay"}.</div>}
+          {buy.error && !codeApplied && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{buy.error}</div>}
         </>
       )}
     </CheckoutTransition>
   );
 }
 
-function Reveal({ tier, minted, rules, name, spec }: { tier: TierId | undefined; minted: { challengeId: string; tier: TierId; name: string } | null; rules: Rules; name: string; spec: TierSpec | undefined }) {
-  const level = (tier && tier !== "demo" ? lvl(tier) : 1) as KnightLevel;
+function Reveal({ tier, minted, rules, name, spec }: { tier: TierId | undefined; minted: { challengeId: string; tier: TierId; name: string; count: number } | null; rules: Rules; name: string; spec: TierSpec | undefined }) {
+  const level = tier && tier !== "demo" ? lvl(tier) : 1;
+  const shownTier = tier && tier !== "demo" ? tierTitle(tier) : "Squire";
   const t = tier && tier !== "demo" ? rules.tiers[tier] : undefined;
   const [copied, setCopied] = useState(false);
   const shown = minted ? minted.name : name;
@@ -520,7 +793,7 @@ function Reveal({ tier, minted, rules, name, spec }: { tier: TierId | undefined;
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <div>
           <div className="lbl">Step 3</div>
-          <h2 className="pt" style={{ marginTop: 6 }}>{minted ? "Your knight awakens." : "Your knight awaits."}</h2>
+          <h2 className="pt" style={{ marginTop: 6 }}>{minted ? (minted.count > 1 ? `Your ${minted.count} knights awaken.` : "Your knight awakens.") : "Your knight awaits."}</h2>
         </div>
         <span className="slot-tag" style={{ position: "static" }}>{minted ? "REVEAL" : "PREVIEW"}</span>
       </div>
@@ -537,17 +810,19 @@ function Reveal({ tier, minted, rules, name, spec }: { tier: TierId | undefined;
               <div className="mono dim" style={{ fontSize: 11 }}>{minted?.challengeId ? `#${minted.challengeId.slice(-6)}` : "UNMINTED"}</div>
               <div style={{ fontSize: 26, fontWeight: 600, letterSpacing: "-.04em" }} data-testid="reveal-name">{shown || "Sir Unnamed"}</div>
             </div>
-            <span className="st active">{LEVELS[level - 1]!.name}</span>
+            <span className="st active">{shownTier}</span>
           </div>
           <div className="traits">
-            <div className="trait rare"><span>Tier</span><b>{LEVELS[level - 1]!.name}</b></div>
+            <div className="trait rare"><span>Tier</span><b>{shownTier}</b></div>
             <div className="trait"><span>Account</span><b>{(minted ? t : spec) ? usd((t ?? spec)!.accountSize) : "-"}</b></div>
             <div className="trait"><span>Rules</span><b>{pct(rules.common.profitTargetPct, 0)} / {pct(rules.common.dailyLossPct, 0)} / {pct(rules.common.maxDrawdownPct, 0)}</b></div>
             <div className="trait"><span>Status</span><b>{minted ? "Active" : "Waiting for payment"}</b></div>
           </div>
           <div className="rb">
             <button className="btn btn-ghost btn-sm" onClick={() => void share()} disabled={!minted}>{copied ? "Copied" : "Share"}</button>
-            {minted && minted.challengeId ? (
+            {minted && minted.count > 1 ? (
+              <Link className="btn btn-fire btn-sm" style={{ flex: 1 }} to="/barracks" data-testid="enter-battle">See all {minted.count} in Barracks</Link>
+            ) : minted && minted.challengeId ? (
               <Link className="btn btn-fire btn-sm" style={{ flex: 1 }} to={`/terminal/${minted.challengeId}`} data-testid="enter-battle">Enter battle</Link>
             ) : (
               <span className="btn btn-fire btn-sm" style={{ flex: 1, opacity: 0.4 }}>Enter battle</span>

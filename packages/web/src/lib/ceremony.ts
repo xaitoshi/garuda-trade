@@ -13,24 +13,39 @@ export interface Ceremony {
   seenAt?: number;
 }
 
-export type ArtLevel = 1 | 2 | 3 | 4;
+export type ArtLevel = 1 | 2 | 3 | 4 | "pixel";
 
-const NAME: Record<string, string> = { none: "Unsworn", demo: "Demo", squire: "Squire", knight: "Knight", paladin: "Paladin", ascended: "Ascended" };
+const NAME: Record<string, string> = { none: "Unsworn", demo: "Demo", pixel_knight: "Pixel Knight", squire: "Squire", knight: "Knight", paladin: "Paladin", ascended: "Ascended" };
 
 export function tierName(tier: string): string {
   return NAME[tier] ?? tier;
 }
 
+/** Art file key. Pixel Knight is "pixel", not Squire's 1. Demo and unknown tiers still use 1. */
 export function artLevel(tier: string): ArtLevel {
+  if (tier === "pixel_knight") return "pixel";
   if (tier === "knight") return 2;
   if (tier === "paladin") return 3;
   if (tier === "ascended") return 4;
   return 1;
 }
 
+export function ceremonyArtSrc(tier: string, state: "active" | "victory"): string {
+  return `/art/knights/${tier === "none" ? 1 : artLevel(tier)}-${state}.png`;
+}
+
+/** Leaderboard and public profile. Pixel Knight does not scale, so it has no Lv.n. */
+export function publicTierLabel(tier: string, level?: number | null): string {
+  if (tier === "pixel_knight") return "Pixel Knight";
+  return `${tier}${level ? ` Lv.${level}` : ""}`;
+}
+
 export function ceremonyCopy(c: Ceremony): { eyebrow: string; from: string; to: string } {
   if (c.kind === "unlock") return { eyebrow: "Sworn", from: "Unsworn", to: "Squire" };
-  if (c.kind === "funded") return { eyebrow: "Funded", from: `${tierName(c.fromTier)} challenge`, to: `${tierName(c.toTier)} Lv.${c.toLevel}` };
+  if (c.kind === "funded") {
+    const to = c.toTier === "pixel_knight" ? "Funded Pixel Knight" : `${tierName(c.toTier)} Lv.${c.toLevel}`;
+    return { eyebrow: "Funded", from: `${tierName(c.fromTier)} challenge`, to };
+  }
   const graduated = c.fromTier !== c.toTier;
   return {
     eyebrow: graduated ? "Graduation" : "Level up",

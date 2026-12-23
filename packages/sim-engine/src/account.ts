@@ -24,7 +24,7 @@ export class SimAccount {
   readonly orders = new Map<string, Order>();
   readonly fills: Fill[] = [];
   readonly fundingPayments: FundingPayment[] = [];
-  /** Payout sweeps and reversals, and funded level-ups: the only non-trading balance changes. Append-only. */
+  /** Payout sweeps and reversals, funded level-ups, and trade corrections. Append-only. */
   readonly adjustments: BalanceAdjustment[] = [];
   /** Latest mark price per symbol. */
   readonly marks = new Map<string, number>();
@@ -105,10 +105,12 @@ export class SimAccount {
     return this.adjustments.some((a) => a.id === id);
   }
 
-  /** Net USD swept out of the account by payouts (sweeps minus reversals). */
+  /** Net USD swept out of the account by payouts (sweeps minus reversals). A trade correction is not a payout. */
   payoutsSwept(): number {
     let n = 0;
-    for (const a of this.adjustments) if (a.kind !== "level_up") n -= a.amount;
+    for (const a of this.adjustments) {
+      if (a.kind === "payout_sweep" || a.kind === "payout_reversal") n -= a.amount;
+    }
     return n;
   }
 

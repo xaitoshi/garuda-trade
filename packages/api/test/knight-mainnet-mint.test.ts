@@ -136,6 +136,7 @@ describe("mainnet knight mint", () => {
       order({ id: "ord_fail", status: "fulfilled", knightMint: "failed", knightId: "pred_ord_fail" }),
       order({ id: "ord_pend", status: "pending" }),
       order({ id: "ord_knight", status: "fulfilled", tier: "knight", knightId: "kn_x" }),
+      order({ id: "ord_pixel", status: "fulfilled", tier: "pixel_knight", knightId: "kn_px" }),
     ];
     let calls = 0;
     const dry = await runKnightBackfill({
@@ -149,7 +150,7 @@ describe("mainnet knight mint", () => {
     });
     expect(calls).toBe(0);
     expect(dry.dryRun).toBe(true);
-    if (dry.dryRun) expect(dry.planned.map((p) => p.orderId).sort()).toEqual(["ord_fail", "ord_miss"]);
+    if (dry.dryRun) expect(dry.planned.map((p) => p.orderId).sort()).toEqual(["ord_fail", "ord_miss", "ord_pixel"]);
     const live = await runKnightBackfill({
       orders,
       dryRun: false,
@@ -159,7 +160,7 @@ describe("mainnet knight mint", () => {
         return { asset: `asset_${o.id}` };
       },
     });
-    expect(calls).toBe(2);
-    expect(live).toMatchObject({ dryRun: false, minted: ["ord_miss", "ord_fail"], failed: [] });
+    expect(calls).toBe(3);
+    expect(live).toMatchObject({ dryRun: false, minted: ["ord_miss", "ord_fail", "ord_pixel"], failed: [] });
   });
 });

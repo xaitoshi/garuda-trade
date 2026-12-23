@@ -38,6 +38,38 @@ describe("backtest rules", () => {
     expect(result.rules.find((r) => r.id === "min_trading_days")?.at).toBeTypeOf("number");
   });
 
+  it("lets Pixel Knight pass when one day is all of the profit", () => {
+    const candles: CandleBar[] = [];
+    const orders = [];
+    const moves = [40, 0, 0];
+    for (let day = 1; day <= 3; day++) {
+      const open = Date.UTC(2026, 0, day, 10);
+      const close = Date.UTC(2026, 0, day, 14);
+      candles.push(bar(open, 100), bar(close, 100 + moves[day - 1]!));
+      orders.push({ ts: open - 1, side: "buy" as const, size: 10, type: "market" as const });
+      orders.push({ ts: open, side: "sell" as const, size: 10, type: "market" as const, reduceOnly: true });
+    }
+    const pixel = run({ candles, orders, tier: "pixel_knight" });
+    expect(pixel.rules.find((r) => r.id === "profit_target")?.passed).toBe(true);
+    expect(pixel.rules.find((r) => r.id === "best_day")?.passed).toBe(true);
+    expect(pixel.passed).toBe(true);
+
+    const squireMoves = [80, 0, 0];
+    const squireCandles: CandleBar[] = [];
+    const squireOrders = [];
+    for (let day = 1; day <= 3; day++) {
+      const open = Date.UTC(2026, 0, day, 10);
+      const close = Date.UTC(2026, 0, day, 14);
+      squireCandles.push(bar(open, 100), bar(close, 100 + squireMoves[day - 1]!));
+      squireOrders.push({ ts: open - 1, side: "buy" as const, size: 10, type: "market" as const });
+      squireOrders.push({ ts: open, side: "sell" as const, size: 10, type: "market" as const, reduceOnly: true });
+    }
+    const squire = run({ candles: squireCandles, orders: squireOrders, tier: "squire" });
+    expect(squire.rules.find((r) => r.id === "profit_target")?.passed).toBe(true);
+    expect(squire.rules.find((r) => r.id === "best_day")?.passed).toBe(false);
+    expect(squire.passed).toBe(false);
+  });
+
   it("fails the best-day rule when one day is more than half of profitable days", () => {
     const candles: CandleBar[] = [];
     const orders = [];
@@ -93,7 +125,7 @@ describe("backtest rules", () => {
     expect(result.passed).toBe(false);
   });
 
-  it("fails daily loss when an adverse wick touches the 3% floor, and records when", () => {
+  it("locks daily loss when an adverse wick touches the 3% floor, and records when", () => {
     const t0 = Date.UTC(2026, 0, 1, 10);
     const t1 = t0 + 3_600_000;
     const result = run({
@@ -104,7 +136,7 @@ describe("backtest rules", () => {
     expect(daily.passed).toBe(false);
     expect(daily.at).toBe(t1);
     expect(result.rules.find((r) => r.id === "max_drawdown")?.passed).toBe(true);
-    expect(result.status).toBe("wounded");
+    expect(result.status).toBe("active");
     expect(result.passed).toBe(false);
   });
 

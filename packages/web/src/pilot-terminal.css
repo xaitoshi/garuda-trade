@@ -14,8 +14,8 @@
 :root main .lev-wrap{position:relative}
 :root main .lev-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;min-width:60px;padding:0 10px;border:1px solid var(--edge-strong);border-radius:8px;background:#ffffff05;color:#eee;font-size:12px;font-variant-numeric:tabular-nums}
 :root main .lev-btn:hover{background:#ffffff10;border-color:#ffffff40}
-:root main .lev-btn svg{transition:transform var(--motion-fast) var(--motion-ease)}
-:root main .lev-btn[aria-expanded=true] svg{transform:rotate(90deg)}
+:root main .lev-btn svg.lev-chevron{transition:transform var(--motion-fast) var(--motion-ease)}
+:root main .lev-btn[aria-expanded=true] svg.lev-chevron{transform:rotate(90deg)}
 :root main .lev-pop{position:absolute;z-index:20;right:0;top:calc(100% + 8px);width:260px;display:grid;gap:12px;padding:14px;border:1px solid var(--edge);border-radius:12px;background:var(--neutral-dropdown);box-shadow:0 16px 48px #0008;animation:pilot-pop 220ms var(--motion-ease) both}
 :root main .lev-pop .ticks{margin:0;padding:0 4px;display:flex;justify-content:space-between}
 :root main .tk .inp{min-height:44px;margin:0}
@@ -27,6 +27,13 @@
 :root main .tk-submit{width:100%;min-height:47px;border-radius:var(--r-control);font-size:13px;font-weight:600}
 :root main .tk .est{grid-template-columns:1fr;gap:10px;margin-top:2px;padding-top:16px;border-top:1px solid #ffffff09}
 :root main .tk .est small{font-size:11px;color:#8b8e98}
+:root main .tk .two.brackets{align-items:start}
+:root main .tk .bracket{display:flex;flex-direction:column;gap:4px;min-width:0;container-type:inline-size}
+:root main .tk .bracket-pnl{font-size:12px;font-weight:600;font-variant-numeric:tabular-nums;line-height:1.25;padding-left:2px}
+:root main .tk .bracket-pnl .pct{display:none}
+@container (min-width: 148px) {
+  :root main .tk .bracket-pnl .pct{display:inline}
+}
 
 /* ---------- market strip button (token, symbol, leverage, chevron) ---------- */
 :root main .mkt-btn{display:inline-flex;align-items:center;gap:10px;height:44px;padding:0 10px 0 6px;border-radius:12px;color:#f1f1f4}
@@ -78,6 +85,12 @@
 :root main.pg-terminal .cc{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 :root main.pg-terminal .cc .chart{flex:1;display:flex;min-height:0;padding:6px 8px 8px;overflow:hidden}
 :root main.pg-terminal .cc .chart-host{flex:1;height:100%!important;min-height:0;width:100%}
+/* Header toggle. Stays in the timeframe row when the book is closed, so it can be opened again. */
+:root main.pg-terminal .tf .book-tog{flex:none;align-self:center;margin-left:12px;height:28px;padding:0 10px;border:1px solid var(--edge-strong);border-radius:8px;background:#ffffff08;color:#f4f4f5;font-size:12px;font-weight:500}
+:root main.pg-terminal .tf .book-tog.on{border-color:#ffffff40;background:#ffffff12}
+:root main.pg-terminal .tf .book-tog:not(.on){border-color:#ffffff55}
+:root main.pg-terminal .tf .book-tog:hover{background:#ffffff14;color:#fff}
+:root main.pg-terminal .tf .book-tog:focus-visible{outline:2px solid #fff;outline-offset:2px}
 :root main.pg-terminal .cc .ph{gap:16px}
 :root main.pg-terminal .tf{gap:2px}
 
@@ -123,6 +136,8 @@
   :root main.pg-terminal .cc .ohlc{padding:4px 12px;font-size:10px;flex-wrap:wrap;gap:4px 10px}
   :root main.pg-terminal .cc .chart{min-height:0;height:clamp(240px,40dvh,360px);padding:4px}
   :root main.pg-terminal .cc .chart-host{min-height:0}
+  /* The library follows the host. Pin the host to the clamped chart so a 440px canvas cannot spill out of it. */
+  :root main.pg-terminal:not(.is-desk) .cc .chart-wrap,:root main.pg-terminal:not(.is-desk) .cc .chart-host{height:100%!important;min-height:0!important;max-height:100%}
   :root main.pg-terminal .hudrow{grid-template-columns:1fr 1fr;gap:10px}
   :root main.pg-terminal .hud{padding:14px}
   :root main.pg-terminal .hud-big{font-size:24px}
@@ -147,6 +162,8 @@
 @media(min-width:821px){:root main.pg-terminal .cc .tf-m{display:none}}
 @media(min-width:1181px){
   :root main.pg-terminal .t-grid{grid-template-columns:minmax(0,1fr) 270px 360px}
+  /* Closing the book drops that middle track. A leftover 270px column would squeeze the ticket. */
+  :root main.pg-terminal .t-grid[data-book=closed]{grid-template-columns:minmax(0,1fr) 360px}
 }
 
 /* favourites row and market stats, as in PilotBot */
@@ -177,6 +194,9 @@
 /* order book and recent trades */
 :root main .bookp{display:flex;flex-direction:column;min-width:0;overflow:hidden}
 :root main .bookp .bk-tabs{margin:0;padding:0 12px 0 16px;align-items:center}
+:root main .bookp .bk-tabs .bk-hide{margin-left:auto;display:grid;place-items:center;width:28px;height:28px;margin-bottom:6px;padding:0;border-radius:8px;color:#9a9ca6}
+:root main .bookp .bk-tabs .bk-hide:hover{background:#ffffff10;color:#fff}
+:root main .bookp .bk-tabs .bk-hide:focus-visible{outline:2px solid #fff;outline-offset:2px}
 :root main .bk{display:flex;flex-direction:column;flex:1;min-height:0;font-variant-numeric:tabular-nums;font-size:12px}
 :root main .bk-hd,:root main .bk-row,:root main .bk-tr{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:8px;padding:0 16px}
 :root main .bk-hd{padding-top:10px;padding-bottom:6px;font-size:10px;color:#787d88}
@@ -230,6 +250,13 @@
 
 /* resting orders on the chart: a tag on the left, a dashed line across, drag to re-price, x to cancel */
 :root main .chart-wrap{width:100%;min-width:0}
+:root main .chart-theme-layer{position:absolute;left:0;top:0;pointer-events:none;z-index:1;visibility:hidden}
+:root main .chart-ascii-head{position:absolute;left:50%;top:34px;transform:translateX(-50%);z-index:5;pointer-events:none;display:flex;align-items:baseline;gap:10px;padding:4px 10px;border-radius:6px;background:#09090bf2;color:#a1a1aa;font:11px ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.02em;white-space:nowrap;max-width:calc(100% - 24px)}
+:root main .chart-ascii-head b{color:#f4f4f5;font-weight:600;font-variant-numeric:tabular-nums}
+:root main .chart-ascii-head em{font-style:normal;font-weight:600}
+:root main .chart-ascii-head em.up{color:#4ade80}
+:root main .chart-ascii-head em.dn{color:#f87171}
+:root main .chart-ascii-tip{position:absolute;z-index:5;pointer-events:none;padding:4px 8px;border-radius:4px;background:#18181b;border:1px solid #3f3f46;color:#e4e4e7;font:11px ui-monospace,SFMono-Regular,Menlo,monospace;white-space:nowrap}
 :root main .chart-orders{position:absolute;inset:0 64px 26px 0;pointer-events:none;overflow:hidden;z-index:3}
 :root main .chart-orders .co{position:absolute;left:0;right:0;top:0;height:0;--c:#c9cbd2}
 :root main .chart-orders .co.buy{--c:#3ddc97}
@@ -239,6 +266,10 @@
 :root main .chart-orders .co-tag{position:absolute;left:8px;top:0;transform:translateY(-50%);display:inline-flex;align-items:center;gap:7px;height:22px;padding:0 4px 0 8px;border-radius:6px;
   background:#0d0e10;border:1px solid var(--c);color:var(--c);font-size:11px;font-weight:600;white-space:nowrap;pointer-events:auto;box-shadow:0 4px 14px #000a;user-select:none;touch-action:none}
 :root main .chart-orders .co-tag b{color:#f4f4f5;font-weight:600;font-variant-numeric:tabular-nums}
+:root main .chart-orders .co-pnl{font-variant-numeric:tabular-nums;font-weight:600}
+:root main .chart-orders .co-pnl.up{color:#3ddc97}
+:root main .chart-orders .co-pnl.dn{color:#ff5f6d}
+:root main .chart-orders .co.dragging .co-pnl{color:#0b0b0c}
 :root main .chart-orders .co.movable .co-tag{cursor:ns-resize}
 :root main .chart-orders .co.dragging .co-tag{background:var(--c);color:#0b0b0c}
 :root main .chart-orders .co.dragging .co-tag b{color:#0b0b0c}
@@ -247,6 +278,8 @@
 :root main .chart-orders .co-tag button{display:grid;place-items:center;width:18px;height:18px;padding:0;border:0;border-radius:4px;background:transparent;color:inherit;cursor:pointer}
 :root main .chart-orders .co-tag button:hover{background:#ffffff18}
 :root main .chart-err{margin:6px 12px 0;padding:8px 10px;border-radius:8px;background:#ff5f6d1a;color:#ff8a94;font-size:12px}
+:root main .chart-toast{margin:6px 12px 0;padding:8px 10px;border-radius:8px;background:#ff5f6d1a;color:#ff8a94;font-size:12px}
+:root main .chart-toast.ok{background:#3ddc971a;color:#3ddc97}
 :root main .bk-row.pick{cursor:pointer}
 :root main .bk-row.pick:hover{background:#ffffff08}
 
@@ -297,7 +330,7 @@
   :root main.pg-terminal .pos-tbl td[data-label]::before{content:attr(data-label);color:#7d808a;font-size:11px;font-weight:400}
   :root main.pg-terminal .pos-tbl td.c-mkt{grid-column:1/-1;flex-direction:row;align-items:center}
   :root main.pg-terminal .pos-tbl td.c-acts{grid-column:1/-1}
-  :root main.pg-terminal .pos-tbl .pos-acts{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:8px;width:100%}
+  :root main.pg-terminal .pos-tbl .pos-acts{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr;gap:8px;width:100%}
   :root main.pg-terminal .pos-tbl .pos-acts .chip{height:36px;justify-content:center;border-radius:10px;font-size:13px}
   :root main.pg-terminal .pos-tbl td[colspan]{grid-column:auto}
   :root main.pg-terminal .pos-tbl tr.sub{padding:10px 14px;background:#ffffff03}
@@ -319,3 +352,98 @@
 :root main.pg-terminal .cc .px b{font-family:Inter,sans-serif;font-weight:600;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
 @media (min-width:821px){:root main.pg-terminal .cc .ph-l{display:flex;flex-wrap:nowrap;align-items:center;min-width:0;flex:1 1 auto}:root main.pg-terminal .cc .ph-l .mkt-stats{min-width:0}:root main.pg-terminal .cc .ph .tf-d{flex:none}}
 :root main.pg-terminal .cc .ph-l .mkt-btn{flex:none}:root main.pg-terminal .cc .ph-l .mkt-name{white-space:nowrap}
+
+/* Desktop: the stats strip (Mark, Bid, Ask, Funding 1h) sits on its own line under the market button and price, across
+   the whole header, so all four values are fully visible for every market. Phones (<=820px) keep the single scrolling row. */
+@media (min-width: 821px) {
+  :root main.pg-terminal:not(.is-desk) .cc .ph {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 18px;
+    row-gap: 12px;
+  }
+  :root main.pg-terminal:not(.is-desk) .cc .ph-l { display: contents; }
+  :root main.pg-terminal:not(.is-desk) .cc .ph-l .mkt-btn { grid-column: 1; grid-row: 1; justify-self: start; }
+  :root main.pg-terminal:not(.is-desk) .cc .ph-l .px { grid-column: 2; grid-row: 1; }
+  :root main.pg-terminal:not(.is-desk) .cc .ph .tf-d { grid-column: 4; grid-row: 1; justify-self: end; }
+  :root main.pg-terminal:not(.is-desk) .cc .ph-l .mkt-stats {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    min-width: 0;
+    overflow: visible;
+    padding: 10px 0 0;
+    border-left: 0;
+    border-top: 1px solid #ffffff12;
+    -webkit-mask-image: none;
+    mask-image: none;
+    gap: 32px;
+  }
+}
+
+/* Size field: base asset or USD. Sits where the symbol suffix was. Appended so the order-book
+   hide rules higher in this file stay a separate hunk. */
+:root main .tk .size-unit{display:inline-flex;flex:none;align-items:center;padding:2px;border:1px solid var(--edge-strong);border-radius:8px;background:#ffffff05}
+:root main .tk .size-unit button{height:28px;padding:0 8px;border:0;border-radius:6px;background:transparent;color:#8b8e98;font-size:12px;font-weight:500;line-height:1;white-space:nowrap}
+:root main .tk .size-unit button.on{background:#ffffff14;color:#f4f4f5}
+:root main .tk .size-unit button:hover{color:#fff}
+:root main .tk .size-unit button:focus-visible{outline:2px solid #fff;outline-offset:1px}
+:root main .tk .size-equiv{margin:-6px 2px 0;font-variant-numeric:tabular-nums}
+
+/* Evaluation profit target. Solid gold, tag on the right, not an order: no grip, no cancel, no drag.
+   Order tags stay on the left and paint above this line so a TP or SL can still be dragged. */
+:root main .chart-orders .co.target{z-index:1;--c:#e7c36a}
+:root main .chart-orders .co.target::before{border-top-style:solid;opacity:.95}
+:root main .chart-orders .co.target .co-tag{left:auto;right:8px;cursor:default}
+:root main .chart-orders .co:not(.target){z-index:2}
+/* Position chip sits on the entry line. TP and SL drag off it. The price line underneath stays the axis label. */
+:root main .chart-orders .co.pos{z-index:4;--c:#eeeef3}
+:root main .chart-orders .co.pos::before{display:none}
+:root main .chart-orders .co-tag button.co-arm{width:auto;min-width:22px;height:18px;padding:0 5px;border:1px solid currentColor;border-radius:4px;background:transparent;font-size:10px;font-weight:700;letter-spacing:.02em;cursor:ns-resize;touch-action:none}
+:root main .chart-orders .co-tag button.co-arm.tp{color:#f69f45}
+:root main .chart-orders .co-tag button.co-arm.sl{color:#ff5f6d}
+:root main .chart-orders .co-tag button.co-arm:hover{background:#ffffff18}
+:root main .chart-orders .co-tag button.co-act{width:18px;height:18px;border:1px solid #ffffff33;border-radius:4px;color:#eeeef3;font-size:12px;line-height:1;cursor:pointer}
+:root main .chart-orders .co-tag button.co-act:hover{background:#ffffff22;border-color:#ffffff66}
+:root main .chart-orders .co-tag button.co-act.close:hover{color:#ff8a94;border-color:#ff5f6d88}
+:root main .chart-orders .co-tag button.co-act:disabled{opacity:.55;cursor:default}
+:root main .chart-orders .co-spin{width:10px;height:10px;border:1.5px solid #ffffff55;border-top-color:#fff;border-radius:50%;animation:co-spin .6s linear infinite}
+@keyframes co-spin{to{transform:rotate(360deg)}}
+:root main .chart-orders .co-when{opacity:.8;font-weight:600}
+:root main .chart-orders .co.preview{z-index:5}
+:root main .chart-orders .co.preview .co-tag{pointer-events:none}
+:root main .chart-orders .co.preview.bad{--c:#ff5f6d}
+:root main .chart-orders .co.preview.bad::before{opacity:1}
+@media (hover:hover){
+  :root main .chart-orders .co-tag button.co-arm,
+  :root main .chart-orders .co-tag button.co-act{position:relative}
+  :root main .chart-orders .co-tag button.co-arm:hover::after,
+  :root main .chart-orders .co-tag button.co-act:hover::after{content:attr(data-hint);position:absolute;left:50%;bottom:calc(100% + 6px);transform:translateX(-50%);padding:4px 8px;border:1px solid #ffffff22;border-radius:6px;background:#1a1c20;color:#f4f4f5;font-size:11px;font-weight:600;letter-spacing:0;white-space:nowrap;pointer-events:none;z-index:6}
+}
+@media (pointer:coarse){
+  :root main .chart-orders .co-tag button.co-arm{min-width:36px;height:32px;font-size:12px}
+  :root main .chart-orders .co.pos .co-tag{height:32px}
+}
+/* Profit target outside the plot: the same gold chip, pinned to that edge, with no line across the candles. */
+:root main .chart-orders .co.target[data-placement="above"],
+:root main .chart-orders .co.target[data-placement="below"]{top:0;bottom:0;height:auto;transform:none}
+:root main .chart-orders .co.target[data-placement="above"]::before,
+:root main .chart-orders .co.target[data-placement="below"]::before{display:none}
+:root main .chart-orders .co.target[data-placement="above"] .co-tag{top:6px;transform:none}
+:root main .chart-orders .co.target[data-placement="below"] .co-tag{top:auto;bottom:6px;transform:none}
+:root main .chart-orders .co.target[data-placement="above"] .co-tag > span:first-child::before{content:"↑";margin-right:4px}
+:root main .chart-orders .co.target[data-placement="below"] .co-tag > span:first-child::before{content:"↓";margin-right:4px}
+
+/* Per-pair leverage lock. The chevron still rotates on its own; the lock icon stays upright.
+   The readout sits under the size rail, same note scale as the size-unit hint. */
+:root main .lev-btn.is-locked{border-color:#e7c36a66;color:#fff}
+:root main .lev-btn .lev-lock-ic{display:inline-flex;color:#e7c36a}
+:root main .lev-pop .lev-lock{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:32px;padding:0 10px;border:1px solid var(--edge-strong);border-radius:8px;background:#ffffff05;color:#eee;font-size:12px;font-weight:500}
+:root main .lev-pop .lev-lock:hover{background:#ffffff10;border-color:#ffffff40}
+:root main .lev-pop .lev-lock.on{border-color:#e7c36a88;color:#f6f1e4}
+:root main .lev-pop .lev-lock svg{flex:none}
+:root main .lev-pop .lev-lock-note{margin:0;font-size:12px;line-height:1.35;color:#9a9ca6}
+:root main .lev-pop.is-locked .rail{opacity:.55}
+:root main .lev-pop.is-locked .range{cursor:not-allowed}
+:root main .tk .lev-readout{margin:-2px 2px 0;font-variant-numeric:tabular-nums}

@@ -534,6 +534,7 @@ describe("launch HTTP routes", () => {
     const k = await app.inject({ method: "POST", url: "/purchases/challenge", headers: bearer(tok), payload: { tier: "knight" } });
     expect(k.statusCode).toBe(409);
     expect((await app.inject({ method: "GET", url: "/purchases/blockhash", headers: bearer(tok) })).json()).toEqual({ blockhash: "bh", lastValidBlockHeight: 1 });
+    // The public counter is the real count: one held slot, so 99 of 100 left.
     expect((await app.inject({ method: "GET", url: "/launch" })).json().squire).toMatchObject({ state: "open", left: 99 });
   });
 

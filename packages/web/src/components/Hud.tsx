@@ -83,7 +83,7 @@ export function HudTiles({ c }: { c: ChallengeState }) {
           <Tile label="Profit (cycle)" big={usd(r.profitLoss)} pctUsed={0} color="var(--fire)" rows={[["Equity", usd(r.equity)], ["Your split", "80%"]]} note="Funded: no target, keep the buffers" />
         )
       )}
-      <Tile label="Daily loss" big={usd(dailyUsed)} of={usd(r.dailyLossLimit)} pctUsed={dailyUsedPct * 100} color="var(--violet)" rows={[["Buffer", usd(Math.max(0, r.dailyRemaining))], ["Used", pct(dailyUsedPct, 0)]]} note={c.dailyLocked || r.dailyLocked ? `Daily lock · unlocks in ${hms(reset)}` : `Knight HP · resets in ${hms(reset)}`} />
+      <Tile label="Daily loss" big={usd(dailyUsed)} of={usd(r.dailyLossLimit)} pctUsed={dailyUsedPct * 100} color="var(--violet)" rows={[["Buffer", usd(Math.max(0, r.dailyRemaining))], ["Used", pct(dailyUsedPct, 0)], ["Reset", hms(reset)]]} note={c.dailyLocked || r.dailyLocked ? `Daily lock · unlocks in ${hms(reset)}` : `Knight HP · resets in ${hms(reset)} · 00:00 UTC`} />
       <Tile label="Max drawdown" big={usd(ddUsed)} of={usd(ddLimit)} pctUsed={ddUsedPct * 100} color="var(--violet2)" rows={[["Buffer", usd(Math.max(0, ddLimit - ddUsed))], ["Used", pct(ddUsedPct, 0)]]} note={`Armor · static from ${usd(r.startingBalance)}`} />
       <div className="hud">
         <div className="lbl">Account</div>

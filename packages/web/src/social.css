@@ -1,0 +1,223 @@
+/* Garuda Social (Phase 1). Light feed, dark profile, after /workspace/garuda-prop-social concept. */
+.so-root{--so-fire:#ff5f01;--so-up:#15803d;--so-down:#dc2626;min-height:100vh;padding-bottom:96px;font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-size:15px;line-height:1.4}
+.so-light{--so-bg:#f6f5f3;--so-panel:#fff;--so-ink:#0b0b0c;--so-mute:#77777a;--so-line:#e7e5e1;--so-check-ink:#fff;background:var(--so-bg);color:var(--so-ink)}
+.so-dark{--so-bg:#08090a;--so-panel:#121314;--so-ink:#f2f0ec;--so-mute:#8d8d90;--so-line:#26272a;--so-check-ink:#08090a;--so-up:#4ade80;--so-down:#f87171;background:var(--so-bg);color:var(--so-ink)}
+.so-root a{color:inherit;text-decoration:none}
+.so-col{max-width:600px;margin:0 auto;background:var(--so-panel);min-height:100vh;border-left:1px solid var(--so-line);border-right:1px solid var(--so-line)}
+.so-dark .so-col{background:var(--so-bg)}
+.so-top{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;position:sticky;top:0;background:inherit;z-index:2}
+.so-light .so-top{background:var(--so-panel)}
+.so-dark .so-top{background:var(--so-bg)}
+.so-brand{font-weight:700;font-size:18px;letter-spacing:-.3px}
+.so-top-right{display:flex;gap:12px;align-items:center}
+.so-icon{font-size:20px}
+.so-tabs{display:flex;border-bottom:1px solid var(--so-line)}
+.so-tabs button{flex:1;background:none;border:0;padding:12px 4px;color:var(--so-mute);font:inherit;font-weight:500;cursor:pointer;border-bottom:2px solid transparent}
+.so-tabs button.on{color:var(--so-ink);border-bottom-color:var(--so-fire);font-weight:600}
+.so-post{padding:14px 16px;border-bottom:1px solid var(--so-line)}
+.so-post-row{display:flex;gap:10px}
+.so-post-body{flex:1;min-width:0}
+.so-post-head{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14px}
+.so-name{display:inline-flex;align-items:center;gap:4px}
+.so-name b{font-weight:600}
+.so-handle,.so-mute{color:var(--so-mute)}
+.so-handle{font-size:13px;margin-left:2px}
+.so-check{color:var(--so-ink);flex:none}
+.so-avatar{flex:none;border-radius:50%;background:#1c1c1f;color:#f2f0ec;display:inline-flex;align-items:center;justify-content:center;font-weight:600;border:2px solid var(--so-line);overflow:hidden}
+.so-avatar img{width:100%;height:100%;object-fit:cover;display:block;filter:brightness(1.55) contrast(1.15)}
+.so-avatar-knight img{filter:brightness(1.55) contrast(1.15)}
+.so-avatar-pick{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:10px 0}
+.so-avatar-preview{width:64px;height:64px;border-radius:50%;overflow:hidden;border:1px dashed var(--so-line);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;background:var(--so-bg);color:var(--so-mute);font-size:12px;position:relative}
+.so-avatar-preview img{width:100%;height:100%;object-fit:cover}
+.so-avatar-preview input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.so-avatar-knights{display:flex;gap:6px}
+.so-avatar-knight{width:36px;height:36px;border-radius:50%;border:1px solid var(--so-line);padding:0;overflow:hidden;background:#111;cursor:pointer}
+.so-avatar-knight img{width:100%;height:100%;object-fit:cover}
+.so-avatar-edit{border:0;background:none;padding:0;cursor:pointer}
+.so-edit{margin:12px 0;padding:12px;border:1px solid var(--so-line);border-radius:14px}
+.so-text{margin:4px 0 8px;white-space:pre-wrap;word-break:break-word;cursor:pointer}
+.so-replying,.so-reposted{font-size:13px}
+.so-reposted{color:var(--so-mute);margin:0 0 6px 42px}
+.so-more{margin-left:auto;background:none;border:0;color:var(--so-mute);font:inherit;font-size:13px;cursor:pointer}
+.so-funded-mini{font-size:11px;color:#fff;background:var(--so-fire);border-radius:999px;padding:1px 7px;font-weight:600}
+.so-card{border:1px solid var(--so-line);border-radius:14px;padding:12px;margin:6px 0 4px;background:var(--so-panel)}
+.so-dark .so-card{background:var(--so-panel)}
+.so-trade{display:flex;gap:12px;align-items:center}
+.so-trade-icon{width:40px;height:40px;border-radius:10px;background:#0b0b0c;color:#fff;display:flex;align-items:center;justify-content:center;font-size:18px;flex:none}
+.so-dark .so-trade-icon{background:#26272a}
+.so-trade-main{flex:1;min-width:0}
+.so-trade-pair{font-weight:600}
+.so-trade-main .so-mute{font-size:13px}
+.so-trade-num{text-align:right;font-weight:700;font-size:17px}
+.so-trade-num .so-fire{font-size:13px}
+.so-up{color:var(--so-ink)}
+.so-down{color:var(--so-down)}
+.so-fire{color:var(--so-fire)}
+.so-tags{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+.so-tag{font-size:11px;border:1px solid var(--so-line);border-radius:999px;padding:1px 8px;color:var(--so-mute)}
+.so-tag-fire{border-color:var(--so-fire);color:var(--so-fire)}
+.so-live{background:
+  radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px) 0 0/8px 8px,
+  #101114;color:#f2f0ec;border-color:#2a2b30}
+.so-light .so-live{background:
+  radial-gradient(rgba(255,255,255,.05) 1px,transparent 1px) 0 0/8px 8px,
+  #101114;color:#f2f0ec}
+.so-live .so-mute{color:#9a9a9d}
+.so-live-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.so-live-pair{font-weight:700}
+.so-live-pill{font-size:11px;font-weight:700;letter-spacing:.4px;border-radius:999px;padding:2px 8px;border:1px solid #3a3b40;color:#c8c8cc}
+.so-live-pill.on{color:#3ddc97;border-color:rgba(61,220,151,.45);background:rgba(61,220,151,.08)}
+.so-live-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;margin-top:10px}
+.so-live-grid span{display:block;font-size:11px}
+.so-live-grid b{font-size:14px}
+.so-live .so-up{color:#3ddc97}
+.so-live .so-down{color:#ff5f6d}
+.so-payout-head{display:flex;justify-content:space-between;font-size:11px;letter-spacing:.6px;color:var(--so-mute)}
+.so-payout-amt{font-size:32px;font-weight:700;color:var(--so-fire);letter-spacing:-.8px;margin:4px 0}
+.so-payout .so-mute{font-size:13px}
+.so-payout a{text-decoration:underline}
+.so-actions{display:flex;align-items:center;gap:22px;margin-top:6px;color:var(--so-mute);font-size:13px}
+.so-act{display:inline-flex;align-items:center;gap:5px;background:none;border:0;color:inherit;font:inherit;padding:2px;cursor:pointer}
+.so-act:disabled{cursor:default}
+.so-act.on{color:var(--so-fire)}
+.so-act-right{margin-left:auto;display:flex;gap:14px;align-items:center}
+.so-share{position:relative}
+.so-share-menu{position:absolute;right:0;top:24px;background:var(--so-panel);border:1px solid var(--so-line);border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.14);display:flex;flex-direction:column;min-width:180px;z-index:5;overflow:hidden}
+.so-share-menu a,.so-share-menu button{padding:10px 14px;text-align:left;background:none;border:0;font:inherit;color:var(--so-ink);cursor:pointer}
+.so-share-menu a:hover,.so-share-menu button:hover{background:var(--so-bg)}
+.so-empty{padding:32px 16px;text-align:center;color:var(--so-mute)}
+.so-btn{border-radius:999px;padding:7px 16px;font:inherit;font-size:14px;font-weight:600;cursor:pointer;border:1px solid transparent}
+.so-btn:disabled{opacity:.5;cursor:default}
+.so-btn-dark{background:#0b0b0c;color:#fff}
+.so-dark .so-btn-dark{background:#f2f0ec;color:#08090a}
+.so-btn-light{background:#f2f0ec;color:#08090a}
+.so-btn-ghost{background:transparent;color:var(--so-ink);border-color:var(--so-line)}
+.so-link{background:none;border:0;color:var(--so-fire);font:inherit;font-size:14px;cursor:pointer;padding:0}
+.so-err{color:var(--so-down);font-size:13px;margin-top:6px}
+.so-join{margin:12px 16px;padding:14px;border:1px solid var(--so-line);border-radius:14px}
+.so-join p{margin:6px 0 10px;font-size:13px}
+.so-join-row{display:flex;gap:8px;flex-wrap:wrap}
+.so-join input,.so-search{flex:1;min-width:140px;border:1px solid var(--so-line);border-radius:10px;padding:8px 10px;font:inherit;background:var(--so-panel);color:var(--so-ink)}
+.so-search{display:block;width:calc(100% - 32px);margin:0 16px 8px}
+.so-composer{display:flex;gap:10px;padding:14px 16px;border-bottom:1px solid var(--so-line)}
+.so-composer-main{flex:1;min-width:0}
+.so-composer textarea{width:100%;border:0;resize:vertical;font:inherit;font-size:16px;background:transparent;color:var(--so-ink);outline:none}
+.so-composer-bar{display:flex;align-items:center;gap:12px;justify-content:flex-end}
+.so-composer-bar .so-link{margin-right:auto}
+.so-composer-bar .so-mute{font-size:12px}
+.so-picker{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto;border:1px solid var(--so-line);border-radius:10px;padding:6px;margin:6px 0}
+.so-pick{text-align:left;background:none;border:0;padding:8px;border-radius:8px;font:inherit;font-size:13px;color:var(--so-ink);cursor:pointer}
+.so-pick:hover{background:var(--so-bg)}
+.so-attached .so-link{font-size:12px}
+.so-more-btn{display:block;margin:16px auto;background:none;border:1px solid var(--so-line);border-radius:999px;padding:8px 18px;font:inherit;color:var(--so-ink);cursor:pointer}
+.so-bottom{position:fixed;left:50%;transform:translateX(-50%);bottom:18px;display:flex;gap:46px;padding:12px 30px;border-radius:999px;background:#fff;box-shadow:0 6px 24px rgba(0,0,0,.12);z-index:20;color:#0b0b0c}
+.so-dark .so-bottom{background:#18181b;color:#f2f0ec;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+.so-bottom a{color:#9a9a9d!important;display:flex;position:relative}
+.so-bottom a.active{color:inherit!important}
+.so-light .so-bottom a.active{color:#0b0b0c!important}
+.so-dark .so-bottom a.active{color:#f2f0ec!important}
+.so-bell i{position:absolute;top:-6px;right:-10px;background:var(--so-fire);color:#fff;font-style:normal;font-size:10px;border-radius:999px;padding:0 5px;font-weight:700}
+.so-cover{height:120px;background:radial-gradient(circle at 75% 30%,rgba(255,255,255,.18) 0 1px,transparent 1.5px) 0 0/6px 6px,linear-gradient(180deg,#111214,#08090a)}
+.so-profile{padding:0 16px 12px}
+.so-profile-top{display:flex;justify-content:space-between;align-items:flex-end;margin-top:-36px}
+.so-profile-top .so-avatar{border:3px solid var(--so-bg);background:#1c1c1f}
+.so-profile-btns{display:flex;gap:8px}
+.so-profile-name{font-size:24px;font-weight:700;letter-spacing:-.4px;margin:10px 0 0;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.so-funded{font-size:12px;font-weight:600;background:var(--so-fire);color:#fff;border-radius:6px;padding:2px 8px;letter-spacing:0}
+.so-bio{margin:10px 0}
+.so-statline{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;margin-top:6px}
+.so-statline b{font-weight:700}
+.so-scope{font-size:12px;margin-top:8px}
+.so-settings{margin-top:14px;padding:12px;border:1px solid var(--so-line);border-radius:14px}
+.so-settings h2{margin:0 0 10px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--so-mute, #9a9a9d)}
+.so-settings-row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:14px}
+.so-settings-email{margin-top:12px}
+.so-settings .email-field input{background:#0d0e10}
+.so-accounts{display:grid;gap:8px;margin-top:12px}
+.so-account{border:1px solid var(--so-line);border-radius:12px;padding:10px 12px;background:var(--so-panel);color:var(--so-ink)}
+.so-account-meta{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px;font-size:13px;color:var(--so-ink)}
+.so-dark .so-account .so-up{color:#4ade80}
+.so-dark .so-account .so-down{color:#f87171}
+.so-tabs-dark{margin-top:4px}
+.so-cards{padding:8px 16px}
+.so-notice{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--so-line);font-size:14px}
+.so-notice .so-mute{margin-left:auto;font-size:12px}
+.so-notice.unread{background:rgba(255,95,1,.06)}
+@media (max-width:640px){.so-col{border:0}.so-bottom{gap:36px}}
+.so-nav-off{color:#c4c4c6;display:flex}
+/* Terminal history: small "Share to Social" icon inside the Realised cell. Inline, so the row layout does not change. */
+.pos-social-share{display:inline-flex;align-items:center;margin-left:6px;vertical-align:-2px;color:var(--mute,#8a8a8d);opacity:.7}
+.pos-social-share:hover{opacity:1;color:#ff5f01}
+.so-prefill-hint{padding:8px 16px;font-size:13px}
+/* Terminal history: "Share to Social" sits in its own fixed 28px column at the far right (no header text), so every icon
+   lines up whatever the P&L length. Rows without the button keep an empty cell of the same width.
+   Realised keeps its position and is right-aligned with tabular numbers. */
+table th.pos-social-col,table td.pos-social-col{width:28px;min-width:28px;max-width:28px;padding-left:4px;padding-right:10px;text-align:center;box-sizing:border-box}
+table th.pos-realised,table td.pos-realised{text-align:right;font-variant-numeric:tabular-nums}
+.pos-social-share{margin-left:0;justify-content:center}
+/* Composer: the empty text box is visible on the light feed. The site sets color-scheme: dark, which made the placeholder
+   render pale on white, so the light feed uses light controls. */
+.so-light{color-scheme:light}
+.so-light .so-composer textarea{min-height:44px;padding:8px 10px;border:1px solid #d6d3cd;border-radius:10px;background:#fff}
+.so-light .so-composer textarea::placeholder{color:#6b6b70;opacity:1}
+
+/* Responsive layout. Phone (<768px): one centre column and the bottom bar, as before.
+   Tablet (768-1023px): left nav + centre. Desktop (>=1024px): left nav + centre (600px) + right rail (320px). */
+.so-layout{display:block}
+.so-side,.so-rail{display:none}
+@media (min-width:768px){
+  .so-root{padding-bottom:32px}
+  /* Fixed tracks (not minmax) and no margin:auto on .so-col, so an empty feed still fills the centre column. */
+  .so-layout{display:grid;grid-template-columns:76px min(600px,calc(100% - 88px));justify-content:center;gap:0 12px;max-width:1280px;margin:0 auto;padding:0 12px}
+  .so-layout>.so-col{width:100%;max-width:none;margin:0}
+  .so-side{display:flex;flex-direction:column;gap:4px;position:sticky;top:12px;align-self:start;padding:8px 0;min-width:0}
+  .so-bottom{display:none}
+  .so-col{min-height:calc(100vh - 80px)}
+}
+@media (min-width:1024px){
+  .so-layout{grid-template-columns:240px min(600px,calc(100% - 608px)) 320px;gap:0 24px}
+}
+.so-side-brand{display:none;font-weight:700;font-size:18px;letter-spacing:-.3px;padding:10px 14px 14px}
+@media (min-width:1024px){.so-side-brand{display:block}}
+.so-side-link{display:flex;align-items:center;gap:16px;padding:11px 14px;border-radius:999px;color:var(--so-ink);font-size:17px;justify-content:center}
+@media (min-width:1024px){.so-side-link{justify-content:flex-start}}
+.so-side-link span:last-child{display:none}
+@media (min-width:1024px){.so-side-link span:last-child{display:inline}}
+.so-side-link:hover{background:rgba(127,127,127,.1)}
+.so-side-link.on{font-weight:700}
+.so-side-link.so-side-disabled{opacity:.4}
+.so-side-ico{position:relative;display:inline-flex}
+.so-side-ico i{position:absolute;top:-6px;right:-8px;background:var(--so-fire);color:#fff;font-style:normal;font-size:10px;border-radius:999px;padding:0 5px;font-weight:700}
+.so-side-post{margin:12px 6px 0;display:flex;align-items:center;justify-content:center;height:46px;border-radius:999px;background:var(--so-fire);color:#fff!important;font-weight:700;font-size:16px}
+.so-dark .so-side-post{color:#08090a!important}
+.so-side-signin,.so-side-join{margin:12px 6px 0;text-align:center;font-size:13px}
+.so-side-join{color:var(--so-mute)}
+.so-rail{flex-direction:column;gap:14px;position:sticky;top:12px;align-self:start;padding:8px 0}
+@media (min-width:1024px){.so-rail{display:flex}}
+.so-rail-search input{width:100%;box-sizing:border-box;border:1px solid var(--so-line);border-radius:999px;padding:11px 16px;font:inherit;background:var(--so-panel);color:var(--so-ink);outline:none}
+.so-rail-search input:focus{border-color:var(--so-fire)}
+.so-rail-card{border:1px solid var(--so-line);border-radius:16px;background:var(--so-panel);padding:12px 0 4px}
+.so-dark .so-rail-card{background:var(--so-panel)}
+.so-rail-card h2{font-size:17px;font-weight:700;margin:0;padding:0 16px 8px}
+.so-rail-card p{margin:0;padding:0 16px 12px;font-size:14px}
+.so-rail-row{display:flex;align-items:center;gap:10px;padding:10px 16px}
+.so-rail-row:hover{background:rgba(127,127,127,.07)}
+.so-rail-who{display:flex;flex-direction:column;min-width:0;flex:1}
+.so-rail-who .so-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.so-rail-amt{font-weight:700;color:var(--so-fire);white-space:nowrap}
+/* The centre header repeats the brand on phones; on wider screens the left nav carries it. */
+/* On phones the feed header says "Garuda Social"; on tablet and desktop the left nav carries the name, so it says "Home". */
+.so-brand-wide{display:none}
+@media (min-width:768px){.so-top .so-icon{display:none}.so-brand-wide{display:inline}.so-brand-narrow{display:none}}
+
+/* Tablet and desktop: the left nav already has Sign in, so the centre header's copy is hidden. */
+@media (min-width:768px){.so-layout .so-col .so-top .so-btn{display:none}}
+/* Tablet icon rail: keep the Sign in label on one line. */
+.so-side-signin .so-btn{white-space:nowrap;padding:7px 12px}
+@media (min-width:768px) and (max-width:1023px){.so-side-signin .so-btn{font-size:12px;padding:6px 8px}.so-side-post{font-size:14px}}
+
+/* Feed tabs and the header share the same 16px inset from the column borders: the first tab label starts 16px from the left
+   border (aligned with "Home") and the last ends 16px from the right border, with equal gaps between the labels. The site-wide
+   button{text-align:inherit} had left-aligned the labels inside equal quarters, which left "Challenges" far from the right. */
+.so-tabs{justify-content:space-between;padding:0 16px}
+.so-tabs button{flex:0 0 auto;text-align:center;padding:12px 0}

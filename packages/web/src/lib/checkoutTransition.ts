@@ -84,8 +84,6 @@ export type KnightMintStatus = "pending" | "minted" | "failed";
 
 /** Network row. Garuda settles on Solana. */
 export function checkoutNetworkLabel(cluster: string | undefined): string {
-  if (cluster === "devnet") return "Solana devnet";
-  if (cluster === "testnet") return "Solana testnet";
   return "Solana";
 }
 

@@ -82,7 +82,8 @@ type WebhookEvent = { event: string; notificationDetails?: { url: string; token:
 async function verifyAppKey(fid: number, appKey: string): Promise<{ valid: boolean; appFid: number }> {
   if (!process.env.NEYNAR_API_KEY?.trim()) return { valid: true, appFid: 0 };
   try {
-    return await verifyAppKeyWithNeynar(fid, appKey);
+    const checked = await verifyAppKeyWithNeynar(fid, appKey);
+    return checked.valid ? { valid: true, appFid: checked.appFid } : { valid: false, appFid: 0 };
   } catch (e) {
     if (e instanceof Error && e.message.includes("NEYNAR_API_KEY")) return { valid: true, appFid: 0 };
     throw e;

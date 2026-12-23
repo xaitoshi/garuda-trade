@@ -5,6 +5,7 @@ import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react
 import type { Adapter } from "@solana/wallet-adapter-base";
 import { SOLANA_RPC, DEV_WALLET } from "./lib/config";
 import { DevWalletAdapter } from "./lib/devWallet";
+import { ensureInjectedWallets } from "./lib/injectedWallets";
 import { FARCASTER_WALLET_ENABLED, MINIAPP_TRADING, usesFarcasterWallet } from "./lib/farcasterFlag";
 import { FarcasterWalletBoundary } from "./lib/farcasterWallet";
 import { SessionProvider } from "./lib/session";
@@ -23,21 +24,26 @@ import { Rev } from "./pages/Rev";
 import { PublicAccount } from "./pages/PublicAccount";
 import { Claim } from "./pages/Claim";
 import { Admin } from "./pages/Admin";
+import { AdminAccount } from "./pages/AdminAccount";
 import { LevelPreview } from "./pages/LevelPreview";
 import { Payouts } from "./pages/Payouts";
 import { CalledIt } from "./pages/CalledIt";
 import { Early } from "./pages/Early";
 import { Sandbox } from "./pages/Sandbox";
 import { SandboxDocs } from "./pages/SandboxDocs";
+import { Competition } from "./pages/Competition";
 import { MiniHome, MiniLayout, MiniLeaderboard, MiniPayout, MiniProgress, MiniShare, MiniStart, MiniTrade, MiniTrader } from "./pages/MiniApp";
 import { MiniDesk } from "./pages/Desk";
+import { SocialFeed, SocialNotifications, SocialPost, SocialProfile, SocialSearch } from "./pages/Social";
 import { Footer } from "./components/Footer";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
+import { PageviewTracker } from "./components/PageviewTracker";
+import { EmailPrompt } from "./components/EmailPrompt";
 
 function WalletRoot({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
-  const wallets = useMemo<Adapter[]>(() => (DEV_WALLET ? [new DevWalletAdapter()] : []), []);
+  const wallets = useMemo<Adapter[]>(() => ensureInjectedWallets(DEV_WALLET ? [new DevWalletAdapter()] : []), []);
   if (usesFarcasterWallet(pathname, { wallet: FARCASTER_WALLET_ENABLED, trading: MINIAPP_TRADING })) {
     return <FarcasterWalletBoundary wallets={wallets}>{children}</FarcasterWalletBoundary>;
   }
@@ -72,9 +78,13 @@ function Shell() {
   // /early is a standalone waitlist page: no app nav, no footer. The centered logo links home.
   const bare = pathname.replace(/\/+$/, "") === "/early";
   const mini = pathname === "/m" || pathname.startsWith("/m/");
+  // Garuda Social has its own bottom bar, so the app's mobile nav and footer stay off there.
+  const socialPage = pathname === "/social" || pathname.startsWith("/social/");
   useRevealAll();
   return (
     <>
+      <PageviewTracker />
+      <EmailPrompt />
       {!bare && !mini && <ReferralCapture />}
       {!bare && !mini && <TopBar landing={landing} />}
       <Routes>
@@ -98,12 +108,19 @@ function Shell() {
         <Route path="/a/:id" element={<PublicAccount />} />
         <Route path="/claim" element={<Claim />} />
         <Route path="/admin" element={<Admin />} />
+        <Route path="/admin/accounts/:id" element={<AdminAccount />} />
         <Route path="/preview/level-up" element={<LevelPreview />} />
         <Route path="/payouts" element={<Payouts />} />
         <Route path="/calledit" element={<CalledIt />} />
+        <Route path="/competition" element={<Competition />} />
         <Route path="/early" element={<Early />} />
         <Route path="/sandbox" element={<Sandbox />} />
         <Route path="/sandbox/docs" element={<SandboxDocs />} />
+        <Route path="/social" element={<SocialFeed />} />
+        <Route path="/social/u/:handle" element={<SocialProfile />} />
+        <Route path="/social/p/:id" element={<SocialPost />} />
+        <Route path="/social/notifications" element={<SocialNotifications />} />
+        <Route path="/social/search" element={<SocialSearch />} />
         <Route path="/m" element={<MiniLayout />}>
           <Route index element={<MiniHome />} />
           <Route path="leaderboard" element={<MiniLeaderboard />} />
@@ -118,8 +135,8 @@ function Shell() {
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      {!bare && !mini && <Footer />}
-      {!bare && !mini && <MobileNav />}
+      {!bare && !mini && !socialPage && <Footer />}
+      {!bare && !mini && !socialPage && <MobileNav />}
     </>
   );
 }

@@ -1,5 +1,5 @@
 import { API_URL } from "./config";
-import type { EarlyOutcome, EarlyStatus, KnightInfo, Candle, MarketTrade, ChallengeState, ConfirmOutcome, Health, MarketView, PaymentInstructions, PaymentOrder, PayoutQuote, PayoutView, PlaceOrderResult, ReviveInfo, Rules, TierId } from "./types";
+import type { EarlyOutcome, EarlyStatus, KnightInfo, Candle, MarketTrade, ChallengeState, ConfirmOutcome, Health, MarketView, PaymentInstructions, PaymentOrder, PayoutQuote, PurchaseAllowance, PayoutView, PlaceOrderResult, ReversePositionResult, ReviveInfo, Rules, TierId } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -7,6 +7,8 @@ export class ApiError extends Error {
     readonly code: string,
     message: string,
     readonly detail?: unknown,
+    /** Code failures: used, exhausted, already_used_by_wallet, expired, revoked, invalid (docs/prd/used-code-notice.md). */
+    readonly reason?: string,
   ) {
     super(message);
   }
@@ -50,9 +52,9 @@ async function call<T>(path: string, init: { method?: string; body?: unknown; he
     data = undefined;
   }
   if (res.ok || init.okStatuses?.includes(res.status)) return data as T;
-  const d = (data ?? {}) as { error?: string; message?: string; detail?: unknown };
+  const d = (data ?? {}) as { error?: string; message?: string; detail?: unknown; reason?: unknown };
   if (res.status === 401 && token) onUnauthorized?.();
-  throw new ApiError(res.status, d.error ?? `http_${res.status}`, d.message ?? d.error ?? `Request failed (${res.status})`, d.detail);
+  throw new ApiError(res.status, d.error ?? `http_${res.status}`, d.message ?? d.error ?? `Request failed (${res.status})`, d.detail, typeof d.reason === "string" ? d.reason : undefined);
 }
 
 const post = <T>(path: string, body?: unknown, headers?: Record<string, string>, okStatuses?: number[]) => call<T>(path, { method: "POST", body: body ?? {}, headers, okStatuses });
@@ -92,6 +94,10 @@ export const api = {
   privyLogin: (accessToken: string, wallet?: string, ref?: { code: string; capturedAt?: number }) =>
     post<{ token: string; wallet: string; expiresAt: number; embedded: boolean }>("/auth/privy", { accessToken, wallet, ref: ref?.code, capturedAt: ref?.capturedAt }),
   logout: () => post<{ ok: true }>("/auth/logout"),
+  /** Owner-only contact email. Never returned by public Social or leaderboard routes. */
+  accountEmail: () => call<{ email: string | null; promptDismissed: boolean; emailUpdatedAt: number | null }>("/account/email"),
+  saveAccountEmail: (email: string | null) => call<{ email: string | null; promptDismissed: boolean; emailUpdatedAt: number | null }>("/account/email", { method: "PUT", body: { email } }),
+  dismissAccountEmailPrompt: () => post<{ email: string | null; promptDismissed: boolean; emailUpdatedAt: number | null }>("/account/email/dismiss"),
 
   challenges: () => call<{ challenges: ChallengeState[] }>("/challenges").then((r) => r.challenges),
   challenge: (id: string) => call<ChallengeState>(`/challenges/${id}`),
@@ -101,11 +107,20 @@ export const api = {
   claimFunded: (id: string) => post<ChallengeState>(`/challenges/${id}/claim`),
   placeOrder: (id: string, o: { symbol: string; side: "buy" | "sell"; size: number; type: "market" | "limit" | "stop"; limitPrice?: number; triggerPrice?: number; reduceOnly?: boolean; takeProfit?: number; stopLoss?: number }) =>
     post<PlaceOrderResult>(`/challenges/${id}/orders`, o, undefined, [422]),
+  /** Close the open position and open the opposite side at the same base size. */
+  reversePosition: (id: string, market: string, side: "long" | "short", idempotencyKey: string) =>
+    post<ReversePositionResult>(`/challenges/${id}/positions/${encodeURIComponent(market)}/reverse`, { side }, { "idempotency-key": idempotencyKey }, [409, 422]),
   /** Same order as the terminal, plus source miniapp and a new Idempotency-Key. The terminal does not call this. */
   deskOrder: (id: string, o: { symbol: string; side: "buy" | "sell"; size: number; type: "market" | "limit" | "stop"; limitPrice?: number; triggerPrice?: number; reduceOnly?: boolean; takeProfit?: number; stopLoss?: number }) =>
     post<PlaceOrderResult>(`/challenges/${id}/orders`, { ...o, source: "miniapp" }, { "idempotency-key": globalThis.crypto.randomUUID() }, [422]),
   reactivate: (id: string) => post<ChallengeState>(`/challenges/${id}/reactivate`),
   cancelOrder: (id: string, orderId: string) => call<unknown>(`/challenges/${id}/orders/${orderId}`, { method: "DELETE" }),
+  /**
+   * Store a take-profit and/or stop-loss on a resting entry. Null clears that side.
+   * The order is not replaced. The prices become working orders when the entry fills.
+   */
+  setOrderBracket: (id: string, orderId: string, body: { takeProfit?: number | null; stopLoss?: number | null }) =>
+    call<PlaceOrderResult>(`/challenges/${id}/orders/${orderId}/bracket`, { method: "PATCH", body, okStatuses: [422] }),
   revive: (id: string) => post<{ state: ChallengeState }>(`/challenges/${id}/revive`, {}, { "idempotency-key": `web-revive-${id}` }),
   knights: () => call<{ knights: KnightInfo[] }>("/knights").then((r) => r.knights, () => null),
   reviveInfo: (id: string) => call<ReviveInfo>(`/challenges/${id}/revive`),
@@ -114,7 +129,12 @@ export const api = {
   requestPayout: (id: string, idempotencyKey: string) => post<PayoutView>(`/challenges/${id}/payouts`, undefined, { "idempotency-key": idempotencyKey }),
   payouts: () => call<{ payouts: PayoutView[] }>("/payouts").then((r) => r.payouts),
 
-  quoteChallenge: (tier: TierId, knightName?: string, knightAsset?: string) => post<PaymentInstructions>("/purchases/challenge", { tier, knightName, knightAsset }),
+  quoteChallenge: (tier: TierId, knightName?: string, knightAsset?: string, quantity?: number, code?: string, usePoints?: boolean) =>
+    post<PaymentInstructions>("/purchases/challenge", { tier, knightName, knightAsset, ...(quantity && quantity > 1 ? { quantity } : {}), ...(code ? { code } : {}), ...(usePoints ? { usePoints: true } : {}) }),
+  /** Garuda Points for the signed-in wallet (docs/prd/points.md). */
+  points: () => call<import("./points").PointsView>("/points"),
+  /** How many accounts of a tier the signed-in wallet may still buy. */
+  purchaseAllowance: (tier: TierId) => call<PurchaseAllowance>(`/purchases/allowance?tier=${encodeURIComponent(tier)}`),
   quoteRevive: (challengeId: string) => post<PaymentInstructions>("/purchases/revive", { challengeId }),
   confirm: (orderId: string, signature: string) => post<ConfirmOutcome>(`/purchases/${orderId}/confirm`, { signature }, undefined, [202]),
   order: (orderId: string) => call<PaymentOrder>(`/purchases/${orderId}`),
@@ -128,13 +148,21 @@ export const api = {
 
   transparency: () => call<Record<string, unknown>>("/verify", { auth: false }),
   stats: () => call<{ payouts: { count: number; totalUsd: number; medianTimeToPayMs: number | null }; fundedAccounts: number; fundedLiveRouting: string; note: string }>("/stats", { auth: false }),
-  leaderboard: () => call<{ rows: { id: string; knight: string; tier: string; level: number | null; size: number; returnPct: number; payoutsUsd: number; wallet?: string }[] }>("/leaderboard", { auth: false }),
+  leaderboard: () => call<{ rows: import("./leaderboard").LeaderboardRow[] }>("/leaderboard", { auth: false }),
   mini: <T>(path: string) => call<T>(path, { auth: false, headers: { accept: "application/json" } }),
   publicAccount: (id: string) => call<Record<string, unknown>>(`/public/accounts/${id}`, { auth: false }),
   markCeremony: (id: string, ceremonyId: string) => post<ChallengeState>(`/challenges/${id}/ceremonies/${ceremonyId}/seen`),
   setListing: (id: string, listed: boolean, showWallet: boolean) => call<ChallengeState>(`/challenges/${id}/listing`, { method: "PUT", body: { listed, showWallet } }),
   lookupCode: (code: string) => call<{ code: string; status: string; tier: string; accountSize: number }>(`/claim/lookup?code=${encodeURIComponent(code)}`, { auth: false }),
-  redeemCode: (code: string, knight?: string) => post<{ state: ChallengeState }>(`/claim/redeem`, { code, knight }),
+  redeemCode: (code: string, knight?: string, tier?: TierId) => post<{ state: ChallengeState }>(`/claim/redeem`, { code, knight, ...(tier ? { tier } : {}) }),
+  /** Free Squire with the knight: build the mint the wallet signs (or open directly when knights are off). */
+  prepareClaim: (code: string, knight?: string, tier?: TierId) => post<import("./claimMint").ClaimPrepare>("/claim/prepare", { code, knight, ...(tier ? { tier } : {}) }),
+  /** User signs first: hand the wallet-signed mint back; the server co-signs, sends and opens the account. */
+  submitClaim: (code: string, transaction: string, ticket: string) => post<import("./claimMint").ClaimSubmit>("/claim/submit", { code, transaction, ticket }),
+  /** Opens the account once the claim's knight is onchain. 409 mint_not_found until then. */
+  confirmClaim: (code: string) => post<import("./claimMint").ClaimConfirm>("/claim/confirm", { code }),
+  /** Validate only: same errors as redeem, writes nothing. Signed in. */
+  checkCode: (code: string, tier: TierId = "squire", quantity?: number) => post<import("./claimCode").CodeCheck>(`/claim/check`, { code, tier, ...(quantity && quantity > 1 ? { quantity } : {}) }),
   admin: (token: string, path: string, method = "GET", body?: unknown) =>
     call<Record<string, unknown>>(path, { method, body, auth: false, headers: { authorization: `Bearer ${token}` } }),
 
@@ -144,6 +172,10 @@ export const api = {
   v1BacktestById: (id: string) => call<{ id: string; createdAt: number; request: Record<string, unknown> | null; result: SandboxBacktest }>(`/v1/sandbox/backtests/${encodeURIComponent(id)}`),
   v1ChatStatus: () => call<{ enabled: boolean; message?: string }>("/v1/sandbox/chat/status", { auth: false }),
   v1ChatThread: () => call<{ enabled: boolean; thread: ChatSnapshot | null }>("/v1/sandbox/chat/thread"),
+  v1ChatThreads: () => call<{ enabled: boolean; threads: { id: string; title: string; updatedAt: number; createdAt: number; preview?: string }[] }>("/v1/sandbox/chat/threads"),
+  v1ChatThreadById: (id: string) => call<{ thread: ChatSnapshot }>(`/v1/sandbox/chat/threads/${encodeURIComponent(id)}`),
+  v1RenameChat: (id: string, title: string) => call<{ id: string; title: string }>(`/v1/sandbox/chat/threads/${encodeURIComponent(id)}`, { method: "PATCH", body: { title } }),
+  v1DeleteChat: (id: string) => call<{ id: string; deleted: boolean }>(`/v1/sandbox/chat/threads/${encodeURIComponent(id)}`, { method: "DELETE" }),
   v1Chat: (message: string, threadId?: string) => call<ChatReply>("/v1/sandbox/chat", { method: "POST", body: { message, threadId }, timeoutMs: 120_000 }),
   v1CreateKey: (body: Record<string, unknown>) => post<{ id: string; secret: string; mode: string; scopes: string[]; accountId: string }>("/v1/keys", body),
   v1Keys: () => call<{ keys: { id: string; name: string; mode: string; scopes: string[]; accountId: string; revokedAt?: number }[] }>("/v1/keys"),
@@ -159,6 +191,15 @@ export const api = {
   personalKeys: () => call<{ keys: PersonalKey[] }>("/account/api-keys"),
   createPersonalKey: (name: string) => post<{ id: string; secret: string; secretShownOnce: boolean; mode: string; scopes: string[] }>("/account/api-keys", { name, scopes: ["read", "trade"] }),
   revokePersonalKey: (id: string) => call<{ id: string; revokedAt: number }>(`/account/api-keys/${id}`, { method: "DELETE" }),
+  agents: () => call<{ agents: import("./agents").AgentView[] }>("/v1/agents"),
+  createAgent: (body: { name: string; accountKind: "sandbox" | "pixel_knight"; accountId?: string; avatar?: string; strategyNote?: string }) =>
+    post<import("./agents").AgentCreateResult>("/v1/agents", body),
+  rotateAgentKey: (id: string) => post<import("./agents").AgentCreateResult>(`/v1/agents/${encodeURIComponent(id)}/keys`),
+  deleteAgent: (id: string) => call<{ id: string; deleted: boolean }>(`/v1/agents/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  competition: () => call<{ name: string; accountSize: number; feeUsd: number; apiOnly: boolean; entry: string; rules: Record<string, number> }>("/competition", { auth: false }),
+  competitionLeaderboard: () => call<{ rows: import("./agents").CompetitionRow[] }>("/competition/leaderboard", { auth: false }),
+  enrollAgent: (agentId: string) => post<{ enrolled: boolean; agent: import("./agents").AgentView }>("/competition/enroll", { agentId }),
+  withdrawAgent: (agentId: string) => post<{ enrolled: boolean; agent: import("./agents").AgentView }>("/competition/withdraw", { agentId }),
 };
 
 export interface ReferralDashboard {
@@ -300,3 +341,6 @@ export interface SandboxBacktest {
 }
 
 export const errorText = (e: unknown): string => (e instanceof ApiError ? e.message : e instanceof Error ? e.message : "Something went wrong");
+
+/** Generic JSON call with the session token. Used by feature clients (lib/social.ts). */
+export const apiCall = call;

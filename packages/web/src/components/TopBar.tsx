@@ -2,20 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, NavLink, useLocation } from "react-router-dom";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useSession } from "../lib/session";
+import { connectMenuModel, currentPageTarget, currentUserAgent, refreshInjectedWallets } from "../lib/injectedWallets";
+import { MobileWalletLinks } from "./MobileWalletLinks";
 import { usePrivyState } from "../lib/privyState";
 import { shortAddr } from "../lib/format";
 import { Logo } from "./Art";
 import { AccountMenu } from "./AccountMenu";
+import { PointsChip } from "./PointsChip";
 
 const TABS = [
   ["/terminal", "Terminal"],
   ["/sandbox", "Sandbox"],
   ["/barracks", "Barracks"],
   ["/leaderboard", "Leaderboard"],
+  ["/social", "Social"],
   ["/payouts", "Payouts"],
-  ["/calledit", "Called It"],
+  ["/competition", "Competition"],
 ] as const;
 
 const CHALLENGE_LINKS = [
@@ -151,7 +154,7 @@ export function TopBar({ landing }: { landing: boolean }) {
           <ChallengesMenu />
           <a href="#knights">Knights</a>
           <a href="#faq">FAQ</a>
-          <Link to="/calledit">Called It</Link>
+          <Link to="/competition">Competition</Link>
         </nav>
       ) : (
         <nav className="tabs" aria-label="Main">
@@ -181,6 +184,7 @@ function HeaderAccount() {
   const label = embedded && privy.email ? privy.email : shortAddr(wallet ?? "");
   return (
     <>
+      <PointsChip />
       <button className="wallet" type="button" aria-haspopup="dialog" aria-expanded={open} data-testid="account-button" onClick={() => setOpen((v) => !v)}>
         <i className="chain" />
         <span className="wallet-id" data-testid="wallet-pill">{label}</span>
@@ -239,10 +243,11 @@ export function WalletButton({ label, ghost }: { label?: string; ghost?: boolean
     );
   }
 
-  const usable = wallets.filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable);
+  const page = currentPageTarget();
+  const menu = connectMenuModel({ wallets, userAgent: currentUserAgent(), pageUrl: page.pageUrl, origin: page.origin });
   return (
     <div className="wallet-wrap" ref={ref}>
-      <button className={`btn ${ghost ? "btn-ghost" : "btn-fire"} btn-sm`} onClick={() => setOpen((o) => !o)} disabled={connecting} data-testid="connect">
+      <button className={`btn ${ghost ? "btn-ghost" : "btn-fire"} btn-sm`} onClick={() => { refreshInjectedWallets(); setOpen((o) => !o); }} disabled={connecting} data-testid="connect">
         {connecting ? "Connecting..." : (label ?? (privyEnabled ? "Sign in" : "Connect wallet"))}
       </button>
       {open && (
@@ -256,12 +261,13 @@ export function WalletButton({ label, ghost }: { label?: string; ghost?: boolean
             </>
           )}
           <div className="lbl">{privyEnabled ? "Or sign a message with a browser wallet" : "Choose a wallet"}</div>
-          {usable.length === 0 && (
-            <div className="mute" style={{ fontSize: 13, maxWidth: 220 }}>
-              No Solana wallet found. Install Phantom or Solflare, then reload.
+          {menu.emptyPrompt && (
+            <div className="mute" style={{ fontSize: 13, maxWidth: 220 }} data-testid="no-wallet">
+              {menu.emptyPrompt}
             </div>
           )}
-          {usable.map((w) => (
+          {menu.mobile && <MobileWalletLinks links={menu.mobile} />}
+          {menu.wallets.map((w) => (
             <button key={w.adapter.name} className="wopt" onClick={() => select(w.adapter.name)} data-testid={`wallet-${w.adapter.name}`}>
               <img src={w.adapter.icon} width={22} height={22} alt="" />
               {w.adapter.name}

@@ -1,14 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, errorText, isTransient } from "../lib/api";
 import { fundedTerminalUrl } from "../lib/desk";
 import { useTerminalHost } from "../lib/terminalHost";
 import { POLL } from "../lib/config";
-import { useMedia, usePoll } from "../lib/hooks";
+import { useMedia, useNow, usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
+import { chartBracket } from "../lib/bracketPnl";
+import { bracketRejectMessage, entryAnchor, entryBracketSideOk, parsePendingId, pendingLines, positionBracketPriceOk } from "../lib/dragBracket";
+import { EVAL_TARGET_LABEL, evalPassTargetForAccount, evalTargetAccountFromChallenge, evalTargetTitle } from "../lib/evalPassTarget";
 import { applyTick, breachPrice, changePct } from "../lib/trade";
-import { num, px, pctSigned, usd } from "../lib/format";
-import { knightView } from "../lib/knight";
+import { closedText, hms, msToUtcReset, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
+import { knightView, tierDisplayName } from "../lib/knight";
 import { CANDLE_TF, TF_MS, TF_BARS } from "../lib/timeframes";
 import type { Candle, ChallengeState } from "../lib/types";
 import { Gate, Notice } from "../components/Gate";
@@ -18,7 +21,9 @@ import { BattleSlot } from "../components/Battle";
 import { TerminalHudBar, TerminalStatsChrome } from "../components/TerminalHudBar";
 import { hudSurfaces, readOrderBookCollapsed, readStatsExpanded, writeOrderBookCollapsed, writeStatsExpanded } from "../lib/terminalHud";
 import { LevelUpCelebration } from "../components/LevelUp";
-import { PriceChart, type ChartOrder, type PriceMark } from "../components/Chart";
+import { PriceChart, type ChartGuide, type ChartOrder, type ChartPosition, type PriceMark } from "../components/Chart";
+import { protectionOf } from "../components/ProtectPosition";
+import { closeNotice, reverseNotice } from "../lib/positionActions";
 import { ChartLoader } from "../components/ChartLoader";
 import { OrderTicket } from "../components/OrderTicket";
 import { MarketButton, MarketPicker } from "../components/MarketPicker";
@@ -74,7 +79,7 @@ function Pick({ desk = false }: { desk?: boolean }) {
         <p className="lede">Demo and evaluation accounts trade here. Funded accounts open on garuda.markets.</p>
         <div className="mini-tiers">
           {all.map((c) => {
-            const kind = c.demo ? "Demo" : c.stage === "funded" ? "Funded" : c.tier.slice(0, 1).toUpperCase() + c.tier.slice(1);
+            const kind = c.demo ? "Demo" : c.stage === "funded" ? "Funded" : tierDisplayName(c.tier);
             return (
             <Link key={c.id} to={`/m/desk/${c.id}`} data-testid="desk-account" data-stage={c.stage}>
               <span>
@@ -167,7 +172,23 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   const [symbol, setSymbol] = useState("SOL");
   // phones: the order ticket is a bottom sheet opened from the Trade bar
   const [sheet, setSheet] = useState(false);
+  const [sheetSide, setSheetSide] = useState<"buy" | "sell">("buy");
+  const [sheetToken, setSheetToken] = useState(0);
+  const openSheet = (side: "buy" | "sell") => {
+    setSheetSide(side);
+    setSheetToken((n) => n + 1);
+    setSheet(true);
+  };
   const mobile = useMedia("(max-width:820px)") || desk;
+  const now = useNow(1000);
+  const locked = Boolean(c.dailyLocked || c.risk.dailyLocked);
+  const unlockMs = msToUtcReset(now);
+  useEffect(() => {
+    if (!locked) return;
+    if (unlockMs > 0) return;
+    void reload();
+  }, [locked, unlockMs, reload]);
+  // Side book only. Phones and the Farcaster desk already switch Chart / Order Book / Recent Trades, and that is left alone.
   const [view, setView] = useState<"chart" | BookView>("chart");
   const [bookView, setBookView] = useState<BookView>("book");
   const [picking, setPicking] = useState(false);
@@ -200,6 +221,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   // each answer remembers what it was asked for, so a stale answer is never mistaken for "no more history"
   const candles = usePoll(async () => ({ key: histKey, bars, r: await api.candles(symbol, tf, bars) }), POLL.chartMs, `${histKey}:${bars}`);
   const got = candles.data?.key === histKey ? candles.data : undefined;
+  const candleFailed = Boolean(candles.error) && !got;
   const shown = got?.r;
   useEffect(() => {
     if (got && got.bars === bars && depth.key === histKey && got.r.candles.length < bars - 5) setDepth((d) => ({ ...d, done: true }));
@@ -243,23 +265,156 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     return out;
   }, [pos, c.risk, symbol]);
 
-  // resting orders as draggable tags on the chart (PilotBot style): drag to re-price, x to cancel
-  const chartOrders = useMemo<ChartOrder[]>(
-    () =>
-      c.openOrders
-        .filter((o) => o.symbol === symbol && (o.limitPrice || o.triggerPrice))
-        .map((o): ChartOrder => {
-          if (o.type === "stop") {
-            const sl = o.reduceOnly;
-            return { id: o.id, price: o.triggerPrice!, kind: sl ? "sl" : "stop", label: `${sl ? "SL" : o.side === "buy" ? "Buy stop" : "Sell stop"} ${num(o.remaining, 4)}` };
-          }
-          const tp = Boolean(pos && o.reduceOnly && (pos.side === "long" ? o.limitPrice! > pos.markPrice : o.limitPrice! < pos.markPrice));
-          return { id: o.id, price: o.limitPrice!, kind: tp ? "tp" : o.side, label: `${tp ? "TP" : o.side === "buy" ? "Buy" : "Sell"} ${num(o.remaining, 4)}` };
-        }),
-    [c.openOrders, pos, symbol],
-  );
+  // resting orders as draggable tags on the chart (PilotBot style): drag to re-price, x to cancel.
+  // A resting entry also carries TP/SL buttons. Prices stored on it draw as pending lines until the entry fills.
+  const chartOrders = useMemo<ChartOrder[]>(() => {
+    const live = c.openOrders
+      .filter((o) => o.symbol === symbol && (o.limitPrice || o.triggerPrice))
+      .map((o): ChartOrder => {
+        const entry = entryAnchor(o, symbol);
+        if (o.type === "stop") {
+          const sl = o.reduceOnly;
+          const kind = sl ? "sl" : "stop";
+          return { id: o.id, price: o.triggerPrice!, kind, label: `${sl ? "SL" : o.side === "buy" ? "Buy stop" : "Sell stop"} ${num(o.remaining, 4)}`, bracket: chartBracket(kind, pos, o.remaining), entry };
+        }
+        const tp = Boolean(pos && o.reduceOnly && (pos.side === "long" ? o.limitPrice! > pos.markPrice : o.limitPrice! < pos.markPrice));
+        const kind = tp ? "tp" : o.side;
+        return { id: o.id, price: o.limitPrice!, kind, label: `${tp ? "TP" : o.side === "buy" ? "Buy" : "Sell"} ${num(o.remaining, 4)}`, bracket: chartBracket(kind, pos, o.remaining), entry };
+      });
+    const pending = pendingLines(c.openOrders, symbol).map((line): ChartOrder => ({
+      id: line.id,
+      price: line.price,
+      kind: line.kind,
+      label: `${line.kind === "tp" ? "TP" : "SL"} ${num(line.size, 4)}`,
+      bracket: { side: line.side, entry: line.entry, size: line.size },
+      pending: true,
+    }));
+    return [...live, ...pending];
+  }, [c.openOrders, pos, symbol]);
+  const chartPosition: ChartPosition | undefined = pos && pos.entryPrice > 0 && pos.size > 0
+    ? { entry: pos.entryPrice, mark: pos.markPrice, side: pos.side, size: pos.size, pnl: pos.unrealizedPnl }
+    : undefined;
+  // Closing the whole position on this market at this price reaches the profit target. Not an order.
+  const evalGuides = useMemo<ChartGuide[]>(() => {
+    const q = evalPassTargetForAccount(evalTargetAccountFromChallenge(c), symbol, m?.mark ?? pos?.markPrice);
+    if (!q) return [];
+    return [{ id: "eval-target", price: q.price, label: EVAL_TARGET_LABEL, title: evalTargetTitle(c.pathToFunded?.bestDay.maxShare), pnl: q.gap }];
+  }, [c, symbol, m?.mark, pos?.markPrice]);
   const [orderErr, setOrderErr] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ ok: boolean; text: string } | null>(null);
+  const [positionAction, setPositionAction] = useState<"close" | "reverse" | null>(null);
+  const positionLock = useRef(false);
+  const showToast = (note: { ok: boolean; text: string }) => {
+    setToast(note);
+    setOrderErr(note.ok ? null : note.text);
+  };
+  const bracketServerText = (reason?: string) => {
+    if (reason === "take_profit_wrong_side") return "Take profit is on the wrong side of the order price.";
+    if (reason === "stop_loss_wrong_side") return "Stop loss is on the wrong side of the order price.";
+    if (reason === "stop_would_trigger") return "That stop would trigger immediately.";
+    if (reason === "live_routing_bracket_unsupported") return "Take profit and stop loss are not available on live funded routing.";
+    if (reason === "live_routing_stop_unsupported") return "Stop orders are not available on live funded routing.";
+    if (reason === "bracket_reduce_only") return "A reduce-only order cannot carry a take profit or stop loss.";
+    if (reason === "order_not_open") return "That order is no longer open.";
+    if (reason === "bracket_no_entry") return "That order has no price to attach a take profit or stop loss to.";
+    return `Could not set it: ${(reason ?? "rejected").replace(/[_:]/g, " ")}`;
+  };
+  const setEntryBracket = async (orderId: string, kind: "tp" | "sl", price: number | null) => {
+    setOrderErr(null);
+    try {
+      const res = await api.setOrderBracket(c.id, orderId, kind === "tp" ? { takeProfit: price } : { stopLoss: price });
+      if (!res.accepted) {
+        setOrderErr(bracketServerText(res.reason));
+        return;
+      }
+      onState(res.state);
+    } catch (e) {
+      setOrderErr(errorText(e));
+    }
+  };
+  const placePositionBracket = async (kind: "tp" | "sl", price: number) => {
+    if (!pos) return;
+    if (!positionBracketPriceOk(pos.side, kind, pos.entryPrice, pos.markPrice, price)) {
+      setOrderErr(bracketRejectMessage("position", pos.side, kind));
+      return;
+    }
+    const cur = protectionOf(c, pos);
+    const prev = kind === "tp" ? cur.tp : cur.sl;
+    const prevPrice = kind === "tp" ? prev?.limitPrice : prev?.triggerPrice;
+    if (prevPrice !== undefined && prevPrice === price) return;
+    setOrderErr(null);
+    const exit = pos.side === "long" ? "sell" : "buy";
+    try {
+      const res = await placeOrder(c.id, {
+        symbol: pos.symbol,
+        side: exit,
+        size: pos.size,
+        type: kind === "tp" ? "limit" : "stop",
+        limitPrice: kind === "tp" ? price : undefined,
+        triggerPrice: kind === "sl" ? price : undefined,
+        reduceOnly: true,
+      });
+      if (!res.accepted) {
+        setOrderErr(bracketServerText(res.reason));
+        return;
+      }
+      if (prev) await api.cancelOrder(c.id, prev.id);
+      onState(res.state);
+      await reload();
+    } catch (e) {
+      setOrderErr(errorText(e));
+      await reload();
+    }
+  };
+  const closeChartPosition = async () => {
+    if (!pos || positionLock.current) return;
+    positionLock.current = true;
+    setPositionAction("close");
+    try {
+      const res = await placeOrder(c.id, { symbol: pos.symbol, side: pos.side === "long" ? "sell" : "buy", size: pos.size, type: "market", reduceOnly: true });
+      onState(res.state);
+      showToast(closeNotice(pos.symbol, res.accepted, res.reason));
+      if (res.accepted) await reload();
+    } catch (e) {
+      showToast({ ok: false, text: errorText(e) });
+      await reload();
+    } finally {
+      positionLock.current = false;
+      setPositionAction(null);
+    }
+  };
+  const reverseChartPosition = async () => {
+    if (!pos || positionLock.current) return;
+    positionLock.current = true;
+    setPositionAction("reverse");
+    try {
+      const res = await api.reversePosition(c.id, pos.symbol, pos.side, crypto.randomUUID());
+      onState(res.state);
+      showToast(reverseNotice(res));
+      await reload();
+    } catch (e) {
+      showToast({ ok: false, text: errorText(e) });
+      await reload();
+    } finally {
+      positionLock.current = false;
+      setPositionAction(null);
+    }
+  };
+  const attachEntryBracket = async (orderId: string, kind: "tp" | "sl", price: number) => {
+    const o = c.openOrders.find((x) => x.id === orderId);
+    const anchor = o ? entryAnchor(o, symbol) : undefined;
+    if (!anchor || !entryBracketSideOk(anchor.side, kind, anchor.entry, price)) {
+      setOrderErr(bracketRejectMessage("order", anchor?.side ?? "long", kind));
+      return;
+    }
+    await setEntryBracket(orderId, kind, price);
+  };
   const cancelOrder = async (id: string) => {
+    const pending = parsePendingId(id);
+    if (pending) {
+      await setEntryBracket(pending.orderId, pending.kind, null);
+      return;
+    }
     setOrderErr(null);
     try {
       await api.cancelOrder(c.id, id);
@@ -270,6 +425,11 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   };
   // re-price = place the same order at the new price, then cancel the old one (so a rejected move keeps the order)
   const moveOrder = async (id: string, price: number) => {
+    const pending = parsePendingId(id);
+    if (pending) {
+      await attachEntryBracket(pending.orderId, pending.kind, price);
+      return;
+    }
     const o = c.openOrders.find((x) => x.id === id);
     if (!o) return;
     setOrderErr(null);
@@ -299,7 +459,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   const [preset, setPreset] = useState<{ price: number; n: number } | undefined>(undefined);
   const pickPrice = (p: number) => {
     // the price as the book shows it (the feed can carry more decimals than the market trades in)
-    const shownPx = Number(px(p).replace(/,/g, ""));
+    const shownPx = Number(px(p, symbol).replace(/,/g, ""));
     setPreset((x) => ({ price: shownPx, n: (x?.n ?? 0) + 1 }));
     if (mobile) setSheet(true);
   };
@@ -339,6 +499,13 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         </div>
       )}
       <LevelUpCelebration c={c} />
+      {locked && (
+        <div className="banner" data-testid="daily-lock-banner" title="Daily loss resets at 00:00 UTC. Hitting the 3% daily floor flattens open positions and locks trading until 00:00 UTC — your account stays alive unless you hit the 6% Max Drawdown.">
+          <span>
+            Daily loss limit hit — trading unlocks in <b className="mono">{hms(unlockMs)}</b> (00:00 UTC)
+          </span>
+        </div>
+      )}
       {desk && <DeskStatusBar c={c} />}
       {!desk && hudSurfaces(statsExpanded).slimBar && <TerminalHudBar c={c} onToggle={toggleStats} />}
       {desk && (
@@ -364,7 +531,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                 <MarketButton symbol={symbol} maxLeverage={m?.maxLeverage ?? rules?.markets.find((x) => x.symbol === symbol)?.maxLeverage} onOpen={() => setPicking(true)} />
                 {picking && <MarketPicker markets={rules?.markets ?? []} current={symbol} onPick={setSymbol} onClose={() => setPicking(false)} />}
                 <div className="px">
-                  <b data-testid="mark">{m ? px(m.mark) : "..."}</b>
+                  <b data-testid="mark">{m ? px(m.mark, symbol) : "..."}</b>
                   {chg !== undefined && <span className={`${chg >= 0 ? "up" : "dn"} mono`} style={{ fontSize: 12 }}>{pctSigned(chg, 2)}</span>}
                 </div>
                 <MarketStats m={m} />
@@ -431,22 +598,25 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                 <div className="ohlc">
                   {last && (
                     <>
-                      <span>O {px(last.open)}</span>
-                      <span>H {px(last.high)}</span>
-                      <span>L {px(last.low)}</span>
-                      <span>C {px(last.close)}</span>
+                      <span>O {px(last.open, symbol)}</span>
+                      <span>H {px(last.high, symbol)}</span>
+                      <span>L {px(last.low, symbol)}</span>
+                      <span>C {px(last.close, symbol)}</span>
                     </>
                   )}
                 </div>
-                {orderErr && <div className="chart-err" role="alert">{orderErr}</div>}
+                {toast && <div className={`chart-toast${toast.ok ? " ok" : ""}`} role="status" data-testid="chart-toast">{toast.text}</div>}
+                {orderErr && !toast && <div className="chart-err" role="alert">{orderErr}</div>}
                 <div className="chart">
-                  <ChartLoader loading={!got} />
-                  <PriceChart candles={live} marks={marks} resetKey={histKey} onNeedMore={needMore} orders={chartOrders} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} fmt={px} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} />
+                  {candleFailed && <div className="chart-empty" role="alert" data-testid="chart-error">Candles did not load.</div>}
+                  {got && live.length === 0 && !candleFailed && <div className="chart-empty" data-testid="chart-empty">No candles for this market.</div>}
+                  {!got && !candleFailed && <ChartLoader loading />}
+                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} guides={evalGuides} position={chartPosition} positionAction={positionAction} onClosePosition={c.status === "active" && c.lifecycle === "active" ? () => void closeChartPosition() : undefined} onReversePosition={c.status === "active" && c.lifecycle === "active" ? () => void reverseChartPosition() : undefined} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} onPlacePositionBracket={(kind, price) => void placePositionBracket(kind, price)} onSetEntryBracket={(orderId, kind, price) => void attachEntryBracket(orderId, kind, price)} onBracketReject={setOrderErr} fmt={(n) => px(n, symbol)} precision={priceDecimals(symbol)} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} symbol={symbol} mark={m?.mark} change={chg} />
                 </div>
               </>
             )}
           </div>
-          {m && !m.tradable && <div className="banner" style={{ margin: 12 }}>{m.tradableReason ?? "Market closed"}</div>}
+          {m && !m.tradable && <div className="banner" style={{ margin: 12 }}>{closedText(m.tradableReason)}</div>}
           {echoesOpen && <EchoesOverlay candles={echoesCandles} symbol={symbol} timeframe={tf} historySpan={echoSpan} onClose={() => setEchoesOpen(false)} />}
         </div>
         {sideBook && <BookPanel m={m} symbol={symbol} view={bookView} onView={setBookView} onPrice={pickPrice} onHide={() => setBookHidden(true)} />}
@@ -457,15 +627,22 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
               <b>Trade {symbol}</b>
               <button type="button" aria-label="Close" onClick={() => setSheet(false)}><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" /></svg></button>
             </div>
-            <OrderTicket c={c} m={m} symbol={symbol} rules={rules} preset={preset} onState={(s) => { onState(s); setSheet(false); }} />
+            <OrderTicket c={c} m={m} symbol={symbol} rules={rules} preset={preset} sidePreset={desk ? sheetSide : undefined} sideToken={desk ? sheetToken : undefined} onState={(s) => { onState(s); setSheet(false); }} />
           </div>
         </div>
       </div>
       <div className="t-tradebar">
-        <button type="button" className="btn btn-fire" onClick={() => setSheet(true)} data-testid="mobile-trade">Trade {symbol}</button>
+        {desk ? (
+          <>
+            <button type="button" className="btn desk-long" onClick={() => openSheet("buy")} data-testid="desk-long">Long {symbol}</button>
+            <button type="button" className="btn desk-short" onClick={() => openSheet("sell")} data-testid="desk-short">Short {symbol}</button>
+          </>
+        ) : (
+          <button type="button" className="btn btn-fire" onClick={() => setSheet(true)} data-testid="mobile-trade">Trade {symbol}</button>
+        )}
       </div>
       <div className="btm">
-        <PositionsPanel c={c} onState={onState} reload={reload} />
+        <PositionsPanel c={c} onState={onState} reload={reload} onNotice={showToast} />
         <CombatLog entries={c.combatLog} />
       </div>
       {/* Desktop keeps the meter cards. The desk opens the same numbers from the strip. */}

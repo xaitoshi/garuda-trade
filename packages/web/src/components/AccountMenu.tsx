@@ -2,15 +2,20 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletReadyState } from "@solana/wallet-adapter-base";
+import { connectMenuModel, currentPageTarget, currentUserAgent, refreshInjectedWallets } from "../lib/injectedWallets";
+import { MobileWalletLinks } from "./MobileWalletLinks";
 import bs58 from "bs58";
 import { api, ApiError, errorText, type ReferralDashboard, type SandboxAccount } from "../lib/api";
 import { shareLink } from "../lib/ref";
 import { shortAddr, usd } from "../lib/format";
 import { useSession } from "../lib/session";
+import { tierDisplayName } from "../lib/knight";
 import type { ChallengeState } from "../lib/types";
+import { ChartStyleToggle } from "./ChartStyleToggle";
+import { EmailField } from "./EmailField";
 
 const PAPER_TIERS = [
+  ["pixel_knight", "Pixel Knight"],
   ["squire", "Squire"],
   ["knight", "Knight"],
   ["paladin", "Paladin"],
@@ -52,7 +57,8 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
   const [secret, setSecret] = useState<string | null>(null);
   const [keyName, setKeyName] = useState("Claude");
   const [paper, setPaper] = useState<SandboxAccount | null | undefined>(undefined);
-  const [tier, setTier] = useState<(typeof PAPER_TIERS)[number][0]>("squire");
+  const [tier, setTier] = useState<(typeof PAPER_TIERS)[number][0]>("knight");
+  const [challengeId, setChallengeId] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -60,6 +66,7 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
 
   useEffect(() => {
     if (!open) return;
+    refreshInjectedWallets();
     const h = document.querySelector("header.top")?.getBoundingClientRect().height ?? 64;
     document.documentElement.style.setProperty("--acct-top", `${Math.round(h)}px`);
     let live = true;
@@ -67,7 +74,11 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
     void Promise.allSettled([api.challenges(), api.referralDashboard(), api.v1Keys(), api.v1Account()]).then((results) => {
       if (!live) return;
       const [accountsR, referralR, keysR, paperR] = results;
-      if (accountsR.status === "fulfilled") setAccounts(accountsR.value);
+      if (accountsR.status === "fulfilled") {
+        setAccounts(accountsR.value);
+        const evals = accountsR.value.filter((c) => c.stage === "evaluation");
+        setChallengeId((cur) => (cur && evals.some((c) => c.id === cur) ? cur : evals[0]?.id ?? ""));
+      }
       if (referralR.status === "fulfilled") setDash(referralR.value);
       if (keysR.status === "fulfilled") setKeys(keysR.value.keys);
       if (paperR.status === "fulfilled") setPaper(paperR.value.account);
@@ -141,8 +152,9 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
   const mintKey = (keyMode: "sandbox" | "connected") =>
     run(keyMode, async () => {
       if (!sessionWallet || !signMessage) throw new Error("Connect a wallet that can sign, then try again.");
-      const accountId = keyMode === "sandbox" ? "sandbox" : accounts?.[0]?.id;
-      if (!accountId) throw new Error(keyMode === "sandbox" ? "Open a sandbox account first." : "You have no challenge to bind.");
+      const evals = (accounts ?? []).filter((c) => c.stage === "evaluation");
+      const accountId = keyMode === "sandbox" ? "sandbox" : (challengeId || evals[0]?.id);
+      if (!accountId) throw new Error(keyMode === "sandbox" ? "Open a sandbox account first." : "You have no evaluation challenge to bind.");
       const timestamp = Date.now();
       const scopes = ["read", "trade"];
       const name = keyMode === "sandbox" ? "Sandbox" : "Challenge";
@@ -159,8 +171,10 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
 
   const link = dash?.code ? shareLink(dash.code) : "";
   const activePersonal = (keys ?? []).filter((k) => !k.revokedAt && k.mode === "personal");
-  const otherWallets = wallets.filter((w) => (w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable) && w.adapter.name !== adapterWallet?.adapter.name);
-  const canSwitch = otherWallets.length > 0 || privyEnabled;
+  const page = currentPageTarget();
+  const menu = connectMenuModel({ wallets, userAgent: currentUserAgent(), pageUrl: page.pageUrl, origin: page.origin });
+  const otherWallets = menu.wallets.filter((w) => w.adapter.name !== adapterWallet?.adapter.name);
+  const canSwitch = otherWallets.length > 0 || privyEnabled || menu.mobile != null;
 
   const copyAddress = async () => {
     if (!sessionWallet) return;
@@ -192,6 +206,18 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
           <small>Squire $5k · Knight $10k · Paladin $15k · Ascended $25k</small>
         </Link>
 
+        <section className="acct-sec" data-testid="account-email">
+          <h3>Email</h3>
+          <p className="mute">Payout alerts, breach warnings, and early-bird drops. Only you can see this address.</p>
+          <EmailField id="menu-email" />
+        </section>
+
+        <section className="acct-sec" data-testid="account-chart-style">
+          <h3>Chart style</h3>
+          <p className="mute">Default is the candlestick chart. Dotted is the LED pane. ASCII is the monochrome density chart.</p>
+          <ChartStyleToggle />
+        </section>
+
         <section className="acct-sec" data-testid="account-barracks">
           <h3>Barracks</h3>
           {accounts === null && <p className="mute">Loading accounts…</p>}
@@ -200,7 +226,7 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
           )}
           {accounts && accounts.slice(0, 4).map((c) => (
             <Link key={c.id} className="acct-row" to={`/barracks/${c.id}`} onClick={onClose} data-testid="account-knight">
-              <span>{c.knight || "Knight"} · {c.tier}</span>
+              <span>{c.knight || "Knight"} · {tierDisplayName(c.tier)}</span>
               <span className="mute">{c.status}</span>
             </Link>
           ))}
@@ -230,6 +256,7 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
           <p className="mute">You earn {pct(dash?.rateBps ?? 1000)} of a referred trader's checkout. Standard rate is {pct(dash?.standardRateBps ?? 1000)}{dash?.affiliate ? " · affiliate rate" : ""}.</p>
           {dash?.code ? (
             <>
+              <p data-testid="referral-code">Your code <b>{dash.code}</b></p>
               <code className="acct-link" data-testid="referral-link">{link}</code>
               <div className="acct-actions">
                 <button className="btn btn-ghost btn-sm" type="button" data-testid="referral-copy" onClick={() => void copy(link)}>{copied ? "Copied" : "Copy"}</button>
@@ -270,6 +297,15 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
             {busy === "key" ? "Creating…" : "Create key"}
           </button>
           <p className="mute">A sandbox key cannot touch a challenge. A connected key trades one challenge you own. Both need a wallet signature. Funded accounts are refused.</p>
+          {(accounts ?? []).some((c) => c.stage === "evaluation") && (
+            <label className="acct-field">Challenge
+              <select value={challengeId} onChange={(e) => setChallengeId(e.target.value)} data-testid="challenge-key-account">
+                {(accounts ?? []).filter((c) => c.stage === "evaluation").map((c) => (
+                  <option key={c.id} value={c.id}>{c.knight || "Knight"} · {tierDisplayName(c.tier)}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <div className="acct-actions">
             <button className="btn btn-ghost btn-sm" type="button" disabled={busy === "sandbox"} onClick={() => void mintKey("sandbox")} data-testid="sandbox-key">{busy === "sandbox" ? "Signing…" : "Sandbox key"}</button>
             <button className="btn btn-ghost btn-sm" type="button" disabled={busy === "connected"} onClick={() => void mintKey("connected")} data-testid="challenge-key">{busy === "connected" ? "Signing…" : "Challenge key"}</button>
@@ -291,13 +327,14 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
           </div>
           {canSwitch && (
             <div className="acct-switch" data-testid="switch-wallet">
-              <div className="lbl">Switch wallet</div>
+              {(otherWallets.length > 0 || privyEnabled) && <div className="lbl">Switch wallet</div>}
               {otherWallets.map((w) => (
                 <button key={w.adapter.name} className="wopt" type="button" onClick={() => { select(w.adapter.name); onClose(); }}>
                   <img src={w.adapter.icon} width={22} height={22} alt="" />
                   {w.adapter.name}
                 </button>
               ))}
+              {menu.mobile && <MobileWalletLinks links={menu.mobile} />}
               {privyEnabled && (
                 <button className="btn btn-ghost btn-sm" type="button" onClick={() => { onClose(); privyLogin(); }}>Email or another wallet</button>
               )}

@@ -1,4 +1,4 @@
-import { dailyLedger, fundedProgress, isScalingTier, levelProgress, type FundedProgress } from "@garuda/risk-engine";
+import { correctionsFromAdjustments, dailyLedger, fundedProgress, isScalingTier, levelProgress, limitsForTier, type FundedProgress } from "@garuda/risk-engine";
 import type { Fill, Order } from "@garuda/sim-engine";
 import type { Challenge } from "../store.js";
 import type { Payout } from "../payouts.js";
@@ -86,6 +86,7 @@ export interface ProgressCard {
     daysMet: boolean;
     bestDayShare: number | null;
     bestDayMet: boolean;
+    bestDayMaxShare: number;
     eligible: boolean;
   };
   funded?: {
@@ -308,6 +309,7 @@ function profitSinceLevel(c: Challenge): number {
   let n = 0;
   for (const f of c.account.fills.slice(sc?.fillsFrom ?? 0)) n += f.realizedPnl - f.fee;
   for (const p of c.account.fundingPayments.slice(sc?.fundingFrom ?? 0)) n -= p.amount;
+  for (const a of c.account.adjustments) if (a.kind === "trade_correction" && a.ts >= (sc?.levelSince ?? 0)) n += a.amount;
   return n;
 }
 
@@ -316,7 +318,8 @@ function evaluationView(c: Challenge): ProgressCard["evaluation"] {
     startingBalance: c.account.startingBalance,
     balance: c.account.balance,
     openPositions: c.account.positions.size,
-    ledger: dailyLedger(c.account.fills, c.account.fundingPayments),
+    ledger: dailyLedger(c.account.fills, c.account.fundingPayments, undefined, correctionsFromAdjustments(c.account.adjustments)),
+    bestDayMaxShare: limitsForTier(c.tier, c.stage, c.account.startingBalance).bestDayMaxShare,
   });
   return {
     closedProfit: round2(progress.closedProfit),
@@ -328,6 +331,7 @@ function evaluationView(c: Challenge): ProgressCard["evaluation"] {
     daysMet: progress.daysMet,
     bestDayShare: progress.bestDay.share === null ? null : round2(progress.bestDay.share),
     bestDayMet: progress.bestDay.ok,
+    bestDayMaxShare: progress.bestDay.maxShare,
     eligible: progress.eligible,
   };
 }

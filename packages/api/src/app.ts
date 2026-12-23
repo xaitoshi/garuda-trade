@@ -11,21 +11,29 @@ import {
   REVIVE_RULES,
   TIERS,
   TIER_IDS,
+  TIER_ORDER,
+  bestDayMaxShareForTier,
   type TierId,
   WHITELIST,
   assetClassOf,
   leverageCap,
 } from "@garuda/risk-engine";
 import { PHOENIX_FEES } from "@garuda/sim-engine";
-import { ClaimError, type ClaimCodeService } from "./claim-codes.js";
+import { ClaimError, claimServiceError, type ClaimCodeService } from "./claim-codes.js";
+import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
+import { WALLET_SORT_KEYS, listWallets } from "./admin-wallets.js";
+import { TRACK_LIMIT, TRAFFIC_RANGES, clientIp, type TrafficService } from "./traffic.js";
+import { SGT_OFFSET_MS, buildAdminStats, dailySince } from "./admin-stats.js";
+import type { PointsService } from "./points.js";
 import type { FundedLivePort } from "./funded-live-port.js";
-import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier } from "./transparency.js";
+import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier, challengeCounts } from "./transparency.js";
 import { CANDLE_TIMEFRAMES, type CandleTimeframe, type MarketSnapshot } from "@garuda/market-data";
 import type { AuthService } from "./auth.js";
 import { DEFAULT_RATE_LIMITS, RateLimiter, type RateLimitConfig } from "./rate-limit.js";
+import { RPC_PROXY_MAX_BODY_BYTES, type RpcProxy } from "./rpc-proxy.js";
 import { DEFAULT_ART_DIR, collectionMetadata, isKnightTierName, readArt, tierMetadata, usdToBaseUnits } from "@garuda/chain";
 import { payoutView, type Payout, type PayoutService, type PayoutStatus } from "./payouts.js";
-import type { PurchaseService } from "./purchases.js";
+import { MAX_ACCOUNTS_PER_CHECKOUT, MAX_ACCOUNTS_PER_WALLET_TIER, type PurchaseService } from "./purchases.js";
 import type { SquireSale } from "./squire-sale.js";
 import type { TierWaitlist } from "./tier-waitlist.js";
 import { ChallengeService, ServiceError } from "./service.js";
@@ -36,10 +44,18 @@ import { registerTradingRoutes } from "./trading/routes.js";
 import type { TradingService } from "./trading/service.js";
 import { CandleHub, echoesFallbackLimit, echoesLookbackMs } from "./trading/candles.js";
 import type { Timeframe } from "./trading/backtest.js";
+import { registerAgentRoutes } from "./agents/routes.js";
+import type { AgentService } from "./agents/service.js";
 import type { TradingLimits } from "./trading/limits.js";
 import type { ChatService } from "./trading/chat.js";
 import type { ReferralService } from "./referrals.js";
 import { registerFarcasterRoutes, type FarcasterRouteOpts } from "./farcaster/routes.js";
+import { InMemoryTraderStore } from "./farcaster/handles.js";
+import { miniappOrigin } from "./farcaster/manifest.js";
+import { MemorySocialStore, type SocialStore } from "./social/store.js";
+import { SocialService, type SocialLimits } from "./social/service.js";
+import { registerSocialRoutes } from "./social/routes.js";
+import { MemoryWalletProfileStore, WalletProfileService, type WalletProfileStore } from "./wallet-profile.js";
 
 const tierEnum = z.enum(TIER_IDS as [string, ...string[]]);
 
@@ -59,10 +75,25 @@ const purchaseChallengeBody = z.object({
   wallet: z.string().min(1).max(64).optional(),
   /** Cosmetic name for the knight a paid challenge mints. */
   knightName: z.string().trim().min(1).max(24).optional(),
+  /** Accounts to buy in one payment (multi-account checkout). Default 1. */
+  quantity: z.number().int().min(1).max(MAX_ACCOUNTS_PER_CHECKOUT).optional(),
+  /** Discount code (usd_off / pct_off). The price is always computed on the server; there is no client amount. */
+  code: z.string().trim().min(1).max(32).optional(),
+  /** Garuda Points: take points off after the code. The server clamps to min(points, balance, 50% of the total). */
+  usePoints: z.boolean().optional(),
+  points: z.number().int().min(0).max(100_000_000).optional(),
 });
 const waitlistBody = z.object({ tier: z.string().min(1).max(20), email: z.string().min(3).max(320) });
 const purchaseReviveBody = z.object({ challengeId: z.string().min(1).max(64), wallet: z.string().min(1).max(64).optional() });
 const confirmBody = z.object({ signature: z.string().min(64).max(100) });
+
+const bracketBody = z
+  .object({
+    /** A positive price sets that side. Null clears it. Omit the field to leave it. */
+    takeProfit: z.number().positive().finite().nullable().optional(),
+    stopLoss: z.number().positive().finite().nullable().optional(),
+  })
+  .refine((b) => b.takeProfit !== undefined || b.stopLoss !== undefined, { message: "takeProfit or stopLoss is required" });
 
 const orderBody = z
   .object({
@@ -84,6 +115,12 @@ const orderBody = z
 
 const payoutStatusEnum = z.enum(["pending_approval", "approved", "sending", "submitted", "paid", "rejected", "failed"]);
 const rejectPayoutBody = z.object({ reason: z.string().trim().min(1).max(500) });
+const correctionBody = z.object({
+  amount: z.number().finite().refine((n) => n !== 0, "amount must be non-zero"),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  reason: z.string().trim().min(1).max(500),
+  reference: z.string().trim().min(1).max(200).optional(),
+});
 const claimStatusQuery = z.enum(["under_review", "approved", "rejected"]).optional();
 const airdropBody = z.object({
   wallet: z.string().min(32).max(44),
@@ -122,6 +159,19 @@ const referralCodeBody = z.object({ code: z.string().trim().max(32).optional() }
 const referralBindBody = z.object({ code: z.string().trim().min(1).max(32), capturedAt: z.number().int().optional() }).strict();
 const referralClickBody = z.object({ code: z.string().trim().min(1).max(32), visitorId: z.string().trim().min(8).max(64) }).strict();
 const rateBody = z.object({ rateBps: z.number().int() }).strict();
+const makeAffiliateBody = z.object({ rateBps: z.number().int(), code: z.string().trim().max(32).optional() }).strict();
+const renameCodeBody = z.object({ code: z.string().trim().min(1).max(32) }).strict();
+const walletsQuery = z.object({
+  q: z.string().trim().max(64).optional(),
+  wallet: z.string().trim().max(64).optional(),
+  /** An account id: the directory row of the wallet that owns it. */
+  account: z.string().trim().max(64).optional(),
+  affiliate: z.enum(["yes", "no"]).optional(),
+  sort: z.enum(WALLET_SORT_KEYS).optional(),
+  dir: z.enum(["asc", "desc"]).optional(),
+  page: z.coerce.number().int().min(1).max(10_000).optional(),
+  pageSize: z.coerce.number().int().min(1).max(100).optional(),
+});
 const grantBody = z.object({ query: z.string().trim().min(1).max(64), rateBps: z.number().int() }).strict();
 const defaultRateBody = z.object({ defaultRateBps: z.number().int() }).strict();
 const paidBody = z.object({ signature: z.string().trim().min(32).max(128) }).strict();
@@ -154,7 +204,9 @@ export interface AppOptions {
    * `blockhash` serves the browser a mainnet blockhash from the server's RPC when mainnet checkout is on.
    * A signed-in allowlisted wallet may also see `squire.testSlot` when that wallet can still check out.
    */
-  launch?: { sale: SquireSale; waitlist: TierWaitlist; blockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }> };
+  launch?: { sale: SquireSale; pixelKnight?: SquireSale; waitlist: TierWaitlist; blockhash?: () => Promise<{ blockhash: string; lastValidBlockHeight: number }> };
+  /** Allowlisted JSON-RPC forwarder for browser checkout (POST /rpc). Absent = no route (the web falls back to the public RPC). */
+  rpcProxy?: RpcProxy;
   /**
    * Devnet test-USDC airdrop. Present only when the server key is the mint authority of GARUDA_USDC_MINT.
    * Admin routes only. Never wired for mainnet.
@@ -171,6 +223,8 @@ export interface AppOptions {
   adminWallets?: string[];
   /** Squire claim codes. Absent: /claim and /admin/claim-codes answer 404. */
   claimCodes?: ClaimCodeService;
+  /** Garuda Points (GET /points). Absent: 404. */
+  points?: PointsService;
   /** Funded live routing. Absent means disabled. */
   fundedLive?: FundedLivePort;
   /** Public reserve address. Empty means the verify panel shows an empty state. */
@@ -200,11 +254,15 @@ export interface AppOptions {
   trading?: TradingService;
   /** Deep Echoes history. Defaults to the trading CandleHub, then a standalone hub. */
   candles?: CandleHub;
+  /** BYO agents and the Pixel Knight AI Agent Competition. */
+  agents?: AgentService;
   tradingLimits?: TradingLimits;
   /** Sandbox strategy chat (POST /v1/sandbox/chat). Absent = the chat routes do not exist. */
   chat?: ChatService;
   /** Referral codes, affiliate rates, and the commission ledger. Absent = those routes do not exist. */
   referrals?: ReferralService;
+  /** First-party visit tracking (docs/prd/admin-traffic.md). Absent: POST /track/pageview and GET /admin/traffic do not exist. */
+  traffic?: TrafficService;
   /** Farcaster mini app. Handles default to memory. Origin defaults to https://garuda.markets. */
   traders?: FarcasterRouteOpts["traders"];
   /**
@@ -214,6 +272,10 @@ export interface AppOptions {
   miniapp?: { origin?: string; venueFills?: FarcasterRouteOpts["venueFills"]; trading?: boolean };
   /** Farcaster notification tokens. Defaults to memory inside the mini app routes. */
   notifications?: FarcasterRouteOpts["notifications"];
+  /** Garuda Social (docs/prd/garuda-social.md, Phase 1). Defaults to memory. Handles are shared with the mini app. */
+  social?: { store?: SocialStore; limits?: SocialLimits };
+  /** Wallet contact email (docs/prd/wallet-profile-email.md). Defaults to memory. */
+  walletProfiles?: WalletProfileStore;
 }
 
 /** True only when MINIAPP_TRADING_ENABLED is `1` or `true`. Anything else, including unset, is off. */
@@ -228,6 +290,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const miniappTrading = opts.miniapp?.trading ?? miniappTradingEnabled();
   /** Replay of an accepted desk order so the same Idempotency-Key cannot fill twice. The terminal does not send the header. */
   const orderReplay = new Map<string, { status: number; body: unknown }>();
+  type ReverseReplay = { status: number; body: unknown };
   const auth = opts.auth;
   const now = opts.now ?? Date.now;
   const rl = opts.rateLimits === false ? undefined : (opts.rateLimits ?? DEFAULT_RATE_LIMITS);
@@ -244,6 +307,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const adminDigest = opts.adminToken ? createHash("sha256").update(opts.adminToken).digest() : undefined;
   const adminWallets = new Set((opts.adminWallets ?? []).map((w) => w.trim()).filter(Boolean));
   const claimLimiter = new RateLimiter({ limit: 8, windowMs: 60_000 }, now);
+  // /claim/confirm is polled while the user's knight mint lands: its own, looser limit.
+  const claimConfirmLimiter = new RateLimiter({ limit: 40, windowMs: 60_000 }, now);
+  const trackLimiter = new RateLimiter(rl ? TRACK_LIMIT : { limit: Number.MAX_SAFE_INTEGER, windowMs: 60_000 }, now);
 
   const limit = (req: FastifyRequest, reply: { header(k: string, v: string | number): unknown }, l: RateLimiter | undefined, key: string, scope: string) => {
     if (!l) return;
@@ -266,7 +332,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       reply.header("Vary", "Origin");
       reply.header("Access-Control-Expose-Headers", "Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining");
       if (req.method === "OPTIONS") {
-        reply.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+        reply.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
         reply.header("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Garuda-Account");
         reply.header("Access-Control-Max-Age", 600);
         return reply.status(204).send();
@@ -277,6 +343,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("onRequest", async (req, reply) => {
     const path = req.url.split("?")[0]!;
     if (path === "/health" || req.method === "OPTIONS") return;
+    // Visit beacons have their own per-IP limit (and never fail loudly): they must not eat a visitor's API budget.
+    if (path === "/track/pageview") return;
     limit(req, reply, limiters?.ip, req.ip, "ip");
     if (path.startsWith("/auth/")) limit(req, reply, limiters?.auth, req.ip, "auth");
     if (path.startsWith("/admin/")) limit(req, reply, limiters?.auth, `admin:${req.ip}`, "admin");
@@ -307,7 +375,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("preHandler", async (req, reply) => {
     if (!auth) return;
     const path = req.url.split("?")[0]!;
-    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/account" || path.startsWith("/account/");
+    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/claim/prepare" || path === "/claim/submit" || path === "/claim/confirm" || path === "/points" || path === "/account" || path.startsWith("/account/");
     if (!isAccountRoute) return;
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
@@ -349,6 +417,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof ServiceError) {
+      const d = err.detail as Record<string, unknown> | undefined;
+      // Code failures carry only { reason } (docs/prd/used-code-notice.md); it is lifted to the top level. Other details (e.g. payouts) are unchanged.
+      if (d && typeof d === "object" && Object.keys(d).length === 1 && typeof d.reason === "string" && err.code.startsWith("code_"))
+        return reply.status(err.status).send({ error: err.code, message: err.message, reason: d.reason });
       return reply.status(err.status).send({ error: err.code, message: err.message, detail: err.detail });
     }
     if (err instanceof z.ZodError) {
@@ -356,6 +428,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     }
     const statusCode = (err as { statusCode?: number; code?: string }).statusCode;
     const code = (err as { code?: string }).code;
+    if (_req.url.split("?")[0] === "/rpc" && statusCode && statusCode >= 400 && statusCode < 500) {
+      // JSON-RPC shaped, and no echo of the body or of any parser detail.
+      return reply.status(statusCode === 413 ? 413 : 400).send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: statusCode === 413 ? "Request too large" : "Invalid request" } });
+    }
     if (statusCode === 415 || code === "FST_ERR_CTP_INVALID_MEDIA_TYPE") {
       return reply.status(415).send({ error: "unsupported_media_type", message: "Unsupported Media Type" });
     }
@@ -364,6 +440,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
 
   app.get("/metrics", async () => opts.metrics?.() ?? {});
+
+  if (opts.rpcProxy) {
+    const proxy = opts.rpcProxy;
+    app.post("/rpc", { bodyLimit: RPC_PROXY_MAX_BODY_BYTES }, async (req, reply) => {
+      const out = await proxy.handle(req.body, req.ip);
+      for (const [k, v] of Object.entries(out.headers ?? {})) reply.header(k, v);
+      return reply.status(out.status).send(out.body);
+    });
+  }
 
   app.get("/health", async () => ({
     ...(await opts.health?.()),
@@ -394,6 +479,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       mustBeFlat: true,
       minTradingDays: COMMON_RULES.minTradingDays,
       bestDayMaxShare: COMMON_RULES.bestDayMaxShare,
+      bestDayMaxShareByTier: Object.fromEntries(TIER_ORDER.map((tier) => [tier, bestDayMaxShareForTier(tier)])),
       claimRequired: true,
       riskReview: svc.fundedReview,
       riskReviewTarget: "about 1 business day",
@@ -417,7 +503,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     accountCaps: ACCOUNT_CAPS,
     circuitBreaker: CIRCUIT_BREAKER,
     leverageCapByClass: LEVERAGE_CAP_BY_CLASS,
-    markets: WHITELIST.map((symbol) => ({ symbol, class: assetClass(symbol), maxLeverage: leverageCap(symbol) })),
+    markets: WHITELIST.map((symbol) => ({ symbol, class: assetClass(symbol), maxLeverage: leverageCap(symbol), ...(assetClass(symbol) === "compute" || assetClass(symbol) === "pre_ipo" ? { evalOnly: true } : {}) })),
   }));
 
   // ------------------------------------------------------------ public market data (read-only)
@@ -425,7 +511,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const marketCacheMs = opts.marketCacheMs ?? 750;
   const snapCache = new Map<string, { at: number; p: Promise<MarketSnapshot> }>();
   const marketSymbol = (raw: string): string => {
-    const symbol = raw.trim().toUpperCase().replace(/-?PERP$/, "");
+    const symbol = raw.trim().toUpperCase().replace(/-PERP$/, "").replace(/-USD$/, "").replace(/PERP$/, "");
     if (!(WHITELIST as readonly string[]).includes(symbol)) throw new ServiceError(404, "unknown_market", `${raw} is not a Garuda market`);
     return symbol;
   };
@@ -634,8 +720,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return { entries: await svc.getCombatLog(req.params.id, Math.min(500, Number(req.query.limit ?? 100) || 100)) };
   });
 
+  const refuseManualIfApiOnly = async (challengeId: string) => {
+    if (opts.agents && (await opts.agents.isApiOnly(challengeId))) {
+      throw new ServiceError(403, "competition_api_only", "This Pixel Knight is enrolled in the AI Agent Competition. Orders must come from the agent API or MCP, not the web terminal.");
+    }
+  };
+
   app.post<{ Params: { id: string } }>("/challenges/:id/orders", async (req, reply) => {
     await authorize(req, req.params.id);
+    await refuseManualIfApiOnly(req.params.id);
     limit(req, reply, limiters?.orders, walletOf.get(req) ?? req.ip, "orders");
     const body = orderBody.parse(req.body);
     const idem = req.headers["idempotency-key"];
@@ -674,9 +767,46 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return reply.status(sent.status).send(sent.body);
   });
 
+  const reverseBody = z.object({ side: z.enum(["long", "short"]).optional() });
+  const reverseReplay = new Map<string, ReverseReplay>();
+
+  // Close the open position and open the opposite side at the same base size, in one locked request.
+  app.post<{ Params: { id: string; market: string } }>("/challenges/:id/positions/:market/reverse", async (req, reply) => {
+    await authorize(req, req.params.id);
+    await refuseManualIfApiOnly(req.params.id);
+    limit(req, reply, limiters?.orders, walletOf.get(req) ?? req.ip, "orders");
+    const body = reverseBody.parse(req.body ?? {});
+    const idem = req.headers["idempotency-key"];
+    const clientKey = (Array.isArray(idem) ? idem[0] : idem)?.trim();
+    const replayKey = clientKey ? `${req.params.id}\n${clientKey}` : "";
+    if (replayKey) {
+      const hit = reverseReplay.get(replayKey);
+      if (hit) return reply.status(hit.status).send(hit.body);
+    }
+    const res = await svc.reversePosition(req.params.id, req.params.market, { side: body.side });
+    const status = res.accepted ? 200 : res.reason === "position_changed" ? 409 : 422;
+    const sent = { status, body: res };
+    if (replayKey && res.accepted) {
+      if (reverseReplay.size > 500) reverseReplay.clear();
+      reverseReplay.set(replayKey, sent);
+    }
+    return reply.status(status).send(res);
+  });
+
   app.delete<{ Params: { id: string; orderId: string } }>("/challenges/:id/orders/:orderId", async (req) => {
     await authorize(req, req.params.id);
+    await refuseManualIfApiOnly(req.params.id);
     return { order: await svc.cancelOrder(req.params.id, req.params.orderId) };
+  });
+
+  // Bracket prices on a resting entry. The order itself is not replaced. Children appear when it fills.
+  app.patch<{ Params: { id: string; orderId: string } }>("/challenges/:id/orders/:orderId/bracket", async (req, reply) => {
+    await authorize(req, req.params.id);
+    await refuseManualIfApiOnly(req.params.id);
+    limit(req, reply, limiters?.orders, walletOf.get(req) ?? req.ip, "orders");
+    const body = bracketBody.parse(req.body);
+    const res = await svc.setOrderBracket(req.params.id, req.params.orderId, { takeProfit: body.takeProfit, stopLoss: body.stopLoss });
+    return reply.status(res.accepted ? 200 : 422).send(res);
   });
 
   app.post<{ Params: { id: string } }>("/challenges/:id/tick", async (req) => {
@@ -838,13 +968,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       // string is ignored: the flag follows the session, and the allowlist is never sent.
       reply.header("Vary", "Authorization");
       const squire = await launch.sale.status();
+      const pixelKnight = launch.pixelKnight ? await launch.pixelKnight.status() : undefined;
       const header = req.headers.authorization;
       const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
       const session = auth && token ? await auth.authenticate(token).catch(() => undefined) : undefined;
       const testSlot = session && opts.purchases ? await opts.purchases.testSlotFor(session.wallet) : false;
-      if (!testSlot) return { squire, waitlist: launch.waitlist.tiers };
+      const body = { squire, ...(pixelKnight ? { pixelKnight } : {}), waitlist: launch.waitlist.tiers };
+      if (!testSlot) return body;
       reply.header("Cache-Control", "private, no-store");
-      return { squire: { ...squire, testSlot: true }, waitlist: launch.waitlist.tiers };
+      return { ...body, squire: { ...squire, testSlot: true } };
     });
     app.post("/waitlist", async (req, reply) => {
       const body = waitlistBody.parse(req.body);
@@ -859,7 +991,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       if (!launch.blockhash) throw new ServiceError(404, "payments_disabled", "Mainnet checkout is not configured on this server");
       return launch.blockhash();
     });
-    app.get("/admin/launch", async () => ({ squire: await launch.sale.status(), waitlist: await launch.waitlist.counts(), refundsDue: opts.purchases ? (await opts.purchases.refundsDue()).length : 0 }));
+    app.get("/admin/launch", async () => ({
+      squire: await launch.sale.status(),
+      ...(launch.pixelKnight ? { pixelKnight: await launch.pixelKnight.status() } : {}),
+      waitlist: await launch.waitlist.counts(),
+      refundsDue: opts.purchases ? (await opts.purchases.refundsDue()).length : 0,
+    }));
   }
 
   app.get("/admin/orders/refund-due", async () => ({ orders: await purchases().refundsDue() }));
@@ -872,12 +1009,29 @@ export function buildApp(opts: AppOptions): FastifyInstance {
 
   app.post("/purchases/challenge", async (req, reply) => {
     const body = purchaseChallengeBody.parse(req.body);
-    return reply.status(201).send(await purchases().quoteChallenge({ wallet: buyer(req, body.wallet), tier: body.tier as TierId, knightAsset: body.knightAsset, knightName: body.knightName }));
+    const wallet = buyer(req, body.wallet);
+    // A code is a guessable secret: quotes that carry one share the claim-code rate limit with /claim/check.
+    if (body.code) limit(req, reply, claimLimiter, "claim:" + wallet, "claim");
+    return reply.status(201).send(await purchases().quoteChallenge({ wallet, tier: body.tier as TierId, knightAsset: body.knightAsset, knightName: body.knightName, quantity: body.quantity, code: body.code, usePoints: body.usePoints, points: body.points }));
+  });
+
+  /** How many accounts of a tier this wallet may still buy: min(per checkout, per-wallet limit minus what it holds). */
+  app.get("/purchases/allowance", async (req) => {
+    const q = z.object({ tier: tierEnum, wallet: z.string().min(1).max(64).optional() }).parse(req.query);
+    const held = await purchases().accountsHeld(buyer(req, q.wallet), q.tier as TierId);
+    const left = Math.max(0, MAX_ACCOUNTS_PER_WALLET_TIER - held);
+    return { tier: q.tier, maxPerCheckout: MAX_ACCOUNTS_PER_CHECKOUT, perWallet: MAX_ACCOUNTS_PER_WALLET_TIER, held, left: Math.min(left, MAX_ACCOUNTS_PER_CHECKOUT) };
   });
 
   app.post("/purchases/revive", async (req, reply) => {
     const body = purchaseReviveBody.parse(req.body);
     return reply.status(201).send(await purchases().quoteRevive({ wallet: buyer(req, body.wallet), challengeId: body.challengeId }));
+  });
+
+  /** Garuda Points for the signed-in wallet: balance, holds, and the latest ledger rows. */
+  app.get("/points", async (req) => {
+    if (!opts.points) throw new ServiceError(404, "not_found", "Not found");
+    return opts.points.view(buyer(req, (req.query as { wallet?: string }).wallet));
   });
 
   app.get("/purchases", async (req) => ({ orders: await purchases().list(buyer(req, (req.query as { wallet?: string }).wallet)) }));
@@ -932,6 +1086,46 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return w;
   };
 
+  const walletProfiles = new WalletProfileService(
+    opts.walletProfiles ?? new MemoryWalletProfileStore(),
+    now,
+    opts.early ? { byWallet: (wallet) => opts.early!.store.byWallet(wallet) } : undefined,
+  );
+  const emailBody = z.object({ email: z.string().max(320).nullable() }).strict();
+  app.get("/account/email", async (req, reply) => {
+    reply.header("cache-control", "no-store");
+    return walletProfiles.get(me(req));
+  });
+  app.put("/account/email", async (req) => {
+    const body = emailBody.parse(req.body ?? {});
+    return walletProfiles.save(me(req), body.email);
+  });
+  app.post("/account/email/dismiss", async (req) => walletProfiles.dismiss(me(req)));
+
+  if (opts.traffic) {
+    const traffic = opts.traffic;
+    // The beacon sends JSON as text/plain (no CORS preflight), so a string body is expected; an object body is accepted too.
+    app.post("/track/pageview", { bodyLimit: 4096 }, async (req, reply) => {
+      try {
+        const ip = clientIp(req.headers, req.ip);
+        if (trackLimiter.check(ip).allowed) {
+          const ua = req.headers["user-agent"];
+          await traffic.record(req.body, ip, typeof ua === "string" ? ua : undefined);
+        }
+      } catch {
+        /* tracking never fails a page */
+      }
+      return reply.status(204).send();
+    });
+    // Aggregates only: no wallets, no emails, no raw visitor ids. Admin auth comes from the /admin preHandler hook.
+    const trafficQuery = z.object({ range: z.enum(Object.keys(TRAFFIC_RANGES) as [keyof typeof TRAFFIC_RANGES, ...(keyof typeof TRAFFIC_RANGES)[]]).default("7d") });
+    app.get("/admin/traffic", async (req) => {
+      const { range } = trafficQuery.parse(req.query ?? {});
+      const sessions = auth ? await auth.store.walletActivity() : null;
+      return traffic.report(range, sessions ? sessions.map((s) => s.firstSeen) : null);
+    });
+  }
+
   if (opts.referrals) {
     const ref = opts.referrals;
     app.post("/referrals/click", async (req) => {
@@ -956,6 +1150,33 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     app.post("/admin/affiliates", async (req) => {
       const body = grantBody.parse(req.body);
       return { affiliate: await ref.grantAffiliate(body.query, body.rateBps) };
+    });
+    // Wallet directory: every wallet that signed in, opened an account or holds a referral code, with a one-click affiliate action.
+    app.get("/admin/wallets", async (req) => {
+      const [sessions, accounts, codes, retired, rates, referred, standardRateBps] = await Promise.all([
+        auth ? auth.store.walletActivity() : [],
+        svc.store.summaries(),
+        ref.store.listCodes(),
+        ref.store.listRetired(),
+        ref.store.listRates(),
+        ref.store.referredCounts(),
+        ref.defaultRate(),
+      ]);
+      const { account, ...query } = walletsQuery.parse(req.query ?? {});
+      if (account !== undefined) {
+        const owner = accounts.find((a) => a.id === account)?.wallet;
+        if (!owner) throw new ServiceError(404, "not_found", "No account with that id, or it has no wallet");
+        query.wallet = owner;
+      }
+      return listWallets({ sessions, accounts, codes, retired, rates, referred, standardRateBps }, query);
+    });
+    app.post<{ Params: { wallet: string } }>("/admin/wallets/:wallet/affiliate", async (req) => {
+      const body = makeAffiliateBody.parse(req.body);
+      return { affiliate: await ref.makeAffiliate(decodeURIComponent(req.params.wallet), body.rateBps, body.code) };
+    });
+    app.post<{ Params: { wallet: string } }>("/admin/wallets/:wallet/referral-code", async (req) => {
+      const body = renameCodeBody.parse(req.body);
+      return { code: await ref.renameCode(decodeURIComponent(req.params.wallet), body.code) };
     });
     app.post<{ Params: { wallet: string } }>("/admin/affiliates/:wallet/revoke", async (req) => ref.revokeAffiliate(decodeURIComponent(req.params.wallet)));
     app.post<{ Params: { wallet: string } }>("/admin/affiliates/:wallet/rate", async (req) => {
@@ -983,18 +1204,57 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   }
 
   if (opts.trading) registerTradingRoutes(app, { trading: opts.trading, auth, limits: opts.tradingLimits, now, chat: opts.chat });
+  if (opts.agents) registerAgentRoutes(app, { agents: opts.agents, auth });
 
+  const traders = opts.traders ?? new InMemoryTraderStore();
   registerFarcasterRoutes(app, {
     service: svc,
     payouts: opts.payouts,
     fundedLive: opts.fundedLive,
-    traders: opts.traders,
+    traders,
     origin: opts.miniapp?.origin,
     now,
     auth: Boolean(auth),
     buyer,
     venueFills: opts.miniapp?.venueFills,
     notifications: opts.notifications,
+  });
+
+  const socialOrigin = miniappOrigin({ GARUDA_PUBLIC_URL: opts.miniapp?.origin });
+  const social = new SocialService({
+    store: opts.social?.store ?? new MemorySocialStore(),
+    traders,
+    challenges: (wallet) => svc.store.list(wallet === undefined ? {} : { wallet }),
+    payouts: async () => (opts.payouts ? opts.payouts.list({}) : null),
+    payout: async (id) => {
+      if (!opts.payouts) return undefined;
+      try {
+        return await opts.payouts.get(id);
+      } catch (e) {
+        if (e instanceof ServiceError && e.status === 404) return undefined;
+        throw e;
+      }
+    },
+    venues: async (id) => (opts.miniapp?.venueFills ? opts.miniapp.venueFills(id) : opts.fundedLive ? opts.fundedLive.publicFills(id) : []),
+    now,
+    origin: socialOrigin,
+    limits: opts.social?.limits,
+  });
+  registerSocialRoutes(app, {
+    social,
+    origin: socialOrigin,
+    // Social reads are public; writes need a session. In open mode (no auth, dev and tests) the x-garuda-wallet header stands in.
+    viewer: async (req) => {
+      if (!auth) {
+        const h = req.headers["x-garuda-wallet"];
+        return typeof h === "string" && h.length > 0 ? h : undefined;
+      }
+      const header = req.headers.authorization;
+      const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
+      if (!token) return undefined;
+      const session = await auth.authenticate(token).catch(() => undefined);
+      return session?.wallet;
+    },
   });
 
   return app;
@@ -1040,21 +1300,81 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       try {
         return await opts.claimCodes.lookup(req.query.code ?? "");
       } catch (e) {
-        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        if (e instanceof ClaimError) throw claimServiceError(e);
         throw e;
       }
     });
+    // Validate only, for the checkout "Have a code?" box. Same auth, rate limit and errors as redeem; writes nothing.
+    app.post("/claim/check", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
+      if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
+      limit(req, reply, claimLimiter, `claim:${wallet}`, "claim");
+      const body = z.object({ code: z.string().min(1).max(32), tier: z.string().max(32).optional(), quantity: z.number().int().min(1).max(MAX_ACCOUNTS_PER_CHECKOUT).optional() }).parse(req.body ?? {});
+      try {
+        return await opts.claimCodes.check(body.code, wallet, body.tier, body.quantity);
+      } catch (e) {
+        if (e instanceof ClaimError) throw claimServiceError(e);
+        throw e;
+      }
+    });
+
     app.post("/claim/redeem", async (req, reply) => {
       if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
       const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
       if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
       limit(req, reply, claimLimiter, `claim:${wallet}`, "claim");
-      const body = z.object({ code: z.string().min(4).max(32), knight: z.string().max(32).optional() }).parse(req.body ?? {});
+      const body = z.object({ code: z.string().min(4).max(32), knight: z.string().max(32).optional(), tier: z.string().max(32).optional() }).parse(req.body ?? {});
       try {
-        const out = await opts.claimCodes.redeem(body.code, wallet, body.knight);
+        const out = await opts.claimCodes.redeem(body.code, wallet, body.knight, body.tier);
         return reply.status(201).send(out);
       } catch (e) {
-        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        if (e instanceof ClaimError) throw claimServiceError(e);
+        throw e;
+      }
+    });
+
+    // Free Squire with the knight (docs/prd/claim-knight-mint.md): prepare builds the mint the user signs and pays the fee for.
+    app.post("/claim/prepare", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
+      if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
+      limit(req, reply, claimLimiter, "claim:" + wallet, "claim");
+      const body = z.object({ code: z.string().min(4).max(32), knight: z.string().max(32).optional(), tier: z.string().max(32).optional() }).parse(req.body ?? {});
+      try {
+        const out = await opts.claimCodes.prepareMint(body.code, wallet, body.knight, body.tier);
+        return reply.status(out.status === "opened" ? 201 : 200).send(out);
+      } catch (e) {
+        if (e instanceof ClaimError) throw claimServiceError(e);
+        throw e;
+      }
+    });
+    // User signs first (docs/prd/claim-user-signs-first.md): the wallet signed the unsigned mint; the server checks it, co-signs, sends and opens.
+    app.post("/claim/submit", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
+      if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
+      limit(req, reply, claimLimiter, "claim:" + wallet, "claim");
+      const body = z.object({ code: z.string().min(4).max(32), transaction: z.string().min(16).max(4096), ticket: z.string().min(8).max(128) }).parse(req.body ?? {});
+      try {
+        const out = await opts.claimCodes.submitMint(body.code, wallet, body.transaction, body.ticket);
+        return reply.status(201).send(out);
+      } catch (e) {
+        if (e instanceof ClaimError) throw claimServiceError(e);
+        throw e;
+      }
+    });
+    app.post("/claim/confirm", async (req, reply) => {
+      if (!opts.claimCodes) throw new ServiceError(404, "not_found", "Not found");
+      const wallet = auth ? walletOf.get(req)! : (req.body as { wallet?: string }).wallet;
+      if (!wallet) throw new ServiceError(400, "wallet_required", "Sign in first");
+      limit(req, reply, claimConfirmLimiter, "claimconfirm:" + wallet, "claim");
+      const body = z.object({ code: z.string().min(4).max(32), signature: z.string().max(120).optional() }).parse(req.body ?? {});
+      try {
+        const out = await opts.claimCodes.confirmMint(body.code, wallet);
+        return reply.status(201).send(out);
+      } catch (e) {
+        if (e instanceof ClaimError) throw claimServiceError(e);
         throw e;
       }
     });
@@ -1066,10 +1386,57 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       const paid = payouts.filter((p) => p.status === "paid");
       return {
         accountsByTier: accountsByTier(summaries),
+        challenges: challengeCounts(summaries),
         codes: opts.claimCodes ? await opts.claimCodes.counts(now()) : { issued: 0, unused: 0, claimed: 0, expired: 0, revoked: 0 },
         payouts: { count: paid.length, totalUsd: Math.round(paid.reduce((s, p) => s + p.amountUsd, 0) * 100) / 100 },
         fundedLive: opts.fundedLive ? await opts.fundedLive.status() : { mode: "disabled", halted: false, markets: [], dailyPnlUsd: 0, exposureUsd: 0 },
       };
+    });
+    // Share stats: all-time simulated volume, trades and user counts for the /admin card. Counts only: no wallets, no emails.
+    app.get("/admin/stats", async () => {
+      const t = now();
+      const [rollup, summaries, sessions, sale, claimRows] = await Promise.all([
+        svc.store.tradeRollup({ sinceMs: dailySince(t), tzOffsetMs: SGT_OFFSET_MS }),
+        svc.store.summaries(),
+        auth ? auth.store.walletActivity() : null,
+        opts.launch ? opts.launch.sale.status() : null,
+        opts.claimCodes ? opts.claimCodes.list() : null,
+      ]);
+      return buildAdminStats({
+        now: t,
+        rollup,
+        summaries,
+        sessions,
+        squiresSold: sale ? sale.sold : null,
+        squiresClaimed: claimRows ? claimRows.filter((c) => c.kind === "free_squire").reduce((n, c) => n + c.claimers.length, 0) : null,
+      });
+    });
+    // Read-only account desk: which accounts are live, their rule usage, positions and trades. Admin auth only (the preHandler hook above).
+    const claimCodeByChallenge = async (): Promise<Map<string, string>> => {
+      const out = new Map<string, string>();
+      if (!opts.claimCodes) return out;
+      for (const c of await opts.claimCodes.list()) for (const k of c.claimers) out.set(k.challengeId, c.code);
+      return out;
+    };
+    const accountsQuery = z.object({
+      scope: z.enum(["live", "all"]).optional(),
+      stage: z.enum(["evaluation", "funded"]).optional(),
+      status: z.enum(["active", "passed", "wounded"]).optional(),
+      tier: z.enum(["demo", "pixel_knight", "squire", "knight", "paladin", "ascended"]).optional(),
+      sort: z.enum(SORT_KEYS).optional(),
+      dir: z.enum(["asc", "desc"]).optional(),
+      page: z.coerce.number().int().min(1).max(10_000).optional(),
+      pageSize: z.coerce.number().int().min(1).max(100).optional(),
+    });
+    app.get("/admin/accounts", async (req) => listAccounts(svc, accountsQuery.parse(req.query ?? {}), await claimCodeByChallenge()));
+    app.post<{ Params: { id: string } }>("/admin/challenges/:id/corrections", async (req) => {
+      const body = correctionBody.parse(req.body ?? {});
+      return svc.applyTradeCorrection(req.params.id, body);
+    });
+    app.get<{ Params: { id: string } }>("/admin/accounts/:id", async (req) => {
+      const detail = await accountDetail(svc, req.params.id, (await claimCodeByChallenge()).get(req.params.id));
+      if (!detail) throw new ServiceError(404, "not_found", "No account with that id");
+      return detail;
     });
     app.post("/admin/claim-codes", async (req, reply) => {
       const body = z
@@ -1079,13 +1446,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
           expiresAt: z.number().optional(),
           label: z.string().max(80).optional(),
           note: z.string().max(280).optional(),
+          kind: z.enum(["free_squire", "usd_off", "pct_off"]).optional(),
+          value: z.number().positive().max(10_000).optional(),
         })
         .parse(req.body ?? {});
       try {
         const created = await codes().generate({ ...body, actor: actorOf(req) });
         return reply.status(201).send({ codes: created });
       } catch (e) {
-        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        if (e instanceof ClaimError) throw claimServiceError(e);
         throw e;
       }
     });
@@ -1098,7 +1467,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       try {
         return { code: await codes().revoke(req.params.code) };
       } catch (e) {
-        if (e instanceof ClaimError) throw new ServiceError(e.status, e.code, e.message);
+        if (e instanceof ClaimError) throw claimServiceError(e);
         throw e;
       }
     });

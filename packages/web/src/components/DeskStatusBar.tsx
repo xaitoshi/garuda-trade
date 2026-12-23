@@ -2,8 +2,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { compactSize, deskMeters, deskPhase, limitTone, shortChallengeId, type MeterTone } from "../lib/deskMeters";
-import { pct, usd } from "../lib/format";
+import { hms, msToUtcReset, pct, usd } from "../lib/format";
+import { useNow } from "../lib/hooks";
 import type { ChallengeState } from "../lib/types";
+
+const DAILY_RESET_TIP =
+  "Daily loss resets at 00:00 UTC. Hitting the 3% daily floor flattens open positions and locks trading until 00:00 UTC — your account stays alive unless you hit the 6% Max Drawdown.";
 
 function Bar({ fraction, tone }: { fraction: number; tone: MeterTone }) {
   return (
@@ -44,6 +48,9 @@ export function DeskStatusBar({ c }: { c: ChallengeState }) {
   const dailyTone = limitTone(m.dailyPct, m.breached);
   const ddTone = limitTone(m.drawdownPct, m.breached);
   const p = c.pathToFunded;
+  const now = useNow(1000);
+  const reset = hms(msToUtcReset(now));
+  const locked = Boolean(c.dailyLocked || c.risk.dailyLocked);
 
   useEffect(() => {
     if (!picker) return;
@@ -74,10 +81,11 @@ export function DeskStatusBar({ c }: { c: ChallengeState }) {
           <Bar fraction={m.drawdownPct} tone={ddTone} />
           <b>{pair(m.drawdownUsed, m.drawdownLimit)}</b>
         </div>
-        <div className={`desk-seg desk-tone-${dailyTone}`} data-testid="desk-meter-daily" data-tone={dailyTone}>
+        <div className={`desk-seg desk-tone-${dailyTone}`} data-testid="desk-meter-daily" data-tone={dailyTone} title={DAILY_RESET_TIP}>
           <span>Daily</span>
           <Bar fraction={m.dailyPct} tone={dailyTone} />
           <b>{pair(m.dailyUsed, m.dailyLimit)}</b>
+          <span className="desk-reset" data-testid="desk-daily-reset">{locked ? `Unlock ${reset}` : `Reset ${reset}`}</span>
         </div>
         <button type="button" className="desk-stats" data-testid="desk-stats-open" onClick={() => setStats(true)}>Stats</button>
       </div>
@@ -113,11 +121,14 @@ export function DeskStatusBar({ c }: { c: ChallengeState }) {
             <b>{pair(m.dailyUsed, m.dailyLimit)}</b>
           </div>
           <div className="desk-row"><span>Daily buffer</span><b>{usd(Math.max(0, m.dailyLimit - m.dailyUsed), 0)}</b></div>
+          <div className="desk-row" title={DAILY_RESET_TIP}><span>Daily reset</span><b data-testid="desk-stats-reset">{reset} · 00:00 UTC</b></div>
           <div className="desk-row"><span>Drawdown buffer</span><b>{usd(Math.max(0, m.drawdownLimit - m.drawdownUsed), 0)}</b></div>
           {p && (
             <>
               <div className="desk-row"><span>Trading days</span><b>{Math.min(p.tradingDays, p.minTradingDays)} / {p.minTradingDays}</b></div>
-              <div className="desk-row"><span>Best day</span><b>{p.bestDay.share === null ? "No profit yet" : `${pct(p.bestDay.share, 0)} of ${pct(p.bestDay.maxShare, 0)}`}</b></div>
+              {p.bestDay.maxShare < 1 && (
+                <div className="desk-row"><span>Best day</span><b>{p.bestDay.share === null ? "No profit yet" : `${pct(p.bestDay.share, 0)} of ${pct(p.bestDay.maxShare, 0)}`}</b></div>
+              )}
               <div className="desk-row"><span>Open positions</span><b>{p.flat ? "Flat" : `${p.openPositions} open`}</b></div>
             </>
           )}

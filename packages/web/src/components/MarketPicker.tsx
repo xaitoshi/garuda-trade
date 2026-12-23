@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { api } from "../lib/api";
-import { px } from "../lib/format";
+import { closedText, px } from "../lib/format";
 import { TOKEN_ICONS } from "../lib/tokens";
+import { GROUPS } from "../lib/marketGroups";
 import type { MarketView } from "../lib/types";
 
 /** Deterministic hue so a ticker without artwork keeps the same monogram colour everywhere (Pilot's fallback). */
@@ -23,12 +24,7 @@ export function TokenIcon({ symbol, size = 26 }: { symbol: string; size?: number
   );
 }
 
-type Row = { symbol: string; class: string; maxLeverage: number };
-const GROUPS: { id: string; label: string; test: (c: string) => boolean }[] = [
-  { id: "crypto", label: "Crypto", test: (c) => c.endsWith("crypto") },
-  { id: "stocks", label: "Stocks", test: (c) => c === "equity" || c.startsWith("index") },
-  { id: "commodities", label: "Commodities", test: (c) => c.startsWith("commodity") },
-];
+type Row = { symbol: string; class: string; maxLeverage: number; evalOnly?: boolean };
 
 /** The market strip button: token, symbol, leverage badge and a chevron, opening the markets dialog. */
 export function MarketButton({ symbol, maxLeverage, onOpen }: { symbol: string; maxLeverage?: number; onOpen: () => void }) {
@@ -132,9 +128,11 @@ export function MarketPicker({ markets, current, onPick, onClose }: { markets: R
                         <TokenIcon symbol={r.symbol} />
                         <b>{r.symbol}-PERP</b>
                         <small>{r.maxLeverage}×</small>
+                        {(r.evalOnly || r.class === "compute" || r.class === "pre_ipo") && <small className="tag" data-testid={`eval-${r.symbol}`}>Eval</small>}
+                        {v && !v.tradable && <small className="tag dn" title={closedText(v.tradableReason)} data-testid={`closed-${r.symbol}`}>Closed</small>}
                       </span>
                     </td>
-                    <td className="r">{v ? px(v.mark) : "—"}</td>
+                    <td className="r">{v ? px(v.mark, r.symbol) : "—"}</td>
                     <td className="r">{spread !== undefined ? `${spread.toFixed(2)} bps` : "—"}</td>
                     <td className={`r ${v ? (v.fundingRateHourly >= 0 ? "up" : "dn") : ""}`}>{v ? `${v.fundingRateHourly >= 0 ? "+" : ""}${(v.fundingRateHourly * 100).toFixed(4)}%` : "—"}</td>
                   </tr>

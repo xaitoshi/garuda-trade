@@ -104,6 +104,8 @@ export interface PublicListing {
   listed: boolean;
   showWallet: boolean;
   updatedAt: number;
+  /** True only after the trader hid the account from the public leaderboard. Default-on boards ignore the historical `listed: false`. */
+  optedOut?: boolean;
 }
 
 export const defaultListing = (updatedAt = 0): PublicListing => ({ listed: false, showWallet: false, updatedAt });
@@ -159,6 +161,46 @@ export interface ChallengeSummary {
   revivedBy?: string;
 }
 
+/** Grouped trade counts for the admin stats card. Never one row per fill. */
+export interface TradeRollupQuery {
+  /** Daily rows only cover fills at or after this time. */
+  sinceMs: number;
+  /** Added to a fill time before cutting it into days (SGT = +8h). */
+  tzOffsetMs: number;
+}
+export interface MarketRollupRow {
+  tier: TierId;
+  stage: Stage;
+  symbol: string;
+  fills: number;
+  notional: number;
+  /** Fills that opened a position from flat. */
+  positionsOpened: number;
+}
+export interface OrderRollupRow {
+  tier: TierId;
+  stage: Stage;
+  /** Orders with status filled. */
+  filled: number;
+}
+export interface DayRollupRow {
+  tier: TierId;
+  stage: Stage;
+  /** floor((fill time + tzOffsetMs) / 1 day). */
+  day: number;
+  fills: number;
+  notional: number;
+}
+export interface TradeRollup {
+  markets: MarketRollupRow[];
+  orders: OrderRollupRow[];
+  daily: DayRollupRow[];
+}
+
+/** A fill opened a position from flat when the position before it was zero. */
+export const opensFromFlat = (f: { side: string; size: number; positionAfter: number }): boolean =>
+  Math.abs(f.positionAfter - (f.side === "buy" ? f.size : -f.size)) < 1e-9;
+
 export interface SummaryFilter {
   wallet?: string;
   knightId?: string;
@@ -185,6 +227,8 @@ export interface ChallengeStore {
   save(c: Challenge): Promise<void>;
   findReviveRequest(idempotencyKey: string): Promise<ReviveRequestRecord | undefined>;
   saveReviveRequest(r: ReviveRequestRecord): Promise<void>;
+  /** Admin stats: all-time fill and filled-order totals grouped by tier and stage, plus a per-day series. */
+  tradeRollup(q: TradeRollupQuery): Promise<TradeRollup>;
 }
 
 export function summarize(c: Challenge): ChallengeSummary {
@@ -230,6 +274,38 @@ export class InMemoryChallengeStore implements ChallengeStore {
   }
   async findReviveRequest(key: string) {
     return this.revives.get(key);
+  }
+  async tradeRollup(q: TradeRollupQuery): Promise<TradeRollup> {
+    const markets = new Map<string, MarketRollupRow>();
+    const orders = new Map<string, OrderRollupRow>();
+    const daily = new Map<string, DayRollupRow>();
+    for (const c of this.m.values()) {
+      for (const f of c.account.fills) {
+        const mk = `${c.tier}|${c.stage}|${f.symbol}`;
+        const m = markets.get(mk) ?? { tier: c.tier, stage: c.stage, symbol: f.symbol, fills: 0, notional: 0, positionsOpened: 0 };
+        m.fills += 1;
+        m.notional += f.notional;
+        if (opensFromFlat(f)) m.positionsOpened += 1;
+        markets.set(mk, m);
+        if (f.ts >= q.sinceMs) {
+          const day = Math.floor((f.ts + q.tzOffsetMs) / 86_400_000);
+          const dk = `${c.tier}|${c.stage}|${day}`;
+          const d = daily.get(dk) ?? { tier: c.tier, stage: c.stage, day, fills: 0, notional: 0 };
+          d.fills += 1;
+          d.notional += f.notional;
+          daily.set(dk, d);
+        }
+      }
+      let filled = 0;
+      for (const o of c.account.orders.values()) if (o.status === "filled") filled += 1;
+      if (filled > 0) {
+        const ok = `${c.tier}|${c.stage}`;
+        const o = orders.get(ok) ?? { tier: c.tier, stage: c.stage, filled: 0 };
+        o.filled += filled;
+        orders.set(ok, o);
+      }
+    }
+    return { markets: [...markets.values()], orders: [...orders.values()], daily: [...daily.values()] };
   }
   async saveReviveRequest(r: ReviveRequestRecord) {
     this.revives.set(r.idempotencyKey, r);

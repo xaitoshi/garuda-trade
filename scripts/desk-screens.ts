@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { buildApp } from "@garuda/api";
-import { makeRig } from "../packages/api/test/helpers.ts";
+import { makeRig } from "../packages/api/test/helpers.js";
 
 const root = resolve(import.meta.dirname, "..");
 const out = resolve(process.env.SCREENS_OUT ?? "/opt/cursor/artifacts/farcaster-miniapp");
@@ -72,7 +72,7 @@ try {
 } catch {
   browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? "/usr/bin/google-chrome" });
 }
-const page = await browser.newPage({ viewport: { width: 424, height: 780 }, deviceScaleFactor: 2 });
+const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
 
 async function shot(name: string) {
   await page.screenshot({ path: `${out}/${name}.png`, fullPage: true });
@@ -87,8 +87,38 @@ await page.goto(`${web}/m/desk/${evalAcct.id}`, { waitUntil: "networkidle" });
 await page.getByTestId("desk").waitFor({ timeout: 20_000 });
 await page.getByTestId("desk-status").waitFor({ timeout: 20_000 });
 await page.getByTestId("price-chart").waitFor({ timeout: 20_000 });
-await page.waitForTimeout(600);
+await page.waitForFunction(() => {
+  const host = document.querySelector("[data-testid='price-chart']");
+  const canvas = host?.querySelector("canvas");
+  const n = Number(host?.getAttribute("data-candles") ?? "0");
+  return !!canvas && canvas.clientHeight > 40 && n > 0 && !document.querySelector("[data-testid='chart-loader']");
+}, undefined, { timeout: 20_000 });
+await page.waitForTimeout(250);
+const painted = await page.evaluate(() => {
+  const canvas = document.querySelector("[data-testid='price-chart'] canvas") as HTMLCanvasElement | null;
+  if (!canvas) return 0;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return 0;
+  const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const seen = new Set<string>();
+  for (let i = 0; i < data.length; i += 16 * 4) seen.add(`${data[i]},${data[i + 1]},${data[i + 2]}`);
+  return seen.size;
+});
+if (painted < 8) throw new Error(`chart canvas looks blank (${painted} colors)`);
 if (await page.getByTestId("path-to-funded").count()) throw new Error("large path card is still on the desk");
+const aligned = await page.evaluate(() => {
+  const bar = document.querySelector(".t-tradebar")?.getBoundingClientRect();
+  const card = document.querySelector(".cc-body")?.getBoundingClientRect();
+  if (!bar || !card) return "missing";
+  const dl = Math.abs(bar.left - card.left);
+  const dr = Math.abs(bar.right - card.right);
+  return dl < 1.5 && dr < 1.5 ? "ok" : `bar ${bar.left.toFixed(1)}-${bar.right.toFixed(1)} card ${card.left.toFixed(1)}-${card.right.toFixed(1)}`;
+});
+if (aligned !== "ok") throw new Error(`chart card does not match the trade bar: ${aligned}`);
+await page.screenshot({ path: `${out}/desk-long-short.png` });
+console.log("saved desk-long-short");
+await page.screenshot({ path: `${out}/desk-candles.png` });
+console.log("saved desk-candles");
 await shot("desk-full");
 await shot("desk-chart");
 await page.getByTestId("desk-stats-open").click();
@@ -96,8 +126,16 @@ await page.getByTestId("desk-stats-sheet").waitFor({ timeout: 10_000 });
 await page.screenshot({ path: `${out}/desk-sheet.png` });
 console.log("saved desk-sheet");
 await page.getByRole("dialog", { name: "Stats" }).getByRole("button", { name: "Close" }).click();
-await page.getByTestId("mobile-trade").click();
+await page.getByTestId("desk-short").click();
 await page.locator(".tk-wrap.open").waitFor({ timeout: 10_000 });
+await page.locator("[data-testid=side-short].on").waitFor({ timeout: 10_000 });
+await page.waitForTimeout(350);
+const sheetBg = await page.locator(".tk-sheet").evaluate((el: Element) => getComputedStyle(el).backgroundColor);
+if (sheetBg !== "rgb(17, 17, 18)") throw new Error(`sheet background is ${sheetBg}`);
+await page.screenshot({ path: `${out}/desk-short-sheet.png` });
+console.log("saved desk-short-sheet");
+await page.screenshot({ path: `${out}/desk-trade-sheet.png` });
+console.log("saved desk-trade-sheet");
 await shot("desk-ticket");
 
 await page.goto(`${web}/m/desk/${evalAcct.id}`, { waitUntil: "networkidle" });

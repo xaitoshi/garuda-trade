@@ -97,7 +97,7 @@ const TOOLS: LlmToolDef[] = [
         properties: {
           symbol: { type: "string", description: "A market from get_markets, e.g. BTC, ETH, SOL, EURUSD." },
           timeframe: { type: "string", enum: ["5m", "15m", "30m", "1h", "4h", "1d"], description: "Bar size. Default 1h. Use 4h or 1d for ranges beyond about 100 days." },
-          tier: { type: "string", enum: ["squire", "knight", "paladin", "ascended"], description: "Account size: squire $5k, knight $10k, paladin $15k, ascended $25k. Default squire." },
+          tier: { type: "string", enum: ["pixel_knight", "squire", "knight", "paladin", "ascended"], description: "Account size: pixel_knight $1k, squire $5k, knight $10k, paladin $15k, ascended $25k. Default squire." },
           lastDays: { type: "number", description: "Backtest the last N days up to now (1 to 400). Preferred over from/to." },
           from: { type: ["string", "number"], description: "ISO date like 2026-09-01, or ms epoch." },
           to: { type: ["string", "number"], description: "ISO date, or ms epoch." },
@@ -345,6 +345,39 @@ export class ChatService {
     return this.snapshot(t, actor);
   }
 
+  async list(owner: string): Promise<{ threads: { id: string; title: string; updatedAt: number; createdAt: number; preview?: string }[] }> {
+    const rows = await this.opts.store.listThreads(owner, this.now() - this.opts.config.threadTtlMs, 40);
+    const threads = [];
+    for (const row of rows) {
+      const msgs = await this.opts.store.messages(row.id);
+      const first = msgs.find((m) => m.role === "user")?.content;
+      threads.push({
+        id: row.id,
+        title: row.title || (first ? first.slice(0, 48) : "Backtest chat"),
+        updatedAt: row.updatedAt,
+        createdAt: row.createdAt,
+        preview: msgs.filter((m) => m.role === "assistant").at(-1)?.content.slice(0, 80),
+      });
+    }
+    return { threads };
+  }
+
+  async rename(owner: string, id: string, title: string) {
+    const t = this.alive(await this.opts.store.getThread(id), owner);
+    if (!t) throw new ServiceError(404, "thread_not_found", "No such chat");
+    const next = title.trim();
+    if (!next || next.length > 80) throw new ServiceError(400, "bad_title", "Title must be 1 to 80 characters");
+    await this.opts.store.updateThread(id, { title: next, updatedAt: this.now() });
+    return { id, title: next };
+  }
+
+  async remove(owner: string, id: string) {
+    const t = this.alive(await this.opts.store.getThread(id), owner);
+    if (!t) throw new ServiceError(404, "thread_not_found", "No such chat");
+    await this.opts.store.deleteThread(id);
+    return { id, deleted: true };
+  }
+
   private async assertBudget(owner: string): Promise<void> {
     const cfg = this.opts.config;
     const day = this.day();
@@ -389,7 +422,7 @@ export class ChatService {
       if (!found) throw new ServiceError(404, "thread_not_found", "No such chat. Start a new one.");
       thread = found;
     } else {
-      thread = { id: `chat_${randomUUID().slice(0, 12)}`, owner, createdAt: t0, updatedAt: t0 };
+      thread = { id: `chat_${randomUUID().slice(0, 12)}`, owner, title: text.slice(0, 48), createdAt: t0, updatedAt: t0 };
       await store.createThread(thread);
     }
     const history = await store.messages(thread.id);
