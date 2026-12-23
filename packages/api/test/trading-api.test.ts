@@ -139,6 +139,24 @@ describe("candles", () => {
     expect(series.note).toBeUndefined();
   });
 
+  it("caches CoinGecko bars so a repeated deep window does not call the API again", async () => {
+    let cgCalls = 0;
+    const now = Date.UTC(2026, 11, 2, 9, 30);
+    const fetchImpl = (async (url: string) => {
+      if (url.includes("pro-api.coingecko.com")) {
+        cgCalls++;
+        return jsonResponse([[Date.UTC(2026, 10, 20), 100, 110, 90, 105]]);
+      }
+      return jsonResponse([{ time: Date.UTC(2026, 11, 2), open: 1, high: 2, low: 0.5, close: 1.5, volume: 2 }]);
+    }) as typeof fetch;
+    const hub = new CandleHub({ fetchImpl, env: { COINGECKO_API_KEY: KEY }, phoenixBase: "https://perp-api.phoenix.trade", now: () => now });
+    await hub.get("BTC", "1d", Date.UTC(2026, 10, 1), now);
+    const first = cgCalls;
+    expect(first).toBeGreaterThan(0);
+    await hub.get("BTC", "1d", Date.UTC(2026, 10, 1), now);
+    expect(cgCalls).toBe(first);
+  });
+
   it("does not put the key in a CoinGecko error", async () => {
     const fetchImpl = (async () => jsonResponse({ error: "no" }, 429)) as typeof fetch;
     await expect(fetchCoingeckoBars({ symbol: "BTC", timeframe: "1h", start: 0, end: 3_600_000, key: KEY, fetchImpl })).rejects.toThrow(/coingecko_http_429/);

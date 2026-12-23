@@ -81,6 +81,28 @@ function merge(base: CandleBar[], overlay: CandleBar[]): CandleBar[] {
   return [...m.values()].sort((a, b) => a.time - b.time);
 }
 
+/** CoinGecko OHLC range is available from 9 Feb 2018. */
+export const COINGECKO_OHLC_FROM = Date.UTC(2018, 1, 9);
+
+/**
+ * How far Echoes asks CandleHub to look back.
+ * Daily can use CoinGecko's full OHLC history. Hourly/4h stay inside a year or two so the first
+ * chunked fetch stays within CoinGecko's 31-day hourly windows and the 30 rpm budget.
+ */
+export function echoesLookbackMs(timeframe: Timeframe, now = Date.now()): number {
+  if (timeframe === "1d") return Math.max(0, now - COINGECKO_OHLC_FROM);
+  if (timeframe === "4h") return 730 * 86_400_000;
+  if (timeframe === "1h") return 365 * 86_400_000;
+  if (timeframe === "15m") return 90 * 86_400_000;
+  if (timeframe === "5m") return 30 * 86_400_000;
+  return 14 * 86_400_000;
+}
+
+export function echoesFallbackLimit(timeframe: Timeframe): number {
+  if (timeframe === "1d" || timeframe === "4h" || timeframe === "1h") return 4000;
+  return 2500;
+}
+
 export interface CandleHubOptions {
   store?: TradingStore;
   fetchImpl?: typeof fetch;
@@ -159,17 +181,21 @@ export class CandleHub {
     const needCg = Boolean(coin) && phoenixHasGaps(phoenix, start, end, timeframe);
     if (needCg && key) {
       try {
-        const got = await fetchCoingeckoBars({
-          symbol: sym,
-          timeframe,
-          start,
-          end,
-          key,
-          fetchImpl: this.fetchImpl,
-          budget: this.budget,
-          now: this.now,
+        const cgKey = `coingecko:${sym}:${timeframe}:${start}:${end}`;
+        const raw = await this.cached(cgKey, ttl, async () => {
+          const got = await fetchCoingeckoBars({
+            symbol: sym,
+            timeframe,
+            start,
+            end,
+            key,
+            fetchImpl: this.fetchImpl,
+            budget: this.budget,
+            now: this.now,
+          });
+          return JSON.stringify(got.bars);
         });
-        cg = got.bars;
+        cg = raw ? (JSON.parse(raw) as CandleBar[]) : [];
       } catch (e) {
         cgError = e instanceof Error ? e.message : "coingecko_unavailable";
       }

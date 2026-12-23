@@ -34,6 +34,8 @@ import { InMemoryUploadStore, registerUploadRoutes, type UploadStore } from "./u
 import { isSolanaAddress, registerEarlyRoutes, type EarlyAccessService } from "./early.js";
 import { registerTradingRoutes } from "./trading/routes.js";
 import type { TradingService } from "./trading/service.js";
+import { CandleHub, echoesFallbackLimit, echoesLookbackMs } from "./trading/candles.js";
+import type { Timeframe } from "./trading/backtest.js";
 import type { TradingLimits } from "./trading/limits.js";
 import type { ChatService } from "./trading/chat.js";
 import type { ReferralService } from "./referrals.js";
@@ -196,6 +198,8 @@ export interface AppOptions {
   early?: EarlyAccessService;
   /** Sandbox and the trader API (/v1 and /api/v1). */
   trading?: TradingService;
+  /** Deep Echoes history. Defaults to the trading CandleHub, then a standalone hub. */
+  candles?: CandleHub;
   tradingLimits?: TradingLimits;
   /** Sandbox strategy chat (POST /v1/sandbox/chat). Absent = the chat routes do not exist. */
   chat?: ChatService;
@@ -492,10 +496,60 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   registerUploadRoutes(app, opts.uploads ?? new InMemoryUploadStore(), { now: opts.now });
 
   /** OHLCV for the chart. `source` says whether it is real Phoenix history or a synthetic offline stand-in. Public. */
-  app.get<{ Params: { symbol: string }; Querystring: { tf?: string; limit?: string } }>("/markets/:symbol/candles", async (req) => {
+  const candleHub = opts.candles ?? opts.trading?.candles ?? new CandleHub({ now });
+  const echoesHistoryCache = new Map<string, { at: number; body: unknown }>();
+
+  app.get<{ Params: { symbol: string }; Querystring: { tf?: string; limit?: string; deep?: string } }>("/markets/:symbol/candles", async (req) => {
     const symbol = marketSymbol(req.params.symbol);
     const tf = (req.query.tf ?? "1h") as CandleTimeframe;
     if (!(CANDLE_TIMEFRAMES as readonly string[]).includes(tf)) throw new ServiceError(400, "invalid_timeframe", `tf must be one of ${CANDLE_TIMEFRAMES.join(", ")}`);
+    const deep = req.query.deep === "1" || req.query.deep === "true";
+    if (deep) {
+      const cacheKey = `${symbol}:${tf}`;
+      const hit = echoesHistoryCache.get(cacheKey);
+      if (hit && now() - hit.at < 60_000) return hit.body;
+      const end = now();
+      const start = Math.max(0, end - echoesLookbackMs(tf as Timeframe, end));
+      let candles: { time: number; open: number; high: number; low: number; close: number; volume?: number }[] = [];
+      let sources: string[] = [];
+      let note: string | undefined;
+      let attribution: string | undefined;
+      try {
+        const series = await candleHub.get(symbol, tf as Timeframe, start, end);
+        candles = series.candles;
+        sources = series.sources;
+        note = series.note;
+        attribution = series.attribution;
+      } catch (e) {
+        note = e instanceof Error ? e.message : "candle_hub_unavailable";
+      }
+      if (candles.length === 0 && svc.market.candles) {
+        try {
+          const fallback = await svc.market.candles(symbol, tf, echoesFallbackLimit(tf as Timeframe));
+          if (fallback.candles.length > candles.length) {
+            candles = fallback.candles;
+            sources = [fallback.source];
+            note = "Deep history was unavailable. Using market candles.";
+          }
+        } catch (e) {
+          if (!candles.length) throw new ServiceError(502, "market_unavailable", `No candles for ${symbol}: ${(e as Error).message}`);
+        }
+      }
+      const body = {
+        symbol,
+        timeframe: tf,
+        source: sources.join("+") || "none",
+        sources,
+        candles,
+        bars: candles.length,
+        earliest: candles[0]?.time ?? null,
+        latest: candles[candles.length - 1]?.time ?? null,
+        note,
+        attribution,
+      };
+      echoesHistoryCache.set(cacheKey, { at: now(), body });
+      return body;
+    }
     // 5m/15m stay at 1,000 bars. Hour/4h/day charts can ask for 2,000 so Echoes has room to match.
     const cap = tf === "1h" || tf === "4h" || tf === "1d" ? 2000 : 1000;
     const limit = Math.min(cap, Math.max(10, Number(req.query.limit ?? 120) || 120));

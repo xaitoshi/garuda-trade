@@ -7,6 +7,7 @@ import {
   defaultWindow,
   echoesUi,
   findEchoes,
+  formatEchoSpan,
   formatSignedPct,
   type EchoBar,
   type EchoMatch,
@@ -95,12 +96,14 @@ export function EchoesOverlay({
   candles,
   symbol,
   timeframe,
+  historySpan,
   onClose,
   instant = false,
 }: {
   candles: EchoBar[];
   symbol: string;
   timeframe: string;
+  historySpan?: string;
   onClose: () => void;
   instant?: boolean;
 }) {
@@ -231,13 +234,14 @@ export function EchoesOverlay({
     ctx.setLineDash([2, 3]);
     ctx.strokeRect(sel0, stripTop, Math.max(2, sel1 - sel0), stripH);
     ctx.setLineDash([]);
+    const many = search.matches.length > 18;
     search.matches.forEach((m) => {
       const mid = Math.floor((m.startIdx + m.endIdx) / 2);
       ctx.beginPath();
       ctx.fillStyle = GREEN;
       ctx.shadowColor = GREEN;
-      ctx.shadowBlur = 8;
-      ctx.arc(sx(mid), stripTop + stripH / 2, 3, 0, Math.PI * 2);
+      ctx.shadowBlur = many ? 0 : 8;
+      ctx.arc(sx(mid), stripTop + stripH / 2, many ? 2.1 : 3, 0, Math.PI * 2);
       ctx.fill();
     });
     ctx.shadowBlur = 0;
@@ -275,16 +279,19 @@ export function EchoesOverlay({
       if (m.endIdx < L.visStart || m.startIdx > L.visEnd) return;
       const a = Math.max(m.startIdx, L.visStart);
       const b = Math.min(m.endIdx, L.visEnd);
-      ctx.fillStyle = active ? "#22c55e33" : "#22c55e18";
-      ctx.fillRect(L.xOf(a), L.padT - 8, Math.max(2, L.xOf(b) - L.xOf(a)), L.h - L.padT - L.padB + 12);
-      for (let i = a; i <= b; i += Math.max(1, Math.floor((b - a) / 8))) {
+      if (!many) {
+        ctx.fillStyle = active ? "#22c55e33" : "#22c55e18";
+        ctx.fillRect(L.xOf(a), L.padT - 8, Math.max(2, L.xOf(b) - L.xOf(a)), L.h - L.padT - L.padB + 12);
+      }
+      const step = many ? Math.max(2, Math.floor((b - a) / 4)) : Math.max(1, Math.floor((b - a) / 8));
+      for (let i = a; i <= b; i += step) {
         const x = L.xOf(i);
         const y = L.yOf(i);
         ctx.beginPath();
         ctx.fillStyle = active ? GREEN : "#22c55eaa";
         ctx.shadowColor = GREEN;
-        ctx.shadowBlur = active ? 12 : 7;
-        ctx.arc(x, y, active ? 3.2 : 2.4, 0, Math.PI * 2);
+        ctx.shadowBlur = many ? 0 : active ? 12 : 7;
+        ctx.arc(x, y, active ? 3.2 : many ? 1.8 : 2.4, 0, Math.PI * 2);
         ctx.fill();
       }
       ctx.shadowBlur = 0;
@@ -411,7 +418,7 @@ export function EchoesOverlay({
       }
     };
     pushCluster(win.startIdx, win.endIdx, targets[0]!, ORANGE);
-    search.matches.forEach((m, i) => pushCluster(m.startIdx, m.endIdx, targets[i + 1] ?? targets[0]!, GREEN));
+    search.matches.slice(0, 5).forEach((m, i) => pushCluster(m.startIdx, m.endIdx, targets[i + 1] ?? targets[0]!, GREEN));
     const t0 = performance.now();
     const dur = 900;
     const tick = (now: number) => {
@@ -442,7 +449,7 @@ export function EchoesOverlay({
   }, [runFly, ui.phase]);
 
   const stats = search.summary;
-  const roseLabel = `${stats.roseAfter} of ${stats.of || 5}`;
+  const roseLabel = `${stats.roseAfter} of ${stats.of}`;
   const medianLabel = formatSignedPct(stats.median);
   const rangeLabel = `${formatSignedPct(stats.rangeMin, 0)} to ${formatSignedPct(stats.rangeMax, 0)}`;
 
@@ -469,7 +476,7 @@ export function EchoesOverlay({
           <p>
             {ui.phase === "mirror"
               ? "Historical pattern analogs — not financial advice"
-              : `${symbol} · ${timeframe} · drag the dashed window (${ECHO_MIN_BARS}–${ECHO_MAX_BARS} bars)`}
+              : `${symbol} · ${timeframe} · ${historySpan || formatEchoSpan(n, candles[0]?.time)} · drag the window (${ECHO_MIN_BARS}–${ECHO_MAX_BARS} bars)`}
           </p>
         </div>
         <div className="echoes-actions">
@@ -555,43 +562,58 @@ function EchoGrid({
   onPick: (i: number) => void;
   windowLabel: string;
 }) {
+  const page = 11;
+  const [shown, setShown] = useState(page);
+  const visible = matches.slice(0, shown);
   return (
-    <div className="echoes-grid" data-testid="echoes-grid">
-      <div className="echoes-card ref" data-testid="echoes-card-ref">
-        <header>
-          <b>{BOX.tl}{BOX.h} YOUR WINDOW</b>
-          <span>{BOX.tr}</span>
-        </header>
-        <Spark series={reference} color={ORANGE} />
-        <span className="echoes-card-ft">{BOX.bl}{BOX.h} {windowLabel} {BOX.h}{BOX.br}</span>
+    <div className="echoes-grid-wrap" data-testid="echoes-grid">
+      <div className="echoes-grid-pin">
+        <div className="echoes-card ref" data-testid="echoes-card-ref">
+          <header>
+            <b>{BOX.tl}{BOX.h} YOUR WINDOW</b>
+            <span>{BOX.tr}</span>
+          </header>
+          <Spark series={reference} color={ORANGE} />
+          <span className="echoes-card-ft">{BOX.bl}{BOX.h} {windowLabel} {BOX.h}{BOX.br}</span>
+        </div>
+        <div className="echoes-grid-count" data-testid="echoes-match-count">
+          {matches.length} echo{matches.length === 1 ? "" : "es"} found
+        </div>
       </div>
-      {matches.map((m, i) => {
-        const series = [...m.matched, ...m.forward];
-        const up = m.forwardReturn >= 0;
-        const lit = hover === i;
-        return (
-          <button
-            key={`${m.startIdx}-${m.endIdx}`}
-            type="button"
-            className={`echoes-card${lit ? " on" : ""}`}
-            data-testid={`echoes-card-${i}`}
-            onMouseEnter={() => onHover(i)}
-            onMouseLeave={() => onHover(null)}
-            onClick={() => onPick(i)}
-          >
-            <header>
-              <b>
-                {BOX.tl}{BOX.h} {formatCardRange(m.startDate, m.endDate)}
-              </b>
-              <span>{Math.round(m.similarity * 100)}% {BOX.tr}</span>
-            </header>
-            <Spark series={series} color={BONE} splitAt={m.matched.length - 1} fwdColor={up ? GREEN : EMBER} />
-            <span className={`ret ${up ? "up" : "dn"}`}>
-              {BOX.bl}{BOX.h} {formatSignedPct(m.forwardReturn)} {BOX.h}{BOX.br}
-            </span>
-          </button>
-        );
-      })}
+      <div className="echoes-grid">
+        {visible.map((m, i) => {
+          const series = [...m.matched, ...m.forward];
+          const up = m.forwardReturn >= 0;
+          const lit = hover === i;
+          return (
+            <button
+              key={`${m.startIdx}-${m.endIdx}`}
+              type="button"
+              className={`echoes-card${lit ? " on" : ""}`}
+              data-testid={`echoes-card-${i}`}
+              onMouseEnter={() => onHover(i)}
+              onMouseLeave={() => onHover(null)}
+              onClick={() => onPick(i)}
+            >
+              <header>
+                <b>
+                  {BOX.tl}{BOX.h} {formatCardRange(m.startDate, m.endDate)}
+                </b>
+                <span>{Math.round(m.similarity * 100)}% {BOX.tr}</span>
+              </header>
+              <Spark series={series} color={BONE} splitAt={m.matched.length - 1} fwdColor={up ? GREEN : EMBER} />
+              <span className={`ret ${up ? "up" : "dn"}`}>
+                {BOX.bl}{BOX.h} {formatSignedPct(m.forwardReturn)} {BOX.h}{BOX.br}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      {shown < matches.length && (
+        <button type="button" className="echoes-more" data-testid="echoes-more" onClick={() => setShown((n) => n + page)}>
+          Show more · {matches.length - shown} left
+        </button>
+      )}
     </div>
   );
 }

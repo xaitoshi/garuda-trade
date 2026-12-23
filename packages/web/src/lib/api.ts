@@ -74,6 +74,16 @@ export const api = {
   market: (symbol: string, depth = 14) => call<MarketView>(`/markets/${symbol}?depth=${depth}`, { auth: false }),
   trades: (symbol: string, limit = 40) => call<{ trades: MarketTrade[]; source: string }>(`/markets/${symbol}/trades?limit=${limit}`, { auth: false }),
   candles: (symbol: string, tf: string, limit = 120) => call<{ candles: Candle[]; source: string }>(`/markets/${symbol}/candles?tf=${tf}&limit=${limit}`, { auth: false }),
+  echoesCandles: (symbol: string, tf: string) =>
+    call<{
+      candles: Candle[];
+      source: string;
+      sources?: string[];
+      bars?: number;
+      earliest?: number | null;
+      latest?: number | null;
+      note?: string;
+    }>(`/markets/${symbol}/candles?tf=${tf}&deep=1`, { auth: false, timeoutMs: 45_000 }),
 
   nonce: (wallet: string) => post<{ nonce: string; message: string }>("/auth/nonce", { wallet }),
   verify: (wallet: string, nonce: string, signature: string, ref?: { code: string; capturedAt?: number }) =>

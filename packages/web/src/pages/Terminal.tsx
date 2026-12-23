@@ -26,7 +26,7 @@ import { PositionsPanel } from "../components/Positions";
 import { CombatLog } from "../components/CombatLog";
 import { PathToFundedPanel } from "../components/PathToFunded";
 import { EchoesOverlay } from "../components/EchoesOverlay";
-import { echoesCandleLimit } from "../lib/echoes";
+import { formatEchoSpan } from "../lib/echoes";
 import { Ascension } from "./Ascension";
 import { PageSkeleton } from "../components/Skeleton";
 
@@ -174,6 +174,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   const [err, setErr] = useState<string | null>(null);
   const [echoesOpen, setEchoesOpen] = useState(false);
   const [echoBars, setEchoBars] = useState<Candle[]>([]);
+  const [echoSpan, setEchoSpan] = useState<string>("");
 
   const market = usePoll(() => api.market(symbol, 14), POLL.marketMs, symbol);
   // history grows as the user scrolls back: 200 bars first, then more, up to the API's cap
@@ -200,10 +201,15 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   useEffect(() => {
     if (!echoesOpen) return;
     let gone = false;
-    void api.candles(symbol, tf, echoesCandleLimit(tf)).then((r) => {
-      if (!gone) setEchoBars(r.candles);
+    void api.echoesCandles(symbol, tf).then((r) => {
+      if (gone) return;
+      setEchoBars(r.candles);
+      setEchoSpan(formatEchoSpan(r.bars ?? r.candles.length, r.earliest ?? r.candles[0]?.time));
     }).catch(() => {
-      if (!gone) setEchoBars([]);
+      if (!gone) {
+        setEchoBars([]);
+        setEchoSpan("");
+      }
     });
     return () => {
       gone = true;
@@ -401,7 +407,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
             )}
           </div>
           {m && !m.tradable && <div className="banner" style={{ margin: 12 }}>{m.tradableReason ?? "Market closed"}</div>}
-          {echoesOpen && <EchoesOverlay candles={echoesCandles} symbol={symbol} timeframe={tf} onClose={() => setEchoesOpen(false)} />}
+          {echoesOpen && <EchoesOverlay candles={echoesCandles} symbol={symbol} timeframe={tf} historySpan={echoSpan} onClose={() => setEchoesOpen(false)} />}
         </div>
         {!mobile && <BookPanel m={m} symbol={symbol} view={bookView} onView={setBookView} onPrice={pickPrice} />}
         <div className={`tk-wrap${sheet ? " open" : ""}`}>

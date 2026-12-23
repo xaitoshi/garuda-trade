@@ -6,6 +6,7 @@ import {
   echoesCandleLimit,
   echoesUi,
   findEchoes,
+  formatEchoSpan,
   median,
   normalizedReturns,
   pearson,
@@ -64,9 +65,8 @@ describe("echoes engine", () => {
   it("ranks a planted analog above unrelated windows and reports forward returns", () => {
     const bars = motifSeries();
     const win = defaultWindow(bars.length, 20);
-    const found = findEchoes(bars, win.startIdx, win.endIdx, { forwardBars: 12, topN: 5 });
+    const found = findEchoes(bars, win.startIdx, win.endIdx, { forwardBars: 12 });
     expect(found.matches.length).toBeGreaterThan(0);
-    expect(found.matches.length).toBeLessThanOrEqual(5);
     expect(found.reference[0]).toBe(0);
     for (const m of found.matches) {
       expect(m.matched[0]).toBe(0);
@@ -118,6 +118,51 @@ describe("echoes engine", () => {
     expect(defaultWindow(80).endIdx).toBe(79);
     expect(echoesCandleLimit("1h")).toBe(1500);
     expect(echoesCandleLimit("15m")).toBe(1000);
+    expect(formatEchoSpan(1800, Date.UTC(2024, 2, 1))).toMatch(/1,800 bars since Mar 2024/);
+  });
+
+  it("returns every distinct match above the quality bar and summarizes all of them", () => {
+    const motif = [100, 101, 103, 102, 104, 107, 106, 108, 110, 109, 111, 114, 113, 115, 117, 116, 118, 120, 119, 121];
+    const closes: number[] = [];
+    for (let k = 0; k < 16; k++) {
+      const scale = 1 + k * 0.02;
+      for (const p of motif) closes.push(p * scale);
+      for (let i = 0; i < 14; i++) closes.push(motif[motif.length - 1]! * scale * (1 + (i % 3) * 0.003 - 0.003));
+    }
+    for (const p of motif) closes.push(p * 1.4);
+    const bars = barsFrom(closes);
+    const win = defaultWindow(bars.length, 20);
+    const found = findEchoes(bars, win.startIdx, win.endIdx, { forwardBars: 12 });
+    expect(found.matches.length).toBeGreaterThan(5);
+    expect(found.summary.of).toBe(found.matches.length);
+    expect(found.summary.roseAfter).toBe(found.matches.filter((m) => m.forwardReturn > 0).length);
+    const half = Math.ceil(found.windowLen / 2);
+    for (let i = 0; i < found.matches.length; i++) {
+      expect(found.matches[i]!.similarity).toBeGreaterThanOrEqual(0.62);
+      for (let j = i + 1; j < found.matches.length; j++) {
+        expect(Math.abs(found.matches[i]!.startIdx - found.matches[j]!.startIdx)).toBeGreaterThanOrEqual(half);
+      }
+    }
+  });
+
+  it("falls back to the best distinct matches when few windows clear the threshold", () => {
+    const closes = Array.from({ length: 220 }, (_, i) => 100 + Math.sin(i / 7) * 3 + (i % 11) * 0.15);
+    const bars = barsFrom(closes);
+    const win = defaultWindow(bars.length, 20);
+    const found = findEchoes(bars, win.startIdx, win.endIdx, { forwardBars: 12, minSimilarity: 0.99 });
+    expect(found.matches.length).toBeGreaterThan(0);
+    expect(found.matches.length).toBeLessThanOrEqual(5);
+  });
+
+  it("stays fast on a 5,000-bar series", () => {
+    const closes = Array.from({ length: 5200 }, (_, i) => 100 + Math.sin(i / 9) * 4 + Math.sin(i / 23) * 2);
+    const bars = barsFrom(closes);
+    const win = defaultWindow(bars.length, 48);
+    const t0 = Date.now();
+    const found = findEchoes(bars, win.startIdx, win.endIdx);
+    const ms = Date.now() - t0;
+    expect(found.windowLen).toBe(48);
+    expect(ms).toBeLessThan(750);
   });
 });
 

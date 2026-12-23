@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FakeKnights, FakeUsdc } from "@garuda/chain";
-import { PaymentRequiredProvider, PurchaseService, buildApp } from "../src/index.js";
+import { PaymentRequiredProvider, PurchaseService, buildApp, CandleHub } from "../src/index.js";
 import { makeRig } from "./helpers.js";
 
 const A = "WalletA1111111111111111111111111111111111111";
@@ -55,6 +55,47 @@ describe("public market routes (web app)", () => {
     expect(cappedFast.candles).toHaveLength(1000);
     const chartDefault = (await app.inject({ method: "GET", url: "/markets/ETH/candles?tf=1h&limit=200" })).json();
     expect(chartDefault.candles).toHaveLength(200);
+  });
+
+  it("serves deep Echoes history from CandleHub and falls back when the hub is empty", async () => {
+    const now = Date.UTC(2026, 11, 2, 9, 30);
+    let cgCalls = 0;
+    const fetchImpl = (async (url: string) => {
+      if (String(url).includes("pro-api.coingecko.com")) {
+        cgCalls++;
+        return new Response(JSON.stringify([[Date.UTC(2026, 0, 1), 100, 110, 90, 105], [Date.UTC(2026, 0, 2), 105, 112, 101, 108]]), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify([{ time: Date.UTC(2026, 10, 1), open: 1, high: 2, low: 0.5, close: 1.5, volume: 3 }]), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    const hub = new CandleHub({ fetchImpl, env: { COINGECKO_API_KEY: "unit-test-key" }, phoenixBase: "https://perp-api.phoenix.trade", now: () => now });
+    const app = buildApp({ service: rig.svc, rateLimits: false, candles: hub, now: () => now });
+    const first = await app.inject({ method: "GET", url: "/markets/BTC/candles?tf=1d&deep=1" });
+    expect(first.statusCode).toBe(200);
+    const body = first.json();
+    expect(body.bars).toBeGreaterThan(1);
+    expect(body.sources).toEqual(expect.arrayContaining(["coingecko", "phoenix"]));
+    expect(body.earliest).toBe(Date.UTC(2026, 0, 1));
+    expect(body.latest).toBeGreaterThan(body.earliest);
+    const callsAfterFirst = cgCalls;
+    const second = await app.inject({ method: "GET", url: "/markets/BTC/candles?tf=1d&deep=1" });
+    expect(second.json().bars).toBe(body.bars);
+    expect(cgCalls).toBe(callsAfterFirst);
+
+    const emptyHub = new CandleHub({
+      fetchImpl: (async () => new Response("[]", { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
+      env: {},
+      now: () => now,
+    });
+    const fallbackApp = buildApp({ service: rig.svc, rateLimits: false, candles: emptyHub, now: () => now });
+    const fallback = (await fallbackApp.inject({ method: "GET", url: "/markets/ETH/candles?tf=1h&deep=1" })).json();
+    expect(fallback.candles.length).toBeGreaterThan(0);
+    expect(fallback.source).toMatch(/synthetic|phoenix/);
   });
 });
 
