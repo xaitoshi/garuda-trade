@@ -13,7 +13,7 @@ const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { hour12:
  * PilotBot's book panel: the order book (asks above the spread, bids below, cumulative depth bars) and the recent
  * trades tape.
  */
-export function BookPanel({ m, symbol, view, onView, onPrice }: { m: MarketView | undefined; symbol: string; view: BookView; onView: (v: BookView) => void; onPrice?: (p: number) => void }) {
+export function BookPanel({ m, symbol, view, onView, onPrice, onHide }: { m: MarketView | undefined; symbol: string; view: BookView; onView: (v: BookView) => void; onPrice?: (p: number) => void; onHide?: () => void }) {
   const tape = usePoll(() => api.trades(symbol, 40), POLL.marketMs, symbol, view === "trades");
   const asks = (m?.book.asks ?? []).slice(0, ROWS);
   const bids = (m?.book.bids ?? []).slice(0, ROWS);
@@ -31,6 +31,13 @@ export function BookPanel({ m, symbol, view, onView, onPrice }: { m: MarketView 
       <div className="tabs2 bk-tabs">
         <button className={view === "book" ? "on" : ""} onClick={() => onView("book")}>Order Book</button>
         <button className={view === "trades" ? "on" : ""} onClick={() => onView("trades")}>Recent Trades</button>
+        {onHide && (
+          <button type="button" className="bk-hide" title="Collapse order book" aria-label="Collapse order book" data-testid="book-collapse" onClick={onHide}>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M10.2 3.5 5.8 8l4.4 4.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        )}
       </div>
       {view === "book" ? (
         <div className="bk">

@@ -111,9 +111,16 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
 
   useEffect(() => {
     if (!host.current) return;
-    const c = createChart(host.current, {
-      height,
-      autoSize: true,
+    const el = host.current;
+    const fit = () => {
+      const width = el.clientWidth;
+      const nextHeight = el.clientHeight;
+      if (width > 0 && nextHeight > 0) chart.current?.applyOptions({ width, height: nextHeight });
+    };
+    const c = createChart(el, {
+      width: Math.max(1, el.clientWidth || 300),
+      height: Math.max(1, el.clientHeight || height),
+      autoSize: false,
       layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: "#8b8e98", fontFamily, fontSize, attributionLogo: true },
       grid: { vertLines: { visible: false }, horzLines: { color: "#ffffff0a" } },
       rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.06, bottom: 0.22 } },
@@ -139,7 +146,11 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     c.timeScale().subscribeVisibleLogicalRangeChange((r) => {
       if (r && r.from < 10) more.current?.();
     });
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    fit();
     return () => {
+      ro.disconnect();
       c.remove();
       chart.current = cs.current = vol.current = ma.current = null;
       lines.current = [];
@@ -186,8 +197,8 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   }, [marks, candles.length]);
 
   return (
-    <div className="chart-wrap" style={{ position: "relative", height }}>
-      <div ref={host} className="chart-host" style={{ height }} data-testid="price-chart" />
+    <div className="chart-wrap">
+      <div ref={host} className="chart-host" data-testid="price-chart" />
       {orders.length > 0 && (
         <div className="chart-orders">
           {orders.map((o) => (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compactHud, dailyLocked, hudSurfaces, pairUsd, readStatsExpanded, STATS_EXPANDED_KEY, writeStatsExpanded } from "../src/lib/terminalHud";
+import { compactHud, dailyLocked, hudSurfaces, ORDER_BOOK_COLLAPSED_KEY, pairUsd, readOrderBookCollapsed, readStatsExpanded, STATS_EXPANDED_KEY, writeOrderBookCollapsed, writeStatsExpanded } from "../src/lib/terminalHud";
 import type { ChallengeState } from "../src/lib/types";
 
 function mem(init: Record<string, string> = {}) {
@@ -62,6 +62,23 @@ describe("terminal stats drawer", () => {
   it("shows the slim bar only when collapsed and the expanded HUD only when open", () => {
     expect(hudSurfaces(false)).toEqual({ slimBar: true, expandedHud: false });
     expect(hudSurfaces(true)).toEqual({ slimBar: false, expandedHud: true });
+  });
+});
+
+describe("terminal order book collapse", () => {
+  it("defaults to open and persists the collapsed preference", () => {
+    const store = mem();
+    expect(readOrderBookCollapsed(store)).toBe(false);
+    writeOrderBookCollapsed(true, store);
+    expect(store.data[ORDER_BOOK_COLLAPSED_KEY]).toBe("1");
+    expect(readOrderBookCollapsed(store)).toBe(true);
+    writeOrderBookCollapsed(false, store);
+    expect(readOrderBookCollapsed(store)).toBe(false);
+  });
+
+  it("treats a missing or private store as open", () => {
+    expect(readOrderBookCollapsed(null)).toBe(false);
+    expect(readOrderBookCollapsed({ getItem: () => { throw new Error("blocked"); } })).toBe(false);
   });
 });
 

@@ -1,18 +1,36 @@
 /* Compact terminal HUD: one slim status bar, optional Stats drawer. */
-:root main.pg-terminal{padding:8px 16px 10px}
+:root main.pg-terminal{padding:8px 16px 10px;--book-col-w:270px;--trade-col-w:360px}
 @media(min-width:821px){
   :root main.pg-terminal:not(.is-desk) .lg-scroll{--rows:2;height:116px!important}
   :root main.pg-terminal:not(.is-desk) .btm > .panel{max-height:168px;overflow:auto}
   :root main.pg-terminal:not(.is-desk) .btm{margin-top:8px}
-  :root main.pg-terminal:not(.is-desk):not(.stats-open):not(.echoes-open) .t-grid{
-    height:calc(100dvh - 292px);min-height:420px;
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .t-grid{
+    height:calc(100dvh - 292px);min-height:520px;align-items:stretch;
   }
-  :root main.pg-terminal:not(.is-desk):not(.stats-open):not(.echoes-open) .t-grid > *,
-  :root main.pg-terminal:not(.is-desk):not(.stats-open):not(.echoes-open) .cc,
-  :root main.pg-terminal:not(.is-desk):not(.stats-open):not(.echoes-open) .bookp{min-height:0;height:100%}
-  :root main.pg-terminal:not(.is-desk):not(.stats-open):not(.echoes-open) .tk{min-height:0;height:100%;overflow:auto}
-  :root main.pg-terminal:not(.is-desk):not(.stats-open):not(.echoes-open) .cc .chart,
-  :root main.pg-terminal:not(.is-desk):not(.stats-open):not(.echoes-open) .cc .chart-host{min-height:0}
+  :root main.pg-terminal:not(.is-desk).stats-open:not(.echoes-open) .t-grid{
+    height:calc(100dvh - 520px);min-height:360px;
+  }
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .t-grid > *,
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .cc,
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .cc-body,
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .bookp{min-height:0;height:100%;overflow:hidden}
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .tk{min-height:0;height:100%;overflow:auto}
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .cc .chart,
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .cc .chart-wrap,
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .cc .chart-host{min-height:0;height:100%;overflow:hidden}
+}
+@media(min-width:1181px){
+  :root main.pg-terminal:not(.is-desk) .t-grid{
+    grid-template-columns:minmax(0,1fr) var(--book-col-w) var(--trade-col-w);
+    align-items:stretch;
+  }
+  :root main.pg-terminal:not(.is-desk) .t-grid.book-collapsed{
+    grid-template-columns:minmax(0,1fr) var(--trade-col-w);
+  }
+  :root main.pg-terminal:not(.is-desk) .btm{
+    grid-template-columns:minmax(0,1fr) var(--trade-col-w);
+    align-items:stretch;
+  }
 }
 :root main.pg-terminal .term-hud{
   display:flex;align-items:stretch;min-height:42px;height:42px;margin:0 0 8px;
@@ -91,10 +109,29 @@
 :root main.pg-terminal .hud .hud-big{margin:6px 0 8px;font-size:26px}
 :root main.pg-terminal .acc-grid{gap:4px 8px;margin-top:6px;font-size:12px}
 :root main.pg-terminal .hud .note{margin-top:8px;min-height:0;-webkit-line-clamp:1}
-:root main.pg-terminal .t-grid{gap:10px}
+:root main.pg-terminal .t-grid{gap:10px;align-items:stretch}
 :root main.pg-terminal .btm{gap:10px;margin-top:10px}
-:root main.pg-terminal .cc .chart{min-height:220px}
-:root main.pg-terminal .cc .chart-host{min-height:220px}
+:root main.pg-terminal .cc,
+:root main.pg-terminal .cc-body,
+:root main.pg-terminal .chart,
+:root main.pg-terminal .chart-wrap,
+:root main.pg-terminal .chart-host{min-height:0;overflow:hidden}
+:root main.pg-terminal .cc{display:flex;flex-direction:column}
+:root main.pg-terminal .cc-body{display:flex;flex-direction:column;flex:1;min-height:0}
+:root main.pg-terminal .chart{flex:1;display:flex}
+:root main.pg-terminal .chart-wrap{position:relative;flex:1;width:100%;height:100%;min-height:0}
+:root main.pg-terminal .chart-host{width:100%;height:100%}
+:root main.pg-terminal .bookp .bk-tabs{display:flex;align-items:center}
+:root main.pg-terminal .bk-hide{
+  margin-left:auto;display:grid;place-items:center;width:28px;height:28px;padding:0;
+  border:1px solid #ffffff22;border-radius:8px;background:#ffffff08;color:#c9cbd2;cursor:pointer;
+}
+:root main.pg-terminal .bk-hide:hover{background:#ffffff14;color:#fff}
+:root main.pg-terminal .tf .book-tog{
+  flex:none;align-self:center;margin-left:8px;height:28px;padding:0 10px;
+  border:1px solid var(--edge-strong);border-radius:8px;background:#ffffff08;color:#f4f1ea;font-size:12px;font-weight:500;
+}
+:root main.pg-terminal .tf .book-tog:hover{background:#ffffff14;color:#fff}
 :root main.pg-terminal.echoes-open .term-hud,
 :root main.pg-terminal.echoes-open .t-top,
 :root main.pg-terminal.echoes-open .term-stats-open{display:none}

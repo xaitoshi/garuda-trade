@@ -75,9 +75,9 @@
 .mkt-row b{font-weight:600}
 
 /* chart panel: the chart fills the height next to the ticket instead of leaving an empty band */
-:root main.pg-terminal .cc{display:flex;flex-direction:column}
-:root main.pg-terminal .cc .chart{flex:1;display:flex;min-height:440px;padding:6px 8px 8px}
-:root main.pg-terminal .cc .chart-host{flex:1;height:auto!important;min-height:440px}
+:root main.pg-terminal .cc{display:flex;flex-direction:column;min-height:0;overflow:hidden}
+:root main.pg-terminal .cc .chart{flex:1;display:flex;min-height:0;padding:6px 8px 8px;overflow:hidden}
+:root main.pg-terminal .cc .chart-host{flex:1;height:100%!important;min-height:0;width:100%}
 :root main.pg-terminal .cc .ph{gap:16px}
 :root main.pg-terminal .tf{gap:2px}
 
@@ -176,7 +176,7 @@
 
 /* order book and recent trades */
 :root main .bookp{display:flex;flex-direction:column;min-width:0;overflow:hidden}
-:root main .bookp .bk-tabs{margin:0;padding:0 16px}
+:root main .bookp .bk-tabs{margin:0;padding:0 12px 0 16px;align-items:center}
 :root main .bk{display:flex;flex-direction:column;flex:1;min-height:0;font-variant-numeric:tabular-nums;font-size:12px}
 :root main .bk-hd,:root main .bk-row,:root main .bk-tr{display:grid;grid-template-columns:1.1fr 1fr 1fr;gap:8px;padding:0 16px}
 :root main .bk-hd{padding-top:10px;padding-bottom:6px;font-size:10px;color:#787d88}

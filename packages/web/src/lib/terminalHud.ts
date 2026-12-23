@@ -3,6 +3,7 @@ import { usd } from "./format";
 import type { ChallengeState } from "./types";
 
 export const STATS_EXPANDED_KEY = "garuda.terminal.statsExpanded";
+export const ORDER_BOOK_COLLAPSED_KEY = "garuda.terminal.orderBookCollapsed";
 
 export function readStatsExpanded(storage: Pick<Storage, "getItem"> | null = typeof localStorage === "undefined" ? null : localStorage): boolean {
   try {
@@ -16,6 +17,23 @@ export function readStatsExpanded(storage: Pick<Storage, "getItem"> | null = typ
 export function writeStatsExpanded(on: boolean, storage: Pick<Storage, "setItem"> | null = typeof localStorage === "undefined" ? null : localStorage): void {
   try {
     storage?.setItem(STATS_EXPANDED_KEY, on ? "1" : "0");
+  } catch {
+    /* private mode */
+  }
+}
+
+export function readOrderBookCollapsed(storage: Pick<Storage, "getItem"> | null = typeof localStorage === "undefined" ? null : localStorage): boolean {
+  try {
+    const v = storage?.getItem(ORDER_BOOK_COLLAPSED_KEY);
+    return v === "1" || v === "true";
+  } catch {
+    return false;
+  }
+}
+
+export function writeOrderBookCollapsed(on: boolean, storage: Pick<Storage, "setItem"> | null = typeof localStorage === "undefined" ? null : localStorage): void {
+  try {
+    storage?.setItem(ORDER_BOOK_COLLAPSED_KEY, on ? "1" : "0");
   } catch {
     /* private mode */
   }

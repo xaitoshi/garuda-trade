@@ -16,7 +16,7 @@ import { HudTiles } from "../components/Hud";
 import { DeskStatusBar } from "../components/DeskStatusBar";
 import { BattleSlot } from "../components/Battle";
 import { TerminalHudBar, TerminalStatsChrome } from "../components/TerminalHudBar";
-import { hudSurfaces, readStatsExpanded, writeStatsExpanded } from "../lib/terminalHud";
+import { hudSurfaces, readOrderBookCollapsed, readStatsExpanded, writeOrderBookCollapsed, writeStatsExpanded } from "../lib/terminalHud";
 import { LevelUpCelebration } from "../components/LevelUp";
 import { PriceChart, type ChartOrder, type PriceMark } from "../components/Chart";
 import { ChartLoader } from "../components/ChartLoader";
@@ -185,6 +185,12 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
       return next;
     });
   };
+  const [bookCollapsed, setBookCollapsed] = useState(readOrderBookCollapsed);
+  const setBookHidden = (hidden: boolean) => {
+    setBookCollapsed(hidden);
+    writeOrderBookCollapsed(hidden);
+  };
+  const sideBook = !mobile && !bookCollapsed;
 
   const market = usePoll(() => api.market(symbol, 14), POLL.marketMs, symbol);
   // history grows as the user scrolls back: 200 bars first, then more, up to the API's cap
@@ -349,7 +355,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
           </div>
         </div>
       )}
-      <div className="t-grid">
+      <div className={`t-grid${bookCollapsed && !mobile ? " book-collapsed" : ""}`} data-book={sideBook ? "open" : "closed"}>
         <div className="panel cc" data-view={view}>
           <div className="cc-strip">
             <MarketFavorites symbol={symbol} markets={(rules?.markets ?? []).map((x) => x.symbol)} onPick={setSymbol} />
@@ -378,6 +384,19 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                 >
                   Echoes
                 </button>
+                {!mobile && bookCollapsed && (
+                  <button
+                    type="button"
+                    className="book-tog"
+                    aria-pressed={false}
+                    aria-label="Expand order book"
+                    title="Expand order book"
+                    data-testid="book-expand"
+                    onClick={() => setBookHidden(false)}
+                  >
+                    Book
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -430,7 +449,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
           {m && !m.tradable && <div className="banner" style={{ margin: 12 }}>{m.tradableReason ?? "Market closed"}</div>}
           {echoesOpen && <EchoesOverlay candles={echoesCandles} symbol={symbol} timeframe={tf} historySpan={echoSpan} onClose={() => setEchoesOpen(false)} />}
         </div>
-        {!mobile && <BookPanel m={m} symbol={symbol} view={bookView} onView={setBookView} onPrice={pickPrice} />}
+        {sideBook && <BookPanel m={m} symbol={symbol} view={bookView} onView={setBookView} onPrice={pickPrice} onHide={() => setBookHidden(true)} />}
         <div className={`tk-wrap${sheet ? " open" : ""}`}>
           <div className="tk-backdrop" onClick={() => setSheet(false)} />
           <div className="tk-sheet">
