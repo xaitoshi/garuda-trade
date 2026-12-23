@@ -35,7 +35,7 @@ button.wallet{cursor:pointer}
 .sample-banner b{color:var(--bone);font-weight:600}
 .sample-banner a{color:var(--fire);text-decoration:underline}
 .foot{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;max-width:1440px;margin:0 auto;padding:6px 24px 28px;font-size:12px;color:var(--dim)}
-.foot-r{display:flex;gap:18px}
+.foot-r{display:flex;gap:18px;min-width:0}
 .foot-r a{color:var(--mute)}
 .foot-r a:hover{color:var(--fire)}
 .linkbtn{font-family:Inter,sans-serif;font-size:11px;color:var(--mute);text-decoration:underline;text-underline-offset:3px}

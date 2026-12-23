@@ -143,15 +143,40 @@
 }
 
 @media(max-width:820px){
-  :root main.pg-terminal .term-hud{order:0;height:auto;min-height:40px;margin:0;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
-  :root main.pg-terminal .term-hud::-webkit-scrollbar{display:none}
-  :root main.pg-terminal .term-hud-duel{padding:6px 8px;gap:6px}
+  /* Last stylesheet wins over the desktop 16px inset. Equal gutters, and enough
+     bottom pad so Positions can scroll clear of Trade SOL and the tab bar. */
+  :root main.pg-terminal:not(.is-desk){
+    padding:8px 8px calc(168px + env(safe-area-inset-bottom));
+    width:100%;max-width:100%;overflow-x:clip;
+  }
+  :root main.pg-terminal .term-hud{
+    order:0;height:auto;min-height:40px;margin:0;width:100%;max-width:100%;
+    flex-wrap:nowrap;overflow:hidden;
+  }
+  :root main.pg-terminal .term-hud-duel{padding:6px 8px;gap:6px;min-width:0}
   :root main.pg-terminal .term-hud-por{width:26px;height:26px}
-  :root main.pg-terminal .term-hp{width:40px;height:6px}
-  :root main.pg-terminal .term-hud-seg{flex:none;padding:6px 8px;border-bottom:0}
-  :root main.pg-terminal .term-hud-stats{position:sticky;right:0;margin:6px;background:#0c0d0f;z-index:1}
-  :root main.pg-terminal .term-stats-open{display:contents;margin:0}
-  :root main.pg-terminal .term-stats-chrome{order:3;margin:0}
-  :root main.pg-terminal .t-top{order:3;margin:0}
-  :root main.pg-terminal .hudrow{order:4}
+  :root main.pg-terminal .term-hp{width:36px;height:6px}
+  :root main.pg-terminal .term-hud-seg{flex:none;padding:6px 8px;border-bottom:0;min-width:0}
+  /* Equity and the risk meters live in the expanded Stats grid on phones. */
+  :root main.pg-terminal .term-hud-equity,
+  :root main.pg-terminal .term-hud-target,
+  :root main.pg-terminal .term-hud-daily,
+  :root main.pg-terminal .term-hud-dd{display:none}
+  :root main.pg-terminal .term-hud-badge{margin-left:auto}
+  :root main.pg-terminal .term-hud-stats{position:static;margin:6px;background:transparent;z-index:auto;flex:none}
+  :root main.pg-terminal .term-stats-open{
+    display:flex;flex-direction:column;gap:8px;order:0;margin:0;width:100%;max-width:100%;min-width:0;
+  }
+  :root main.pg-terminal .term-stats-chrome{order:0;margin:0;width:100%}
+  :root main.pg-terminal .term-stats-open .t-top{
+    display:grid;grid-template-columns:minmax(0,1fr);order:0;margin:0;width:100%;min-width:0;
+  }
+  :root main.pg-terminal .term-stats-open .hudrow,
+  :root main.pg-terminal .hudrow{
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));order:0;gap:8px;width:100%;min-width:0;
+  }
+  :root main.pg-terminal .hud{min-width:0;overflow:hidden}
+  :root main.pg-terminal .hud .hud-big{font-size:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  :root main.pg-terminal .hud .note{white-space:normal;-webkit-line-clamp:2;line-clamp:2}
+  :root main.pg-terminal .acc-grid{font-size:11px}
 }

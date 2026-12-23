@@ -82,17 +82,17 @@ export function TerminalHudBar({ c, onToggle }: { c: ChallengeState; onToggle: (
         <span className={`term-hud-pill term-hud-pill-${m.phase.toLowerCase()}`}>{m.badge}</span>
       </div>
 
-      <div className="term-hud-seg" data-testid="terminal-hud-equity">
+      <div className="term-hud-seg term-hud-equity" data-testid="terminal-hud-equity">
         <span>Equity</span>
         <b>{usd(m.equity, 2)}</b>
       </div>
 
-      <div className="term-hud-seg" data-testid="terminal-hud-target">
+      <div className="term-hud-seg term-hud-target" data-testid="terminal-hud-target">
         <span>Profit Target</span>
         <b>{m.targetLimit === null ? usd(Math.max(0, c.risk.profitLoss), 0) : pairUsd(m.targetClosed, m.targetLimit)}</b>
       </div>
 
-      <div className={`term-hud-seg${m.locked ? " is-locked" : ""}`} data-testid="terminal-hud-daily">
+      <div className={`term-hud-seg term-hud-daily${m.locked ? " is-locked" : ""}`} data-testid="terminal-hud-daily">
         <span>Daily Loss</span>
         <b>
           {pairUsd(m.dailyUsed, m.dailyLimit)}
@@ -104,7 +104,7 @@ export function TerminalHudBar({ c, onToggle }: { c: ChallengeState; onToggle: (
         </b>
       </div>
 
-      <div className="term-hud-seg" data-testid="terminal-hud-dd">
+      <div className="term-hud-seg term-hud-dd" data-testid="terminal-hud-dd">
         <span>Max Drawdown</span>
         <b>{pairUsd(m.drawdownUsed, m.drawdownLimit)}</b>
       </div>

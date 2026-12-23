@@ -75,16 +75,17 @@
 
 /* phones: a compact strip, small portraits beside the bars */
 @media(max-width:820px){
-  :root main.pg-terminal .vs{min-height:0;padding:12px 10px 8px;gap:6px 6px;align-items:center}
-  :root main.pg-terminal .vs-side{flex-direction:row;gap:10px}
+  :root main.pg-terminal .vs{min-height:0;padding:12px 10px 8px;gap:6px 4px;align-items:center}
+  :root main.pg-terminal .vs-side{flex-direction:row;gap:8px;overflow:hidden}
   :root main.pg-terminal .vs-side.b{flex-direction:row-reverse}
-  :root main.pg-terminal .vs-por{width:58px}
-  :root main.pg-terminal .vs-info{gap:5px}
+  :root main.pg-terminal .vs-por{width:48px}
+  :root main.pg-terminal .vs-info{gap:5px;min-width:0}
   :root main.pg-terminal .vs-name{font-size:10px}
   :root main.pg-terminal .vs-bar{height:7px;gap:2px}
-  :root main.pg-terminal .vs-num b{font-size:17px}
+  :root main.pg-terminal .vs-num{min-width:0;overflow:hidden}
+  :root main.pg-terminal .vs-num b{font-size:14px}
   :root main.pg-terminal .vs-num span{display:none}
-  :root main.pg-terminal .vs-mid{align-self:center;margin:0;font-size:18px}
+  :root main.pg-terminal .vs-mid{align-self:center;margin:0;font-size:14px;padding:0 2px}
   :root main.pg-terminal .vs-dmg{top:10%;font-size:20px}
   :root main.pg-terminal .vs-foot{font-size:10px;padding-top:6px}
   :root main.pg-terminal .vs-side.k .vs-img{transform:scale(1.35)}
