@@ -297,7 +297,7 @@
   :root main.pg-terminal .pos-tbl td[data-label]::before{content:attr(data-label);color:#7d808a;font-size:11px;font-weight:400}
   :root main.pg-terminal .pos-tbl td.c-mkt{grid-column:1/-1;flex-direction:row;align-items:center}
   :root main.pg-terminal .pos-tbl td.c-acts{grid-column:1/-1}
-  :root main.pg-terminal .pos-tbl .pos-acts{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:8px;width:100%}
+  :root main.pg-terminal .pos-tbl .pos-acts{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr;gap:8px;width:100%}
   :root main.pg-terminal .pos-tbl .pos-acts .chip{height:36px;justify-content:center;border-radius:10px;font-size:13px}
   :root main.pg-terminal .pos-tbl td[colspan]{grid-column:auto}
   :root main.pg-terminal .pos-tbl tr.sub{padding:10px 14px;background:#ffffff03}
@@ -319,3 +319,19 @@
 :root main.pg-terminal .cc .px b{font-family:Inter,sans-serif;font-weight:600;letter-spacing:-.5px;font-variant-numeric:tabular-nums}
 @media (min-width:821px){:root main.pg-terminal .cc .ph-l{display:flex;flex-wrap:nowrap;align-items:center;min-width:0;flex:1 1 auto}:root main.pg-terminal .cc .ph-l .mkt-stats{min-width:0}:root main.pg-terminal .cc .ph .tf-d{flex:none}}
 :root main.pg-terminal .cc .ph-l .mkt-btn{flex:none}:root main.pg-terminal .cc .ph-l .mkt-name{white-space:nowrap}
+
+/* trade PnL share card */
+:root .share-modal{width:min(560px,calc(100vw - 24px));max-height:min(920px,calc(100vh - 32px))}
+:root .share-body{display:grid;gap:16px;padding:16px 18px 18px}
+:root .share-preview{display:grid;place-items:center;background:#0a0b0d;border:1px solid var(--edge);border-radius:12px;overflow:hidden;aspect-ratio:1}
+:root .share-preview img{width:100%;height:100%;object-fit:contain;display:block}
+:root .share-wait{color:#8b8e98;font-size:13px;padding:48px}
+:root .share-controls{display:grid;gap:12px}
+:root .share-usd{display:flex;align-items:center;gap:8px;font-size:13px;color:#c9cbd2}
+:root .share-actions{display:flex;flex-wrap:wrap;gap:8px}
+:root .share-actions .btn{flex:1 1 140px;min-height:40px;justify-content:center}
+:root .share-note{margin:0;font-size:12px;color:#8b8e98}
+:root .share-toast{position:fixed;z-index:40;left:50%;bottom:24px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;border:1px solid var(--edge-strong);border-radius:999px;background:#141518;color:#f1f1f4;box-shadow:0 16px 48px #0008;font-size:13px}
+:root .share-toast b{font-variant-numeric:tabular-nums}
+:root .share-toast-x{width:28px;height:28px;border:0;border-radius:50%;background:transparent;color:#8b8e98;font-size:18px;cursor:pointer}
+:root .share-toast-x:hover{color:#fff}

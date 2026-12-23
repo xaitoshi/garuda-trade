@@ -17,6 +17,8 @@ export interface Fill {
   ts: number;
   /** Present when this fill reduced a position. The desk uses it for the cast link. */
   closedSize?: number;
+  /** Direction of the exposure that was closed, if any. */
+  closedDirection?: "long" | "short";
 }
 
 export interface Order {

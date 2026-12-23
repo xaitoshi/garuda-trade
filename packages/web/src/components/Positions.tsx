@@ -7,8 +7,10 @@ import type { ChallengeState, Order } from "../lib/types";
 import { TokenIcon } from "./MarketPicker";
 import { ClosePosition } from "./ClosePosition";
 import { ProtectPosition, protectionOf } from "./ProtectPosition";
+import { TradeShareModal } from "./TradeShareModal";
 import { useSession } from "../lib/session";
 import { clock, num, pctSigned, px, usd, usdSigned } from "../lib/format";
+import { isClosedTradeFill, newestClosedShare, shareInputFromFill, shareInputFromPosition, type TradeShareInput } from "../lib/tradeShareCard";
 
 type Tab = "positions" | "orders" | "history" | "balances";
 
@@ -23,6 +25,8 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
   const closingPos = closing ? c.positions.find((x) => x.symbol === closing.symbol) : undefined;
   const [protecting, setProtecting] = useState<string | null>(null);
   const protectPos = protecting ? c.positions.find((x) => x.symbol === protecting) : undefined;
+  const [share, setShare] = useState<TradeShareInput | null>(null);
+  const [closedToast, setClosedToast] = useState<TradeShareInput | null>(null);
 
   async function cancel(o: Order) {
     setBusy(o.id);
@@ -57,7 +61,13 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
           initial={closing.type}
           fees={{ maker: rules?.fees.makerFeeRate ?? 0.00005, taker: rules?.fees.takerFeeRate ?? 0.00035 }}
           onClose={() => setClosing(null)}
-          onDone={(st) => (st ? onState(st) : void reload())}
+          onDone={(st) => {
+            if (st) {
+              const closed = newestClosedShare(c, st, rules);
+              if (closed) setClosedToast(closed);
+              onState(st);
+            } else void reload();
+          }}
         />
       )}
       {protectPos && <ProtectPosition key={protectPos.symbol} c={c} p={protectPos} onClose={() => setProtecting(null)} onDone={reload} />}
@@ -125,6 +135,7 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                         })()}
                         <button className="chip" disabled={!live} onClick={() => setClosing({ symbol: p.symbol, type: "limit" })} data-testid={`limit-close-${p.symbol}`}>Limit</button>
                         <button className="chip" disabled={!live} onClick={() => setClosing({ symbol: p.symbol, type: "market" })} data-testid={`close-${p.symbol}`}>Market</button>
+                        <button className="chip" type="button" onClick={() => setShare(shareInputFromPosition(c, p, rules))} data-testid={`share-pos-${p.symbol}`}>Share</button>
                       </span>
                     </td>
                   </tr>
@@ -199,13 +210,14 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                 <th>Price</th>
                 <th>Fee</th>
                 <th>Realised</th>
+                <th />
                 {desk && <th></th>}
               </tr>
             </thead>
             <tbody>
               {c.recentFills.length === 0 && (
                 <tr>
-                  <td colSpan={desk ? 8 : 7} className="mute">No fills yet.</td>
+                  <td colSpan={desk ? 9 : 8} className="mute">No fills yet.</td>
                 </tr>
               )}
               {[...c.recentFills].reverse().map((f) => (
@@ -217,6 +229,13 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
                   <td>{px(f.price)}</td>
                   <td>{usd(f.fee, 2)}</td>
                   <td className={f.realizedPnl >= 0 ? "up" : "dn"}>{f.realizedPnl === 0 ? "-" : usdSigned(f.realizedPnl, 2)}</td>
+                  <td style={{ textAlign: "right" }}>
+                    {isClosedTradeFill(f) && (
+                      <button className="chip" type="button" onClick={() => setShare(shareInputFromFill(c, f, rules))} data-testid={`share-fill-${f.id}`}>
+                        Share
+                      </button>
+                    )}
+                  </td>
                   {desk && (
                     <td>
                       {c.listing?.listed && (f.closedSize ?? 0) > 0 && (
@@ -259,6 +278,28 @@ export function PositionsPanel({ c, onState, reload }: { c: ChallengeState; onSt
           </table>
         )}
       </div>
+      {closedToast && (
+        <div className="share-toast" data-testid="close-share-toast" role="status">
+          <span>
+            Closed {closedToast.symbol}-PERP · <b className={closedToast.pnlUsd >= 0 ? "up" : "dn"}>{usdSigned(closedToast.pnlUsd, 2)}</b>
+          </span>
+          <button
+            type="button"
+            className="chip"
+            data-testid="close-share-card"
+            onClick={() => {
+              setShare(closedToast);
+              setClosedToast(null);
+            }}
+          >
+            Share card
+          </button>
+          <button type="button" className="share-toast-x" aria-label="Dismiss" onClick={() => setClosedToast(null)}>
+            ×
+          </button>
+        </div>
+      )}
+      {share && <TradeShareModal trade={share} onClose={() => setShare(null)} />}
     </div>
   );
 }
