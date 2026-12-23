@@ -15,6 +15,8 @@ import { Gate, Notice } from "../components/Gate";
 import { HudTiles } from "../components/Hud";
 import { DeskStatusBar } from "../components/DeskStatusBar";
 import { BattleSlot } from "../components/Battle";
+import { TerminalHudBar } from "../components/TerminalHudBar";
+import { readStatsExpanded, writeStatsExpanded } from "../lib/terminalHud";
 import { LevelUpCelebration } from "../components/LevelUp";
 import { PriceChart, type ChartOrder, type PriceMark } from "../components/Chart";
 import { ChartLoader } from "../components/ChartLoader";
@@ -175,6 +177,14 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   const [echoesOpen, setEchoesOpen] = useState(false);
   const [echoBars, setEchoBars] = useState<Candle[]>([]);
   const [echoSpan, setEchoSpan] = useState<string>("");
+  const [statsExpanded, setStatsExpanded] = useState(readStatsExpanded);
+  const toggleStats = () => {
+    setStatsExpanded((on) => {
+      const next = !on;
+      writeStatsExpanded(next);
+      return next;
+    });
+  };
 
   const market = usePoll(() => api.market(symbol, 14), POLL.marketMs, symbol);
   // history grows as the user scrolls back: 200 bars first, then more, up to the API's cap
@@ -308,7 +318,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   }, [k.name]);
 
   return (
-    <main className={`${desk ? "pg-terminal is-desk" : "pg-terminal"}${echoesOpen ? " echoes-open" : ""}`} data-testid={desk ? "desk" : "terminal"}>
+    <main className={`${desk ? "pg-terminal is-desk" : "pg-terminal"}${echoesOpen ? " echoes-open" : ""}${!desk && statsExpanded ? " stats-open" : ""}`} data-testid={desk ? "desk" : "terminal"}>
       {c.lifecycle !== "active" && (
         <div className="banner" data-testid="dormant-banner">
           <span>
@@ -324,10 +334,13 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
       )}
       <LevelUpCelebration c={c} />
       {desk && <DeskStatusBar c={c} />}
-      <div className="t-top">
-        <BattleSlot c={c} symbol={symbol} />
-        {!desk && <HudTiles c={c} />}
-      </div>
+      {!desk && <TerminalHudBar c={c} expanded={statsExpanded} onToggle={toggleStats} />}
+      {(desk || statsExpanded) && (
+        <div className="t-top" id="terminal-stats-drawer" data-testid="terminal-stats-drawer">
+          <BattleSlot c={c} symbol={symbol} />
+          {!desk && <HudTiles c={c} />}
+        </div>
+      )}
       <div className="t-grid">
         <div className="panel cc" data-view={view}>
           <div className="cc-strip">

@@ -75,6 +75,10 @@ export interface Risk {
   targetProgressPct: number | null;
   profitLoss: number;
   msUntilReset: number;
+  /** Rules v1.8.0: daily loss is a soft lock until 00:00 UTC. Absent on older servers. */
+  dailyLocked?: boolean;
+  dailyLockedUntil?: number | null;
+  nextDailyResetAt?: number;
   breach?: Breach;
 }
 
@@ -99,6 +103,9 @@ export interface ChallengeState {
   demo: boolean;
   wallet?: string;
   status: Status;
+  dailyLocked?: boolean;
+  dailyLockedUntil?: string | null;
+  nextDailyResetAt?: string;
   lifecycle: Lifecycle;
   lastActivityAt: number;
   payoutsEnabled: boolean;

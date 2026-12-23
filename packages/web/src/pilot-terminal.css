@@ -89,8 +89,8 @@
   .mkt-table th:nth-child(3),.mkt-table td:nth-child(3){display:none}
 }
 
-/* HUD notes wrap to two lines instead of truncating; the space is reserved so tiles stay level */
-:root main .hud .note{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;min-height:calc(2 * 1.4em + 14px);line-height:1.4}
+/* HUD notes stay to one line in the tightened Stats drawer */
+:root main .hud .note{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;min-height:0;line-height:1.4}
 
 /* ---------- phones: the PilotBot mobile terminal. Chart first, then positions; the order ticket is a bottom sheet
    opened from a Trade bar above the nav; the battle, targets and path to funded follow below. ---------- */

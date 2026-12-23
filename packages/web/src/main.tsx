@@ -14,6 +14,7 @@ import "./ceremony.css";
 import "./landing-dots.css";
 import "./miniapp.css";
 import "./echoes.css";
+import "./terminal-hud.css";
 import { App } from "./App";
 import { installSlidingIndicators } from "./lib/slide";
 import { Analytics } from "@vercel/analytics/react";
