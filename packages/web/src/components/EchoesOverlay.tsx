@@ -12,6 +12,7 @@ import {
   type EchoMatch,
   type EchoesUiState,
 } from "../lib/echoes";
+import { echoYScale } from "../lib/echoesChart";
 
 const BLUE = "#3b82f6";
 const GREEN = "#22c55e";
@@ -20,17 +21,6 @@ const BONE = "#f4f1ea";
 const MUTED = "#9a9ca6";
 
 type DragKind = "move" | "left" | "right";
-
-function yScale(values: number[], h: number, pad: number): (v: number) => number {
-  let lo = Math.min(...values, 0);
-  let hi = Math.max(...values, 0);
-  if (hi - lo < 1e-6) {
-    hi += 1;
-    lo -= 1;
-  }
-  const span = hi - lo;
-  return (v: number) => pad + ((hi - v) / span) * (h - pad * 2);
-}
 
 function drawLine(ctx: CanvasRenderingContext2D, xs: number[], ys: number[], color: string, width = 1.6) {
   if (xs.length < 2) return;
@@ -55,7 +45,7 @@ function paintSpark(canvas: HTMLCanvasElement, series: number[], color: string, 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   if (series.length < 2) return;
-  const yOf = yScale(series, h, 8);
+  const yOf = echoYScale(series, h, 8);
   const xOf = (i: number) => 6 + (i / (series.length - 1)) * (w - 12);
   const xs = series.map((_, i) => xOf(i));
   const ys = series.map((v) => yOf(v));
@@ -142,7 +132,7 @@ export function EchoesOverlay({
     const visN = Math.max(2, visEnd - visStart + 1);
     const xOf = (i: number) => padL + ((i - visStart) / (visN - 1)) * plotW;
     const closes = candles.slice(visStart, visEnd + 1).map((c) => c.close);
-    const yOf = yScale(closes, h - padT - padB, 8);
+    const yOf = echoYScale(closes, h - padT - padB, 8);
     return {
       w,
       h,
@@ -185,7 +175,7 @@ export function EchoesOverlay({
     const stripPad = 10;
     const stripW = L.w - stripPad * 2;
     const allCloses = candles.map((c) => c.close);
-    const stripY = yScale(allCloses, stripH, 3);
+    const stripY = echoYScale(allCloses, stripH, 3);
     ctx.fillStyle = "#00000066";
     ctx.fillRect(stripPad, stripTop, stripW, stripH);
     const sx = (i: number) => stripPad + (i / Math.max(1, n - 1)) * stripW;
@@ -561,7 +551,7 @@ function EchoMirror({ reference, match }: { reference: number[]; match?: EchoMat
       ctx.fillStyle = "#000";
       ctx.fillRect(0, 0, w, h);
       const echo = [...match.matched, ...match.forward];
-      const yOf = yScale([...reference, ...echo, 0], h, 28);
+      const yOf = echoYScale([...reference, ...echo, 0], h, 28);
       const mid = w * 0.5;
       const xRef = (i: number) => 24 + (i / Math.max(1, reference.length - 1)) * (mid - 40);
       const xEchoL = (i: number) => 24 + (i / Math.max(1, match.matched.length - 1)) * (mid - 40);

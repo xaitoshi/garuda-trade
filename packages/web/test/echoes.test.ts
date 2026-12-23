@@ -14,6 +14,7 @@ import {
   type EchoBar,
   type EchoMatch,
 } from "../src/lib/echoes";
+import { echoSeriesDomain, echoYScale } from "../src/lib/echoesChart";
 
 function barsFrom(closes: number[], t0 = Date.UTC(2024, 0, 1)): EchoBar[] {
   return closes.map((close, i) => ({ time: t0 + i * 3_600_000, close }));
@@ -125,5 +126,82 @@ describe("echoes UI state", () => {
     expect(s.phase).toBe("select");
     s = echoesUi(s, { type: "close" });
     expect(s.open).toBe(false);
+  });
+});
+
+describe("echoes chart y-scale", () => {
+  const h = 400;
+  const pad = 8;
+  const top = pad;
+  const bottom = h - pad;
+  const mid = h / 2;
+
+  function occupiesPlot(ys: number[]) {
+    const lo = Math.min(...ys);
+    const hi = Math.max(...ys);
+    expect(lo).toBeGreaterThanOrEqual(top - 1e-6);
+    expect(hi).toBeLessThanOrEqual(bottom + 1e-6);
+    expect(hi - lo).toBeGreaterThan((bottom - top) * 0.7);
+    expect(lo).toBeLessThan(mid);
+    expect(hi).toBeGreaterThan(mid);
+  }
+
+  it("fits high-priced BTC closes to the plot instead of pinning the domain at 0", () => {
+    const btc = [91240, 91880, 90510, 93120, 92440, 94010, 92880];
+    const { lo, hi } = echoSeriesDomain(btc);
+    expect(lo).toBeGreaterThan(80_000);
+    expect(hi).toBeLessThan(100_000);
+    expect(lo).toBeLessThan(Math.min(...btc));
+    expect(hi).toBeGreaterThan(Math.max(...btc));
+
+    const yOf = echoYScale(btc, h, pad);
+    occupiesPlot(btc.map(yOf));
+    expect(yOf(Math.max(...btc))).toBeLessThan(yOf(Math.min(...btc)));
+    // A zero-anchored scale would squash this 3.5k range into the top few percent of the plot.
+    expect(yOf(Math.min(...btc))).toBeGreaterThan(h * 0.7);
+  });
+
+  it("fits mid-priced ETH/SOL and low-priced series the same way", () => {
+    const eth = [3180, 3244, 3098, 3310, 3272];
+    const sol = [142.2, 148.6, 139.1, 151.4, 146.8];
+    const cheap = [0.084, 0.091, 0.079, 0.096, 0.088];
+    for (const series of [eth, sol, cheap]) {
+      const { lo, hi } = echoSeriesDomain(series);
+      expect(lo).toBeGreaterThan(0);
+      expect(lo).toBeLessThan(Math.min(...series));
+      expect(hi).toBeGreaterThan(Math.max(...series));
+      occupiesPlot(series.map(echoYScale(series, h, pad)));
+    }
+  });
+
+  it("centers a flat series when min === max", () => {
+    for (const px of [94_000, 180, 0.05]) {
+      const flat = [px, px, px, px];
+      const { lo, hi } = echoSeriesDomain(flat);
+      expect(hi).toBeGreaterThan(lo);
+      expect(lo).toBeLessThan(px);
+      expect(hi).toBeGreaterThan(px);
+      const y = echoYScale(flat, h, pad)(px);
+      expect(y).toBeCloseTo(mid, 6);
+    }
+  });
+
+  it("keeps percent-return series that include 0 inside the plot, with 0 between the extremes", () => {
+    const pct = [0, 1.4, -0.8, 2.1, 0.6, -1.2];
+    const yOf = echoYScale([...pct, 0], h, pad);
+    occupiesPlot(pct.map(yOf));
+    expect(yOf(0)).toBeGreaterThan(yOf(Math.max(...pct)));
+    expect(yOf(0)).toBeLessThan(yOf(Math.min(...pct)));
+  });
+
+  it("maps match-marker prices with the same scale as the Select price line", () => {
+    const closes = [180.2, 176.4, 188.1, 191.5, 184.0, 179.7];
+    const yOf = echoYScale(closes, h, pad);
+    const lineYs = closes.map(yOf);
+    const markerYs = [closes[1]!, closes[3]!, closes[5]!].map(yOf);
+    expect(markerYs[0]).toBe(lineYs[1]);
+    expect(markerYs[1]).toBe(lineYs[3]);
+    expect(markerYs[2]).toBe(lineYs[5]);
+    occupiesPlot(lineYs);
   });
 });
