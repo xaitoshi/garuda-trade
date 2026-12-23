@@ -15,8 +15,8 @@ import { Gate, Notice } from "../components/Gate";
 import { HudTiles } from "../components/Hud";
 import { DeskStatusBar } from "../components/DeskStatusBar";
 import { BattleSlot } from "../components/Battle";
-import { TerminalHudBar } from "../components/TerminalHudBar";
-import { readStatsExpanded, writeStatsExpanded } from "../lib/terminalHud";
+import { TerminalHudBar, TerminalStatsChrome } from "../components/TerminalHudBar";
+import { hudSurfaces, readStatsExpanded, writeStatsExpanded } from "../lib/terminalHud";
 import { LevelUpCelebration } from "../components/LevelUp";
 import { PriceChart, type ChartOrder, type PriceMark } from "../components/Chart";
 import { ChartLoader } from "../components/ChartLoader";
@@ -334,11 +334,19 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
       )}
       <LevelUpCelebration c={c} />
       {desk && <DeskStatusBar c={c} />}
-      {!desk && <TerminalHudBar c={c} expanded={statsExpanded} onToggle={toggleStats} />}
-      {(desk || statsExpanded) && (
-        <div className="t-top" id="terminal-stats-drawer" data-testid="terminal-stats-drawer">
+      {!desk && hudSurfaces(statsExpanded).slimBar && <TerminalHudBar c={c} onToggle={toggleStats} />}
+      {desk && (
+        <div className="t-top">
           <BattleSlot c={c} symbol={symbol} />
-          {!desk && <HudTiles c={c} />}
+        </div>
+      )}
+      {!desk && hudSurfaces(statsExpanded).expandedHud && (
+        <div className="term-stats-open" id="terminal-stats-drawer" data-testid="terminal-stats-drawer">
+          <TerminalStatsChrome c={c} onToggle={toggleStats} />
+          <div className="t-top">
+            <BattleSlot c={c} symbol={symbol} />
+            <HudTiles c={c} />
+          </div>
         </div>
       )}
       <div className="t-grid">

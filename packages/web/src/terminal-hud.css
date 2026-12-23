@@ -76,7 +76,12 @@
 }
 :root main.pg-terminal .term-hud-stats:hover{background:#ffffff10;color:#fff}
 :root main.pg-terminal .term-hud-stats.on{border-color:#f69f45aa;background:#f69f4518;color:#f4f1ea}
-:root main.pg-terminal .t-top{display:grid;grid-template-columns:minmax(280px,420px) 1fr;gap:10px;margin-bottom:10px}
+:root main.pg-terminal .term-stats-open{margin:0 0 10px}
+:root main.pg-terminal .term-stats-chrome{
+  display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:0 0 8px;min-height:28px;
+}
+:root main.pg-terminal .term-stats-chrome .term-hud-stats{margin:0}
+:root main.pg-terminal .t-top{display:grid;grid-template-columns:minmax(280px,420px) 1fr;gap:10px;margin-bottom:0}
 :root main.pg-terminal .t-top .vs{min-height:196px;padding:12px 14px 8px}
 :root main.pg-terminal .t-top .vs-por{width:108px}
 :root main.pg-terminal .t-top .vs-mid{margin-top:36px;font-size:24px}
@@ -91,7 +96,8 @@
 :root main.pg-terminal .cc .chart{min-height:220px}
 :root main.pg-terminal .cc .chart-host{min-height:220px}
 :root main.pg-terminal.echoes-open .term-hud,
-:root main.pg-terminal.echoes-open .t-top{display:none}
+:root main.pg-terminal.echoes-open .t-top,
+:root main.pg-terminal.echoes-open .term-stats-open{display:none}
 
 @media(max-width:1180px){
   :root main.pg-terminal .term-hud{height:auto;min-height:42px;flex-wrap:wrap}
@@ -107,6 +113,8 @@
   :root main.pg-terminal .term-hp{width:40px;height:6px}
   :root main.pg-terminal .term-hud-seg{flex:none;padding:6px 8px;border-bottom:0}
   :root main.pg-terminal .term-hud-stats{position:sticky;right:0;margin:6px;background:#0c0d0f;z-index:1}
+  :root main.pg-terminal .term-stats-open{display:contents;margin:0}
+  :root main.pg-terminal .term-stats-chrome{order:3;margin:0}
   :root main.pg-terminal .t-top{order:3;margin:0}
   :root main.pg-terminal .hudrow{order:4}
 }

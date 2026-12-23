@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compactHud, dailyLocked, pairUsd, readStatsExpanded, STATS_EXPANDED_KEY, writeStatsExpanded } from "../src/lib/terminalHud";
+import { compactHud, dailyLocked, hudSurfaces, pairUsd, readStatsExpanded, STATS_EXPANDED_KEY, writeStatsExpanded } from "../src/lib/terminalHud";
 import type { ChallengeState } from "../src/lib/types";
 
 function mem(init: Record<string, string> = {}) {
@@ -57,6 +57,11 @@ describe("terminal stats drawer", () => {
   it("treats a missing or private store as collapsed", () => {
     expect(readStatsExpanded(null)).toBe(false);
     expect(readStatsExpanded({ getItem: () => { throw new Error("blocked"); } })).toBe(false);
+  });
+
+  it("shows the slim bar only when collapsed and the expanded HUD only when open", () => {
+    expect(hudSurfaces(false)).toEqual({ slimBar: true, expandedHud: false });
+    expect(hudSurfaces(true)).toEqual({ slimBar: false, expandedHud: true });
   });
 });
 

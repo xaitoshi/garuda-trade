@@ -4,7 +4,8 @@
 :root main.pg-terminal .tf .echoes-tog:hover{background:#ffffff14;color:#fff}
 :root main.pg-terminal .cc{position:relative}
 :root main.pg-terminal.echoes-open .t-top,
-:root main.pg-terminal.echoes-open .term-hud{display:none}
+:root main.pg-terminal.echoes-open .term-hud,
+:root main.pg-terminal.echoes-open .term-stats-open{display:none}
 :root main.pg-terminal.echoes-open .t-grid{min-height:560px}
 :root main.pg-terminal.echoes-open .cc{min-height:560px}
 .echoes{position:absolute;inset:0;z-index:12;display:flex;flex-direction:column;background:#0a0b0d;color:#f4f1ea;border:1px solid #ffffff14;overflow:hidden;border-radius:inherit}

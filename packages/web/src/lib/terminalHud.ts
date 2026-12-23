@@ -50,6 +50,11 @@ export interface CompactHud {
   locked: boolean;
 }
 
+/** Collapsed and expanded HUD surfaces are mutually exclusive. */
+export function hudSurfaces(expanded: boolean): { slimBar: boolean; expandedHud: boolean } {
+  return { slimBar: !expanded, expandedHud: expanded };
+}
+
 /** Numbers the slim terminal bar reads from the challenge payload. */
 export function compactHud(c: ChallengeState): CompactHud {
   const r = c.risk;

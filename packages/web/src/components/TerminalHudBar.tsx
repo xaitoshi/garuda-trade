@@ -26,16 +26,33 @@ function StatsIcon() {
   );
 }
 
+function CollapseIcon() {
+  return (
+    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M3.5 10.2 8 5.8l4.5 4.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Shared Stats / Compact control. Expanded uses Compact plus a chevron-up. */
+export function TerminalStatsToggle({ expanded, onToggle }: { expanded: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className={`term-hud-stats${expanded ? " on" : ""}`}
+      aria-expanded={expanded}
+      aria-controls="terminal-stats-drawer"
+      data-testid="terminal-stats-toggle"
+      onClick={onToggle}
+    >
+      {expanded ? <CollapseIcon /> : <StatsIcon />}
+      {expanded ? "Compact" : "Stats"}
+    </button>
+  );
+}
+
 /** Slim Propr-style status bar: mini Knight vs Phoenix, account meters, Stats toggle. */
-export function TerminalHudBar({
-  c,
-  expanded,
-  onToggle,
-}: {
-  c: ChallengeState;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
+export function TerminalHudBar({ c, onToggle }: { c: ChallengeState; onToggle: () => void }) {
   const k = knightView(c);
   const m = compactHud(c);
   const now = useNow(1000);
@@ -92,17 +109,24 @@ export function TerminalHudBar({
         <b>{pairUsd(m.drawdownUsed, m.drawdownLimit)}</b>
       </div>
 
-      <button
-        type="button"
-        className={`term-hud-stats${expanded ? " on" : ""}`}
-        aria-expanded={expanded}
-        aria-controls="terminal-stats-drawer"
-        data-testid="terminal-stats-toggle"
-        onClick={onToggle}
-      >
-        <StatsIcon />
-        Stats
-      </button>
+      <TerminalStatsToggle expanded={false} onToggle={onToggle} />
+    </div>
+  );
+}
+
+/** Expanded HUD chrome: daily-lock countdown stays visible, Compact collapses back to the slim bar. */
+export function TerminalStatsChrome({ c, onToggle }: { c: ChallengeState; onToggle: () => void }) {
+  const locked = Boolean(c.dailyLocked || c.risk.dailyLocked);
+  const now = useNow(1000);
+  const reset = msToUtcReset(now);
+  return (
+    <div className="term-stats-chrome" data-testid="terminal-stats-chrome">
+      {locked && (
+        <em className="term-hud-lock" data-testid="terminal-hud-lock">
+          LOCKED · {hms(reset)}
+        </em>
+      )}
+      <TerminalStatsToggle expanded onToggle={onToggle} />
     </div>
   );
 }
