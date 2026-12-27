@@ -39,6 +39,11 @@ const BONE = ASCII_BONE;
 
 type DragKind = "move" | "left" | "right";
 
+function edgeHitSlop() {
+  if (typeof window === "undefined") return 8;
+  return window.matchMedia("(pointer: coarse)").matches || window.innerWidth <= 820 ? 24 : 8;
+}
+
 function measureAscii(ctx: CanvasRenderingContext2D, size: number) {
   ctx.font = `${size}px ${ASCII_FONT}`;
   ctx.textBaseline = "top";
@@ -324,15 +329,20 @@ export function EchoesOverlay({
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (ui.phase !== "select") return;
+    e.preventDefault();
     const i = idxFromX(e.clientX);
     const L = layout();
     if (!L) return;
     const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
     const x0 = L.xOf(win.startIdx);
     const x1 = L.xOf(win.endIdx);
+    const slop = edgeHitSlop();
     let kind: DragKind = "move";
-    if (Math.abs(x - x0) <= 8) kind = "left";
-    else if (Math.abs(x - x1) <= 8) kind = "right";
+    const nearLeft = Math.abs(x - x0) <= slop;
+    const nearRight = Math.abs(x - x1) <= slop;
+    if (nearLeft && nearRight) kind = Math.abs(x - x0) <= Math.abs(x - x1) ? "left" : "right";
+    else if (nearLeft) kind = "left";
+    else if (nearRight) kind = "right";
     else if (i < win.startIdx || i > win.endIdx) {
       const len = win.endIdx - win.startIdx;
       const start = Math.max(0, Math.min(n - 1 - len, i - Math.floor(len / 2)));
@@ -352,6 +362,7 @@ export function EchoesOverlay({
       paintSelect();
       return;
     }
+    e.preventDefault();
     const i = idxFromX(e.clientX);
     if (d.kind === "left") setWin(clampWindow(i, d.end, n));
     else if (d.kind === "right") setWin(clampWindow(d.start, i, n));
@@ -371,8 +382,9 @@ export function EchoesOverlay({
     }
   };
 
-  const onPointerUp = () => {
+  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     drag.current = null;
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
   };
 
   const runFly = useCallback(() => {

@@ -17,7 +17,7 @@
 .echoes-actions button.primary{border-color:#ff5a1f;background:#ff5a1f;color:#0a0b0d;font-weight:600}
 .echoes-actions button:hover{filter:brightness(1.08)}
 .echoes-stage{position:relative;flex:1;min-height:0;overflow:hidden}
-.echoes-canvas{display:block;width:100%;height:100%}
+.echoes-canvas{display:block;width:100%;height:100%;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
 .echoes-hint{position:absolute;left:12px;top:10px;font-size:11px;color:#9a9ca6;pointer-events:none;font-family:ui-monospace,Menlo,Consolas,monospace;letter-spacing:.02em;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .echoes-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding:8px 12px 12px;border-top:1px solid #ffffff12}
 .echoes-stat{padding:8px 10px;border:1px solid #ffffff14;border-radius:8px;background:#000}
