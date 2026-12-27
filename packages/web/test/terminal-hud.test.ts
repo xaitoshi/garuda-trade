@@ -63,6 +63,11 @@ describe("terminal stats drawer", () => {
     expect(hudSurfaces(false)).toEqual({ slimBar: true, expandedHud: false });
     expect(hudSurfaces(true)).toEqual({ slimBar: false, expandedHud: true });
   });
+
+  it("keeps the two-row slim bar on phones even if Stats was saved open", () => {
+    expect(hudSurfaces(false, true)).toEqual({ slimBar: true, expandedHud: false });
+    expect(hudSurfaces(true, true)).toEqual({ slimBar: true, expandedHud: false });
+  });
 });
 
 describe("terminal order book collapse", () => {

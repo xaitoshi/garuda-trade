@@ -179,7 +179,8 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     setSheetToken((n) => n + 1);
     setSheet(true);
   };
-  const mobile = useMedia("(max-width:820px)") || desk;
+  const phone = useMedia("(max-width:820px)");
+  const mobile = phone || desk;
   const now = useNow(1000);
   const locked = Boolean(c.dailyLocked || c.risk.dailyLocked);
   const unlockMs = msToUtcReset(now);
@@ -484,7 +485,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   }, [k.name]);
 
   return (
-    <main className={`${desk ? "pg-terminal is-desk" : "pg-terminal"}${echoesOpen ? " echoes-open" : ""}${!desk && statsExpanded ? " stats-open" : ""}`} data-testid={desk ? "desk" : "terminal"}>
+    <main className={`${desk ? "pg-terminal is-desk" : "pg-terminal"}${echoesOpen ? " echoes-open" : ""}${!desk && !phone && statsExpanded ? " stats-open" : ""}`} data-testid={desk ? "desk" : "terminal"}>
       {c.lifecycle !== "active" && (
         <div className="banner" data-testid="dormant-banner">
           <span>
@@ -507,13 +508,13 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         </div>
       )}
       {desk && <DeskStatusBar c={c} />}
-      {!desk && hudSurfaces(statsExpanded).slimBar && <TerminalHudBar c={c} onToggle={toggleStats} />}
+      {!desk && hudSurfaces(statsExpanded, phone).slimBar && <TerminalHudBar c={c} onToggle={toggleStats} showToggle={!phone} />}
       {desk && (
         <div className="t-top">
           <BattleSlot c={c} symbol={symbol} />
         </div>
       )}
-      {!desk && hudSurfaces(statsExpanded).expandedHud && (
+      {!desk && hudSurfaces(statsExpanded, phone).expandedHud && (
         <div className="term-stats-open" id="terminal-stats-drawer" data-testid="terminal-stats-drawer">
           <TerminalStatsChrome c={c} onToggle={toggleStats} />
           <div className="t-top">

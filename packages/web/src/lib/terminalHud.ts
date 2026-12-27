@@ -68,8 +68,12 @@ export interface CompactHud {
   locked: boolean;
 }
 
-/** Collapsed and expanded HUD surfaces are mutually exclusive. */
-export function hudSurfaces(expanded: boolean): { slimBar: boolean; expandedHud: boolean } {
+/**
+ * Collapsed and expanded HUD surfaces are mutually exclusive.
+ * Phones always keep the two-row slim bar, even if a saved preference had Stats open.
+ */
+export function hudSurfaces(expanded: boolean, phone = false): { slimBar: boolean; expandedHud: boolean } {
+  if (phone) return { slimBar: true, expandedHud: false };
   return { slimBar: !expanded, expandedHud: expanded };
 }
 

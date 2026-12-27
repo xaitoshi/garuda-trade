@@ -52,7 +52,15 @@ export function TerminalStatsToggle({ expanded, onToggle }: { expanded: boolean;
 }
 
 /** Slim Propr-style status bar: mini Knight vs Phoenix, account meters, Stats toggle. */
-export function TerminalHudBar({ c, onToggle }: { c: ChallengeState; onToggle: () => void }) {
+export function TerminalHudBar({
+  c,
+  onToggle,
+  showToggle = true,
+}: {
+  c: ChallengeState;
+  onToggle: () => void;
+  showToggle?: boolean;
+}) {
   const k = knightView(c);
   const m = compactHud(c);
   const now = useNow(1000);
@@ -60,56 +68,60 @@ export function TerminalHudBar({ c, onToggle }: { c: ChallengeState; onToggle: (
   const kLow = m.knightHp < 25;
   return (
     <div className={`term-hud${m.locked ? " is-locked" : ""}${kLow ? " k-low" : ""}`} data-testid="terminal-hud">
-      <div className="term-hud-duel" data-testid="terminal-hud-duel">
-        <span className="term-hud-fighter k" title={k.title}>
-          <span className="term-hud-por">
-            <KnightImg level={k.level} state={artState(c)} fill className="term-hud-img" alt="" />
+      <div className="term-hud-row term-hud-row-top">
+        <div className="term-hud-duel" data-testid="terminal-hud-duel">
+          <span className="term-hud-fighter k" title={k.title}>
+            <span className="term-hud-por">
+              <KnightImg level={k.level} state={artState(c)} fill className="term-hud-img" alt="" />
+            </span>
+            <MiniBar pct={m.knightHp} side="k" />
           </span>
-          <MiniBar pct={m.knightHp} side="k" />
-        </span>
-        <span className="term-hud-vs" aria-hidden>
-          vs
-        </span>
-        <span className="term-hud-fighter b" title={m.hasBoss ? "The Phoenix" : "Funded account"}>
-          <span className="term-hud-por">
-            <BossImg state={bossState(c)} fill className="term-hud-img" alt="" />
+          <span className="term-hud-vs" aria-hidden>
+            vs
           </span>
-          <MiniBar pct={m.phoenixHp} side="b" />
-        </span>
+          <span className="term-hud-fighter b" title={m.hasBoss ? "The Phoenix" : "Funded account"}>
+            <span className="term-hud-por">
+              <BossImg state={bossState(c)} fill className="term-hud-img" alt="" />
+            </span>
+            <MiniBar pct={m.phoenixHp} side="b" />
+          </span>
+        </div>
+
+        <div className="term-hud-seg term-hud-badge" data-testid="terminal-hud-badge">
+          <span className={`term-hud-pill term-hud-pill-${m.phase.toLowerCase()}`}>{m.badge}</span>
+        </div>
+
+        <div className="term-hud-seg term-hud-equity" data-testid="terminal-hud-equity">
+          <span>Equity</span>
+          <b>{usd(m.equity, 2)}</b>
+        </div>
       </div>
 
-      <div className="term-hud-seg term-hud-badge" data-testid="terminal-hud-badge">
-        <span className={`term-hud-pill term-hud-pill-${m.phase.toLowerCase()}`}>{m.badge}</span>
+      <div className="term-hud-row term-hud-row-bot">
+        <div className="term-hud-seg term-hud-target" data-testid="terminal-hud-target">
+          <span>Profit Target</span>
+          <b>{m.targetLimit === null ? usd(Math.max(0, c.risk.profitLoss), 0) : pairUsd(m.targetClosed, m.targetLimit)}</b>
+        </div>
+
+        <div className={`term-hud-seg term-hud-daily${m.locked ? " is-locked" : ""}`} data-testid="terminal-hud-daily">
+          <span>Daily Loss</span>
+          <b>
+            {pairUsd(m.dailyUsed, m.dailyLimit)}
+            {m.locked && (
+              <em className="term-hud-lock" data-testid="terminal-hud-lock">
+                LOCKED · {hms(reset)}
+              </em>
+            )}
+          </b>
+        </div>
+
+        <div className="term-hud-seg term-hud-dd" data-testid="terminal-hud-dd">
+          <span>Max Drawdown</span>
+          <b>{pairUsd(m.drawdownUsed, m.drawdownLimit)}</b>
+        </div>
       </div>
 
-      <div className="term-hud-seg" data-testid="terminal-hud-equity">
-        <span>Equity</span>
-        <b>{usd(m.equity, 2)}</b>
-      </div>
-
-      <div className="term-hud-seg" data-testid="terminal-hud-target">
-        <span>Profit Target</span>
-        <b>{m.targetLimit === null ? usd(Math.max(0, c.risk.profitLoss), 0) : pairUsd(m.targetClosed, m.targetLimit)}</b>
-      </div>
-
-      <div className={`term-hud-seg${m.locked ? " is-locked" : ""}`} data-testid="terminal-hud-daily">
-        <span>Daily Loss</span>
-        <b>
-          {pairUsd(m.dailyUsed, m.dailyLimit)}
-          {m.locked && (
-            <em className="term-hud-lock" data-testid="terminal-hud-lock">
-              LOCKED · {hms(reset)}
-            </em>
-          )}
-        </b>
-      </div>
-
-      <div className="term-hud-seg" data-testid="terminal-hud-dd">
-        <span>Max Drawdown</span>
-        <b>{pairUsd(m.drawdownUsed, m.drawdownLimit)}</b>
-      </div>
-
-      <TerminalStatsToggle expanded={false} onToggle={onToggle} />
+      {showToggle && <TerminalStatsToggle expanded={false} onToggle={onToggle} />}
     </div>
   );
 }
