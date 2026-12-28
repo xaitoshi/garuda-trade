@@ -348,7 +348,8 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
         locale: "en-US",
         timezone: "Etc/UTC",
         formatter: { formatDate: ({ timestamp, template }) => chartDate(timestamp, template) },
-        layout: { yAxis: { gap: { top: 0.06, bottom: 0.22 } } },
+        // a phone shows the bar's prices over the top of the chart: keep the candles below them
+        layout: { yAxis: { gap: { top: window.matchMedia("(max-width:820px)").matches ? 0.2 : 0.06, bottom: 0.22 } } },
         styles: {
           grid: { horizontal: { color: "#ffffff0a", style: "solid" }, vertical: { show: false } },
           candle: {
