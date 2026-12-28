@@ -45,10 +45,9 @@ function ClaimForm() {
   };
   return (
     <main className="pg-claim" data-testid="claim">
-      <div className="eyebrow">Claim</div>
-      <h1 className="pt">A Squire code.</h1>
-      <p className="mute">This opens a $5,000 Squire challenge, the same account a paid Squire purchase creates. It is not a funded account. The fee is waived: your wallet only pays the Solana network fee to mint your knight.</p>
-      <input value={code} onChange={(e) => setCode(e.target.value)} aria-label="Claim code" data-testid="claim-code" style={{ margin: "12px 0", padding: 12, width: "min(360px, 100%)" }} />
+      <h1 className="pt">Claim a free Squire</h1>
+      <p className="mute">Enter your code to open a $5,000 Squire challenge. You only pay the Solana network fee.</p>
+      <input value={code} onChange={(e) => setCode(e.target.value)} className="claim-code" placeholder="Your code" aria-label="Claim code" autoCapitalize="characters" autoComplete="off" data-testid="claim-code" />
       <div>
         <button className="btn btn-fire" type="button" disabled={busy || code.trim().length < 4} onClick={() => void redeem()} data-testid="claim-redeem">{busy && step ? CLAIM_STEP_TEXT[step] : "Redeem"}</button>
       </div>

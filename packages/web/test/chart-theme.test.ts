@@ -79,8 +79,8 @@ describe("chart theme preference", () => {
 });
 
 describe("chart style toggle wiring", () => {
-  it("puts the Default / Dotted / ASCII control in Account and Social profile settings", () => {
-    const account = readFileSync(new URL("../src/components/AccountMenu.tsx", import.meta.url), "utf8");
+  it("puts the Default / Dotted / ASCII control in Settings and Social profile settings", () => {
+    const account = readFileSync(new URL("../src/pages/Settings.tsx", import.meta.url), "utf8");
     const social = readFileSync(new URL("../src/pages/Social.tsx", import.meta.url), "utf8");
     const toggle = readFileSync(new URL("../src/components/ChartStyleToggle.tsx", import.meta.url), "utf8");
     const theme = readFileSync(new URL("../src/lib/chartTheme.ts", import.meta.url), "utf8");

@@ -3,7 +3,6 @@
 .pg-sandbox.has-hero{position:relative;z-index:1;gap:0;width:100vw;max-width:none;margin-left:calc(50% - 50vw);margin-right:calc(50% - 50vw);padding:0;background:transparent}
 body.sand-page .sand-field{position:fixed;inset:0;z-index:0;display:block;width:100%;height:100%;pointer-events:none;background:#08090a}
 body.sand-page .sand-veil{position:fixed;inset:0;z-index:0;pointer-events:none;background:radial-gradient(ellipse 70% 54% at 58% 44%,rgba(8,9,10,.12) 0%,rgba(8,9,10,.42) 52%,rgba(8,9,10,.7) 100%)}
-body.sand-page .foot{position:relative;z-index:1;text-shadow:0 1px 10px #000;background:linear-gradient(180deg,transparent,rgba(8,9,10,.82))}
 .pg-sandbox .sand-shell{position:relative;z-index:1;display:grid;grid-template-columns:272px minmax(0,1fr);min-height:calc(100svh - 64px);align-items:stretch}
 .pg-sandbox .sand-shell:has(.sand-history.shut:not(.drawer)){grid-template-columns:56px minmax(0,1fr)}
 .pg-sandbox .sand-stage{min-width:0;display:flex;flex-direction:column;padding:28px 28px 64px}

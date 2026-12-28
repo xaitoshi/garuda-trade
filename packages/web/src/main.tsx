@@ -17,6 +17,7 @@ import "./landing-dots.css";
 import "./miniapp.css";
 import "./echoes.css";
 import "./terminal-hud.css";
+import "./polish.css";
 import { App } from "./App";
 import { installSlidingIndicators } from "./lib/slide";
 

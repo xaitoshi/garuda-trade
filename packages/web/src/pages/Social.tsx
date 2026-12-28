@@ -63,7 +63,7 @@ function useMe() {
 function SignInButton({ label = "Sign in" }: { label?: string }) {
   const s = useSession();
   return (
-    <button className="so-btn so-btn-dark" onClick={() => (s.privyEnabled ? s.privyLogin() : void s.signIn())} disabled={s.signingIn}>
+    <button className="so-btn so-btn-dark" onClick={() => (s.privyEnabled ? s.openSignIn() : void s.signIn())} disabled={s.signingIn}>
       {s.signingIn ? "Signing in…" : label}
     </button>
   );

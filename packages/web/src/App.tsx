@@ -27,6 +27,8 @@ import { Admin } from "./pages/Admin";
 import { AdminAccount } from "./pages/AdminAccount";
 import { LevelPreview } from "./pages/LevelPreview";
 import { Payouts } from "./pages/Payouts";
+import { Settings } from "./pages/Settings";
+import { Invite } from "./pages/Invite";
 import { CalledIt } from "./pages/CalledIt";
 import { Early } from "./pages/Early";
 import { Sandbox } from "./pages/Sandbox";
@@ -35,12 +37,12 @@ import { Competition } from "./pages/Competition";
 import { MiniHome, MiniLayout, MiniLeaderboard, MiniPayout, MiniProgress, MiniShare, MiniStart, MiniTrade, MiniTrader } from "./pages/MiniApp";
 import { MiniDesk } from "./pages/Desk";
 import { SocialFeed, SocialNotifications, SocialPost, SocialProfile, SocialSearch } from "./pages/Social";
-import { Footer } from "./components/Footer";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
 import { PageviewTracker } from "./components/PageviewTracker";
 import { JourneyTracker } from "./components/JourneyTracker";
 import { EmailPrompt } from "./components/EmailPrompt";
+import { SignInDialog } from "./components/SignInDialog";
 
 function WalletRoot({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
@@ -87,6 +89,7 @@ function Shell() {
       <PageviewTracker />
       <JourneyTracker />
       <EmailPrompt />
+      <SignInDialog />
       {!bare && !mini && <ReferralCapture />}
       {!bare && !mini && <TopBar landing={landing} />}
       <Routes>
@@ -105,7 +108,7 @@ function Shell() {
         <Route path="/leaderboard" element={<Leaderboard />} />
         <Route path="/verify" element={<Verify />} />
         <Route path="/stats" element={<Stats />} />
-        {/* Internal calculator. Intentionally absent from TopBar, MobileNav and Footer. */}
+        {/* Internal calculator. Intentionally absent from TopBar and MobileNav. */}
         <Route path="/rev" element={<Rev />} />
         <Route path="/a/:id" element={<PublicAccount />} />
         <Route path="/claim" element={<Claim />} />
@@ -113,6 +116,8 @@ function Shell() {
         <Route path="/admin/accounts/:id" element={<AdminAccount />} />
         <Route path="/preview/level-up" element={<LevelPreview />} />
         <Route path="/payouts" element={<Payouts />} />
+        <Route path="/settings" element={<Settings />} />
+        <Route path="/invite" element={<Invite />} />
         <Route path="/calledit" element={<CalledIt />} />
         <Route path="/competition" element={<Competition />} />
         <Route path="/early" element={<Early />} />
@@ -137,7 +142,6 @@ function Shell() {
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      {!bare && !mini && !socialPage && <Footer />}
       {!bare && !mini && !socialPage && <MobileNav />}
     </>
   );

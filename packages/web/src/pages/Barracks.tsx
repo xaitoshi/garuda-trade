@@ -156,8 +156,7 @@ function Detail({ k }: { k: KnightCard }) {
         <span className="tag">{k.c.stage}</span>
         <span className="tag">{tierDisplayName(k.c.tier)}</span>
       </div>
-      <div style={{ display: "flex", gap: 10, marginTop: 16 }}>
-        <span className="btn btn-ghost btn-sm" aria-disabled style={{ opacity: 0.6 }}>Marketplace · soon</span>
+      <div className="kd-acts">
         {ceremonies.length > 0 && (
           <button className="btn btn-ghost btn-sm" type="button" onClick={() => setReplay(ceremonies[ceremonies.length - 1] ?? null)} data-testid="replay-ceremony">Replay</button>
         )}

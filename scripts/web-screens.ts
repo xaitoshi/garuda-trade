@@ -97,13 +97,12 @@ try {
   // ---- sign-in screen: Privy (email or wallet) first, the wallet signature as the fallback. VITE_PRIVY_PREVIEW=1 renders
   // the Privy UI without an app id (inert buttons), so the screenshots need no keys.
   await go("/terminal");
-  await page.getByTestId("privy-login").waitFor();
-  ok("sign-in offers email or wallet through Privy", (await page.getByTestId("privy-login").innerText()).includes("Google"));
+  await page.locator("main").getByTestId("connect").click();
+  await page.getByTestId("signin-dialog").waitFor();
+  ok("sign-in offers a wallet and Google", (await page.getByTestId("signin-dialog").innerText()).includes("Google"));
   await shot("08-signin", { full: true });
 
   // ---- connect the dev wallet and sign in through the fallback (real nonce + signMessage + verify)
-  // The header button opens Privy directly, so the wallet menu is reached from the gate's second button.
-  await page.locator("main").getByTestId("connect").click();
   await page.locator('[data-testid^="wallet-"]').first().click();
   await go("/challenges");
   await page.getByTestId("wallet-pill").waitFor();

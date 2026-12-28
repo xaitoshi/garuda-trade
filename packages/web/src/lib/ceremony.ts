@@ -37,7 +37,7 @@ export function ceremonyArtSrc(tier: string, state: "active" | "victory"): strin
 /** Leaderboard and public profile. Pixel Knight does not scale, so it has no Lv.n. */
 export function publicTierLabel(tier: string, level?: number | null): string {
   if (tier === "pixel_knight") return "Pixel Knight";
-  return `${tier}${level ? ` Lv.${level}` : ""}`;
+  return `${tier.charAt(0).toUpperCase()}${tier.slice(1)}${level ? ` Lv.${level}` : ""}`;
 }
 
 export function ceremonyCopy(c: Ceremony): { eyebrow: string; from: string; to: string } {

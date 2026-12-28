@@ -439,7 +439,7 @@ function TierCard({ id, spec, rules, pill, note, btn, locked, selected, onPick, 
       <Row k="Max drawdown" v={pct(c.maxDrawdownPct, 0)} />
       <Row k="Drawdown type" v="static" />
       <Row k="Daily loss limit" v={pct(c.dailyLossPct, 0)} />
-      <Row k={demo ? "Funding upon completion" : "Profit split"} v={demo ? "No" : pct(c.profitSplit, 0)} />
+      <Row k={demo ? "Leads to funding" : "Profit split"} v={demo ? "No" : pct(c.profitSplit, 0)} />
       <Row k="Time limit" v="None" />
       <button className={`cbtn ${locked ? "dis" : ""}`} disabled={locked || disabled || (!onPick && !needWallet)} onClick={onPick} data-testid={`pick-${id}`}>
         {locked && <Lock />} {needWallet && demo ? "Connect to start" : btn}
@@ -845,6 +845,7 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, onPayCard, bu
                 {cardBusy ? "Waiting for card payment..." : `Pay ${usd(fee, fee % 1 ? 2 : 0)} with card`}
               </button>
             )}
+            {showCard && !cardBusy && <div className="mute note" style={{ marginTop: 8 }}>Card depends on your country and is not offered in some, including Ukraine. USDC works everywhere.</div>}
             {cardBusy && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={() => cardAbort.current?.abort()} data-testid="pay-card-cancel">
                 Cancel

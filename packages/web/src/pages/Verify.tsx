@@ -25,9 +25,8 @@ export function Verify() {
   }, []);
   return (
     <main className="pg-verify" data-testid="verify">
-      <div className="eyebrow">Verify</div>
-      <h1 className="pt">The rules, the ledger, the reserve.</h1>
-      <p className="mute">This page reads the same constants the engine uses. Empty means there is nothing yet.</p>
+      <h1 className="pt">Rules and payouts</h1>
+      <p className="mute">The exact rules the trading engine uses, and every payout we have made.</p>
       {err && <p className="dn">{err}</p>}
       {!doc && !err && <p className="mute">Loading…</p>}
       {doc && (

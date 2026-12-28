@@ -68,9 +68,6 @@ function PayoutsView() {
 
   return (
     <main className="pg-payouts" data-testid="payouts">
-      <div className="banner" role="note">
-        <b>Payouts.</b> Payouts are paid in USDC on Solana to the wallet you're signed in with.
-      </div>
       <div className="hdr">
         <div>
           <div className="eyebrow">Funded</div>
@@ -137,7 +134,7 @@ function PayoutsView() {
               <span className="dim note" style={{ marginLeft: 10 }}>{st.hint}</span>
             </div>
           )}
-          <div className="dim" style={{ fontSize: 12, marginTop: 12, fontFamily: "GM, monospace" }}>
+          <div className="dim" style={{ fontSize: 13, marginTop: 12 }}>
             {payoutsOff
               ? "Payouts are not enabled on this server."
               : live
@@ -154,7 +151,7 @@ function PayoutsView() {
           <div className="kr"><span>Paid</span><b>{all.filter((p) => p.status === "paid").length}</b></div>
           <div className="kr"><span>In progress</span><b>{all.filter((p) => p.status !== "paid" && p.status !== "rejected").length}</b></div>
           <div className="kr"><span>Rejected</span><b>{all.filter((p) => p.status === "rejected").length}</b></div>
-          <p className="dim note" style={{ marginTop: 10 }}>Sent from the Garuda treasury on Solana. Click a transaction in the history to see it on the explorer.</p>
+          <p className="dim note" style={{ marginTop: 10 }}>Paid in USDC on Solana to the wallet you signed in with.</p>
         </div>
       </div>
       <div className="panel">
@@ -181,6 +178,7 @@ function PayoutsView() {
           </table>
         </div>
       </div>
+      <p className="page-links"><Link to="/verify">Rules and all payouts</Link><Link to="/stats">Stats</Link></p>
     </main>
   );
 }

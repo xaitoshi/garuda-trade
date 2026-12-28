@@ -79,6 +79,7 @@ export function Leaderboard() {
           </table>
         </div>
       )}
+      <p className="page-links"><Link to="/stats">Stats</Link><Link to="/calledit">Called It</Link></p>
     </main>
   );
 }

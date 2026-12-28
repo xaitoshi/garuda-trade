@@ -7,6 +7,8 @@ export interface PrivyWalletInfo {
   embedded: boolean;
 }
 
+export type PrivyLoginMethod = "google" | "discord" | "email" | "all";
+
 /** What the rest of the app needs from Privy. Inactive (enabled=false) when VITE_PRIVY_APP_ID is not set. */
 export interface PrivyState {
   enabled: boolean;
@@ -21,7 +23,11 @@ export interface PrivyState {
   email?: string;
   /** Opens the Privy modal: email, or connect Phantom/Solflare/Backpack. */
   login: () => void;
+  /** Go straight to one way of signing in. "all" opens the full Privy window. */
+  loginWith: (method: PrivyLoginMethod) => void;
   logout: () => Promise<void>;
+  /** Privy's own window with the embedded wallet's private key, so its owner can move it to Phantom. */
+  exportWallet?: (address: string) => Promise<void>;
   /** Short-lived Privy access token for POST /auth/privy. */
   getAccessToken: () => Promise<string | null>;
   /** Sign with the given Privy wallet and send. Returns the base58 signature. */
@@ -44,6 +50,7 @@ export const INACTIVE_PRIVY: PrivyState = {
   walletsReady: true,
   wallets: [],
   login: () => undefined,
+  loginWith: () => undefined,
   logout: async () => undefined,
   getAccessToken: async () => null,
   sendTransaction: async () => {

@@ -6,7 +6,7 @@ import bs58 from "bs58";
 import { api, ApiError, errorText, setApiToken, setUnauthorizedHandler } from "./api";
 import type { Health, Rules } from "./types";
 import { usePoll } from "./hooks";
-import { usePrivyState } from "./privyState";
+import { usePrivyState, type PrivyLoginMethod } from "./privyState";
 import { storedRef } from "./ref";
 
 const KEY = "garuda.session";
@@ -60,8 +60,12 @@ export interface SessionValue {
   signOut: () => Promise<void>;
   /** Privy is configured (VITE_PRIVY_APP_ID): email or wallet sign-in is offered. */
   privyEnabled: boolean;
-  /** Opens the Privy sign-in modal. No-op when Privy is not configured. */
-  privyLogin: () => void;
+  /** The sign-in dialog: wallet, Google, Discord or email. */
+  signInOpen: boolean;
+  openSignIn: () => void;
+  closeSignIn: () => void;
+  /** Continue from the dialog with Privy. */
+  signInWith: (method: PrivyLoginMethod) => void;
   paySigner: PaySigner;
   health: Health | undefined;
   /** True when the API is unreachable. */
@@ -109,6 +113,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return s;
   });
   const [signingIn, setSigningIn] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const openSignIn = useCallback(() => { journeyStep("signin_open"); setSignInOpen(true); }, []);
+  const closeSignIn = useCallback(() => setSignInOpen(false), []);
   const [error, setError] = useState<string | null>(null);
   const attempted = useRef<string | null>(null);
   const privyAttempt = useRef<string | null>(null);
@@ -278,14 +285,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signIn,
       signOut,
       privyEnabled: privy.enabled,
-      privyLogin: () => { journeyStep("signin_window"); privy.login(); },
+      signInOpen,
+      openSignIn,
+      closeSignIn,
+      signInWith: (method) => { journeyStep("signin_window", method); closeSignIn(); privy.loginWith(method); },
       paySigner,
       health: health.data,
       // A health check that only timed out means a slow API, not a missing one: keep the app up while polling retries.
       offline: Boolean(health.error) && !(health.error instanceof ApiError && health.error.code === "timeout") && !health.data,
       rules: rules.data,
     }),
-    [stored, anyAddress, adapterConnected, address, viaPrivy, signingIn, error, signIn, signOut, health.data, health.error, rules.data, open, privy, adapterWallet, paySigner],
+    [stored, signInOpen, openSignIn, closeSignIn, anyAddress, adapterConnected, address, viaPrivy, signingIn, error, signIn, signOut, health.data, health.error, rules.data, open, privy, adapterWallet, paySigner],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

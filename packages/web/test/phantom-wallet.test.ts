@@ -341,15 +341,12 @@ describe("wallet provider wiring", () => {
 
     const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
     const farcaster = readFileSync(new URL("../src/lib/farcasterWallet.tsx", import.meta.url), "utf8");
-    const topBar = readFileSync(new URL("../src/components/TopBar.tsx", import.meta.url), "utf8");
-    const account = readFileSync(new URL("../src/components/AccountMenu.tsx", import.meta.url), "utf8");
+    const dialog = readFileSync(new URL("../src/components/SignInDialog.tsx", import.meta.url), "utf8");
     expect(app).toContain("ensureInjectedWallets");
     expect(farcaster).toContain("ensureInjectedWallets(wallets)");
     expect(farcaster).toContain("wallets={fallbackWallets}");
-    expect(topBar).toContain("refreshInjectedWallets()");
-    expect(topBar).toContain("menu.emptyPrompt");
-    expect(topBar).toContain("<MobileWalletLinks");
-    expect(account).toContain("refreshInjectedWallets()");
-    expect(account).toContain("<MobileWalletLinks");
+    expect(dialog).toContain("refreshInjectedWallets()");
+    expect(dialog).toContain("menu.emptyPrompt");
+    expect(dialog).toContain("menu.mobile.phantom");
   });
 });

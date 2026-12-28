@@ -34,10 +34,6 @@ button.wallet{cursor:pointer}
 .sample-banner{border:1px dashed var(--line2);background:var(--ink2);border-radius:12px;padding:11px 16px;margin-bottom:20px;font-size:13.5px;color:var(--mute)}
 .sample-banner b{color:var(--bone);font-weight:600}
 .sample-banner a{color:var(--fire);text-decoration:underline}
-.foot{display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap;max-width:1440px;margin:0 auto;padding:6px 24px 28px;font-size:12px;color:var(--dim)}
-.foot-r{display:flex;gap:18px;min-width:0;max-width:100%}
-.foot-r a{color:var(--mute)}
-.foot-r a:hover{color:var(--fire)}
 .linkbtn{font-family:Inter,sans-serif;font-size:11px;color:var(--mute);text-decoration:underline;text-underline-offset:3px}
 .linkbtn:hover{color:var(--bone)}
 .tbl-scroll{overflow-x:auto}
@@ -239,8 +235,6 @@ button.wallet{cursor:pointer}
   main.pg-landing .faq summary{font-size:19px}
   main.pg-landing .final{padding:140px 20px 90px}
   main.pg-landing .final h2{font-size:72px}
-  .foot{padding:6px 14px 24px}
-  .foot-r{flex-wrap:wrap;justify-content:flex-start;row-gap:8px}
 }
 
 /* Funded scaling: level up and graduation celebration */
@@ -254,16 +248,8 @@ button.wallet{cursor:pointer}
 .table-scroll .rule-table{margin-bottom:14px}
 
 /* Account menu: dropdown on desktop, full sheet on a phone. */
-.acct-btn{height:40px}
 .acct-back{position:fixed;left:0;right:0;bottom:0;top:var(--acct-top,64px);z-index:620;border:0;background:rgba(0,0,0,.45);cursor:pointer}
 .acct-pop{position:fixed;z-index:640;top:calc(var(--acct-top,64px) + 8px);right:16px;width:min(400px,calc(100vw - 24px));max-height:min(78vh,760px);overflow:auto;background:#121314;border:1px solid #3b3c40;border-radius:16px;box-shadow:0 24px 60px -20px rgba(0,0,0,.85);padding:14px 14px 18px;display:flex;flex-direction:column;gap:14px}
-.acct-head{display:flex;justify-content:space-between;align-items:center}
-.acct-capital{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;padding:12px 14px;border-radius:12px}
-.acct-capital small{font-weight:500;opacity:.9;font-size:12px}
-.acct-sec h3{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--mute);margin:0 0 8px}
-.acct-sec p{margin:0 0 8px;font-size:13px}
-.acct-row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid var(--line);font-size:14px}
-.acct-more{display:inline-block;margin-top:6px;font-size:13px;color:var(--gold)}
 .acct-link{display:block;font-size:12px;word-break:break-all;padding:8px;border-radius:8px;background:#18191b;border:1px solid var(--line)}
 .acct-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .acct-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
@@ -300,9 +286,6 @@ button.wallet{cursor:pointer}
 .email-prompt-saved .btn{width:100%;margin-top:auto}
 .email-field{display:grid;gap:8px}
 .so-settings-email{margin-top:12px}
-.acct-wallet{border-top:1px solid var(--line);padding-top:12px}
-.acct-switch{display:flex;flex-direction:column;gap:6px;margin-top:10px}
-.acct-disconnect{width:100%}
 .wallet-id{max-width:min(42vw,180px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .acct-admin-card{padding:12px;margin:8px 0;display:flex;flex-direction:column;gap:6px;font-size:14px}
 .acct-admin-card input{max-width:160px;padding:8px;border-radius:8px;border:1px solid var(--line);background:#18191b;color:var(--bone)}

@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { PrivyProvider, useDepositFunds, usePrivy, useUser, type PrivyClientConfig } from "@privy-io/react-auth";
-import { toSolanaWalletConnectors, useCreateWallet, useSignAndSendTransaction, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
+import { Captcha, PrivyProvider, useDepositFunds, useLoginWithOAuth, usePrivy, useUser, type PrivyClientConfig } from "@privy-io/react-auth";
+import { toSolanaWalletConnectors, useCreateWallet, useExportWallet, useSignAndSendTransaction, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
 import { createDefaultRpcTransport, createSolanaRpc, createSolanaRpcFromTransport, createSolanaRpcSubscriptions } from "@solana/kit";
 import type { Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { CARD_SANDBOX, EARLY_RPC, RPC_PROXY_URL, SOLANA_RPC } from "./config";
 import { createProxyFirstTransport } from "./rpcFetch";
-import { PrivyCtx, type PrivyState } from "./privyState";
+import { PrivyCtx, type PrivyLoginMethod, type PrivyState } from "./privyState";
 import { createWalletWithRetry, linkedSolanaAddresses } from "./privyWallet";
 import { privyChain, privySignOnly, wireTransaction } from "./privyTx";
 
@@ -57,6 +57,17 @@ function Bridge({ children }: { children: ReactNode }) {
   const { ready, authenticated, user, login, logout, getAccessToken } = usePrivy();
   const { wallets: connected, ready: walletsReady } = useWallets();
   const { createWallet } = useCreateWallet();
+  const { exportWallet } = useExportWallet();
+  const { initOAuth } = useLoginWithOAuth();
+  const loginWith = useCallback(
+    (method: PrivyLoginMethod) => {
+      if (method === "all") return login();
+      if (method === "email") return login({ loginMethods: ["email"] });
+      // Straight to Google or Discord. If that cannot start, Privy's own window still can.
+      void initOAuth({ provider: method }).catch(() => login({ loginMethods: [method] }));
+    },
+    [login, initOAuth],
+  );
   const { refreshUser } = useUser();
   const linkedKey = linkedSolanaAddresses(user?.linkedAccounts).join(",");
   // Phantom can be connected in the browser without belonging to this account: the server refuses such a wallet.
@@ -125,8 +136,10 @@ function Bridge({ children }: { children: ReactNode }) {
         address: w.address,
         embedded: w.standardWallet.name === "Privy",
       })),
-      email: user?.email?.address,
+      email: user?.email?.address ?? user?.google?.email ?? user?.discord?.email ?? user?.github?.email ?? undefined,
       login: () => login(),
+      loginWith,
+      exportWallet: (address) => exportWallet({ address }),
       logout: () => logout(),
       getAccessToken: () => getAccessToken(),
       sendTransaction,
@@ -134,7 +147,8 @@ function Bridge({ children }: { children: ReactNode }) {
       signTransaction,
       fundWithCard,
     }),
-    [ready, authenticated, walletsReady, creatingWallet, walletError, wallets, user, login, logout, getAccessToken, sendTransaction, sendSponsoredTransaction, signTransaction, fundWithCard],
+    [ready, authenticated, walletsReady, creatingWallet, walletError, wallets, user, login, loginWith, exportWallet, logout, getAccessToken, sendTransaction, sendSponsoredTransaction, signTransaction, fundWithCard],
   );
-  return <PrivyCtx.Provider value={state}>{children}</PrivyCtx.Provider>;
+  // Captcha is invisible. Without it Privy refuses a sign-in started from our own buttons.
+  return <PrivyCtx.Provider value={state}>{children}<Captcha /></PrivyCtx.Provider>;
 }

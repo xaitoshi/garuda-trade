@@ -1,0 +1,101 @@
+/* Shared pieces of the sign-in dialog, the account menu, and the plain text pages. Loaded last. */
+
+/* sign-in dialog */
+.si-back{position:fixed;inset:0;z-index:730;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.66);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);overflow:auto}
+.si{position:relative;width:min(380px,100%);background:#111112;border:1px solid #ffffff1c;border-radius:20px;padding:24px;color:#f4f4f5;font-family:Inter,ui-sans-serif,system-ui,sans-serif;box-shadow:0 28px 80px #000a}
+.si h2{margin:0 40px 0 0;font-size:20px;font-weight:600;letter-spacing:-.02em}
+.si section{display:grid;gap:8px;margin-top:22px}
+.si h3{margin:0 0 2px;font-size:13px;font-weight:500;color:#979899}
+.si p{margin:4px 0 0;font-size:13px;line-height:1.45;color:#979899}
+.si-opt{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:0 16px;box-sizing:border-box;border:1px solid #ffffff14;border-radius:12px;background:#1a1b1e;color:#f4f4f5;font:600 15px Inter,sans-serif;text-align:left;text-decoration:none;cursor:pointer;transition:background .15s,border-color .15s}
+.si-opt:hover:not(:disabled){background:#24262b;border-color:#ffffff2e}
+.si-opt img{border-radius:5px}
+.si-opt:disabled,.si-more:disabled{opacity:.5;cursor:default}
+.si-more{justify-self:start;min-height:36px;padding:0;border:0;background:none;color:#c9cbd2;font:500 14px Inter,sans-serif;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.si-x{position:absolute;right:14px;top:14px;width:36px;height:36px;border:0;border-radius:50%;background:#1d1f21;color:#c9cbd2;font:400 22px/1 Inter,sans-serif;cursor:pointer}
+.si-x:hover{background:#2a2c32;color:#fff}
+:is(.si-opt,.si-more,.si-x,.acct-item):focus-visible{outline:2px solid #fff;outline-offset:2px}
+
+/* email prompt: the label, field and buttons were touching */
+.email-prompt form{display:grid;gap:14px}
+.email-prompt label{display:block}
+.email-prompt input{min-height:48px;font-size:16px}
+.email-prompt input:focus-visible{outline:1px solid #f4f4f5;outline-offset:0}
+
+/* account menu */
+.acct-pop{width:min(300px,calc(100vw - 24px));padding:10px;gap:2px;border-radius:16px;max-height:calc(100dvh - var(--acct-top,64px) - 24px)}
+.acct-head{padding:8px 12px 10px;font-size:15px;overflow:hidden}
+.acct-head b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.acct-pop nav{display:grid;border-top:1px solid #ffffff12;margin-top:6px;padding-top:6px}
+.acct-item{display:flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-height:44px;padding:0 12px;box-sizing:border-box;border:0;border-radius:10px;background:none;color:#f4f4f5;font:500 15px Inter,sans-serif;text-align:left;text-decoration:none;cursor:pointer}
+.acct-item:hover{background:#1d1f21}
+.acct-item small{color:#979899;font-size:13px;font-weight:400}
+.acct-capital{width:100%;min-height:44px;margin-top:6px;box-sizing:border-box}
+.acct-out{border-top:1px solid #ffffff12;border-radius:0 0 10px 10px;margin-top:6px;color:#979899}
+@media(min-width:821px){.acct-pop .acct-phone{display:none}}
+@media(max-width:820px){.acct-pop{left:auto;right:12px;bottom:auto;width:min(300px,calc(100vw - 24px));padding:10px;border-radius:16px}}
+
+/* one-column pages: settings, invite, claim */
+:root main:is(.pg-narrow,.pg-claim){max-width:640px;margin-inline:auto}
+.pg-narrow h1.pt{margin-bottom:24px}
+.set{padding:20px;margin-bottom:14px}
+.set h2,.pg-verify h2{margin:0 0 6px;font-size:17px;font-weight:600;letter-spacing:-.01em}
+.set h3,.pg-verify h3{margin:22px 0 8px;font-size:15px;font-weight:600}
+.set p{margin:0 0 12px;font-size:14px;line-height:1.5}
+.set input,.set select{min-height:44px;font-size:16px}
+.set input,.set select{width:100%;box-sizing:border-box;padding:0 12px;border-radius:10px;border:1px solid #ffffff1c;background:#0d0e10;color:#f4f4f5}
+.set-dev summary{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;list-style:none;font-size:14px}
+.set-dev summary::-webkit-details-marker{display:none}
+.set-dev summary h2{margin:0}
+.set-dev .acct-tiers button.on{background:#f4f4f5;border-color:#f4f4f5;color:#111112}
+.acct-tiers button{min-height:36px;padding:0 12px}
+
+/* text pages */
+.pg-verify .mute,.pg-stats .mute{line-height:1.5}
+.pg-verify>p,.pg-stats>p,.pg-claim>p{margin:12px 0 20px}
+.pg-verify section{display:grid;align-content:start;gap:10px}
+.pg-verify section :is(p,ul){margin:0;line-height:1.55;font-size:14px;color:#c9cbd2}
+.pg-verify section ul{padding-left:18px;display:grid;gap:6px}
+.pg-verify section b{display:block;margin:14px 0 6px;font-size:14px}
+.pg-verify a,.pg-stats a,.page-links a{text-decoration:underline;text-underline-offset:3px;text-decoration-color:#ffffff40}
+.page-links{display:flex;flex-wrap:wrap;gap:8px 20px;margin:20px 0 0;font-size:14px;color:#c9cbd2}
+.page-links a{display:inline-flex;align-items:center;min-height:36px}
+.claim-code{width:100%;min-height:52px;margin:0 0 12px;padding:0 16px;box-sizing:border-box;border:1px solid #ffffff1c;border-radius:12px;background:#111112;color:#f4f4f5;font:500 17px Inter,sans-serif;letter-spacing:.04em;text-transform:uppercase}
+
+/* buttons never break their label over two lines */
+:root :is(.btn,.wbtn,.cbtn){white-space:nowrap}
+.kd-acts{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+.kd-acts>*{flex:1 1 auto;min-width:0}
+
+/* challenge cards */
+:root .cd .rw{align-items:baseline;gap:10px}
+:root .cd .rw>:first-child{text-align:left}
+:root .cd .rw>:last-child{white-space:nowrap}
+
+/* terminal: 10px labels were hard to read */
+:root main :is(.bk-hd,.bk-mid span,.bk-src),:root .term-hud-pill,:root .term-hud-vs,:root .evo small{font-size:11px}
+
+@media(max-width:820px){
+  /* no footer any more: leave room for the floating tab bar */
+  :root main:not(.pg-terminal){padding-bottom:110px}
+  .promo .wbtn{flex:none}
+  :root main.pg-barracks{overflow-x:clip}
+  :root main.pg-barracks :is(.kgrid,.bgrid,.panel){min-width:0;max-width:100%}
+}
+@media(max-width:640px){
+  /* the funded ceremony was wider than the phone, with Continue off screen */
+  .ceremony{padding:16px;overflow-y:auto}
+  .ceremony-card{min-width:0;width:100%}
+  .ceremony-knights{gap:12px;min-height:0}
+  .ceremony-knights figure{flex:1 1 0;min-width:0}
+  .ceremony-knights figure :is(img,svg,canvas,.kimg){max-width:100%!important;width:100%!important;height:auto!important}
+  .ceremony-fire{flex:0 0 28px;margin-bottom:60px}
+  .ceremony-actions .btn{flex:1 1 40%}
+  .ceremony-actions .btn-fire{flex-basis:100%;order:-1}
+}
+
+.si-x{display:grid;place-items:center;padding:0;line-height:1}
+.set [data-testid="chart-style"] button{min-height:36px;padding:0 14px;font-size:14px}
+.pg-verify .empty-note{padding:0;color:#979899}
+:root main.pg-terminal :is([class*="term-hud"] span,.term-hud-pill,.term-hud-vs){font-size:11px}
+@media(max-width:520px){.set-dev summary span{display:none}}

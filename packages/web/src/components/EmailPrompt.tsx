@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type MouseEvent } from "react";
 import { api, errorText } from "../lib/api";
+import { usePrivyState } from "../lib/privyState";
 import { useSession } from "../lib/session";
 import { notifyEmailChanged, shouldPromptForEmail } from "../lib/walletEmail";
 import { Check } from "./Art";
@@ -7,7 +8,10 @@ import { CheckoutTransition } from "./CheckoutTransition";
 
 /** Post-wallet-sign-in email capture. No verification: a well-formed address is saved immediately. */
 export function EmailPrompt() {
-  const { signedIn, wallet } = useSession();
+  const { signedIn, wallet, via } = useSession();
+  // Signed in with email, Google, Discord or GitHub: the address is known, so save it instead of asking for it again.
+  const { email: loginEmail } = usePrivyState();
+  const known = via === "privy" ? loginEmail : undefined;
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
@@ -23,15 +27,18 @@ export function EmailPrompt() {
       return;
     }
     let live = true;
-    api.accountEmail().then((r) => {
-      if (live) setOpen(shouldPromptForEmail(r));
+    api.accountEmail().then(async (r) => {
+      if (!live || !shouldPromptForEmail(r)) return setOpen(false);
+      if (!known) return setOpen(true);
+      await api.saveAccountEmail(known);
+      notifyEmailChanged();
     }).catch(() => {
       if (live) setOpen(false);
     });
     return () => {
       live = false;
     };
-  }, [signedIn, wallet]);
+  }, [signedIn, wallet, known]);
 
   const close = () => setOpen(false);
 
