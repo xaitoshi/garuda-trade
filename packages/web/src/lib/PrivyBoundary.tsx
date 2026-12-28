@@ -1,12 +1,13 @@
-import { useCallback, useMemo, type ReactNode } from "react";
-import { PrivyProvider, useDepositFunds, usePrivy, type PrivyClientConfig } from "@privy-io/react-auth";
-import { toSolanaWalletConnectors, useSignAndSendTransaction, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { PrivyProvider, useDepositFunds, usePrivy, useUser, type PrivyClientConfig } from "@privy-io/react-auth";
+import { toSolanaWalletConnectors, useCreateWallet, useSignAndSendTransaction, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
 import { createDefaultRpcTransport, createSolanaRpc, createSolanaRpcFromTransport, createSolanaRpcSubscriptions } from "@solana/kit";
 import type { Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { CARD_SANDBOX, EARLY_RPC, RPC_PROXY_URL, SOLANA_RPC } from "./config";
 import { createProxyFirstTransport } from "./rpcFetch";
 import { PrivyCtx, type PrivyState } from "./privyState";
+import { createWalletWithRetry, linkedSolanaAddresses } from "./privyWallet";
 import { privyChain, privySignOnly, wireTransaction } from "./privyTx";
 
 const wsUrl = (http: string) => http.replace(/^http/, "ws");
@@ -28,9 +29,10 @@ export default function PrivyBoundary({ children, appId }: { children: ReactNode
         primary: ["email", "google", "discord", "phantom"],
         overflow: ["detected_solana_wallets", "solflare", "backpack", "twitter", "github", "twitch", "farcaster"],
       } satisfies PrivyClientConfig["loginMethodsAndOrder"],
-      appearance: { walletChainType: "solana-only" as const, logo: "/logo-white.svg", theme: "dark" as const, accentColor: "#ff5f01" as const },
-      // Email users get an embedded Solana wallet on first login. Users who connect an external wallet do not get a second one.
-      embeddedWallets: { solana: { createOnLogin: "users-without-wallets" as const } },
+      appearance: { walletChainType: "solana-only" as const, logo: "/logo-white.svg", theme: "#111112" as const, accentColor: "#ff5f01" as const },
+      // Off on purpose. Privy's own "Creating your wallet" screen hangs for good when its iframe is not loaded yet, which is
+      // usual right after the Google or Discord redirect. The bridge below creates the wallet instead, with retries.
+      embeddedWallets: { solana: { createOnLogin: "off" as const } },
       externalWallets: { solana: { connectors: toSolanaWalletConnectors() } },
       solana: {
         rpcs: {
@@ -53,7 +55,28 @@ export default function PrivyBoundary({ children, appId }: { children: ReactNode
 
 function Bridge({ children }: { children: ReactNode }) {
   const { ready, authenticated, user, login, logout, getAccessToken } = usePrivy();
-  const { wallets, ready: walletsReady } = useWallets();
+  const { wallets: connected, ready: walletsReady } = useWallets();
+  const { createWallet } = useCreateWallet();
+  const { refreshUser } = useUser();
+  const linkedKey = linkedSolanaAddresses(user?.linkedAccounts).join(",");
+  // Phantom can be connected in the browser without belonging to this account: the server refuses such a wallet.
+  const wallets = useMemo(() => connected.filter((w) => linkedKey.split(",").includes(w.address)), [connected, linkedKey]);
+
+  // An account made with email, Google or Discord has no wallet yet: give it one.
+  const [creatingWallet, setCreatingWallet] = useState(false);
+  const [walletError, setWalletError] = useState<string | undefined>();
+  const triedFor = useRef<string | null>(null);
+  const userId = user?.id;
+  useEffect(() => {
+    if (!authenticated) triedFor.current = null;
+    if (!ready || !authenticated || !userId || linkedKey || triedFor.current === userId) return;
+    triedFor.current = userId;
+    setWalletError(undefined);
+    setCreatingWallet(true);
+    void createWalletWithRetry({ create: () => createWallet(), refresh: async () => linkedSolanaAddresses((await refreshUser()).linkedAccounts).length > 0 })
+      .then((ok) => setWalletError(ok ? undefined : "Your wallet could not be created. Reload the page to try again."))
+      .finally(() => setCreatingWallet(false));
+  }, [ready, authenticated, userId, linkedKey, createWallet, refreshUser]);
   const { signAndSendTransaction } = useSignAndSendTransaction();
   const { signTransaction: privySign } = useSignTransaction();
   const { depositFunds } = useDepositFunds();
@@ -96,6 +119,8 @@ function Bridge({ children }: { children: ReactNode }) {
       ready,
       authenticated,
       walletsReady,
+      creatingWallet,
+      walletError,
       wallets: wallets.map((w) => ({
         address: w.address,
         embedded: w.standardWallet.name === "Privy",
@@ -109,7 +134,7 @@ function Bridge({ children }: { children: ReactNode }) {
       signTransaction,
       fundWithCard,
     }),
-    [ready, authenticated, walletsReady, wallets, user, login, logout, getAccessToken, sendTransaction, sendSponsoredTransaction, signTransaction, fundWithCard],
+    [ready, authenticated, walletsReady, creatingWallet, walletError, wallets, user, login, logout, getAccessToken, sendTransaction, sendSponsoredTransaction, signTransaction, fundWithCard],
   );
   return <PrivyCtx.Provider value={state}>{children}</PrivyCtx.Provider>;
 }

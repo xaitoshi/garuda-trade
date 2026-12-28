@@ -98,16 +98,14 @@ try {
   // the Privy UI without an app id (inert buttons), so the screenshots need no keys.
   await go("/terminal");
   await page.getByTestId("privy-login").waitFor();
-  ok("sign-in offers email or wallet through Privy", (await page.getByTestId("privy-login").innerText()).includes("email or wallet"));
+  ok("sign-in offers email or wallet through Privy", (await page.getByTestId("privy-login").innerText()).includes("Google"));
   await shot("08-signin", { full: true });
-  await page.getByTestId("connect").first().click();
-  await page.getByTestId("privy-login-menu").waitFor();
-  await shot("08b-signin-menu");
 
   // ---- connect the dev wallet and sign in through the fallback (real nonce + signMessage + verify)
-  await go("/challenges");
-  await page.getByTestId("connect").first().click();
+  // The header button opens Privy directly, so the wallet menu is reached from the gate's second button.
+  await page.locator("main").getByTestId("connect").click();
   await page.locator('[data-testid^="wallet-"]').first().click();
+  await go("/challenges");
   await page.getByTestId("wallet-pill").waitFor();
   await page.waitForFunction(() => sessionStorage.getItem("garuda.session") !== null, undefined, { timeout: 15_000 });
   const session = JSON.parse(await page.evaluate(() => sessionStorage.getItem("garuda.session")!)) as { token: string; wallet: string };

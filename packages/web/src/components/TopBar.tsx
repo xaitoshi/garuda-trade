@@ -1,3 +1,4 @@
+import { FARCASTER_WALLET_ENABLED, MINIAPP_TRADING, usesFarcasterWallet } from "../lib/farcasterFlag";
 import { journeyStep } from "../lib/journey";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -198,9 +199,17 @@ function HeaderAccount() {
 export function WalletButton({ label, ghost }: { label?: string; ghost?: boolean } = {}) {
   const { connecting, wallets, select, disconnect } = useWallet();
   const { wallet: address, connected, browserWallet, signedIn, signingIn, signIn, signOut, error, walletLabel, via, privyEnabled, privyLogin } = useSession();
+  const privy = usePrivyState();
   const [open, setOpen] = useState(false);
+  /** Pressed before the Privy SDK finished loading: open its window as soon as it can. */
+  const [waiting, setWaiting] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    if (!waiting || !privy.ready) return;
+    setWaiting(false);
+    privyLogin();
+  }, [waiting, privy.ready]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     const close = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
@@ -246,22 +255,23 @@ export function WalletButton({ label, ghost }: { label?: string; ghost?: boolean
 
   const page = currentPageTarget();
   const menu = connectMenuModel({ wallets, userAgent: currentUserAgent(), pageUrl: page.pageUrl, origin: page.origin });
+  // With Privy the button opens its window at once: email, Google, Discord and every wallet are in there. The menu stays for
+  // the ghost "wallet signature" button, for Farcaster (its own wallet), and when Privy is off.
+  const direct = privyEnabled && !ghost && !usesFarcasterWallet(window.location.pathname, { wallet: FARCASTER_WALLET_ENABLED, trading: MINIAPP_TRADING });
+  const onSignIn = () => {
+    journeyStep("signin_open");
+    if (privy.ready) privyLogin();
+    else setWaiting(true);
+  };
   return (
     <div className="wallet-wrap" ref={ref}>
-      <button className={`btn ${ghost ? "btn-ghost" : "btn-fire"} btn-sm`} onClick={() => { refreshInjectedWallets(); if (!open) journeyStep("signin_open"); setOpen((o) => !o); }} disabled={connecting} data-testid="connect">
-        {connecting ? "Connecting..." : (label ?? (privyEnabled ? "Sign in" : "Connect wallet"))}
+      <button className={`btn ${ghost ? "btn-ghost" : "btn-fire"} btn-sm`} onClick={() => { refreshInjectedWallets(); if (direct) return onSignIn(); if (!open) journeyStep("signin_open"); setOpen((o) => !o); }} disabled={connecting || waiting || (direct && signingIn)} data-testid="connect">
+        {connecting ? "Connecting..." : waiting ? "Opening..." : direct && signingIn ? "Signing in..." : (label ?? (privyEnabled ? "Sign in" : "Connect wallet"))}
       </button>
+      {direct && error && !signingIn && <div className="menu dn" role="alert" style={{ fontSize: 13, maxWidth: 260 }}>{error}</div>}
       {open && (
         <div className="menu" role="menu">
-          {privyEnabled && (
-            <>
-              <button className="btn btn-fire btn-sm" onClick={() => { setOpen(false); privyLogin(); }} data-testid="privy-login-menu">
-                Email, Google, Discord or wallet
-              </button>
-              <div className="mute" style={{ fontSize: 12 }}>No wallet yet? We create a Solana wallet for you. No identity checks from Garuda.</div>
-            </>
-          )}
-          <div className="lbl">{privyEnabled ? "Or sign a message with a browser wallet" : "Choose a wallet"}</div>
+          <div className="lbl">Choose a wallet</div>
           {menu.emptyPrompt && (
             <div className="mute" style={{ fontSize: 13, maxWidth: 220 }} data-testid="no-wallet">
               {menu.emptyPrompt}

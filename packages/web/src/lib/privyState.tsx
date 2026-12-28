@@ -15,6 +15,9 @@ export interface PrivyState {
   /** True once Privy has settled on the set of connected wallets (an embedded wallet may still be created on login). */
   walletsReady: boolean;
   wallets: PrivyWalletInfo[];
+  /** A new account is getting its embedded wallet. */
+  creatingWallet?: boolean;
+  walletError?: string;
   email?: string;
   /** Opens the Privy modal: email, or connect Phantom/Solflare/Backpack. */
   login: () => void;
