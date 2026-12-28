@@ -17,7 +17,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
 	DAY, PERIODS, PERIOD_LABEL, loadEnvFiles, makeApi, makeDb, readOrders, readChallenges, readRiskEvents, readPayouts, readWallets, readClaims,
-	readWaitlist, readActiveTraders, readFillStats, readFills, buildTraders, sortTraders, findTraders, traderId, positionExtras, cols, windowStats, liveStats, dailySeries, breakdowns, originOf, shortWallet, OPEN_PAYOUTS, REVENUE_STATUSES,
+	readWaitlist, readActiveTraders, readFillStats, readFills, buildTraders, sortTraders, findTraders, traderId, positionExtras, cols, readActions, actionText, windowStats, liveStats, dailySeries, breakdowns, originOf, shortWallet, OPEN_PAYOUTS, REVENUE_STATUSES,
 } from "./data.js";
 
 const DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -293,10 +293,11 @@ async function traderDetail(id) {
 	const mine = (snap.challenges || []).filter((c) => c.wallet === t.wallet).sort((a, b) => b.createdAt - a.createdAt);
 	const live = mine.filter(isLive).slice(0, 24);
 	const ids = new Set(mine.map((c) => c.id));
-	const [found, details, fills] = await Promise.all([flags(), inChunks(live, 6, (c) => api.account(c.id)), readFills(db, [...ids], 0, 300)]);
+	const [found, acts, details, fills] = await Promise.all([flags(), readActions(db, { wallet: t.wallet, limit: 100 }), inChunks(live, 6, (c) => api.account(c.id)), readFills(db, [...ids], 0, 300)]);
 	const label = new Map(mine.map((c) => [c.id, { tier: c.tier, stage: c.stage, knight: c.knight }]));
 	return {
 		trader: t,
+		actions: (acts || []).map((a) => ({ ts: a.ts, ok: a.ok, text: actionText(a), reason: a.ok ? null : a.reason || String(a.status) })),
 		flags: (found || []).filter((f) => f.wallets.includes(t.wallet)).map((f) => ({ severity: f.severity, text: f.text, lastAt: f.lastAt })),
 		liveAccounts: live.map((c, i) => ({ id: c.id, tier: c.tier, stage: c.stage, knight: c.knight, createdAt: c.createdAt, detail: details[i] && { ...details[i], positions: details[i].positions.map((p) => ({ ...p, ...positionExtras(p, details[i].openOrders, details[i].risk.bufferRemaining) })) } })),
 		ended: mine.filter((c) => !isLive(c)).map((c) => ({ id: c.id, tier: c.tier, stage: c.stage, status: c.status, lifecycle: c.lifecycle, knight: c.knight, createdAt: c.createdAt, startingBalance: c.startingBalance, balance: c.balance })),
@@ -450,6 +451,20 @@ async function scanFlags() {
 	save();
 }
 
+async function logText(text) {
+	let wallet = null, title = "everyone";
+	if (text) {
+		const found = findTraders(await traders(), text);
+		if (found.length !== 1) return found.length ? "Several people match. Use the id from /traders." : "No such trader.";
+		wallet = found[0].wallet; title = found[0].names[0] || shortWallet(wallet);
+	}
+	const rows = db ? await readActions(db, { wallet, limit: 25 }) : null;
+	if (!rows) return "The log is unavailable right now.";
+	const who = new Map((await traders()).map((t) => [t.wallet, t]));
+	const line = (a) => { const t = a.wallet && who.get(a.wallet); return `${a.ok ? "▫️" : "❌"} ${shortTime(a.ts)} ${wallet ? "" : `<b>${t ? traderName(t) : a.wallet ? esc(shortWallet(a.wallet)) : "guest"}</b> · `}${esc(actionText(a))}${a.ok ? "" : ` · ${esc(a.reason || a.status)}`}`; };
+	return `<b>📜 ACTIONS</b> · ${esc(title)}\n\n${rows.map(line).join("\n") || "Nothing recorded yet."}`;
+}
+
 async function payoutsText() {
 	const snap = await snapshot();
 	const open = (snap.payouts || []).filter((p) => OPEN_PAYOUTS.has(p.status)).sort((a, b) => a.createdAt - b.createdAt);
@@ -489,6 +504,7 @@ const HELP = [
 	"/t &lt;name or wallet&gt; — one trader: accounts, positions, orders, trades",
 	"/watch_id · /unwatch_id — a message on every trade of one person",
 	"/a &lt;id&gt; — one account",
+	"/log [name] — what people did: orders, sign-ins, purchases, refusals",
 	"/suspicious — hedging, copied trades and linked accounts",
 	"/payouts — open and recent payouts",
 	"/refs — referrals · /health — API, feed and routing status",
@@ -604,7 +620,7 @@ async function digest() {
 // ------------------------------------------------------------------ commands (long polling)
 const CMDS = [
 	["stats", "Summary: /stats day|week|month|all"], ["today", "Last 24 hours"], ["week", "Last 7 days"], ["month", "Last 30 days"],
-	["money", "Revenue, codes and refunds"], ["funnel", "30-day funnel"], ["risk", "Accounts closest to breach"], ["traders", "All traders"], ["positions", "Open positions now"], ["suspicious", "Hedging and linked accounts"], ["accounts", "Top PnL"], ["payouts", "Payouts"],
+	["money", "Revenue, codes and refunds"], ["funnel", "30-day funnel"], ["risk", "Accounts closest to breach"], ["traders", "All traders"], ["positions", "Open positions now"], ["suspicious", "Hedging and linked accounts"], ["log", "What people did"], ["accounts", "Top PnL"], ["payouts", "Payouts"],
 	["health", "API and feed status"], ["refs", "Referrals"], ["dash", "Open the dashboard"], ["mute", "Mute alerts"], ["unmute", "Unmute alerts"], ["help", "Help"],
 ];
 async function runCommand(chat, raw) {
@@ -633,6 +649,7 @@ async function runCommand(chat, raw) {
 		case "/a": return sendTo(chat, await accountText(args[0]));
 		case "/payouts": return sendTo(chat, await payoutsText(), dashKeyboard("💸 Payouts in the dashboard", "#payouts"));
 		case "/suspicious": case "/flags": return sendTo(chat, await flagsText(), dashKeyboard("⚔️ Traders in the dashboard", "#traders"));
+		case "/log": return sendTo(chat, await logText(args.join(" ")), dashKeyboard("📜 Full log", "#log"));
 		case "/refs": return sendTo(chat, await refsText());
 		case "/health": return sendTo(chat, await healthText());
 		case "/dash": return sendTo(chat, "📊 Garuda dashboard", dashKeyboard());
@@ -760,6 +777,10 @@ function dashServer() {
 					return json({ total: rows.length, rows: rows.slice(0, 100).map((t) => ({ ...t, wallet: shortWallet(t.wallet), watching: (state.watch[t.id] || []).includes(user.id) })) });
 				}
 				if (u.pathname === "/api/trader") { const id = String(sp.get("id") || ""); const d = /^[0-9a-f]{8}$/.test(id) ? await traderDetail(id) : null; return json(d && { ...d, watching: (state.watch[id] || []).includes(user.id) }); }
+				if (u.pathname === "/api/actions") {
+					const rows = db ? await readActions(db, { before: Number(sp.get("before")) || undefined, limit: 50 }) : null, who = new Map((await traders()).map((t) => [t.wallet, t]));
+					return json(rows && { rows: rows.map((a) => { const t = a.wallet && who.get(a.wallet); return { ts: a.ts, ok: a.ok, text: actionText(a), reason: a.ok ? null : a.reason || String(a.status), who: t ? t.names[0] || shortWallet(t.wallet) : a.wallet ? shortWallet(a.wallet) : "guest", traderId: t ? t.id : null }; }) });
+				}
 				if (u.pathname === "/api/positions") return json(await openPositions());
 				if (u.pathname === "/api/account") { const id = String(sp.get("id") || ""); return json(/^[\w:-]{3,80}$/.test(id) ? await api.account(id) : null); }
 				return json(null);

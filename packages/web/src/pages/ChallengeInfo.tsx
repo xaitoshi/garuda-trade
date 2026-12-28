@@ -201,6 +201,7 @@ export function ChallengeRules() {
         {" · "}
         <Link to="/challenges/faq">FAQ</Link>
       </p>
+      <p>See also the <Link to="/terms">Terms</Link> you accept when you buy.</p>
     </Shell>
   );
 }

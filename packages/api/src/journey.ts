@@ -14,7 +14,7 @@ export const JOURNEY_MAX_EVENTS = 60;
 export const JOURNEY_KINDS = ["page", "stop", "leave", "click", "step"] as const;
 export type JourneyKind = (typeof JOURNEY_KINDS)[number];
 /** Sign-in and checkout steps the web app reports. Anything else is dropped. */
-export const JOURNEY_STEPS = ["signin_open", "signin_window", "signin_done", "pay_usdc", "pay_card", "card_window", "usdc_arrived", "wallet_prompt", "paid", "pay_failed"] as const;
+export const JOURNEY_STEPS = ["signin_open", "signin_window", "signin_done", "pay_usdc", "pay_card", "card_window", "usdc_arrived", "wallet_prompt", "paid", "pay_failed", "page_error", "page_freeze", "page_crash"] as const;
 export type JourneyStep = (typeof JOURNEY_STEPS)[number];
 
 export interface JourneyEvent {
@@ -134,7 +134,7 @@ export function parseJourneyBody(body: unknown, now: number): JourneyEvent[] {
     const lag = Math.min(MAX_LAG_MS, Math.max(0, b.now - e.at));
     out.push({
       id: randomUUID(), ts: now - (Number.isFinite(lag) ? Math.round(lag) : 0), sessionId: b.session, visit, kind, path, target,
-      detail: kind === "step" ? cleanLabel(e.detail, 40) : null,
+      detail: kind === "step" ? cleanLabel(e.detail, target?.startsWith("page_") ? 90 : 40) : null,
       seconds: kind === "stop" || kind === "leave" ? int(e.seconds, 14_400) : null,
       depth: kind === "leave" ? int(e.depth, 100) : null,
     });
@@ -187,6 +187,8 @@ export interface JourneyReport {
   pages: { path: string; people: number; medianSeconds: number; medianDepth: number; exitPct: number }[];
   stops: { path: string; section: string; people: number; medianSeconds: number }[];
   clicks: { path: string; label: string; clicks: number; people: number }[];
+  /** The page broke, froze for over two seconds, or died, by page and message. */
+  problems: { kind: string; path: string; detail: string; people: number; times: number; lastAt: number }[];
   journeys: {
     id: string;
     startedAt: number;
@@ -230,6 +232,7 @@ export function buildJourneys(i: { now: number; range: TrafficRange; events: Jou
   const stops = new Map<string, { path: string; section: string; perSession: Map<string, number>; people: Set<string> }>();
   const clicks = new Map<string, { path: string; label: string; clicks: number; people: Set<string> }>();
   const failures = new Map<string, Set<string>>();
+  const problems = new Map<string, { kind: string; path: string; detail: string; people: Set<string>; times: number; lastAt: number }>();
   const set = () => new Set<string>();
   const reached = { visit: set(), challenges: set(), signin: set(), signed: set(), pay: set(), paid: set() };
   const card = { pay_card: set(), card_window: set(), usdc_arrived: set(), paid: set() };
@@ -253,6 +256,14 @@ export function buildJourneys(i: { now: number; range: TrafficRange; events: Jou
       visits.set(e.visit, v);
       if (e.kind === "step") {
         steps.add(e.target!);
+        if (e.target!.startsWith("page_")) {
+          const key = `${e.target}\n${e.path}\n${e.detail ?? ""}`;
+          const x = problems.get(key) ?? { kind: e.target!, path: e.path, detail: e.detail ?? "", people: new Set(), times: 0, lastAt: 0 };
+          x.people.add(who);
+          x.times++;
+          x.lastAt = Math.max(x.lastAt, e.ts);
+          problems.set(key, x);
+        }
         if (e.target === "pay_failed") {
           const reason = e.detail ?? "other";
           failures.set(reason, (failures.get(reason) ?? new Set()).add(who));
@@ -345,6 +356,7 @@ export function buildJourneys(i: { now: number; range: TrafficRange; events: Jou
       { key: "paid", label: "Paid", people: card.paid.size },
     ],
     failures: [...failures].map(([reason, s]) => ({ reason, people: s.size })).sort((a, b) => b.people - a.people),
+    problems: [...problems.values()].map((x) => ({ ...x, people: x.people.size })).sort((a, b) => b.lastAt - a.lastAt).slice(0, 25),
     pages: [...pages].map(([path, p]) => ({ path, people: p.people.size, medianSeconds: median(p.seconds), medianDepth: median(p.depth), exitPct: pct(p.exits, p.seconds.length) })).sort((a, b) => b.people - a.people).slice(0, 15),
     stops: [...stops.values()].map((s) => ({ path: s.path, section: s.section, people: s.people.size, medianSeconds: median([...s.perSession.values()]) })).sort((a, b) => b.people * b.medianSeconds - a.people * a.medianSeconds).slice(0, 20),
     clicks: [...clicks.values()].map((c) => ({ path: c.path, label: c.label, clicks: c.clicks, people: c.people.size })).sort((a, b) => b.clicks - a.clicks).slice(0, 25),

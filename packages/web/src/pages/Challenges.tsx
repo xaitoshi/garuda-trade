@@ -897,7 +897,7 @@ function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAg
           <label className="cb">
             <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} data-testid="agree" />
             <u />
-            <span>I accept the Terms and understand this is a simulated account.</span>
+            <span>I accept the <a href="/terms" target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>Terms</a> and understand this is a simulated account.</span>
           </label>
               </>}
               {step === 2 && <>

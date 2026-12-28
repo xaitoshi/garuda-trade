@@ -1,9 +1,17 @@
+/** One formatter per number of decimals. Making one is slow, and the trading page formats hundreds of numbers a second. */
+const FMT = new Map<number, Intl.NumberFormat>();
+const fixed = (n: number, d: number): string => {
+  let f = FMT.get(d);
+  if (!f) FMT.set(d, (f = new Intl.NumberFormat("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })));
+  return f.format(n);
+};
+
 export const usd = (n: number, d = 0): string =>
-  `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+  `${n < 0 ? "-" : ""}$${fixed(Math.abs(n), d)}`;
 
-export const usdSigned = (n: number, d = 0): string => `${n < 0 ? "-" : "+"}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`;
+export const usdSigned = (n: number, d = 0): string => `${n < 0 ? "-" : "+"}$${fixed(Math.abs(n), d)}`;
 
-export const num = (n: number, d = 2): string => n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+export const num = (n: number, d = 2): string => fixed(n, d);
 
 /**
  * Decimals Phoenix quotes its FX perps in (read from the live books: EURUSD 1.07706, USDJPY 161.871, USDKRW 1348.62,

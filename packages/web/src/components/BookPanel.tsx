@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { api } from "../lib/api";
 import { POLL } from "../lib/config";
 import { usePoll } from "../lib/hooks";
@@ -6,14 +7,17 @@ import type { MarketView } from "../lib/types";
 
 export type BookView = "book" | "trades";
 const ROWS = 9;
-const qty = (n: number) => (n >= 1000 ? n.toLocaleString("en-US", { maximumFractionDigits: 0 }) : n >= 10 ? n.toFixed(2) : n.toFixed(3));
-const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-GB", { hour12: false });
+const whole = new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 });
+const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+const qty = (n: number) => (n >= 1000 ? whole.format(n) : n >= 10 ? n.toFixed(2) : n.toFixed(3));
+const clock = (ms: number) => time.format(ms);
 
 /**
  * PilotBot's book panel: the order book (asks above the spread, bids below, cumulative depth bars) and the recent
  * trades tape.
  */
-export function BookPanel({ m, symbol, view, onView, onPrice, onHide }: { m: MarketView | undefined; symbol: string; view: BookView; onView: (v: BookView) => void; onPrice?: (p: number) => void; onHide?: () => void }) {
+/** Memoised: the page around it redraws every second, the book only changes with the market. */
+export const BookPanel = memo(function BookPanel({ m, symbol, view, onView, onPrice, onHide }: { m: MarketView | undefined; symbol: string; view: BookView; onView: (v: BookView) => void; onPrice?: (p: number) => void; onHide?: () => void }) {
   const tape = usePoll(() => api.trades(symbol, 40), POLL.marketMs, symbol, view === "trades");
   const asks = (m?.book.asks ?? []).slice(0, ROWS);
   const bids = (m?.book.bids ?? []).slice(0, ROWS);
@@ -64,4 +68,4 @@ export function BookPanel({ m, symbol, view, onView, onPrice, onHide }: { m: Mar
       )}
     </div>
   );
-}
+});

@@ -184,7 +184,7 @@ export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeS
           </table>
         )}
         {tab === "orders" && (
-          <table>
+          <table className="ord-tbl">
             <thead>
               <tr>
                 <th>Market</th>
@@ -223,7 +223,7 @@ export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeS
           </table>
         )}
         {tab === "history" && (
-          <table>
+          <table className="his-tbl">
             <thead>
               <tr>
                 <th>Time (UTC)</th>
@@ -279,19 +279,19 @@ export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeS
         )}
         {tab === "activity" && <Activity c={c} />}
         {tab === "balances" && (
-          <table>
+          <table className="bal-tbl">
             <tbody>
               {(
                 [
                   ["Starting balance", usd(c.account.startingBalance, 2)],
-                  ["Balance (realised)", usd(c.account.balance, 2)],
+                  ["Balance", usd(c.account.balance, 2)],
                   ["Equity", usd(c.account.equity, 2)],
-                  ["Realised PnL", usdSigned(c.account.realizedPnl, 2)],
-                  ["Unrealised PnL", usdSigned(c.account.unrealizedPnl, 2)],
+                  ["Closed profit", usdSigned(c.account.realizedPnl, 2)],
+                  ["Open profit", usdSigned(c.account.unrealizedPnl, 2)],
                   ["Fees paid", usd(c.account.feesPaid, 2)],
                   ["Funding paid", usd(c.account.fundingPaid, 2)],
                   ["Margin in use", usd(c.account.requiredMargin, 2)],
-                  ["Gross notional", usd(c.account.grossNotional, 2)],
+                  ["Position size", usd(c.account.grossNotional, 2)],
                 ] as const
               ).map(([k, v]) => (
                 <tr key={k}>

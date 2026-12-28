@@ -29,6 +29,7 @@ import { LevelPreview } from "./pages/LevelPreview";
 import { Payouts } from "./pages/Payouts";
 import { Settings } from "./pages/Settings";
 import { Wallet } from "./pages/Wallet";
+import { Terms } from "./pages/Terms";
 import { Invite } from "./pages/Invite";
 import { CalledIt } from "./pages/CalledIt";
 import { Early } from "./pages/Early";
@@ -123,6 +124,7 @@ function Shell() {
         <Route path="/payouts" element={<Payouts />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/wallet" element={<Wallet />} />
+        <Route path="/terms" element={<Terms />} />
         <Route path="/invite" element={<Invite />} />
         <Route path="/calledit" element={<CalledIt />} />
         <Route path="/competition" element={<Competition />} />

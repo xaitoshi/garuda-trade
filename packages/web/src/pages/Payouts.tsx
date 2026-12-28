@@ -73,7 +73,6 @@ function PayoutsView() {
         <h1 className="pt">My payouts</h1>
         <section className="panel set pay-how">
           <h2>How you get paid</h2>
-          {payoutsOff && <p data-testid="payouts-off">Payouts are not switched on yet. Nothing can be withdrawn today.</p>}
           <ol>
             <li><b>Pass a challenge</b><span>You get a funded account.</span></li>
             <li><b>Make a profit on it</b><span>You keep {pct(split, 0)}. The smallest payout is {usd(min)}.</span></li>
@@ -156,7 +155,7 @@ function PayoutsView() {
           )}
           <div className="dim" style={{ fontSize: 13, marginTop: 12 }}>
             {payoutsOff
-              ? "Payouts are not enabled on this server."
+              ? "Payouts are sent by hand. Message us on X with the name of your account."
               : live
                 ? "Requesting a payout takes your whole profit and resets the account balance to its starting size."
                 : reason || `Minimum payout ${usd(min)}.${q?.autoApprove === false ? " This one is above the auto-approve limit, so Garuda reviews it first." : ""} Requesting takes your whole profit and resets the balance to the starting size.`}

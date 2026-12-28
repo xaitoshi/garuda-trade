@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { windowStats, liveStats, dailySeries, originOf, shortWallet, buildTraders, sortTraders, findTraders, traderId, positionExtras, cols } from "../src/data.js";
+import { windowStats, liveStats, dailySeries, originOf, shortWallet, buildTraders, sortTraders, findTraders, traderId, positionExtras, cols, actionText } from "../src/data.js";
 
 process.argv[1] = "vitest"; // bot.js runs its main block only when it is the entry script
 const { verifyInitData } = await import("../src/bot.js");
@@ -146,5 +146,14 @@ describe("position rows", () => {
 	it("lines up two columns", () => {
 		expect(cols("Entry", "48,000", 20)).toBe("Entry         48,000");
 		expect(cols("A long label here", "123456", 10)).toBe("A long label here 123456");
+	});
+});
+
+describe("action names", () => {
+	it("says what was done, and shows an unknown route as it is", () => {
+		expect(actionText({ action: "POST /challenges/:id/orders", detail: { side: "buy", size: 2, symbol: "SOL", type: "limit", limitPrice: 60, stopLoss: 55 } })).toBe("Buy 2 SOL limit @ 60 SL 55");
+		expect(actionText({ action: "POST /challenges/:id/orders", detail: null })).toBe("Buy");
+		expect(actionText({ action: "POST /purchases/challenge", detail: { tier: "squire", quantity: 3 } })).toBe("Started buying 3 × squire");
+		expect(actionText({ action: "POST /something/new", detail: {} })).toBe("POST /something/new");
 	});
 });

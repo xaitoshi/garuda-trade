@@ -92,7 +92,7 @@ import { CachedProvider, CompositeMarketDataProvider, PhoenixSdkProvider, Polyma
 import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
 import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
 import { InMemoryPointsStore, PgPointsStore, PointsService, type PointsStore } from "@garuda/api";
-import { IntegrityService, InMemoryJourneyStore, InMemoryTrafficStore, JourneyService, PgJourneyStore, PgTrafficStore, TrafficService, type JourneyStore, type TrafficStore } from "@garuda/api";
+import { IntegrityService, PgActionStore, type ActionStore, InMemoryJourneyStore, InMemoryTrafficStore, JourneyService, PgJourneyStore, PgTrafficStore, TrafficService, type JourneyStore, type TrafficStore } from "@garuda/api";
 import { RiskWorker } from "./worker.js";
 
 const env = process.env;
@@ -140,6 +140,7 @@ let referralStore: ReferralStore = new MemoryReferralStore();
 let pointsStore: PointsStore = new InMemoryPointsStore();
 let trafficStore: TrafficStore = new InMemoryTrafficStore();
 let integrity: IntegrityService | undefined;
+let actions: ActionStore | undefined;
 let journeyStore: JourneyStore = new InMemoryJourneyStore();
 let traderStore: TraderStore = new InMemoryTraderStore();
 let notificationStore: NotificationStore = new InMemoryNotificationStore();
@@ -169,6 +170,7 @@ if (env.DATABASE_URL) {
   trafficStore = new PgTrafficStore(db);
   journeyStore = new PgJourneyStore(db);
   integrity = new IntegrityService(db);
+  actions = new PgActionStore(db);
   traderStore = new PgTraderStore(db);
   notificationStore = new PgNotificationStore(db);
   socialStore = new PgSocialStore(db);
@@ -591,6 +593,7 @@ const app = buildApp({
   traffic: new TrafficService({ store: trafficStore, secret: env.GARUDA_TRAFFIC_SECRET }),
   journeys: new JourneyService({ store: journeyStore, traffic: trafficStore }),
   ...(integrity ? { integrity } : {}),
+  ...(actions ? { actions, onActionLogError: (e: unknown) => console.error("[action-log]", e instanceof Error ? e.message : e) } : {}),
   traders: traderStore,
   notifications: notificationStore,
   social: { store: socialStore },

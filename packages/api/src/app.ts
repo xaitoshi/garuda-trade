@@ -24,6 +24,7 @@ import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
 import { WALLET_SORT_KEYS, listWallets } from "./admin-wallets.js";
 import { TRACK_LIMIT, TRAFFIC_RANGES, clientIp, type TrafficService } from "./traffic.js";
 import type { IntegrityService } from "./integrity.js";
+import { registerActionLog, type ActionStore } from "./action-log.js";
 import type { JourneyService } from "./journey.js";
 import { SGT_OFFSET_MS, buildAdminStats, dailySince } from "./admin-stats.js";
 import type { PointsService } from "./points.js";
@@ -270,6 +271,9 @@ export interface AppOptions {
   journeys?: JourneyService;
   /** Hedging and linked accounts, for the admin bot (GET /admin/integrity). */
   integrity?: IntegrityService;
+  /** One line per action people take (docs/prd/action-log.md). */
+  actions?: ActionStore;
+  onActionLogError?: (e: unknown) => void;
   /** Farcaster mini app. Handles default to memory. Origin defaults to https://garuda.markets. */
   traders?: FarcasterRouteOpts["traders"];
   /**
@@ -316,6 +320,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     orders: new RateLimiter(rl.orders, now),
   };
   const walletOf = new WeakMap<FastifyRequest, string>();
+  if (opts.actions) registerActionLog(app, { store: opts.actions, walletOf: (req) => walletOf.get(req), now, onError: opts.onActionLogError });
   if (opts.adminToken !== undefined && opts.adminToken.length < MIN_ADMIN_TOKEN_LENGTH) {
     throw new Error(`GARUDA_ADMIN_TOKEN must be at least ${MIN_ADMIN_TOKEN_LENGTH} characters`);
   }

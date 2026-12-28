@@ -6,7 +6,7 @@ import { SESSION_KEY, isTracked } from "./track";
  * text is never read, and labels are stripped of wallets, emails and handles before they leave the page.
  */
 
-export type JourneyStep = "signin_open" | "signin_window" | "signin_done" | "pay_usdc" | "pay_card" | "card_window" | "usdc_arrived" | "wallet_prompt" | "paid" | "pay_failed";
+export type JourneyStep = "signin_open" | "signin_window" | "signin_done" | "pay_usdc" | "pay_card" | "card_window" | "usdc_arrived" | "wallet_prompt" | "paid" | "pay_failed" | "page_error" | "page_freeze" | "page_crash";
 
 export interface JourneyItem {
   kind: "page" | "stop" | "leave" | "click" | "step";

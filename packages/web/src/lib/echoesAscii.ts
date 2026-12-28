@@ -77,7 +77,7 @@ export function gridToLines(grid: AsciiGrid): string[] {
 }
 
 function setDot(bits: number[][], x: number, y: number, cols: number, rows: number) {
-  if (x < 0 || y < 0 || x >= cols * 2 || y >= rows * 4) return;
+  if (!(x >= 0 && y >= 0 && x < cols * 2 && y < rows * 4)) return; // also drops NaN
   const cx = Math.floor(x / 2);
   const cy = Math.floor(y / 4);
   const bit = DOT[y % 4]![x % 2]!;
@@ -85,6 +85,8 @@ function setDot(bits: number[][], x: number, y: number, cols: number, rows: numb
 }
 
 function bresenham(bits: number[][], x0: number, y0: number, x1: number, y1: number, cols: number, rows: number) {
+  // The walk ends only when it lands exactly on the end point: a missing price (NaN) would loop forever and freeze the tab.
+  if (![x0, y0, x1, y1].every(Number.isInteger)) return;
   let x = x0;
   let y = y0;
   const dx = Math.abs(x1 - x0);

@@ -141,6 +141,28 @@ export async function readFills(db, challengeIds, sinceMs, limit) {
 		realizedPnl: num(r.realized_pnl), closedSize: num(r.closed_size), closedDirection: r.closed_direction, positionAfter: num(r.position_after), forced: r.forced, ts: num(r.ts) }));
 }
 
+/** The action log, newest first. One wallet, or everyone. */
+export async function readActions(db, { wallet = null, before = Number.MAX_SAFE_INTEGER, limit = 50 } = {}) {
+	const rows = await db.q("SELECT ts, wallet, action, target, ok, status, reason, detail FROM action_log WHERE ts < $1 AND ($2::text IS NULL OR wallet = $2) ORDER BY ts DESC LIMIT $3", [before, wallet, limit]);
+	return rows && rows.map((r) => ({ ts: num(r.ts), wallet: r.wallet, action: r.action, target: r.target, ok: r.ok, status: num(r.status), reason: r.reason, detail: r.detail ? parse(r.detail) : null }));
+}
+
+const ACTION_NAMES = [
+	["POST /challenges/:id/orders", (d) => `${d.reduceOnly ? "Close" : d.side === "sell" ? "Sell" : "Buy"} ${d.size ?? ""} ${d.symbol ?? ""}${d.type && d.type !== "market" ? ` ${d.type} @ ${d.limitPrice ?? d.triggerPrice ?? "?"}` : ""}${d.takeProfit ? ` TP ${d.takeProfit}` : ""}${d.stopLoss ? ` SL ${d.stopLoss}` : ""}`],
+	["DELETE /challenges/:id/orders/:orderId", "Cancelled an order"], ["PATCH /challenges/:id/orders/:orderId/bracket", (d) => `Changed TP / SL to ${d.takeProfit ?? "–"} / ${d.stopLoss ?? "–"}`],
+	["POST /challenges/:id/positions/:market/reverse", "Reversed a position"], ["POST /challenges/:id/payouts", "Asked for a payout"], ["POST /challenges/:id/claim", "Claimed a funded account"],
+	["POST /challenges/:id/revive", "Revived an account"], ["PUT /challenges/:id/listing", (d) => (d.optedOut ? "Hid the account from the leaderboard" : "Showed the account on the leaderboard")],
+	["POST /challenges", (d) => (d.tier === "demo" || !d.tier ? "Opened a demo" : `Opened ${d.tier}`)], ["POST /purchases/challenge", (d) => `Started buying ${d.quantity > 1 ? `${d.quantity} × ` : ""}${d.tier ?? ""}`], ["POST /purchases/revive", "Started paying for a revive"], ["POST /purchases/:id/sponsor", "Asked us to cover the network fee"],
+	["POST /auth/privy", "Signed in with Google, Discord or email"], ["POST /auth/verify", "Signed in with a wallet"], ["POST /auth/logout", "Signed out"],
+	["PUT /account/email", "Saved an email"], ["POST /account/email/dismiss", "Skipped the email question"], ["PUT /account/handle", "Set a public name"], ["POST /account/api-keys", "Created an API key"], ["DELETE /account/api-keys/:id", "Deleted an API key"], ["POST /account/referral/code", "Created an invite link"], ["POST /account/referral/bind", "Joined by invite"],
+	["POST /claim/redeem", "Used a free code"], ["POST /claim/prepare", "Started a free claim"], ["POST /claim/submit", "Sent a free claim"], ["POST /waitlist", (d) => `Joined the ${d.tier ?? ""} waitlist`], ["POST /social/posts", "Posted in Social"], ["DELETE /social/posts/:id", "Deleted a post"],
+];
+/** An action in words. An unknown one shows as its route, so nothing is hidden. */
+export function actionText(a) {
+	const hit = ACTION_NAMES.find(([k]) => k === a.action), name = hit ? hit[1] : a.action;
+	return (typeof name === "function" ? name(a.detail || {}) : name).replace(/\s+/g, " ").trim();
+}
+
 // ------------------------------------------------------------------ pure aggregation (tested in test/summary.test.js)
 export const REVENUE_STATUSES = new Set(["paid", "fulfilled"]);
 export const REFUND_STATUSES = new Set(["refund_pending", "refund_failed", "refund_due", "refunded"]);

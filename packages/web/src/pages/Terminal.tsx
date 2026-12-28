@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, errorText, isTransient } from "../lib/api";
 import { fundedTerminalUrl } from "../lib/desk";
@@ -185,8 +185,9 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   };
   const phone = useMedia("(max-width:820px)");
   const mobile = phone || desk;
-  const now = useNow(1000);
   const locked = Boolean(c.dailyLocked || c.risk.dailyLocked);
+  // Only the unlock countdown needs seconds. Without it the whole page redrew once a second for nothing.
+  const now = useNow(locked ? 1000 : 60_000);
   const unlockMs = msToUtcReset(now);
   useEffect(() => {
     if (!locked) return;
@@ -216,6 +217,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     setBookCollapsed(hidden);
     writeOrderBookCollapsed(hidden);
   };
+  const hideBook = useCallback(() => setBookHidden(true), []); // eslint-disable-line react-hooks/exhaustive-deps
   const sideBook = !mobile && !bookCollapsed;
 
   const market = usePoll(() => api.market(symbol, 14), POLL.marketMs, symbol, true, `market:${symbol}`);
@@ -462,12 +464,12 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     }
   };
   const [preset, setPreset] = useState<{ price: number; n: number } | undefined>(undefined);
-  const pickPrice = (p: number) => {
+  const pickPrice = useCallback((p: number) => {
     // the price as the book shows it (the feed can carry more decimals than the market trades in)
     const shownPx = Number(px(p, symbol).replace(/,/g, ""));
     setPreset((x) => ({ price: shownPx, n: (x?.n ?? 0) + 1 }));
     if (mobile) setSheet(true);
-  };
+  }, [symbol, mobile]);
 
   const last = live[live.length - 1];
   const chg = m && live.length ? changePct(live, m.mark, TF_BARS[tf]) : undefined;
@@ -624,7 +626,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
           {m && !m.tradable && <div className="banner" style={{ margin: 12 }}>{closedText(m.tradableReason)}</div>}
           {echoesOpen && <EchoesOverlay candles={echoesCandles} symbol={symbol} timeframe={tf} historySpan={echoSpan} onClose={() => setEchoesOpen(false)} />}
         </div>
-        {sideBook && <BookPanel m={m} symbol={symbol} view={bookView} onView={setBookView} onPrice={pickPrice} onHide={() => setBookHidden(true)} />}
+        {sideBook && <BookPanel m={m} symbol={symbol} view={bookView} onView={setBookView} onPrice={pickPrice} onHide={hideBook} />}
         <div className={`tk-wrap${sheet ? " open" : ""}`}>
           <div className="tk-backdrop" onClick={() => setSheet(false)} />
           <div className="tk-sheet">

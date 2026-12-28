@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { API_URL } from "../lib/config";
 import { createJourney, depthPct, journeyStep, sectionInView, setActiveJourney, type Journey } from "../lib/journey";
+import { watchPageProblems } from "../lib/pageProblems";
 import { useSession } from "../lib/session";
 import { browserEnv } from "../lib/track";
 
@@ -29,6 +30,7 @@ export function JourneyTracker() {
   const { signedIn, via, walletLabel } = useSession();
 
   useEffect(() => get()?.page(pathname), [pathname]);
+  useEffect(() => (get() ? watchPageProblems() : undefined), []);
   useEffect(() => {
     if (signedIn) journeyStep("signin_done", via === "privy" ? (walletLabel?.startsWith("Embedded") ? "Privy" : "wallet via Privy") : "wallet");
   }, [signedIn]); // eslint-disable-line react-hooks/exhaustive-deps

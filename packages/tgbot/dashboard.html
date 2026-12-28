@@ -148,6 +148,7 @@ nav.tabs button.on span { filter: none; opacity: 1; }
 	<section id="t-trader" hidden><button class="bk" id="trBack">‹ Traders</button><div id="trD"></div></section>
 	<section id="t-acc" hidden>
 		<div class="card"><h2>Open positions <span class="r" id="posR"></span></h2><div id="posL"></div></div>
+		<div class="card" id="logC"><h2>Action log <span class="r">everyone</span></h2><div id="logL"></div></div>
 		<div class="card"><h2>Traders <span class="r" id="trdR"></span></h2>
 			<input class="find" id="trdQ" placeholder="Name or part of the wallet" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Find a trader">
 			<div class="seg" id="trdSort"><button data-v="active" class="on">Active</button><button data-v="volume">Volume</button><button data-v="pnl">PnL</button><button data-v="spent">Spent</button><button data-v="newest">New</button></div>
@@ -194,6 +195,7 @@ nav.tabs button.on span { filter: none; opacity: 1; }
 			<div class="card"><h2>Card payments</h2><div id="jrC"></div></div>
 			<div class="card"><h2>Why payments fail <span class="r">people</span></h2><div id="jrX"></div></div>
 		</div>
+		<div class="card"><h2>Page problems <span class="r">errors, freezes</span></h2><div id="jrE"></div></div>
 		<div class="card"><h2>Pages <span class="r">median per visit</span></h2><div class="scroll"><table id="jrP"></table></div></div>
 		<div class="card"><h2>Where they stop <span class="r">section on screen</span></h2><div id="jrS"></div></div>
 		<div class="card"><h2>What they click</h2><div id="jrB"></div></div>
@@ -411,6 +413,10 @@ async function loadPositions() {
 	const rows = allPos ? r.rows : r.rows.slice(0, 6);
 	$("posL").innerHTML = (rows.map((p) => posRow(p, `${esc(p.knight || p.wallet || "")} · ${esc(TIER[p.tier] || p.tier)}${p.stage === "funded" ? " funded" : ""}`)).join("") || '<div class="empty">Nobody holds a position</div>') + (r.missing ? `<div class="empty">${r.missing} accounts did not answer</div>` : "") + (!allPos && r.rows.length > 6 ? `<button class="more" id="posAll">Show all ${r.rows.length}</button>` : "");
 }
+let logRows = [], logOpen = false;
+const actRow = (a, who) => `<div class="li${who && a.traderId ? " tap" : ""}" ${who && a.traderId ? `data-trader="${esc(a.traderId)}"` : ""}><div class="ic">${a.ok ? "▫️" : "❌"}</div><div class="grow"><div>${esc(a.text)}</div><div class="s">${who ? esc(a.who) + " · " : ""}${when(a.ts)}${a.reason ? ` · ${esc(a.reason)}` : ""}</div></div></div>`;
+function drawLog() { $("logL").innerHTML = (logRows.slice(0, logOpen ? logRows.length : 6).map((a) => actRow(a, true)).join("") || '<div class="empty">Nothing recorded yet</div>') + (logRows.length > 6 || logOpen ? `<button class="more" id="logMore">${logOpen ? "Load older" : "Show more"}</button>` : ""); }
+async function loadLog() { if (logOpen) return; const r = await get("actions").catch(() => null); if (r) { logRows = r.rows; drawLog(); } }
 async function loadTraders() {
 	const q = trdQ, r = await get(`traders?sort=${trdSort}&q=${encodeURIComponent(q)}`);
 	if (q !== trdQ) return; // a newer search is on its way
@@ -442,6 +448,7 @@ async function loadTrader() {
 		${d.flags.length ? `<div class="card"><h2>Suspicious</h2>${d.flags.map((f) => `<div class="li"><div class="ic">${f.severity === "high" ? "🚨" : f.severity === "medium" ? "⚠️" : "🔗"}</div><div class="grow"><div>${esc(f.text)}</div><div class="s">${ago(f.lastAt)} ago</div></div></div>`).join("")}</div>` : ""}
 		${d.liveAccounts.map(liveCard).join("") || '<div class="card"><h2>Live accounts</h2><div class="empty">None</div></div>'}
 		<div class="card"><h2>Trades <span class="r">${d.fills.length === 300 ? "last 300" : d.fills.length}</span></h2>${d.fills.slice(0, fillsShown).map((f) => li(f.side === "buy" ? "🟢" : "🔴", `${esc(f.side)} ${esc(f.symbol)} ${usd(f.notional)}${f.forced ? ' <span class="pill neg">forced</span>' : ""}`, `${when(f.ts)} · @ ${px(f.price)} · ${esc(TIER[f.tier] || f.tier || "")}`, f.closedSize > 0 ? sgn(f.realizedPnl) : "open", f.closedSize > 0 ? tone(f.realizedPnl) : "muted")).join("") || none}${d.fills.length > fillsShown ? '<button class="more" id="fillsMore">Show more</button>' : ""}</div>
+		<div class="card"><h2>Actions <span class="r">${d.actions.length === 100 ? "last 100" : d.actions.length}</span></h2>${d.actions.slice(0, fillsShown).map((a) => actRow(a)).join("") || none}</div>
 		<div class="card"><h2>Rule events</h2>${d.events.map((e) => li(e.type === "pass" ? "✅" : e.type === "breach" ? "💀" : "🔒", e.type === "pass" ? "Passed" : e.type === "breach" ? "Failed" : "Locked for the day", `${when(e.ts)} · ${esc(TIER[e.tier] || e.tier || "")}`, esc((e.rule || "").replace(/_/g, " ")))).join("") || none}</div>
 		<div class="card"><h2>Money</h2>${[...d.orders.map((o) => ({ ts: o.createdAt, h: li("🛒", `${esc(TIER[o.tier] || o.tier || "Order")}${o.quantity > 1 ? " × " + o.quantity : ""}`, `${when(o.createdAt)} · ${esc(o.status.replace(/_/g, " "))}${o.discountCode ? " · " + esc(o.discountCode) : ""}`, usd(o.amountUsd)) })), ...d.payouts.map((p) => ({ ts: p.createdAt, h: li("💸", "Payout", `${when(p.createdAt)} · ${esc(p.status.replace(/_/g, " "))}`, "-" + usd(p.amountUsd), "down") }))].sort((a, b) => b.ts - a.ts).map((x) => x.h).join("") || none}</div>
 		<div class="card"><h2>Ended accounts</h2>${d.ended.map((c) => li(c.status === "passed" ? "✅" : c.status === "wounded" ? "💀" : "▫️", `${esc(TIER[c.tier] || c.tier)} ${c.stage === "funded" ? "funded" : ""}`, `${when(c.createdAt)} · ${esc(c.status === "wounded" ? "failed" : c.status)}`, usd(c.balance))).join("") || none}</div>`;
@@ -450,13 +457,14 @@ function showTrader(id) { openTrader = id; fillsShown = 30; $("trD").innerHTML =
 document.addEventListener("click", (e) => {
 	const row = e.target.closest("[data-trader]");
 	if (row) { haptic(); showTrader(row.dataset.trader); }
+	else if (e.target.id === "logMore") { if (!logOpen) { logOpen = true; drawLog(); } else get(`actions?before=${logRows[logRows.length - 1].ts}`).then((r) => { logRows = logRows.concat(r.rows); drawLog(); if (!r.rows.length) $("logMore").remove(); }).catch(showErr); }
 	else if (e.target.id === "posAll") { allPos = true; loadPositions(); }
 	else if (e.target.id === "fillsMore") { fillsShown = 300; loadTrader(); }
 	else if (e.target.id === "trBack") { haptic(); go("acc"); }
 });
 let trdT; $("trdQ").addEventListener("input", (e) => { clearTimeout(trdT); trdT = setTimeout(() => { trdQ = e.target.value.trim(); loadTraders().catch(showErr); }, 250); });
 async function loadAcc() {
-	await Promise.all([loadPositions(), loadTraders()]);
+	await Promise.all([loadPositions(), loadTraders(), loadLog()]);
 	if (!S) await loadSummary();
 	const rows = S.series;
 	barChart($("cGrow"), rows, [{ key: "newWallets", label: "New wallets", color: "#6aa8ff" }, { key: "opened", label: "Challenges", color: "#ff5f01" }, { key: "demo", label: "Demos", color: "#4a4d55" }], { grouped: true, h: 170 });
@@ -541,6 +549,7 @@ async function loadPath() {
 	const top = Math.max(1, j.funnel[0].people);
 	$("jrF").innerHTML = j.funnel.map((s, i) => { const prev = i ? j.funnel[i - 1].people : 0, lost = prev - s.people; return `<div class="st"><div class="cap"><span>${esc(s.label)}</span><span>${i ? `${pct(s.people / top)}${lost > 0 ? ` · <span class="down">−${n0(lost)}</span>` : ""}` : ""}</span></div><div class="bar" style="width:${Math.max(12, (s.people / top) * 100)}%;opacity:${1 - i * 0.12}">${n0(s.people)}</div></div>`; }).join("");
 	$("jrC").innerHTML = j.cardFunnel[0].people ? j.cardFunnel.map((s) => barRow(esc(s.label), "", s.people, j.cardFunnel[0].people, n0(s.people))).join("") : '<div class="empty">Nobody pressed Pay with card yet</div>';
+	$("jrE").innerHTML = (j.problems || []).map((x) => li(x.kind === "page_error" ? "⚠️" : x.kind === "page_freeze" ? "🧊" : "💥", esc(x.detail), `${esc(x.path)} · ${n0(x.people)} people · ${ago(x.lastAt)} ago`, `${x.times}×`)).join("") || '<div class="empty">None seen</div>';
 	$("jrX").innerHTML = j.failures.length ? j.failures.map((f) => barRow(esc(f.reason), "", f.people, j.failures[0].people, n0(f.people))).join("") : '<div class="empty">No failed payments</div>';
 	$("jrP").innerHTML = `<tr><th>Page</th><th>People</th><th>Time</th><th>Scrolled</th><th>Left here</th></tr>` + (j.pages.map((p) => `<tr><td>${esc(p.path)}</td><td>${n0(p.people)}</td><td>${dur(p.medianSeconds)}</td><td>${p.medianDepth}%</td><td class="${p.exitPct >= 60 ? "down" : "muted"}">${p.exitPct}%</td></tr>`).join("") || '<tr><td colspan="5" class="empty">Nothing yet</td></tr>');
 	const sm = Math.max(1, ...j.stops.map((s) => s.medianSeconds)), cm = Math.max(1, ...j.clicks.map((c) => c.clicks));
@@ -572,9 +581,9 @@ seg("jrRange", (v) => { jrRange = v; loadPath().catch(showErr); });
 if (tg && tg.BackButton) tg.BackButton.onClick(() => go("acc"));
 const asked = /^#trader-([0-9a-f]{8})/.exec(location.hash);
 if (asked) showTrader(asked[1]);
-else go(location.hash === "#traders" ? "acc" : location.hash === "#payouts" ? "pay" : location.hash === "#revenue" ? "rev" : location.hash === "#paths" ? "path" : "over");
+else go(location.hash === "#traders" || location.hash === "#log" ? "acc" : location.hash === "#payouts" ? "pay" : location.hash === "#revenue" ? "rev" : location.hash === "#paths" ? "path" : "over");
 setInterval(() => { if (!document.hidden) { S = null; loaders[tab]().catch(() => {}); } }, 60000);
-setInterval(() => { if (!document.hidden && (tab === "acc" || tab === "trader")) (tab === "acc" ? loadPositions() : loadTrader()).catch(() => {}); }, 15000);
+setInterval(() => { if (!document.hidden && (tab === "acc" || tab === "trader")) (tab === "acc" ? Promise.all([loadPositions(), loadLog()]) : loadTrader()).catch(() => {}); }, 15000);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (S && tab === "rev") renderRev(); if (S && tab === "over") renderOver(); }, 200); });
 </script>
 </body>
