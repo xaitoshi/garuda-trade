@@ -10,6 +10,9 @@ import { sma } from "../lib/trade";
 
 const POSITION_TAG = "chart-pos";
 const PREVIEW_TAG = "drag-preview";
+/** A finger moving up or down scrolls the page, sideways it moves the chart. Otherwise a phone gets stuck on the chart. */
+const CHART_SCROLL = { mouseWheel: true, pressedMouseMove: true, horzTouchDrag: true, vertTouchDrag: false };
+
 
 export interface PriceMark {
   price: number;
@@ -233,7 +236,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     return p === null ? null : Number(Number(p).toPrecision(6));
   };
   const lockChart = () => chart.current?.applyOptions({ handleScroll: false, handleScale: false });
-  const unlockChart = () => chart.current?.applyOptions({ handleScroll: true, handleScale: { mouseWheel: true } });
+  const unlockChart = () => chart.current?.applyOptions({ handleScroll: CHART_SCROLL, handleScale: { mouseWheel: true } });
   const startDrag = (e: React.PointerEvent, o: ChartOrder) => {
     if (!onMoveOrder || (e.target as HTMLElement).closest("button")) return;
     e.preventDefault();
@@ -306,6 +309,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
         rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.06, bottom: 0.22 } },
         timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false },
         crosshair: { mode: CrosshairMode.Normal, vertLine: { color: "#ffffff30", labelBackgroundColor: "#2a2c32" }, horzLine: { color: "#ffffff30", labelBackgroundColor: "#2a2c32" } },
+        handleScroll: CHART_SCROLL,
         handleScale: { mouseWheel: true },
         localization: { locale: "en-US" },
       });

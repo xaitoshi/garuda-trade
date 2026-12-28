@@ -43,6 +43,7 @@ import { PageviewTracker } from "./components/PageviewTracker";
 import { JourneyTracker } from "./components/JourneyTracker";
 import { EmailPrompt } from "./components/EmailPrompt";
 import { SignInDialog } from "./components/SignInDialog";
+import { BackLink } from "./components/BackLink";
 
 function WalletRoot({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
@@ -92,6 +93,7 @@ function Shell() {
       <SignInDialog />
       {!bare && !mini && <ReferralCapture />}
       {!bare && !mini && <TopBar landing={landing} />}
+      {!bare && !mini && <BackLink />}
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/challenges/rules" element={<ChallengeRules />} />

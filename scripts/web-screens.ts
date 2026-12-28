@@ -131,7 +131,9 @@ try {
   await page.getByTestId("pick-squire").click();
   await page.getByTestId("pay-panel").waitFor();
   await page.getByTestId("knight-name").fill("Sir Pudding");
+  await page.getByTestId("ck-next").click();
   await page.getByTestId("agree").check({ force: true });
+  await page.getByTestId("ck-next").click();
   await shot("02b-checkout", { full: true });
   await page.getByTestId("pay-btn").click();
   await page.getByTestId("enter-battle").waitFor({ timeout: 30_000 });

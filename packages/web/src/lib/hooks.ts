@@ -9,6 +9,8 @@ export interface Polled<T> {
   set: (v: T) => void;
 }
 
+const FIRST_RETRY_MS = 5_000;
+
 /** Run `fn` now and every `ms`; pauses while the tab is hidden. `key` restarts it. */
 export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabled = true): Polled<T> {
   const [data, setData] = useState<T>();
@@ -21,12 +23,15 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabl
   // skipped while this run's previous request is still open, so a slow API never piles requests up.
   const gen = useRef(0);
   const inFlight = useRef(false);
+  // Nothing loaded yet for this key: a failed first request is tried again soon instead of after a whole interval.
+  const loaded = useRef(false);
 
   const run = useCallback(async (g: number) => {
     inFlight.current = true;
     try {
       const v = await fnRef.current();
       if (alive.current && g === gen.current) {
+        loaded.current = true;
         setData(v);
         setError(undefined);
       }
@@ -47,6 +52,7 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabl
     alive.current = true;
     const g = ++gen.current;
     inFlight.current = false;
+    loaded.current = false;
     if (!enabled) {
       setLoading(false);
       return () => void (alive.current = false);
@@ -56,9 +62,14 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabl
     const t = setInterval(() => {
       if (document.visibilityState !== "hidden" && !inFlight.current) void run(g);
     }, ms);
+    const first = setInterval(() => {
+      if (loaded.current || ms <= FIRST_RETRY_MS) clearInterval(first);
+      else if (document.visibilityState !== "hidden" && !inFlight.current) void run(g);
+    }, FIRST_RETRY_MS);
     return () => {
       alive.current = false;
       clearInterval(t);
+      clearInterval(first);
     };
   }, [ms, key, enabled, run]);
 
