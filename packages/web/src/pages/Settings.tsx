@@ -4,7 +4,6 @@ import { useWallet } from "@solana/wallet-adapter-react";
 import bs58 from "bs58";
 import { api, errorText, type SandboxAccount } from "../lib/api";
 import { tierDisplayName } from "../lib/knight";
-import { usePrivyState } from "../lib/privyState";
 import { useSession } from "../lib/session";
 import type { ChallengeState } from "../lib/types";
 import { ChartStyleToggle } from "../components/ChartStyleToggle";
@@ -48,33 +47,8 @@ function SettingsBody() {
         <h2>Chart style</h2>
         <ChartStyleToggle />
       </section>
-      <WalletSection />
       <Developer />
     </main>
-  );
-}
-
-function WalletSection() {
-  const { wallet, via } = useSession();
-  const privy = usePrivyState();
-  const [copied, setCopied] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
-  if (!wallet) return null;
-  const embedded = via === "privy" && privy.wallets.some((w) => w.address === wallet && w.embedded);
-  const copy = () => navigator.clipboard.writeText(wallet).then(() => { setCopied(true); window.setTimeout(() => setCopied(false), 1600); }, () => setErr("Copy was blocked by the browser. Select the address and copy it."));
-  return (
-    <section className="panel set" data-testid="account-wallet">
-      <h2>Wallet</h2>
-      <p className="mute">{embedded ? "We made this Solana wallet for you. Payouts and spare USDC are kept here. Export the key to use it in Phantom." : "Your payouts arrive in this wallet."}</p>
-      <code className="acct-link" data-testid="wallet-address">{wallet}</code>
-      <div className="acct-actions">
-        <button className="btn btn-ghost btn-sm" type="button" onClick={() => void copy()} data-testid="copy-address">{copied ? "Copied" : "Copy address"}</button>
-        {embedded && privy.exportWallet && (
-          <button className="btn btn-ghost btn-sm" type="button" onClick={() => void privy.exportWallet!(wallet).catch((e) => setErr(errorText(e)))} data-testid="export-wallet">Export key</button>
-        )}
-      </div>
-      {err && <p className="dn">{err}</p>}
-    </section>
   );
 }
 

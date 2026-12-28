@@ -3,7 +3,9 @@ import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { tierDisplayName } from "../lib/knight";
+import { usd } from "../lib/format";
 import { useSession } from "../lib/session";
+import { useUsdcBalance } from "../lib/wallet";
 import type { ChallengeState } from "../lib/types";
 
 /** Pages the phone's bottom bar has no room for. Hidden on wide screens, where the top nav has them. */
@@ -11,7 +13,8 @@ const PHONE_LINKS = [["/social", "Social"], ["/sandbox", "Sandbox"], ["/competit
 
 /** A short menu. On phones it leaves out what the bottom bar already has. Everything with controls lives on its own page: /settings, /invite, /barracks, /payouts. */
 export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const { signOut } = useSession();
+  const { signOut, wallet } = useSession();
+  const balance = useUsdcBalance(open ? wallet : null);
   const [accounts, setAccounts] = useState<ChallengeState[]>([]);
 
   useEffect(() => {
@@ -55,6 +58,7 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
             {item("/barracks", "My accounts", accounts.length ? String(accounts.length) : undefined)}
             {item("/payouts", "Payouts")}
           </div>
+          {item("/wallet", "Wallet", balance.usd === undefined ? undefined : `${usd(balance.usd, 2)} USDC`)}
           {item("/invite", "Invite friends")}
           {item("/settings", "Settings")}
         </nav>

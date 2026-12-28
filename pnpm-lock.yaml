@@ -195,6 +195,9 @@ importers:
       '@garuda/rules':
         specifier: workspace:*
         version: link:../rules
+      '@paulmillr/qr':
+        specifier: 0.2.1
+        version: 0.2.1
       '@privy-io/react-auth':
         specifier: ^3.51.1
         version: 3.51.1(cefd501d434c69977cb39fe70b86c3ad)

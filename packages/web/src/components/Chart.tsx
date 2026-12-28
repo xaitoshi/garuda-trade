@@ -113,6 +113,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   const candlesRef = useRef(candles);
   candlesRef.current = candles;
   const themeRef = useRef(theme);
+  const drawn = useRef<{ candles: Candle[]; resetKey: unknown; chartEpoch: number } | null>(null);
   themeRef.current = theme;
   const markRef = useRef(mark);
   markRef.current = mark;
@@ -392,14 +393,25 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     const grew = fitted.current === resetKey && first.current !== null && candles[0]!.time < first.current;
     const view = grew ? ts?.getVisibleRange() : null;
     first.current = candles[0]!.time;
-    cs.current.setData(candles.map((k) => ({ time: t(k.time), open: k.open, high: k.high, low: k.low, close: k.close })));
     const hideVol = themeRef.current !== "default";
+    // A price tick only moves the last bar. Redrawing every bar for it made the chart twitch.
+    const was = drawn.current;
+    drawn.current = { candles, resetKey, chartEpoch };
+    const n = candles.length;
+    if (was && was.resetKey === resetKey && was.chartEpoch === chartEpoch && fitted.current === resetKey && onlyLastBarMoved(was.candles, candles)) {
+      const k = candles[n - 1]!;
+      cs.current.update({ time: t(k.time), open: k.open, high: k.high, low: k.low, close: k.close });
+      vol.current.update({ time: t(k.time), value: k.volume, color: hideVol ? "rgba(0,0,0,0)" : k.close >= k.open ? "rgba(60,227,98,.28)" : "rgba(255,73,83,.28)" });
+      const avg = sma(candles.slice(-10), 10)[0];
+      if (avg) ma.current.update({ time: t(avg.time), value: avg.value });
+      return;
+    }
+    cs.current.setData(candles.map((k) => ({ time: t(k.time), open: k.open, high: k.high, low: k.low, close: k.close })));
     vol.current.setData(candles.map((k) => ({ time: t(k.time), value: k.volume, color: hideVol ? "rgba(0,0,0,0)" : k.close >= k.open ? "rgba(60,227,98,.28)" : "rgba(255,73,83,.28)" })));
     ma.current.setData(sma(candles, 10).map((p) => ({ time: t(p.time), value: p.value })));
     if (host.current) host.current.dataset.candles = String(candles.length);
     if (fitted.current !== resetKey) {
       // open on the latest ~120 bars, with the rest to scroll back into
-      const n = candles.length;
       if (n > 130) ts?.setVisibleLogicalRange({ from: n - 120, to: n + 2 });
       else ts?.fitContent();
       fitted.current = resetKey;
@@ -429,7 +441,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       hoverRef.current = null;
       setAsciiHover(null);
     }
-  }, [theme, chartEpoch, candles]);
+  }, [theme, chartEpoch]);
 
   const armButton = (spec: Omit<ArmDrag, "kind" | "pointer" | "startY" | "price" | "moved">, testId: string) => (
     <button
@@ -579,6 +591,17 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
 }
 
 const CLEAR = "rgba(0,0,0,0)";
+
+/** Same bars as before except for the newest one. */
+export function onlyLastBarMoved(a: Candle[], b: Candle[]): boolean {
+  if (a.length !== b.length || !b.length) return false;
+  if (a[a.length - 1]!.time !== b[b.length - 1]!.time) return false;
+  for (let i = 0; i < b.length - 1; i++) {
+    const x = a[i]!, y = b[i]!;
+    if (x !== y && (x.time !== y.time || x.open !== y.open || x.high !== y.high || x.low !== y.low || x.close !== y.close || x.volume !== y.volume)) return false;
+  }
+  return true;
+}
 
 function applyChartTheme(
   theme: ChartTheme,

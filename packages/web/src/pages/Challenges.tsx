@@ -13,6 +13,8 @@ import { CARD_SANDBOX } from "../lib/config";
 import { journeyStep } from "../lib/journey";
 import { cardFundAmountUsd, cardFundNote, isFundingCancel, quoteExpired, waitForUsdc } from "../lib/cardFund";
 import { assertCanFinishCheckout, isMainnet, mainnetConnection, readUsdcBalance, sponsorMode } from "../lib/pay";
+import { useUsdcBalance } from "../lib/wallet";
+import { Deposit } from "../components/Deposit";
 import { usePrivyState } from "../lib/privyState";
 import { eligibilityFor } from "../lib/eligibility";
 import { artKey, levelName, levelOfTier, randomKnightName, type ArtKey } from "../lib/knight";
@@ -753,6 +755,10 @@ function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAg
   const feeCovered = sponsorMode({ signer: paySigner, sponsor: health?.checkoutFeeSponsor }) !== null;
   // The card buys real USDC on mainnet, so it is never offered on a devnet checkout. Privy runs it, so it needs a Privy sign-in.
   const showCard = Boolean(chosen) && !codeApplied && signedIn && privy.authenticated && (Boolean(mainnet) || health?.chain === "stub");
+  // What the wallet holds, on the Pay step only. Short of USDC: show where to send it, and the button wakes up when it lands.
+  const checksBalance = Boolean(mainnet) && health?.chain !== "stub" && signedIn && !codeApplied && !done && step === 2;
+  const balance = useUsdcBalance(checksBalance ? address : null);
+  const missing = checksBalance && balance.usd !== undefined ? Math.max(0, Math.round((fee - balance.usd) * 100) / 100) : 0;
   const [cardBusy, setCardBusy] = useState(false);
   const [cardNote, setCardNote] = useState<string | null>(null);
   const cardAbort = useRef<AbortController | null>(null);
@@ -878,9 +884,16 @@ function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAg
                   <><p className="mute">Sign in first. Your order stays here.</p><WalletButton /></>
                 ) : (
                   <>
+          {balance.usd !== undefined && <div className="line" data-testid="pay-balance"><span>In your wallet</span><b>{usd(balance.usd, 2)} USDC</b></div>}
+          {missing > 0 && !buy.busy && !cardBusy && (
+            <>
+              <p className="ck-short" data-testid="pay-short">Add <b>{usd(missing, 2)}</b> to pay. This window sees it arrive.</p>
+              {address && <Deposit address={address} />}
+            </>
+          )}
           <div className="pay-actions">
-            <button className={`btn btn-fire${confirming ? " is-confirming" : ""}`} style={{ width: "100%" }} disabled={!can || cardBusy} onClick={onPay} data-testid="pay-btn" aria-busy={confirming || undefined}>
-              {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : code.busy ? code.busyText ?? "Claiming..." : buy.busy && !cardBusy ? STEP_TEXT[buy.step] : done ? (paid?.code ? "Claimed" : "Paid") : codeApplied ? "Claim free Squire" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
+            <button className={`btn btn-fire${confirming ? " is-confirming" : ""}`} style={{ width: "100%" }} disabled={!can || cardBusy || (missing > 0 && !buy.busy)} onClick={onPay} data-testid="pay-btn" aria-busy={confirming || undefined}>
+              {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : code.busy ? code.busyText ?? "Claiming..." : buy.busy && !cardBusy ? STEP_TEXT[buy.step] : done ? (paid?.code ? "Claimed" : "Paid") : codeApplied ? "Claim free Squire" : missing > 0 ? "Waiting for USDC" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
             </button>
             {showCard && (
               <button type="button" className="btn btn-ghost" style={{ width: "100%" }} disabled={!can || cardBusy} onClick={() => void payWithCard()} data-testid="pay-card-btn">

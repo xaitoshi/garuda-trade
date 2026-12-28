@@ -455,6 +455,6 @@ svg text,svg text.mono,svg text.ax{font-family:Inter,sans-serif}
   :root .sk-term{grid-template-columns:1fr}
   :root .sk-ticket{display:none}
   :root .sk-stats{border:0;padding-left:0}
-  :root .sk-chart{height:clamp(240px,40dvh,360px)}
+  :root .sk-chart{height:clamp(240px,40svh,360px)}
   :root .sk-strip{gap:12px;padding:12px}
 }
