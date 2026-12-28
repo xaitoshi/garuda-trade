@@ -85,7 +85,7 @@
 @media(max-width:480px){:root main.pg-terminal:not(.is-desk) .ch-h .mkt-stats{display:none}}
 /* a narrow window: the same three columns, only slimmer; the icon hides the book */
 @media(min-width:821px) and (max-width:1180px){
-  :root main.pg-terminal:not(.is-desk) .t-grid{grid-template-columns:minmax(0,1fr) 184px 256px;grid-template-rows:minmax(0,1fr)}
+  :root main.pg-terminal:not(.is-desk) .t-grid{grid-template-columns:minmax(0,1fr) 200px 256px;grid-template-rows:minmax(0,1fr)}
   :root main.pg-terminal:not(.is-desk) .t-grid.book-collapsed{grid-template-columns:minmax(0,1fr) 256px}
   :root main.pg-terminal:not(.is-desk) .t-grid>*{grid-row:1;min-width:0}
   :root main.pg-terminal .bookp :is(.bk-hd,.bk-row,.bk-tr){padding-left:8px;padding-right:8px;font-size:11px}
