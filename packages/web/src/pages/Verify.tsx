@@ -1,3 +1,4 @@
+import { ListLoading } from "../components/Skeleton";
 import { API_URL } from "../lib/config";
 import { api, errorText } from "../lib/api";
 import { usePoll } from "../lib/hooks";
@@ -25,7 +26,7 @@ export function Verify() {
       <h1 className="pt">All payouts</h1>
       <p className="mute">Every payout we have made, with its transaction, and the exact rules the trading engine uses.</p>
       {err && <p className="dn">{err}</p>}
-      {!doc && !err && <p className="mute">Loading…</p>}
+      {!doc && !err && <ListLoading n={4} />}
       {doc && (
         <div className="verify-grid">
           <section className="panel" style={{ padding: 18 }}>

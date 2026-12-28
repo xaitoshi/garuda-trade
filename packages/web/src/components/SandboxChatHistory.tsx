@@ -1,3 +1,4 @@
+import { useSession } from "../lib/session";
 import { useEffect, useState } from "react";
 import { dayLabel } from "../lib/format";
 
@@ -29,6 +30,7 @@ function SideChevron({ direction }: { direction: "left" | "right" }) {
 }
 
 export function SandboxChatHistory({ signedIn, onSignIn, items, activeId, onNew, onOpen, onRename, onDelete }: Props) {
+  const { restoring } = useSession();
   const [narrow, setNarrow] = useState(false);
   const [open, setOpen] = useState(true);
   const [editing, setEditing] = useState<string | null>(null);
@@ -75,7 +77,8 @@ export function SandboxChatHistory({ signedIn, onSignIn, items, activeId, onNew,
         {open && (
           <div className="sand-hist-list">
             <button className="btn btn-ghost btn-sm sand-new-chat" type="button" onClick={onNew} data-testid="new-chat">+ New chat</button>
-            {!signedIn && (
+            {restoring && <p className="mute sand-hist-empty">Loading…</p>}
+            {!signedIn && !restoring && (
               <div className="sand-hist-empty">
                 <p>Sign in to see your backtest chats.</p>
                 <button className="btn btn-ghost btn-sm" type="button" onClick={onSignIn}>Sign in</button>

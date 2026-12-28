@@ -2,13 +2,15 @@ import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useSession } from "../lib/session";
 import { KnightImg } from "./Art";
+import { PageSkeleton } from "./Skeleton";
 import { WalletButton } from "./TopBar";
 
 /** Children render once a wallet is connected and signed in; otherwise a short prompt in the app's style. */
-export function Gate({ children, title, note }: { children: ReactNode; title?: string; note?: string }) {
-  const { connected, signedIn, signingIn, signIn, error, offline, privyEnabled, browserWallet } = useSession();
+export function Gate({ children, title, note, loading }: { children: ReactNode; title?: string; note?: string; loading?: ReactNode }) {
+  const { connected, signedIn, restoring, signingIn, signIn, error, offline, privyEnabled, browserWallet } = useSession();
   if (offline) return <Notice title="The Garuda API is not reachable" note="Start the API (pnpm dev) or the stub server (pnpm web:stub), then reload." />;
   if (connected && signedIn) return <>{children}</>;
+  if (restoring) return <>{loading ?? <PageSkeleton kind="cards" />}</>;
   return (
     <main>
       <div className="panel gate dots">

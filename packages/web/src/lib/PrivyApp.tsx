@@ -1,6 +1,7 @@
 import { Component, Suspense, lazy, useEffect, useState, type ReactNode } from "react";
 import { PRIVY_APP_ID, PRIVY_PREVIEW } from "./config";
 import { api } from "./api";
+import { Logo } from "../components/Art";
 import { INACTIVE_PRIVY, PrivyCtx, type PrivyState } from "./privyState";
 
 const Boundary = lazy(() => import("./PrivyBoundary"));
@@ -51,7 +52,7 @@ export function PrivyApp({ children }: { children: ReactNode }) {
   if (!appId) return PRIVY_PREVIEW ? <PrivyCtx.Provider value={PREVIEW}>{children}</PrivyCtx.Provider> : <>{children}</>;
   return (
     <Fallback>
-      <Suspense fallback={null}>
+      <Suspense fallback={<div className="boot" role="status" aria-label="Loading"><Logo /></div>}>
         <Boundary appId={appId}>{children}</Boundary>
       </Suspense>
     </Fallback>

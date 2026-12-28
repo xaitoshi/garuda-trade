@@ -1,3 +1,4 @@
+import { useSession } from "../lib/session";
 import { useEffect, useState } from "react";
 import { api, ApiError, type BacktestListItem } from "../lib/api";
 import { dayLabel, usdSigned } from "../lib/format";
@@ -20,6 +21,7 @@ function SideChevron({ direction }: { direction: "left" | "right" }) {
 }
 
 export function SandboxHistory({ signedIn, onSignIn, revision, activeId, onOpen }: Props) {
+  const { restoring } = useSession();
   const [items, setItems] = useState<BacktestListItem[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [narrow, setNarrow] = useState(false);
@@ -38,7 +40,7 @@ export function SandboxHistory({ signedIn, onSignIn, revision, activeId, onOpen 
 
   useEffect(() => {
     if (!signedIn) {
-      setItems([]);
+      setItems(null);
       setErr(null);
       return;
     }
@@ -86,7 +88,8 @@ export function SandboxHistory({ signedIn, onSignIn, revision, activeId, onOpen 
         </header>
         {open && (
           <div className="sand-hist-list">
-            {!signedIn && (
+            {restoring && <p className="mute sand-hist-empty">Loading…</p>}
+            {!signedIn && !restoring && (
               <div className="sand-hist-empty">
                 <p>Sign in to see your backtests.</p>
                 <button className="btn btn-ghost btn-sm" type="button" onClick={onSignIn}>Sign in</button>

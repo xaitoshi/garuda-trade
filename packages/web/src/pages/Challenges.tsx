@@ -30,7 +30,7 @@ import { Icon, type IconName } from "../components/Icon";
 import { Check, KnightImg, Lock, Logo } from "../components/Art";
 import { CheckoutTransition, ConfirmDots } from "../components/CheckoutTransition";
 import { WalletButton } from "../components/TopBar";
-import { PageSkeleton } from "../components/Skeleton";
+import { PageSkeleton, SkRows } from "../components/Skeleton";
 import { DotStar } from "../components/DotStar";
 import { earnFor, formatPoints, pointsUsdText, previewPoints, usePoints } from "../lib/points";
 
@@ -771,7 +771,7 @@ function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAg
   const lockAll = done || buy.busy || code.busy;
   const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done && !code.busy;
   const confirming = showConfirmingSpinner(buy.step, done, revealed);
-  const { health, paySigner } = useSession();
+  const { health, paySigner, restoring } = useSession();
   const privy = usePrivyState();
   const { connection } = useConnection();
   const feeCovered = sponsorMode({ signer: paySigner, sponsor: health?.checkoutFeeSponsor }) !== null;
@@ -902,7 +902,7 @@ function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAg
               </>}
               {step === 2 && <>
                 <h2>{codeApplied ? "Claim your Squire" : `Pay ${usd(fee, fee % 1 ? 2 : 0)}`}</h2>
-                {!signedIn ? (
+                {!signedIn && restoring ? <SkRows n={3} /> : !signedIn ? (
                   <><p className="mute">Sign in first. Your order stays here.</p><WalletButton /></>
                 ) : (
                   <>

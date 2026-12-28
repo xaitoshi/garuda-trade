@@ -80,3 +80,12 @@ export function PageSkeleton({ kind, note }: { kind: "terminal" | "cards"; note?
     </main>
   );
 }
+
+/** Placeholder rows for a list or table that is still loading. */
+export const ListLoading = ({ n = 6 }: { n?: number }) => (
+  <div className="sk-list" role="status" aria-label="Loading" data-testid="list-loading">
+    {Array.from({ length: n }, (_, i) => (
+      <div key={i}><Sk w={36} h={36} r={10} /><Sk w={`${26 + ((i * 13) % 22)}%`} h={14} /><Sk w={64} h={14} style={{ marginLeft: "auto" }} /></div>
+    ))}
+  </div>
+);

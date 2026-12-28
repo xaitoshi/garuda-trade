@@ -42,7 +42,7 @@ export function Terminal({ desk = false }: { desk?: boolean } = {}) {
   const { id } = useParams();
   const inner = id ? <TerminalView id={id} desk={desk} /> : <Pick desk={desk} />;
   if (desk) return inner;
-  return <Gate note="Your wallet opens your challenge accounts. Sign in to trade.">{inner}</Gate>;
+  return <Gate note="Your wallet opens your challenge accounts. Sign in to trade." loading={<PageSkeleton kind="terminal" />}>{inner}</Gate>;
 }
 
 /** /terminal with no id: jump to the latest live challenge, or offer to start one. */
@@ -54,8 +54,8 @@ function Pick({ desk = false }: { desk?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  if (list.loading) return <PageSkeleton kind="terminal" />;
-  const all = list.data ?? [];
+  if (!list.data) return <PageSkeleton kind="terminal" note={list.error ? "This is slow, trying again..." : undefined} />;
+  const all = list.data;
   const live = all.filter((c) => c.status === "active" && c.lifecycle === "active").sort((a, b) => b.lastActivityAt - a.lastActivityAt);
   const target = live[0] ?? [...all].sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
   if (!desk && target) return <Navigate replace to={`/terminal/${target.id}`} />;

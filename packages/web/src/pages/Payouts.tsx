@@ -12,7 +12,7 @@ import { Sk, SkRows } from "../components/Skeleton";
 
 export function Payouts() {
   return (
-    <Gate note="Payouts are tied to your funded accounts. Sign in to see them.">
+    <Gate note="Payouts are tied to your funded accounts. Sign in to see them." loading={<PayoutsWait />}>
       <PayoutsView />
     </Gate>
   );
@@ -20,6 +20,16 @@ export function Payouts() {
 
 const newKey = (): string => `web-payout-${typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
 const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+
+/** Same heading and card as the page itself, so nothing moves when the answer comes. */
+function PayoutsWait({ slow = false }: { slow?: boolean }) {
+  return (
+    <main className="pg-payouts" data-testid="payouts-loading" aria-busy="true">
+      <h1 className="pt">My payouts</h1>
+      <section className="panel set pay-how pay-wait"><SkRows n={5} />{slow && <p className="mute">This is slow, trying again...</p>}</section>
+    </main>
+  );
+}
 
 function PayoutsView() {
   const { rules, wallet } = useSession();
@@ -30,9 +40,9 @@ function PayoutsView() {
   const q = quote.data;
   const all = history.data ?? [];
   // first load: placeholders, never "you have no funded account" or $0 before the answer is in
-  const pending = list.data === undefined && list.loading;
+  const pending = list.data === undefined;
   const quotePending = Boolean(funded) && q === undefined && quote.loading;
-  const histPending = history.data === undefined && history.loading;
+  const histPending = history.data === undefined;
   const live = funded ? openPayout(all, funded.id) : undefined;
   const split = q?.split ?? rules?.payouts?.split ?? rules?.common.profitSplit ?? 0.8;
   const min = q?.minUsd ?? rules?.payouts?.minUsd ?? rules?.common.minPayoutUsd ?? 20;
@@ -68,12 +78,7 @@ function PayoutsView() {
 
   // Until it is known which of the two pages this is, only the heading and an empty card in their final place.
   if (pending || histPending) {
-    return (
-      <main className="pg-payouts" data-testid="payouts-loading" aria-busy="true">
-        <h1 className="pt">My payouts</h1>
-        <section className="panel set pay-how pay-wait" />
-      </main>
-    );
+    return <PayoutsWait slow={Boolean(list.error || history.error)} />;
   }
   if (list.data && !funded && all.length === 0) {
     const challenge = list.data.find((c) => c.status === "active" && !c.demo);

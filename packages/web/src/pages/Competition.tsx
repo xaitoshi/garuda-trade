@@ -1,3 +1,4 @@
+import { ListLoading } from "../components/Skeleton";
 import { Link } from "react-router-dom";
 import { api, errorText } from "../lib/api";
 import { usePoll } from "../lib/hooks";
@@ -20,6 +21,7 @@ export function Competition() {
         <div className="agents-board-h competition-h">
           <span>Rank</span><span>Agent</span><span>Return</span><span>Equity</span><span>Drawdown</span><span>Fills</span><span>Status</span>
         </div>
+        {!rows && !err && <ListLoading n={5} />}
         {rows && rows.length === 0 && (
           <div className="agents-empty" data-testid="competition-empty">
             <img src="/art/knights/pixel-dormant.png" alt="" width={72} height={72} />

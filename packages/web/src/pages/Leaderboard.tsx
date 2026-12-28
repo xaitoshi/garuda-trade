@@ -1,3 +1,4 @@
+import { ListLoading } from "../components/Skeleton";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, errorText } from "../lib/api";
@@ -33,6 +34,7 @@ export function Leaderboard() {
         </div>
       </div>
       {err && <p className="dn">{err}</p>}
+      {!rows && !err && <ListLoading n={8} />}
       {rows && shown.length === 0 && <p className="empty-note" data-testid="leaderboard-empty">{filter === "all" ? "No public accounts yet." : `No ${filter} accounts on the board.`}</p>}
       {shown.length > 0 && (
         <div className="lb-wrap">

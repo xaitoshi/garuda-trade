@@ -62,6 +62,7 @@ function useMe() {
 
 function SignInButton({ label = "Sign in" }: { label?: string }) {
   const s = useSession();
+  if (s.restoring) return null;
   return (
     <button className="so-btn so-btn-dark" onClick={() => (s.privyEnabled ? s.openSignIn() : void s.signIn())} disabled={s.signingIn}>
       {s.signingIn ? "Signing in…" : label}
@@ -638,7 +639,7 @@ function SocialShell({ theme, me, children, testId }: { theme: "light" | "dark";
 // ---------------------------------------------------------------- pages
 
 export function SocialFeed() {
-  const { signedIn } = useSession();
+  const { signedIn, restoring } = useSession();
   const { me, reload } = useMe();
   const [params, setParams] = useSearchParams();
   const rawAttach = params.get("attach");
@@ -714,7 +715,8 @@ export function SocialFeed() {
         {rawAttach && !prefill && <div className="so-prefill-hint so-err">That share link is not valid.</div>}
         {state === "loading" && <div className="so-empty">Loading…</div>}
         {state === "error" && <div className="so-empty">The feed did not load. <button className="so-link" onClick={() => load(tab)}>Retry</button></div>}
-        {state === "signin" && <div className="so-empty">Sign in to see people you follow. <SignInButton /></div>}
+        {state === "signin" && restoring && <div className="so-empty">Loading…</div>}
+        {state === "signin" && !restoring && <div className="so-empty">Sign in to see people you follow. <SignInButton /></div>}
         {state === "ok" && (
           <PostList
             items={items}
@@ -930,7 +932,7 @@ export function SocialPost() {
 const NOTICE_TEXT: Record<Notice["kind"], string> = { follow: "followed you", like: "liked your post", reply: "replied to your post", repost: "reposted your post", mention: "mentioned you" };
 
 export function SocialNotifications() {
-  const { signedIn } = useSession();
+  const { signedIn, restoring } = useSession();
   const { me, reload } = useMe();
   const [items, setItems] = useState<Notice[] | null>(null);
   useEffect(() => {
@@ -943,7 +945,8 @@ export function SocialNotifications() {
   return (
     <SocialShell theme="dark" me={me}>
         <header className="so-top"><span className="so-brand">Notifications</span><span /></header>
-        {!signedIn && <div className="so-empty">Sign in to see notifications. <SignInButton /></div>}
+        {restoring && <div className="so-empty">Loading…</div>}
+        {!signedIn && !restoring && <div className="so-empty">Sign in to see notifications. <SignInButton /></div>}
         {signedIn && items === null && <div className="so-empty">Loading…</div>}
         {items && items.length === 0 && <div className="so-empty">Nothing yet.</div>}
         {items?.map((n) => (

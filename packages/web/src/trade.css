@@ -88,3 +88,38 @@
   :root main.pg-terminal:not(.is-desk) .t-grid,:root main.pg-terminal:not(.is-desk) .t-grid.book-collapsed{grid-template-columns:minmax(0,1fr) 288px;grid-template-rows:minmax(0,1fr)}
   :root main.pg-terminal:not(.is-desk) .t-grid>.bookp,:root main.pg-terminal:not(.is-desk) .ch-ic button[aria-label="Order book"]{display:none}
 }
+
+/*
+ * One look for every switch inside a page (the menus keep their boxes): plain words, the current one is white with three dots under it. No pill behind
+ * the word and no box around the row. Buy / Sell keeps its colour: it says which way the order goes.
+ */
+:root:root:root :is(.seg2,.mkt-groups){gap:22px;padding:0;border:0;border-radius:0;background:none}
+:root:root:root .seg2::before{content:none}
+:root:root:root .seg2 button{padding:8px 0 13px;border-radius:0;background:none;box-shadow:none}
+:root:root:root .seg2 button.on{color:#f4f4f5}
+:root:root:root .close-tabs{gap:0}
+
+:root:root :is(.agents-toggle button,.sand-mode button,.size-unit button,.so-tabs button){position:relative}
+:root:root .agents-toggle{gap:22px;padding:0;border:0;background:none}
+:root:root .agents-toggle button{padding:8px 0 13px;border-radius:0}
+:root:root .agents-toggle button.on{background:none}
+:root:root .pg-sandbox .sand-mode button{padding-bottom:12px}
+:root:root main .size-unit{border:0;background:none}
+:root:root main .size-unit button.on{background:none;box-shadow:none;color:#f4f4f5}
+:root:root .so-tabs button.on{border-bottom-color:transparent}
+:root:root main.pg-terminal .ch-ic button.on{background:none}
+:root:root :is(.agents-toggle button,.sand-mode button,.size-unit button,.so-tabs button).on::after{
+  content:"";position:absolute;left:50%;bottom:3px;width:2px;height:2px;margin-left:-1px;border-radius:50%;
+  background:var(--fire);box-shadow:-4px 0 var(--fire),4px 0 var(--fire);pointer-events:none}
+:root .pg-leaderboard .empty-note{padding-left:0;padding-right:0;text-align:left}
+
+/* waiting: shapes in the place of what is coming */
+.boot{min-height:100dvh;display:grid;place-items:center}
+.boot svg,.boot img{width:44px;height:44px;animation:boot 1.2s ease-in-out infinite alternate}
+@keyframes boot{from{opacity:.25}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.boot svg,.boot img{animation:none}}
+.sk-list>div{display:flex;align-items:center;gap:12px;min-height:56px;border-bottom:1px solid #ffffff0d}
+:root:root:root .ci-side-toggle{background:none}
+:root:root:root .ci-side-toggle button{position:relative}
+:root:root:root .ci-side-toggle button.on{background:none;box-shadow:none;color:#f4f4f5}
+:root:root:root .ci-side-toggle button.on::after{content:"";position:absolute;left:50%;bottom:5px;width:2px;height:2px;margin-left:-1px;border-radius:50%;background:var(--fire);box-shadow:-4px 0 var(--fire),4px 0 var(--fire)}

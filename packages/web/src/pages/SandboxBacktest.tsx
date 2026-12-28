@@ -26,7 +26,7 @@ function dayStart(daysAgo: number): number {
 }
 
 export function SandboxBacktest() {
-  const { signedIn, signIn, wallet } = useSession();
+  const { signedIn, restoring, signIn, wallet } = useSession();
   const [markets, setMarkets] = useState<string[]>(["EURUSD", "GBPUSD", "USDJPY", "BTC", "ETH", "SOL"]);
   const [symbol, setSymbol] = useState("EURUSD");
   const [tf, setTf] = useState<(typeof TFS)[number]>("1h");
@@ -68,7 +68,7 @@ export function SandboxBacktest() {
   const refreshChats = useCallback(async () => {
     const local = loadLocalChats(wallet).map((c) => ({ id: c.id, title: c.title, updatedAt: c.updatedAt, createdAt: c.createdAt, preview: c.messages.filter((m) => m.role === "assistant").at(-1)?.content.slice(0, 80) }));
     if (!signedIn) {
-      setChats([]);
+      setChats(null);
       return;
     }
     try {
@@ -308,7 +308,7 @@ export function SandboxBacktest() {
                 </label>
               )}
               <button className="btn btn-fire" type="button" disabled={busy} onClick={() => void run()} data-testid="sandbox-run">{busy ? "Running" : "Run backtest"}</button>
-              {!signedIn && <button className="btn btn-ghost" type="button" onClick={() => void signIn()}>Sign in</button>}
+              {!signedIn && !restoring && <button className="btn btn-ghost" type="button" onClick={() => void signIn()}>Sign in</button>}
             </div>
           )}
           {err && <p className="dn" data-testid="sandbox-error">{err}</p>}

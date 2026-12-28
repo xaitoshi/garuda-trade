@@ -8,6 +8,7 @@ import { SECTIONS, pageOf } from "../lib/nav";
 import { Logo } from "./Art";
 import { AccountMenu } from "./AccountMenu";
 import { PointsChip } from "./PointsChip";
+import { Sk } from "./Skeleton";
 
 /** Logo-only header. /early now uses a centered logo link instead. */
 export function BareTopBar() {
@@ -52,9 +53,10 @@ export function TopBar({ landing }: { landing: boolean }) {
 
 /** One header control. Signed in, it is the wallet pill and it opens Account. Signed out, it is Sign in (Privy) or Connect wallet. */
 function HeaderAccount() {
-  const { signedIn, wallet, via } = useSession();
+  const { signedIn, restoring, wallet, via } = useSession();
   const privy = usePrivyState();
   const [open, setOpen] = useState(false);
+  if (restoring) return <Sk w={112} h={40} r={999} />;
   if (!signedIn) return <WalletButton />;
   const embedded = via === "privy" && privy.wallets.some((w) => w.address === wallet && w.embedded);
   // Someone who came with Google or email knows their name, not a wallet we made for them.

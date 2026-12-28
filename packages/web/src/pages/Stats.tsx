@@ -1,3 +1,4 @@
+import { ListLoading } from "../components/Skeleton";
 import { api, errorText } from "../lib/api";
 import { usePoll } from "../lib/hooks";
 
@@ -10,7 +11,7 @@ export function Stats() {
     <main className="pg-stats" data-testid="stats">
       <h1 className="pt">Stats</h1>
       {err && <p className="dn">{err}</p>}
-      {!row && !err && <p className="mute">Loading…</p>}
+      {!row && !err && <ListLoading n={4} />}
       {row && (
         <>
           <div className="admin-stats">

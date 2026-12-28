@@ -36,7 +36,7 @@ function BarracksView() {
   const shown = cards.filter((k) => matches(k, filter));
   const sel = cards.find((k) => k.c.id === id || k.key === id) ?? shown[0] ?? cards[0];
 
-  if (list.loading) return <PageSkeleton kind="cards" />;
+  if (!list.data) return <PageSkeleton kind="cards" note={list.error ? "This is slow, trying again..." : undefined} />;
   if (cards.length === 0) {
     return (
       <main className="pg-barracks">

@@ -1,3 +1,4 @@
+import { ListLoading } from "../components/Skeleton";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, errorText } from "../lib/api";
@@ -8,7 +9,7 @@ import type { ChallengeState } from "../lib/types";
 const AVATARS: AgentAvatar[] = ["pixel", "1", "2", "3", "4"];
 
 export function SandboxAgents({ tab, onTab }: { tab: "agents" | "backtest"; onTab: (tab: "agents" | "backtest") => void }) {
-  const { signedIn, signIn } = useSession();
+  const { signedIn, restoring, signIn } = useSession();
   const [agents, setAgents] = useState<AgentView[] | null>(null);
   const [challenges, setChallenges] = useState<ChallengeState[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -25,7 +26,7 @@ export function SandboxAgents({ tab, onTab }: { tab: "agents" | "backtest"; onTa
 
   const load = async () => {
     if (!signedIn) {
-      setAgents([]);
+      setAgents(null);
       return;
     }
     try {
@@ -95,7 +96,8 @@ export function SandboxAgents({ tab, onTab }: { tab: "agents" | "backtest"; onTa
       <div className="agents-layout">
         <section className="agents-board">
           <div className="agents-board-h"><span>Agent</span><span>Profit</span></div>
-          {!signedIn && (
+          {(restoring || (signedIn && !agents)) && <ListLoading n={3} />}
+          {!signedIn && !restoring && (
             <div className="agents-empty" data-testid="agents-signed-out">
               <p>Sign in to connect a Claude, Cursor, or REST agent to a Sandbox or Pixel Knight account.</p>
               <button className="btn btn-fire" type="button" onClick={() => void signIn()}>Sign in</button>

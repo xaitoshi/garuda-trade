@@ -8,6 +8,7 @@ import type { Health, Rules } from "./types";
 import { forgetPolls, usePoll } from "./hooks";
 import { usePrivyState, type PrivyLoginMethod } from "./privyState";
 import { storedRef } from "./ref";
+import { RESTORE_LIMIT_MS, isRestoring } from "./restoring";
 
 const KEY = "garuda.session";
 
@@ -49,6 +50,8 @@ export interface SessionValue {
   /** A browser wallet (Phantom, Solflare...) is connected, so the signature fallback can run. */
   browserWallet: boolean;
   signedIn: boolean;
+  /** Not known yet whether this visitor is signed in. Show a placeholder, never "Sign in" or an empty list. */
+  restoring: boolean;
   signingIn: boolean;
   error: string | null;
   /** How this session was opened: Privy (email or wallet) or a plain wallet signature. */
@@ -105,7 +108,7 @@ const WALLET_RETRIES = 6;
  * Either way the API client sends the resulting bearer token.
  */
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { publicKey, signMessage, connected: adapterConnected, disconnect, wallet: adapterWallet, sendTransaction: adapterSend, signTransaction: adapterSign } = useWallet();
+  const { publicKey, signMessage, connecting, connected: adapterConnected, disconnect, wallet: adapterWallet, sendTransaction: adapterSend, signTransaction: adapterSign } = useWallet();
   const privy = usePrivyState();
   const [stored, setStored] = useState<Stored | null>(() => {
     const s = readStored();
@@ -273,12 +276,31 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return adapterPaySigner({ publicKey, sendTransaction: adapterSend, signTransaction: adapterSign });
   }, [viaPrivy, address, publicKey, adapterSend, adapterSign, privy]);
 
+  const signedIn = Boolean(stored && address && stored.wallet === address) || (open && Boolean(anyAddress));
+  const waiting = isRestoring({
+    signedIn,
+    error: Boolean(error ?? privy.walletError),
+    stored: Boolean(stored),
+    connecting,
+    healthSettled: Boolean(health.data) || Boolean(health.error),
+    privyExpected: Boolean(health.data?.privyAppId?.trim()),
+    privy,
+  });
+  const [gaveUp, setGaveUp] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setTimeout(() => setGaveUp(true), RESTORE_LIMIT_MS);
+    return () => { clearTimeout(t); setGaveUp(false); };
+  }, [waiting]);
+  const restoring = waiting && !gaveUp;
+
   const value = useMemo<SessionValue>(
     () => ({
       wallet: stored?.wallet ?? anyAddress,
       connected: Boolean(anyAddress),
       browserWallet: adapterConnected,
-      signedIn: Boolean(stored && address && stored.wallet === address) || (open && Boolean(anyAddress)),
+      signedIn,
+      restoring,
       signingIn: signingIn || Boolean(privy.creatingWallet),
       error: error ?? privy.walletError ?? null,
       via: stored ? (viaPrivy ? "privy" : "wallet") : null,
@@ -296,7 +318,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       offline: Boolean(health.error) && !(health.error instanceof ApiError && health.error.code === "timeout") && !health.data,
       rules: rules.data,
     }),
-    [stored, signInOpen, openSignIn, closeSignIn, anyAddress, adapterConnected, address, viaPrivy, signingIn, error, signIn, signOut, health.data, health.error, rules.data, open, privy, adapterWallet, paySigner],
+    [stored, signedIn, restoring, signInOpen, openSignIn, closeSignIn, anyAddress, adapterConnected, address, viaPrivy, signingIn, error, signIn, signOut, health.data, health.error, rules.data, open, privy, adapterWallet, paySigner],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
