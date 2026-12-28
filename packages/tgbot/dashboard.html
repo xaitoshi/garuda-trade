@@ -110,7 +110,7 @@ nav.tabs button.on span { filter: none; opacity: 1; }
 .more{width:100%;min-height:44px;margin-top:8px;border:0;border-radius:12px;background:#1d1e22;color:#c9cbd2;font:600 14px Inter,sans-serif;cursor:pointer}
 .wal{display:block;margin:6px 0 0;font:500 12px/1.5 ui-monospace,Menlo,monospace;color:#a6a8b1;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 .lim{display:grid;grid-template-columns:84px 1fr 44px;gap:10px;align-items:center;font-size:13px;margin-top:8px}.lim .meter{width:auto!important}
-.pos{padding:12px 0;border-bottom:1px solid #ffffff10}.pos:last-child{border-bottom:0}
+.posn{padding:12px 0;border-bottom:1px solid #ffffff10}.posn:last-child{border-bottom:0}
 .pos-h{display:flex;align-items:center;gap:8px;font-size:15px}.pos-h .r{margin-left:auto;font-variant-numeric:tabular-nums}.pos-h small{font-size:12px;font-weight:400}
 .pos-w{margin-top:3px;font-size:12px;color:#a6a8b1}
 .pos-g{display:grid;grid-template-columns:repeat(3,1fr);gap:9px 10px;margin-top:10px;font-size:13px}.pos-g span{display:block;font-size:11px;color:#8b8e98}.pos-g b{font-weight:600;font-variant-numeric:tabular-nums}
@@ -402,7 +402,7 @@ const px = (v) => Number(Number(v).toPrecision(6)).toLocaleString("en-US", { max
 const when = (ts) => new Date(ts).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 const li = (ic, t, s, amt, cls, attr) => `<div class="li${attr ? " tap" : ""}" ${attr || ""}><div class="ic">${ic}</div><div class="grow"><div class="t">${t}</div><div class="s">${s}</div></div><div class="amt ${cls || ""}">${amt}</div></div>`;
 const cell = (k, v, c) => `<div><span>${k}</span><b class="${c || ""}">${v}</b></div>`;
-const posRow = (p, who) => `<div class="pos${who && p.traderId ? " tap" : ""}" ${who && p.traderId ? `data-trader="${esc(p.traderId)}"` : ""}>
+const posRow = (p, who) => `<div class="posn${who && p.traderId ? " tap" : ""}" ${who && p.traderId ? `data-trader="${esc(p.traderId)}"` : ""}>
 	<div class="pos-h"><b>${esc(p.symbol)}-PERP</b><span class="pill ${p.side === "long" ? "pos" : "neg"}">${esc(p.side)} ${Number(p.leverage || 0).toFixed(1)}x</span><b class="r ${tone(p.unrealizedPnl)}">${sgn(p.unrealizedPnl)}<small> ${p.pnlPct >= 0 ? "+" : ""}${((p.pnlPct || 0) * 100).toFixed(2)}%</small></b></div>
 	${who ? `<div class="pos-w">${who}</div>` : ""}
 	<div class="pos-g">${cell("Size", usd(Math.abs(p.notional)))}${cell("Entry", px(p.entryPrice))}${cell("Mark", px(p.markPrice))}${cell("Take profit", p.tp ? px(p.tp) : "—", p.tp ? "up" : "")}${cell("Stop loss", p.sl ? px(p.sl) : "—", p.sl ? "down" : "")}${cell("Fails at", p.failPrice ? px(p.failPrice) : "—")}</div></div>`;
