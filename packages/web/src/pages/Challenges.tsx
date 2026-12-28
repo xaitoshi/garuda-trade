@@ -2,11 +2,15 @@ import type { FormEvent, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useConnection } from "@solana/wallet-adapter-react";
+import { PublicKey } from "@solana/web3.js";
 import { api, ApiError, errorText } from "../lib/api";
 import { CLAIM_STEP_TEXT, claimWithKnight, type ClaimStep } from "../lib/claimMint";
 import { usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
+import { cardFundAmountUsd, cardFundNote, isFundingCancel, quoteExpired, waitForUsdc } from "../lib/cardFund";
+import { isMainnet, mainnetConnection, readUsdcBalance } from "../lib/pay";
+import { usePrivyState } from "../lib/privyState";
 import { eligibilityFor } from "../lib/eligibility";
 import { artKey, levelName, levelOfTier, randomKnightName, type ArtKey } from "../lib/knight";
 import { PAID_TIER_ORDER, bestDayMaxShareForTier } from "@garuda/rules";
@@ -706,6 +710,62 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
   const lockAll = done || buy.busy || code.busy;
   const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done && !code.busy;
   const confirming = showConfirmingSpinner(buy.step, done, revealed);
+  const { health, paySigner } = useSession();
+  const privy = usePrivyState();
+  const { connection } = useConnection();
+  const feeCovered = Boolean(health?.checkoutFeeSponsor?.enabled && paySigner.embedded);
+  const showCard = Boolean(chosen) && !codeApplied && signedIn && privy.enabled;
+  const [cardBusy, setCardBusy] = useState(false);
+  const [cardNote, setCardNote] = useState<string | null>(null);
+  const [cardErr, setCardErr] = useState<string | null>(null);
+  const cardAbort = useRef<AbortController | null>(null);
+
+  async function payWithCard() {
+    if (!chosen || !address) return;
+    setCardErr(null);
+    setCardBusy(true);
+    const ac = new AbortController();
+    cardAbort.current = ac;
+    try {
+      await buy.run(async () => {
+        const knightName = name.trim().slice(0, 24) || undefined;
+        let q = await api.quoteChallenge(chosen.id, knightName, undefined, quantity, discount?.code, points.on && points.balance > 0);
+        const stub = health?.chain === "stub";
+        if (!stub) {
+          const mint = new PublicKey(q.mint);
+          const owner = new PublicKey(address);
+          const conn = isMainnet(q) ? mainnetConnection() : connection;
+          const need = BigInt(q.amountBaseUnits);
+          let have = await readUsdcBalance(conn, mint, owner);
+          if (have < need) {
+            const fund = cardFundAmountUsd(q.amountUsd);
+            setCardNote(cardFundNote(q.amountUsd, fund.amountUsd, fund.raisedToMinimum));
+            try {
+              await privy.fundWithCard(address, fund.amountUsd.toFixed(2), q.cluster);
+            } catch (e) {
+              if (isFundingCancel(e) || ac.signal.aborted) throw new Error("Card payment cancelled.");
+              throw e instanceof Error ? e : new Error("Card payment could not start.");
+            }
+            setCardNote("Waiting for USDC to arrive in your wallet...");
+            have = await waitForUsdc(() => readUsdcBalance(conn, mint, owner), need, { signal: ac.signal });
+          }
+          if (quoteExpired(q.expiresAt)) {
+            setCardNote("The quote expired while the card payment settled. Getting a new quote...");
+            q = await api.quoteChallenge(chosen.id, knightName, undefined, quantity, discount?.code, points.on && points.balance > 0);
+          }
+        }
+        setCardNote(null);
+        return q;
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : "Card checkout failed.";
+      setCardErr(msg);
+    } finally {
+      setCardBusy(false);
+      cardAbort.current = null;
+    }
+  }
+
   return (
     <CheckoutTransition className="panel co" data-testid="pay-panel" confirmed={done} onReveal={() => setRevealed(true)}>
       {revealed && paid ? (
@@ -713,7 +773,7 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
       ) : (
         <>
           <div className="lbl">Step 2</div>
-          <h3>Pay with USDC</h3>
+          <h3>{codeApplied ? "Pay with USDC" : "Pay"}</h3>
           <div className="wl">
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               <i className="chain" />
@@ -741,7 +801,7 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
               <div className="line"><span>{quantityLabel(`${chosen.name} Trial`, quantity)} · {usd(chosen.accountSize / 1000)}k</span><b data-testid="line-price">{codeApplied ? <><s className="mute" style={{ fontWeight: 400, marginRight: 6 }}>{usd(chosen.fee, 2)}</s>{usd(0, 2)}</> : usd(chosen.fee * quantity, 2)}</b></div>
               {pp.pointsUsed > 0 && <div className="line pts-line" data-testid="points-line"><span>Points <span className="mute">({formatPoints(pp.pointsUsed)})</span></span><b>-{usd(pp.pointsUsd, 2)}</b></div>}
               {discount && <div className="line" data-testid="discount-line"><span>Code <span className="mono">{discount.code}</span></span><b className="up">-{usd(discount.discountUsd, 2)}</b></div>}
-              <div className="line"><span>Network fee</span><b data-testid="network-fee">{codeApplied ? "Network fee + knight rent in SOL" : "~$0.01 in SOL"}</b></div>
+              <div className="line"><span>Network fee</span><b data-testid="network-fee">{codeApplied ? "Network fee + knight rent in SOL" : feeCovered ? "Covered by Garuda" : "~$0.01 in SOL"}</b></div>
               <div className="line tot"><span style={{ alignSelf: "center" }}>Total</span><b data-testid="pay-total">{(codeApplied || discount || pp.pointsUsed > 0) && <s className="mute" style={{ fontSize: 14, fontWeight: 400, marginRight: 6 }} data-testid="list-struck">{usd(discount ? discount.listUsd : chosen.fee, 2)}</s>}{usd(fee, 2)} <span className="mute" style={{ fontSize: 14, fontWeight: 400 }}>{codeApplied ? "with code" : "USDC"}</span></b></div>
               <div className="line"><span>You receive</span><b>{quantity > 1 ? `${quantity} × ${usd(chosen.accountSize / 1000)}k challenge accounts` : `${usd(chosen.accountSize / 1000)}k challenge account`}</b></div>
               {points.show && !codeApplied && earnFor(fee) > 0 && <div className="line pts-line" data-testid="points-earn-line"><span>Points you earn</span><b>+{formatPoints(earnFor(fee))}</b></div>}
@@ -761,12 +821,26 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
             <u />
             <span>I accept the Terms and understand this is a simulated account.</span>
           </label>
-          <button className={`btn btn-fire${confirming ? " is-confirming" : ""}`} style={{ width: "100%" }} disabled={!can} onClick={onPay} data-testid="pay-btn" aria-busy={confirming || undefined}>
-            {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : code.busy ? code.busyText ?? "Claiming..." : buy.busy ? STEP_TEXT[buy.step] : done ? (paid?.code ? "Claimed" : "Paid") : codeApplied ? "Claim free Squire" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
-          </button>
+          <div className="pay-actions">
+            <button className={`btn btn-fire${confirming ? " is-confirming" : ""}`} style={{ width: "100%" }} disabled={!can || cardBusy} onClick={onPay} data-testid="pay-btn" aria-busy={confirming || undefined}>
+              {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : code.busy ? code.busyText ?? "Claiming..." : buy.busy && !cardBusy ? STEP_TEXT[buy.step] : done ? (paid?.code ? "Claimed" : "Paid") : codeApplied ? "Claim free Squire" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
+            </button>
+            {showCard && (
+              <button type="button" className="btn btn-ghost" style={{ width: "100%" }} disabled={!can || cardBusy} onClick={() => void payWithCard()} data-testid="pay-card-btn">
+                {cardBusy ? "Waiting for card payment..." : `Pay ${usd(fee, fee % 1 ? 2 : 0)} with card`}
+              </button>
+            )}
+            {cardBusy && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => cardAbort.current?.abort()} data-testid="pay-card-cancel">
+                Cancel
+              </button>
+            )}
+          </div>
+          {cardNote && <div className="mute note" style={{ marginTop: 10 }} data-testid="pay-card-note">{cardNote}</div>}
           {!codeApplied && !(done && paid?.code) && <PayNotes chain={chain} mainnet={mainnet} />}
-          {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in (email or wallet) to {codeApplied ? "claim" : "pay"}.</div>}
+          {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>{privy.enabled ? "Sign in with email to pay with a card, or connect a wallet." : "Sign in (email or wallet) to pay."}</div>}
           {buy.error && !codeApplied && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{buy.error}</div>}
+          {cardErr && !codeApplied && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-card-error">{cardErr}</div>}
         </>
       )}
     </CheckoutTransition>

@@ -24,6 +24,17 @@ export function buildPaymentTx(q: PaymentInstructions, payer: PublicKey): Transa
 }
 
 export const isMainnet = (q: { cluster: string }) => q.cluster.startsWith("mainnet");
+
+/** Buyer USDC balance in base units. 0 when the token account does not exist yet. */
+export async function readUsdcBalance(conn: Connection, mint: PublicKey, owner: PublicKey): Promise<bigint> {
+  const from = getAssociatedTokenAddressSync(mint, owner);
+  try {
+    const bal = await conn.getTokenAccountBalance(from, "confirmed");
+    return BigInt(bal.value.amount);
+  } catch {
+    return 0n;
+  }
+}
 let mainnetConn: Connection | undefined;
 /**
  * Browser connection for mainnet checkout. It goes through Garuda's own RPC proxy (POST /api/rpc); the public RPC
@@ -41,6 +52,11 @@ export interface PayContext {
   connection: Connection;
   /** The stub server has no chain: it registers a simulated transfer instead of the wallet sending one. */
   stub: boolean;
+  /**
+   * When set, an embedded wallet may pay with Garuda covering the SOL fee. Browser wallets ignore this and keep
+   * today's path (buyer is fee payer). Off unless CHECKOUT_FEE_SPONSOR is on.
+   */
+  sponsor?: { enabled: boolean; privy?: boolean; feePayer?: string };
 }
 
 export type PayStep = "wallet" | "sending" | "confirming";
@@ -74,15 +90,57 @@ export async function payQuote(q: PaymentInstructions, ctx: PayContext, onStep?:
   const tx = buildPaymentTx(q, payer);
   const { blockhash } = main ? await api.blockhash() : await conn.getLatestBlockhash("confirmed");
   tx.recentBlockhash = blockhash;
+  const sponsored = Boolean(ctx.sponsor?.enabled && ctx.signer.embedded);
   tx.feePayer = payer;
   onStep?.("wallet");
-  const signature = await ctx.signer.send(tx, conn, q.cluster);
+  const signature = await sendCheckoutPayment(q, ctx, tx, conn, sponsored);
   onStep?.("confirming");
   // Do not wait on the browser RPC to confirm: the server confirms (at finalized commitment on mainnet) in
   // confirmPayment. Poll the signature status over plain HTTP for a few seconds, then hand over either way.
   // Errors and timeouts here are not failures.
   await waitForSignature(conn, signature, BROWSER_CONFIRM_TIMEOUT_MS);
   return signature;
+}
+
+const bytesBase64 = (bytes: Uint8Array): string => {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s);
+};
+
+/**
+ * Send the checkout payment. Default: buyer is fee payer (unchanged). Embedded + sponsor flag: try Privy
+ * `sponsor: true`, then the server fee payer if one is configured. Browser wallets never take this path.
+ */
+async function sendCheckoutPayment(q: PaymentInstructions, ctx: PayContext, tx: Transaction, conn: Connection, sponsored: boolean): Promise<string> {
+  if (!sponsored) {
+    if (!ctx.signer.send) throw new Error("Connect a wallet to pay");
+    return ctx.signer.send(tx, conn, q.cluster);
+  }
+  if (ctx.sponsor?.privy !== false && ctx.signer.sendSponsored) {
+    try {
+      return await ctx.signer.sendSponsored(tx, conn, q.cluster);
+    } catch (e) {
+      if (!ctx.sponsor?.feePayer || !ctx.signer.sign) throw e;
+    }
+  }
+  if (!ctx.sponsor?.feePayer || !ctx.signer.sign) {
+    if (!ctx.signer.send) throw new Error("Connect a wallet to pay");
+    return ctx.signer.send(tx, conn, q.cluster);
+  }
+  const payer = ctx.signer.publicKey!;
+  const sponsoredTx = buildPaymentTx(q, payer);
+  sponsoredTx.recentBlockhash = tx.recentBlockhash;
+  sponsoredTx.feePayer = new PublicKey(ctx.sponsor.feePayer);
+  // Mainnet ATA create currently names the buyer as rent payer. Point that rent at the fee payer so a USDC-only wallet can pay.
+  for (const ix of sponsoredTx.instructions) {
+    if (ix.keys[0] && ix.keys[0].pubkey.equals(payer) && ix.programId.toBase58() === "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL") {
+      ix.keys[0] = { ...ix.keys[0], pubkey: sponsoredTx.feePayer };
+    }
+  }
+  const signed = await ctx.signer.sign(sponsoredTx, q.cluster);
+  const wire = bytesBase64(new Uint8Array(signed.serialize({ requireAllSignatures: false, verifySignatures: false })));
+  return (await api.sponsorPayment(q.orderId, wire)).signature;
 }
 
 /** How long to give the browser RPC to confirm before handing over to the server poll. */

@@ -66,6 +66,33 @@ describe("USDC checkout with an embedded (Privy) wallet signer", () => {
     await expect(payQuote(quote(), { signer: { publicKey: null }, connection: connection("0"), stub: false })).rejects.toThrow(/Connect a wallet/);
     await expect(payQuote(quote(), { signer: { publicKey: k() }, connection: connection("0"), stub: false })).rejects.toThrow(/Connect a wallet/);
   });
+
+  it("keeps the buyer as fee payer when sponsorship is off, even for an embedded wallet", async () => {
+    const payer = k();
+    const send = vi.fn(async (tx: Transaction) => {
+      expect(tx.feePayer?.equals(payer)).toBe(true);
+      return "5".repeat(88);
+    });
+    const sendSponsored = vi.fn(async () => "6".repeat(88));
+    await payQuote(quote(), { signer: { publicKey: payer, send, sendSponsored, embedded: true }, connection: connection("30000000"), stub: false });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sendSponsored).not.toHaveBeenCalled();
+  });
+
+  it("uses Privy sponsorship for an embedded wallet when the flag is on", async () => {
+    const payer = k();
+    const send = vi.fn(async () => "5".repeat(88));
+    const sendSponsored = vi.fn(async () => "6".repeat(88));
+    const sig = await payQuote(quote(), {
+      signer: { publicKey: payer, send, sendSponsored, embedded: true },
+      connection: connection("30000000"),
+      stub: false,
+      sponsor: { enabled: true, privy: true },
+    });
+    expect(sig).toBe("6".repeat(88));
+    expect(sendSponsored).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
+  });
 });
 
 describe("Privy transaction plumbing", () => {

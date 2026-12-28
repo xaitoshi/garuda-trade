@@ -13,7 +13,8 @@ export const POLL = { stateMs: 2000, marketMs: 1500, chartMs: 30_000 } as const;
 
 /**
  * Privy app id (public, it ships in the bundle). Set VITE_PRIVY_APP_ID to turn on "Sign in with email or wallet":
- * Privy then creates an embedded Solana wallet for email users. Empty: the app runs on plain wallet sign-in only.
+ * Privy then creates an embedded Solana wallet for email users. Empty: the app asks GET /health for `privyAppId`
+ * so a production build from a clean checkout still turns email sign-in on when the API has PRIVY_APP_ID.
  */
 export const PRIVY_APP_ID: string = ((import.meta.env.VITE_PRIVY_APP_ID as string | undefined) ?? "").trim();
 

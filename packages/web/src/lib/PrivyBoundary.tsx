@@ -1,10 +1,10 @@
 import { useCallback, useMemo, type ReactNode } from "react";
-import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
-import { toSolanaWalletConnectors, useSignAndSendTransaction, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
+import { PrivyProvider, useDepositFunds, usePrivy } from "@privy-io/react-auth";
+import { toSolanaWalletConnectors, useFundWallet, useSignAndSendTransaction, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
 import { createDefaultRpcTransport, createSolanaRpc, createSolanaRpcFromTransport, createSolanaRpcSubscriptions } from "@solana/kit";
 import type { Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { EARLY_RPC, PRIVY_APP_ID, RPC_PROXY_URL, SOLANA_RPC } from "./config";
+import { EARLY_RPC, RPC_PROXY_URL, SOLANA_RPC } from "./config";
 import { createProxyFirstTransport } from "./rpcFetch";
 import { PrivyCtx, type PrivyState } from "./privyState";
 import { privyChain, privySignOnly, wireTransaction } from "./privyTx";
@@ -18,8 +18,12 @@ function mainnetRpc() {
   return createSolanaRpcFromTransport(createProxyFirstTransport(proxy as never, pub as never) as never);
 }
 
-/** Loaded lazily (only when VITE_PRIVY_APP_ID is set), so the Privy SDK stays out of the wallet-only bundle's startup path. */
-export default function PrivyBoundary({ children }: { children: ReactNode }) {
+function fundingCluster(cluster: string): "solana:mainnet" | "solana:devnet" {
+  return cluster.startsWith("mainnet") ? "solana:mainnet" : "solana:devnet";
+}
+
+/** Loaded lazily (only when a Privy app id is known), so the Privy SDK stays out of the wallet-only bundle's startup path. */
+export default function PrivyBoundary({ children, appId }: { children: ReactNode; appId: string }) {
   const config = useMemo(
     () => ({
       loginMethods: ["email" as const, "wallet" as const],
@@ -40,7 +44,7 @@ export default function PrivyBoundary({ children }: { children: ReactNode }) {
     [],
   );
   return (
-    <PrivyProvider appId={PRIVY_APP_ID} config={config}>
+    <PrivyProvider appId={appId} config={config}>
       <Bridge>{children}</Bridge>
     </PrivyProvider>
   );
@@ -51,17 +55,21 @@ function Bridge({ children }: { children: ReactNode }) {
   const { wallets, ready: walletsReady } = useWallets();
   const { signAndSendTransaction } = useSignAndSendTransaction();
   const { signTransaction: privySign } = useSignTransaction();
+  const { depositFunds } = useDepositFunds();
+  const { fundWallet } = useFundWallet();
 
-  const sendTransaction = useCallback(
-    async (address: string, tx: Transaction, cluster: string) => {
+  const sendWith = useCallback(
+    async (address: string, tx: Transaction, cluster: string, sponsor: boolean) => {
       const wallet = wallets.find((w) => w.address === address);
       if (!wallet) throw new Error("That wallet is not connected to Privy. Sign in again.");
       const transaction = wireTransaction(tx);
-      const out = await signAndSendTransaction({ transaction, wallet, chain: privyChain(cluster) });
+      const out = await signAndSendTransaction({ transaction, wallet, chain: privyChain(cluster), ...(sponsor ? { options: { sponsor: true } } : {}) });
       return bs58.encode(out.signature);
     },
     [wallets, signAndSendTransaction],
   );
+  const sendTransaction = useCallback((address: string, tx: Transaction, cluster: string) => sendWith(address, tx, cluster, false), [sendWith]);
+  const sendSponsoredTransaction = useCallback((address: string, tx: Transaction, cluster: string) => sendWith(address, tx, cluster, true), [sendWith]);
   const signTransaction = useCallback(
     async (address: string, tx: Transaction, cluster: string) => {
       const wallet = wallets.find((w) => w.address === address);
@@ -69,6 +77,38 @@ function Bridge({ children }: { children: ReactNode }) {
       return privySignOnly((input) => privySign(input), wallet, tx, cluster);
     },
     [wallets, privySign],
+  );
+  const fundWithCard = useCallback(
+    async (address: string, amountUsd: string, cluster: string) => {
+      try {
+        const result = await depositFunds({
+          destination: { asset: "usdc", chain: fundingCluster(cluster), wallet: address },
+          fiat: {
+            source: { assets: ["usd"], defaultAsset: "usd" },
+            environment: "production",
+            defaultAmount: amountUsd,
+          },
+        });
+        return { status: result.status === "confirmed" ? ("confirmed" as const) : ("submitted" as const) };
+      } catch (first) {
+        // Older dashboard setups still expose the Solana fundWallet modal. Prefer depositFunds (Stripe + card).
+        try {
+          await fundWallet({
+            address,
+            options: {
+              chain: fundingCluster(cluster),
+              amount: amountUsd,
+              asset: "USDC",
+              defaultFundingMethod: "card",
+            },
+          });
+          return { status: "submitted" as const };
+        } catch {
+          throw first instanceof Error ? first : new Error("Card funding was cancelled or is not available.");
+        }
+      }
+    },
+    [depositFunds, fundWallet],
   );
 
   const state = useMemo<PrivyState>(
@@ -86,9 +126,11 @@ function Bridge({ children }: { children: ReactNode }) {
       logout: () => logout(),
       getAccessToken: () => getAccessToken(),
       sendTransaction,
+      sendSponsoredTransaction,
       signTransaction,
+      fundWithCard,
     }),
-    [ready, authenticated, walletsReady, wallets, user, login, logout, getAccessToken, sendTransaction, signTransaction],
+    [ready, authenticated, walletsReady, wallets, user, login, logout, getAccessToken, sendTransaction, sendSponsoredTransaction, signTransaction, fundWithCard],
   );
   return <PrivyCtx.Provider value={state}>{children}</PrivyCtx.Provider>;
 }

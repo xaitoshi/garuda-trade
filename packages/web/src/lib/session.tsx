@@ -15,6 +15,10 @@ export interface PaySigner {
   publicKey: PublicKey | null;
   /** Sign and send. Returns the transaction signature (base58). Absent when the wallet cannot send. */
   send?: (tx: Transaction, connection: Connection, cluster: string) => Promise<string>;
+  /** True for a Privy embedded wallet (email login). Browser wallets stay unset. */
+  embedded?: boolean;
+  /** Privy gas sponsorship send. Absent on browser wallets. */
+  sendSponsored?: (tx: Transaction, connection: Connection, cluster: string) => Promise<string>;
   /**
    * Sign only, never send (wallet signTransaction). The free-claim knight mint uses this: the server adds its signatures after
    * the wallet's and sends it (docs/prd/claim-user-signs-first.md). Absent when the wallet cannot sign transactions.
@@ -251,7 +255,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (viaPrivy && address) {
       return {
         publicKey: publicKeyOf(address),
+        embedded: Boolean(privy.wallets.find((w) => w.address === address)?.embedded),
         send: (tx, _c, cluster) => privy.sendTransaction(address, tx, cluster),
+        sendSponsored: (tx, _c, cluster) => privy.sendSponsoredTransaction(address, tx, cluster),
         sign: (tx, cluster) => privy.signTransaction(address, tx, cluster),
       };
     }

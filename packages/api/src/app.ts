@@ -34,6 +34,7 @@ import { RPC_PROXY_MAX_BODY_BYTES, type RpcProxy } from "./rpc-proxy.js";
 import { DEFAULT_ART_DIR, collectionMetadata, isKnightTierName, readArt, tierMetadata, usdToBaseUnits } from "@garuda/chain";
 import { payoutView, type Payout, type PayoutService, type PayoutStatus } from "./payouts.js";
 import { MAX_ACCOUNTS_PER_CHECKOUT, MAX_ACCOUNTS_PER_WALLET_TIER, type PurchaseService } from "./purchases.js";
+import type { CheckoutFeeSponsor } from "./fee-sponsor.js";
 import type { SquireSale } from "./squire-sale.js";
 import type { TierWaitlist } from "./tier-waitlist.js";
 import { ChallengeService, ServiceError } from "./service.js";
@@ -276,6 +277,14 @@ export interface AppOptions {
   social?: { store?: SocialStore; limits?: SocialLimits };
   /** Wallet contact email (docs/prd/wallet-profile-email.md). Defaults to memory. */
   walletProfiles?: WalletProfileStore;
+  /** Public Privy app id. Safe to send to the browser. Never the app secret. */
+  privyAppId?: string;
+  /**
+   * Checkout SOL fee cover. Absent or `{ enabled: false }`: buyers pay their own fee (today's path).
+   * `privy: true` tells the web app it may send the embedded-wallet payment with Privy `sponsor: true`.
+   * `sponsor` is the optional server fee payer, limited to the exact checkout payment.
+   */
+  checkoutFeeSponsor?: { enabled: boolean; privy?: boolean; sponsor?: CheckoutFeeSponsor };
 }
 
 /** True only when MINIAPP_TRADING_ENABLED is `1` or `true`. Anything else, including unset, is off. */
@@ -307,6 +316,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const adminDigest = opts.adminToken ? createHash("sha256").update(opts.adminToken).digest() : undefined;
   const adminWallets = new Set((opts.adminWallets ?? []).map((w) => w.trim()).filter(Boolean));
   const claimLimiter = new RateLimiter({ limit: 8, windowMs: 60_000 }, now);
+  const sponsorLimiter = rl ? new RateLimiter({ limit: 6, windowMs: 60_000 }, now) : undefined;
+  const sponsorIpLimiter = rl ? new RateLimiter({ limit: 20, windowMs: 60_000 }, now) : undefined;
   // /claim/confirm is polled while the user's knight mint lands: its own, looser limit.
   const claimConfirmLimiter = new RateLimiter({ limit: 40, windowMs: 60_000 }, now);
   const trackLimiter = new RateLimiter(rl ? TRACK_LIMIT : { limit: Number.MAX_SAFE_INTEGER, windowMs: 60_000 }, now);
@@ -456,6 +467,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     ok: true,
     authRequired: Boolean(auth),
     privyAuth: Boolean(auth?.privy),
+    ...(opts.privyAppId ? { privyAppId: opts.privyAppId } : {}),
+    checkoutFeeSponsor: opts.checkoutFeeSponsor?.enabled
+      ? { enabled: true, privy: opts.checkoutFeeSponsor.privy !== false, ...(opts.checkoutFeeSponsor.sponsor ? { feePayer: opts.checkoutFeeSponsor.sponsor.feePayer } : {}) }
+      : { enabled: false },
     simulated: true,
     marketData: svc.market.name,
     marketDataReachable: await svc.market.ping(),
@@ -1043,6 +1058,34 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const body = confirmBody.parse(req.body);
     const out = await purchases().confirm(req.params.id, { signature: body.signature, wallet: auth ? walletOf.get(req) : undefined });
     return reply.status(out.status === "pending" ? 202 : 200).send(out);
+  });
+
+  /**
+   * Cover the SOL fee on the exact checkout payment for a valid open order. Off unless the worker wired a fee sponsor
+   * (`CHECKOUT_FEE_SPONSOR=true` plus a dedicated key). Never signs anything except that payment.
+   */
+  app.post<{ Params: { id: string } }>("/purchases/:id/sponsor", async (req, reply) => {
+    const fee = opts.checkoutFeeSponsor;
+    if (!fee?.enabled || !fee.sponsor) throw new ServiceError(404, "sponsor_disabled", "Checkout fee sponsorship is not configured on this server");
+    const body = z.object({ transaction: z.string().min(80).max(4000), wallet: z.string().min(32).max(44).optional() }).strict().parse(req.body);
+    const wallet = buyer(req, body.wallet);
+    limit(req, reply, sponsorLimiter, "sponsor:" + wallet, "sponsor");
+    limit(req, reply, sponsorIpLimiter, "sponsor-ip:" + req.ip, "sponsor");
+    const quote = await purchases().openPayment(req.params.id, wallet);
+    return fee.sponsor.sponsor({
+      orderId: quote.orderId,
+      wallet,
+      transaction: body.transaction,
+      expect: {
+        wallet,
+        mint: quote.mint,
+        treasury: quote.treasury,
+        amountBaseUnits: quote.amountBaseUnits,
+        decimals: quote.decimals,
+        reference: quote.reference,
+        cluster: quote.cluster,
+      },
+    });
   });
 
   // --------------------------------------------------------------- M3: knights

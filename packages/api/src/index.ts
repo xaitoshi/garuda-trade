@@ -3,6 +3,7 @@ export * from "./store.js";
 export * from "./pg-store.js";
 export * from "./payments.js";
 export * from "./purchases.js";
+export * from "./fee-sponsor.js";
 export * from "./knight-backfill.js";
 export * from "./payouts.js";
 export * from "./auth.js";
