@@ -230,6 +230,17 @@ export class PhoenixSdkProvider implements MarketDataProvider {
 
   async snapshot(symbolIn: string): Promise<MarketSnapshot> {
     const symbol = normalizeSymbol(symbolIn);
+    // no fresh stream data, a stale venue timestamp, or a mid that is not the mark: REST answers
+    return (await this.streamSnapshot(symbol)) ?? this.restSnapshot(symbol);
+  }
+
+  /**
+   * The snapshot from the WebSocket stream alone, or undefined when the stream is off or its book is not fit to use
+   * (stale, or the mid has left the mark). Never calls the REST order book, so the risk worker can poll it often
+   * without touching Phoenix's per-IP rate limit. Market list and funding come from their own caches.
+   */
+  async streamSnapshot(symbolIn: string): Promise<MarketSnapshot | undefined> {
+    const symbol = normalizeSymbol(symbolIn);
     if (this.stream) {
       const lm = this.watch(symbol);
       if (!lm.bookAt) await lm.ready;
@@ -265,9 +276,8 @@ export class PhoenixSdkProvider implements MarketDataProvider {
           slot: lm.slot,
         };
       }
-      // no fresh stream data, a stale venue timestamp, or a mid that is not the mark: REST answers
     }
-    return this.restSnapshot(symbol);
+    return undefined;
   }
 
   /** Drop the streamed book so the next snapshot reads REST instead of the levels we just refused. */

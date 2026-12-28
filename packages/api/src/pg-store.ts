@@ -44,6 +44,24 @@ interface Cursor {
   combat: number;
   orders: Map<string, string>;
   row: string;
+  /** The row without the fields that move on every market tick (see `durableKey`). */
+  durable: string;
+  /** ms epoch of the last write. */
+  at: number;
+}
+
+/**
+ * Recommended `volatileSaveMs` for the live server: how long a challenge row may lag when only per-tick fields changed (marks, funding clock and open hourly funding,
+ * last equity/balance/ts of the risk monitor, and the balance they move). Anything else, and every ledger row, is
+ * written at once. A restart inside this window restores a slightly older but consistent snapshot: the funding clock,
+ * the open funding entry and the balance were all saved together.
+ */
+export const VOLATILE_SAVE_MS = 5_000;
+
+function durableKey(row: Record<string, unknown>, state: PersistedState): string {
+  const { marks: _m, fundingAccruedTo: _f, pendingFunding: _p, fundingRates: _r, dataSource: _d, risk, ...rest } = state;
+  const { lastBalance: _lb, lastEquity: _le, lastTs: _lt, ...riskRest } = risk;
+  return JSON.stringify({ ...row, balance: undefined, state: undefined, s: { ...rest, risk: riskRest } });
 }
 
 // Bracket prices are part of the cursor so a drag onto a resting order is written even when size and status do not change.
@@ -55,7 +73,11 @@ export class PgChallengeStore implements ChallengeStore {
   private loading = new Map<string, Promise<Challenge | undefined>>();
   private cursors = new WeakMap<Challenge, Cursor>();
 
-  constructor(private readonly db: Db) {}
+  /** `volatileSaveMs`: see VOLATILE_SAVE_MS. 0 (default) writes every change at once. */
+  constructor(
+    private readonly db: Db,
+    private readonly opts: { volatileSaveMs?: number; now?: () => number } = {},
+  ) {}
 
   // ------------------------------------------------------------------ reads
 
@@ -157,7 +179,7 @@ export class PgChallengeStore implements ChallengeStore {
 
   async save(c: Challenge): Promise<void> {
     const cur = this.cursors.get(c);
-    const prev: Cursor = cur ?? { fills: 0, funding: 0, adjustments: 0, risk: 0, combat: 0, orders: new Map(), row: "" };
+    const prev: Cursor = cur ?? { fills: 0, funding: 0, adjustments: 0, risk: 0, combat: 0, orders: new Map(), row: "", durable: "", at: 0 };
     const state: PersistedState = {
       risk: structuredClone(c.risk.state) as RiskMonitorState,
       marks: Object.fromEntries(c.account.marks),
@@ -203,9 +225,13 @@ export class PgChallengeStore implements ChallengeStore {
     const risk = c.riskEvents.slice(prev.risk);
     const combat = c.combatLog.slice(prev.combat);
     const orders = [...c.account.orders.values()].filter((o) => prev.orders.get(o.id) !== orderPrint(o));
-    if (cur && rowKey === prev.row && !fills.length && !funding.length && !adjustments.length && !risk.length && !combat.length && !orders.length) return;
+    const ledgerQuiet = !fills.length && !funding.length && !adjustments.length && !risk.length && !combat.length && !orders.length;
+    if (cur && rowKey === prev.row && ledgerQuiet) return;
+    const durable = durableKey(row, state);
+    const now = (this.opts.now ?? Date.now)();
+    // Only per-tick fields moved: write them at most every volatileSaveMs instead of on every market update.
+    if (cur && ledgerQuiet && durable === prev.durable && now - prev.at < (this.opts.volatileSaveMs ?? 0)) return;
 
-    const now = Date.now();
     await this.db.tx(async (q) => {
       await upsertChallenge(q, row, now);
       for (const o of orders) await upsertOrder(q, c.id, o);
@@ -228,6 +254,8 @@ export class PgChallengeStore implements ChallengeStore {
       combat: c.combatLog.length,
       orders: new Map([...prev.orders, ...orders.map((o) => [o.id, orderPrint(o)] as const)]),
       row: rowKey,
+      durable,
+      at: now,
     };
     this.cursors.set(c, next);
     this.cache.set(c.id, c);
@@ -316,6 +344,8 @@ export class PgChallengeStore implements ChallengeStore {
       orders: new Map(ledger.orders.map((o) => [o.id, orderPrint(o)])),
       // Force the first save after a load to rewrite the row only if something changed.
       row: "",
+      durable: "",
+      at: 0,
     });
     return c;
   }

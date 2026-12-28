@@ -10,3 +10,4 @@ export * from "./polymarket.js";
 export * from "./composite.js";
 export * from "./feed.js";
 export * from "./cached.js";
+export * from "./stream-first.js";

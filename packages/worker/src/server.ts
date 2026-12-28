@@ -12,6 +12,7 @@ import {
   PaymentRequiredProvider,
   PgAuthStore,
   PgChallengeStore,
+  VOLATILE_SAVE_MS,
   PgOrderStore,
   PgPayoutStore,
   InMemoryPayoutStore,
@@ -84,7 +85,7 @@ import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, k
 import { MainnetUsdcReceiver, assertMainnetCluster, mainnetCheckoutConfig, saleConfigSafe } from "./launch-env.js";
 import { openDb } from "@garuda/db";
 import { payoutPolicyFromEnv } from "@garuda/risk-engine";
-import { CachedProvider, CompositeMarketDataProvider, PhoenixSdkProvider, PolymarketPerpsProvider, PollingFeed, ReplayProvider, loadRecordedPhoenixMarkets, loadRecordedPolymarketMarkets, type MarketDataProvider } from "@garuda/market-data";
+import { CachedProvider, CompositeMarketDataProvider, PhoenixSdkProvider, PolymarketPerpsProvider, PollingFeed, ReplayProvider, StreamFirstProvider, isPolymarketEvalSymbol, loadRecordedPhoenixMarkets, loadRecordedPolymarketMarkets, type MarketDataProvider } from "@garuda/market-data";
 import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
 import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
 import { InMemoryPointsStore, PgPointsStore, PointsService, type PointsStore } from "@garuda/api";
@@ -143,7 +144,8 @@ let storage = "memory (state is lost on restart: set DATABASE_URL)";
 let closeDb: () => Promise<void> = async () => {};
 if (env.DATABASE_URL) {
   const db = await openDb(env.DATABASE_URL);
-  store = new PgChallengeStore(db);
+  // per-tick fields (marks, funding clock, last equity) are written at most every 5s; ledger and status changes at once
+  store = new PgChallengeStore(db, { volatileSaveMs: Number(env.GARUDA_VOLATILE_SAVE_MS ?? VOLATILE_SAVE_MS) });
   authStore = new PgAuthStore(db);
   orderStore = new PgOrderStore(db);
   payoutStore = new PgPayoutStore(db);
@@ -493,7 +495,15 @@ if (chainOn) {
   }
 }
 
-const feed = new PollingFeed({ provider: market, intervalMs: Number(env.GARUDA_POLL_MS ?? 1000) });
+// The worker reads Phoenix books straight from the WebSocket stream (no rate limit, so it can poll often) and falls
+// back to the shared cache only when the stream book is stale or rejected, and for Polymarket symbols.
+const streamed = phoenix instanceof PhoenixSdkProvider && env.PHOENIX_STREAM !== "off";
+const workerMarket: MarketDataProvider = streamed
+  ? new StreamFirstProvider({ stream: phoenix as PhoenixSdkProvider, fallback: market, isStreamSymbol: (s) => !isPolymarketEvalSymbol(s) })
+  : market;
+const pollMs = streamed ? Number(env.GARUDA_STREAM_POLL_MS ?? 250) : Number(env.GARUDA_POLL_MS ?? 1000);
+console.log(`[garuda] risk feed: ${workerMarket.name}, every ${pollMs}ms`);
+const feed = new PollingFeed({ provider: workerMarket, intervalMs: pollMs });
 const worker = new RiskWorker({
   service,
   feed,
