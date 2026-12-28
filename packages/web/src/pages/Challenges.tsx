@@ -43,7 +43,7 @@ const tierTitle = (t: TierId): string => (t === "pixel_knight" ? "Pixel Knight" 
 
 export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } = {}) {
   const mini = surface === "mini";
-  const { rules, signedIn, health, connected, wallet: address, walletLabel, paySigner } = useSession();
+  const { rules, signIn, openSignIn, signedIn, health, connected, wallet: address, walletLabel, paySigner } = useSession();
   const { connection } = useConnection();
   const [params, setParams] = useSearchParams();
   const nav = useNavigate();
@@ -112,6 +112,15 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     if (paying) held.current = wanted === null;
     else if (!held.current) setSelState(wanted);
   }, [wanted, paying]);
+
+  const connectedOk = connected && signedIn;
+  // "Try the free demo" while signed out: sign in first, then open the demo without a second tap.
+  const demoAsked = useRef(0);
+  useEffect(() => {
+    if (!connectedOk || Date.now() - demoAsked.current > 180_000) return;
+    demoAsked.current = 0;
+    void startDemo();
+  }, [connectedOk]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!rules) return <PageSkeleton kind="cards" />;
   const tiers = rules.tiers;
@@ -222,7 +231,6 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     setPaid(null);
     buy.reset();
   }
-  const connectedOk = connected && signedIn;
 
   return (
     <main className={mini ? "pg-challenges mini-start" : "pg-challenges"} data-testid={mini ? "mini-checkout" : "challenges"}>
@@ -280,18 +288,18 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
         </div>
       )}
       {!mini && (
-        <button className="promo" onClick={() => { setTab("challenges"); choose("ascended"); }} data-testid="promo-ascended">
-          <KnightImg level={4} variant="card" fill alt="" />
-          <div className="promo-shade" />
-          <div className="promo-copy">
-            <h3>Ascended Trial: our biggest account</h3>
-            <p>{usd(tiers.ascended.accountSize)} account. {pct(common.profitSplit, 0)} profit split.</p>
-          </div>
-          <span className="wbtn">{wl.has("ascended") ? "Join waitlist" : "View challenge"}</span>
-        </button>
+        <header className="ch-intro">
+          <h1 className="pt">Get a funded account</h1>
+          <ol data-testid="how-it-works">
+            <li><b>Pay once</b><span>From {usd(Math.min(...PAID.filter((t) => !wl.has(t)).map((t) => tiers[t].fee)))}. No monthly fee.</span></li>
+            <li><b>Make {pct(common.profitTargetPct, 0)}</b><span>Trade practice money. Do not lose {pct(common.dailyLossPct, 0)} in a day or {pct(common.maxDrawdownPct, 0)} in total.</span></li>
+            <li><b>Keep {pct(common.profitSplit, 0)}</b><span>Pass, trade our account, get paid in USDC.</span></li>
+          </ol>
+          <Link className="gate-link" to="/challenges/rules">All rules</Link>
+        </header>
       )}
       {!mini && <DevnetNote chain={health?.chain} />}
-      {!mini && (
+      {!mini && (wounded.length > 0 || tab === "revive") && (
         <div className="tabrow">
           <div className="seg2" role="tablist">
             {(["challenges", "revive"] as const).map((t) => (
@@ -326,11 +334,15 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
             spec={tiers.demo}
             rules={rules}
             pill={{ kind: "", text: "Open to all" }}
-            note="Practice account, no knight"
-            btn={demoBusy ? "Starting..." : "Start Demo"}
-            onPick={connectedOk ? () => void startDemo() : undefined}
+            note="Learn the rules for free"
+            btn={demoBusy ? "Starting..." : "Try free demo"}
+            onPick={() => {
+              if (connectedOk) return void startDemo();
+              demoAsked.current = Date.now();
+              if (connected) void signIn();
+              else openSignIn();
+            }}
             disabled={demoBusy}
-            needWallet={!connectedOk}
           />
           {PAID.map((t) => {
               const spec = tiers[t];
@@ -370,6 +382,17 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
             })}
         </div>
       ))}
+      {!mini && tab === "challenges" && !wl.has("ascended") && (
+        <button className="promo" onClick={() => { setTab("challenges"); choose("ascended"); }} data-testid="promo-ascended">
+          <KnightImg level={4} variant="card" fill alt="" />
+          <div className="promo-shade" />
+          <div className="promo-copy">
+            <h3>Ascended Trial: our biggest account</h3>
+            <p>{usd(tiers.ascended.accountSize)} account. {pct(common.profitSplit, 0)} profit split.</p>
+          </div>
+          <span className="wbtn">View challenge</span>
+        </button>
+      )}
       {demoErr && <div className="dn note" style={{ textAlign: "center", marginTop: 12 }}>{demoErr}</div>}
 
       {sel && (chosen || minted) && (
@@ -421,7 +444,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   );
 }
 
-function TierCard({ id, spec, rules, pill, note, btn, locked, selected, onPick, disabled, needWallet, children }: { id: TierId; spec: TierSpec; rules: Rules; pill: { kind: string; text: string }; note: string; btn: string; locked?: boolean; selected?: boolean; onPick?: () => void; disabled?: boolean; needWallet?: boolean; children?: ReactNode }) {
+function TierCard({ id, spec, rules, pill, note, btn, locked, selected, onPick, disabled, children }: { id: TierId; spec: TierSpec; rules: Rules; pill: { kind: string; text: string }; note: string; btn: string; locked?: boolean; selected?: boolean; onPick?: () => void; disabled?: boolean; children?: ReactNode }) {
   const c = rules.common;
   const demo = id === "demo";
   return (
@@ -435,7 +458,7 @@ function TierCard({ id, spec, rules, pill, note, btn, locked, selected, onPick, 
         ) : null}
         {locked && <span className="lkb"><Lock /></span>}
       </div>
-      <div className="cn">{demo ? "Demo Account" : `${spec.name} Trial`}</div>
+      <div className="cn">{demo ? "Free demo" : `${spec.name} Trial`}</div>
       <div className="cp">
         <b>{demo ? "$0" : usd(spec.fee)}</b>
         <span>{demo ? "Free" : "One-Time"}</span>
@@ -446,15 +469,14 @@ function TierCard({ id, spec, rules, pill, note, btn, locked, selected, onPick, 
         {pill.text}
       </span>
       <div className="hr" />
-      <Row k="Account size" v={`${spec.accountSize.toLocaleString("en-US")} USDC`} />
-      <Row k="Profit target" v={pct(c.profitTargetPct, 0)} />
-      <Row k="Max drawdown" v={pct(c.maxDrawdownPct, 0)} />
-      <Row k="Drawdown type" v="static" />
-      <Row k="Daily loss limit" v={pct(c.dailyLossPct, 0)} />
-      <Row k={demo ? "Leads to funding" : "Profit split"} v={demo ? "No" : pct(c.profitSplit, 0)} />
+      <Row k="Account size" v={usd(spec.accountSize, 0)} />
+      <Row k="Profit target" v={`${usd(spec.accountSize * c.profitTargetPct, 0)} (${pct(c.profitTargetPct, 0)})`} />
+      <Row k="Max loss in a day" v={`${usd(spec.accountSize * c.dailyLossPct, 0)} (${pct(c.dailyLossPct, 0)})`} />
+      <Row k="Max loss in total" v={`${usd(spec.accountSize * c.maxDrawdownPct, 0)} (${pct(c.maxDrawdownPct, 0)})`} />
+      <Row k={demo ? "Leads to funding" : "Your share of profit"} v={demo ? "No" : pct(c.profitSplit, 0)} />
       <Row k="Time limit" v="None" />
-      <button className={`cbtn ${locked ? "dis" : ""}`} disabled={locked || disabled || (!onPick && !needWallet)} onClick={onPick} data-testid={`pick-${id}`}>
-        {locked && <Lock />} {needWallet && demo ? "Connect to start" : btn}
+      <button className={`cbtn ${locked ? "dis" : ""}`} disabled={locked || disabled || !onPick} onClick={onPick} data-testid={`pick-${id}`}>
+        {locked && <Lock />} {btn}
       </button>
       <div className="cnote">{note}</div>
       {children}

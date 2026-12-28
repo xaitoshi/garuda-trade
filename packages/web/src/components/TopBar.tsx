@@ -10,12 +10,12 @@ import { AccountMenu } from "./AccountMenu";
 import { PointsChip } from "./PointsChip";
 
 const TABS = [
-  ["/terminal", "Terminal"],
-  ["/sandbox", "Sandbox"],
-  ["/barracks", "Barracks"],
-  ["/leaderboard", "Leaderboard"],
-  ["/social", "Social"],
+  ["/barracks", "Accounts"],
+  ["/terminal", "Trade"],
   ["/payouts", "Payouts"],
+  ["/leaderboard", "Leaderboard"],
+  ["/sandbox", "Sandbox"],
+  ["/social", "Social"],
   ["/competition", "Competition"],
 ] as const;
 
@@ -156,9 +156,8 @@ export function TopBar({ landing }: { landing: boolean }) {
         </nav>
       ) : (
         <nav className="tabs" aria-label="Main">
-          <NavLink to="/terminal" className={({ isActive }) => (isActive ? "on" : "")}>Terminal</NavLink>
           <ChallengesMenu />
-          {TABS.filter(([to]) => to !== "/terminal").map(([to, label]) => (
+          {TABS.map(([to, label]) => (
             <NavLink key={to} to={to} className={({ isActive }) => (isActive ? "on" : "")}>
               {label}
             </NavLink>

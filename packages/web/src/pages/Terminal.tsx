@@ -102,7 +102,7 @@ function Pick({ desk = false }: { desk?: boolean }) {
     );
   }
   return (
-    <Notice title="No challenge yet" note="Start the free $5,000 demo to learn the rules, or pick a paid trial and mint a knight.">
+    <Notice title="Nothing to trade yet" note="Try the free $5,000 demo first, or start a challenge to earn a funded account.">
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "center" }}>
         <button className="btn btn-fire" onClick={() => void demo()} disabled={busy} data-testid="start-demo">
           {busy ? "Starting..." : "Start free demo"}
@@ -131,7 +131,7 @@ function TerminalView({ id, desk = false }: { id: string; desk?: boolean }) {
   if (st.error instanceof ApiError && !c && !isTransient(st.error)) {
     const gone = st.error.status === 404 || st.error.status === 403;
     return <Notice title={gone ? "Challenge not found" : "Cannot load this challenge"} note={gone ? "It does not exist, or it belongs to another wallet." : st.error.message}>
-      <Link className="btn btn-ghost" to="/barracks">Back to Barracks</Link>
+      <Link className="btn btn-ghost" to="/barracks">Back to accounts</Link>
     </Notice>;
   }
   if (!c) {

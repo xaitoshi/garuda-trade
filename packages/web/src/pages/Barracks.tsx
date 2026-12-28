@@ -1,19 +1,20 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
 import { usePoll } from "../lib/hooks";
-import { FILTERS, groupKnights, matches, summary, type Filter, type KnightCard } from "../lib/barracks";
+import { FILTERS, groupKnights, matches, type Filter, type KnightCard } from "../lib/barracks";
 import { LEVELS, artState, knightView, tierDisplayName, type KnightLevel } from "../lib/knight";
 import { dayLabel, pctSigned, usd } from "../lib/format";
 import { Gate } from "../components/Gate";
 import { KnightImg } from "../components/Art";
+import { requirements } from "../components/PathToFunded";
 import { PageSkeleton } from "../components/Skeleton";
 import { CeremonyOverlay } from "../components/Ceremony";
 import type { Ceremony } from "../lib/ceremony";
 
 export function Barracks() {
   return (
-    <Gate note="Your knights live in your wallet. Sign in to see them.">
+    <Gate note="Sign in to see your accounts.">
       <BarracksView />
     </Gate>
   );
@@ -25,7 +26,12 @@ function BarracksView() {
   const list = usePoll(() => api.challenges(), 8000, "barracks");
   const [filter, setFilter] = useState<Filter>("all");
   const cards = groupKnights(list.data ?? []);
-  const sum = summary(cards);
+  const detail = useRef<HTMLDivElement>(null);
+  const pick = (k: KnightCard) => {
+    nav(`/barracks/${k.c.id}`, { replace: true });
+    // On a phone the details sit under the list: bring them into view.
+    if (window.matchMedia("(max-width:1100px)").matches) window.setTimeout(() => detail.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
   const shown = cards.filter((k) => matches(k, filter));
   const sel = cards.find((k) => k.c.id === id || k.key === id) ?? shown[0] ?? cards[0];
 
@@ -35,8 +41,8 @@ function BarracksView() {
       <main className="pg-barracks">
         <div className="panel gate dots">
           <KnightImg level={1} size={140} />
-          <h2 className="pt">No knights yet.</h2>
-          <p className="mute">Every paid challenge opens your challenge account. Try the free demo first, no knight needed.</p>
+          <h2 className="pt">No accounts yet</h2>
+          <p className="mute">Start with the free demo, or pick a challenge to earn a funded account.</p>
           <Link className="btn btn-fire" to="/challenges">See challenges</Link>
         </div>
       </main>
@@ -45,33 +51,29 @@ function BarracksView() {
 
   return (
     <main className="pg-barracks" data-testid="barracks">
-      <div className="hd">
-        <div>
-          <div className="eyebrow">Barracks</div>
-          <h1 className="pt">Your knights.</h1>
-        </div>
-        <div className="sum">
-          <div><b>{sum.knights}</b><span>Knights</span></div>
-          <div><b>{sum.active}</b><span>Active</span></div>
-          <div><b>{sum.wounded}</b><span>Wounded</span></div>
-          <div><b>{sum.funded}</b><span>Funded / Ascended</span></div>
-        </div>
+      <div className="ac-hd">
+        <h1 className="pt">Accounts</h1>
+        <Link className="btn btn-ghost btn-sm" to="/challenges">New challenge</Link>
       </div>
-      <div className="flt">
-        {FILTERS.map((f) => (
-          <button key={f} className={`chip ${f === filter ? "on" : ""}`} onClick={() => setFilter(f)}>
-            {f[0]!.toUpperCase() + f.slice(1)}
-          </button>
-        ))}
-      </div>
-      <div className="lay">
-        <div className="grid">
-          {shown.length === 0 && <p className="mute">No knights match this filter.</p>}
-          {shown.map((k) => (
-            <Card key={k.key} k={k} selected={k.key === sel?.key} onPick={() => nav(`/barracks/${k.c.id}`, { replace: true })} />
+      {cards.length > 3 && (
+        <div className="flt">
+          {FILTERS.filter((f) => f === "all" || f === filter || cards.some((k) => matches(k, f))).map((f) => (
+            <button key={f} className={`chip ${f === filter ? "on" : ""}`} onClick={() => setFilter(f)}>
+              {f[0]!.toUpperCase() + f.slice(1)}
+            </button>
           ))}
         </div>
-        {sel && <Detail k={sel} />}
+      )}
+      <div className={`lay${cards.length === 1 ? " one" : ""}`}>
+        {cards.length > 1 && (
+          <div className="grid">
+            {shown.length === 0 && <p className="mute">No accounts match this filter.</p>}
+            {shown.map((k) => (
+              <Card key={k.key} k={k} selected={k.key === sel?.key} onPick={() => pick(k)} />
+            ))}
+          </div>
+        )}
+        {sel && <div ref={detail}><Detail k={sel} /></div>}
       </div>
     </main>
   );
@@ -111,24 +113,36 @@ function Detail({ k }: { k: KnightCard }) {
   const notable = k.c.combatLog.filter((e) => ["advance", "warning", "breach", "pass"].includes(e.kind)).slice(-3).reverse();
   return (
     <div className="panel det" data-testid="knight-detail">
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <div className="ac-top">
         <div>
-          <div className="mono dim" style={{ fontSize: 11 }}>{k.idLabel} · {v.label}</div>
-          <div style={{ fontSize: 28, fontWeight: 600, letterSpacing: "-.04em" }}>{v.name}</div>
+          <b>{v.name}</b>
+          <span className="mute">{v.demo ? "Free demo" : `${tierDisplayName(k.c.tier)} · ${k.c.stage === "funded" ? "funded" : "challenge"}`}</span>
         </div>
         <span className={`st ${stClass(k.status)}`}>{k.status}</span>
       </div>
+      {wounded && <p className="mute">This account hit a loss limit. Revive it to keep trading.</p>}
+      <dl className="ac-prog" data-testid="account-progress">
+        <div><dt>Equity</dt><dd>{usd(k.c.account.equity, 2)}</dd></div>
+        {!wounded && k.c.stage === "evaluation" && k.c.pathToFunded && requirements(k.c.pathToFunded).filter((r) => r.id !== "flat").map((r) => (
+          <div key={r.id} title={r.hint}><dt>{r.label.replace(", closed trades", "")}</dt><dd className={r.ok && r.id !== "bestday" ? "up" : ""}>{r.value}</dd></div>
+        ))}
+      </dl>
+      {wounded ? (
+        <Link className="btn btn-fire ac-go" to={`/revive/${k.c.id}`} data-testid="detail-revive">Revive</Link>
+      ) : (
+        <Link className="btn btn-fire ac-go" to={`/terminal/${k.c.id}`} data-testid="detail-enter">Trade this account</Link>
+      )}
       <div className="dstage" style={{ marginTop: 14 }}>
         <KnightImg level={v.level} state={artState(k.c)} fill alt="" />
-        <span className="slot-tag" style={{ left: 12, top: 12, zIndex: 2 }}>{artState(k.c)[0]!.toUpperCase() + artState(k.c).slice(1)}</span>
       </div>
-      <div className="stats">
-        <div><b>{k.battles}</b><span>Battles</span></div>
-        <div><b>{k.bosses}</b><span>Bosses</span></div>
-        <div><b className={(k.bestReturn ?? 0) >= 0 ? "up" : "dn"}>{k.bestReturn === undefined ? "-" : pctSigned(k.bestReturn)}</b><span>Best return</span></div>
-        <div><b>$0</b><span>Payouts</span></div>
-      </div>
-      <div className="evo">
+      {!v.demo && (
+        <div className="stats">
+          <div><b>{k.battles}</b><span>Attempts</span></div>
+          <div><b>{k.bosses}</b><span>Passed</span></div>
+          <div><b className={(k.bestReturn ?? 0) >= 0 ? "up" : "dn"}>{k.bestReturn === undefined ? "-" : pctSigned(k.bestReturn)}</b><span>Best result</span></div>
+        </div>
+      )}
+      {!v.demo && <div className="evo">
         {v.tier === "pixel_knight" ? (
           <div className="on">
             <KnightImg level="pixel" size={50} />
@@ -143,20 +157,13 @@ function Detail({ k }: { k: KnightCard }) {
             {i < 3 && <i>›</i>}
           </span>
         ))}
-      </div>
+      </div>}
       <div className="bh">
-        {notable.length === 0 && <div><span className="mute">No milestones yet.</span></div>}
         {notable.map((e, i) => (
           <div key={i}><span>{e.text.length > 64 ? `${e.text.slice(0, 62)}...` : e.text}</span><small>{dayLabel(e.ts).slice(0, 6)}</small></div>
         ))}
       </div>
-      <div className="sc">
-        <span className="tag">Scars · {k.c.scars}</span>
-        {k.c.reviveOf && <span className="tag">Revived</span>}
-        <span className="tag">{k.c.stage}</span>
-        <span className="tag">{tierDisplayName(k.c.tier)}</span>
-      </div>
-      <div className="kd-acts">
+      {!v.demo && <div className="kd-acts">
         {ceremonies.length > 0 && (
           <button className="btn btn-ghost btn-sm" type="button" onClick={() => setReplay(ceremonies[ceremonies.length - 1] ?? null)} data-testid="replay-ceremony">Replay</button>
         )}
@@ -167,12 +174,7 @@ function Detail({ k }: { k: KnightCard }) {
         >
           {k.c.listing?.optedOut ? "Show on leaderboard" : "Hide from leaderboard"}
         </button>
-        {wounded ? (
-          <Link className="btn btn-fire btn-sm" style={{ flex: 1 }} to={`/revive/${k.c.id}`} data-testid="detail-revive">Revive</Link>
-        ) : (
-          <Link className="btn btn-fire btn-sm" style={{ flex: 1 }} to={`/terminal/${k.c.id}`} data-testid="detail-enter">Enter battle</Link>
-        )}
-      </div>
+      </div>}
       {replay && <CeremonyOverlay ceremony={replay} onClose={() => setReplay(null)} />}
     </div>
   );

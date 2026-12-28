@@ -535,7 +535,7 @@ export class PurchaseService {
       const cur = await this.store.get(orderId);
       if (!cur || cur.status === "expired") return;
       if (cur.status !== "pending" || cur.submittedSignature) {
-        throw new ServiceError(409, "order_in_flight", "Your last checkout is still confirming. Check Barracks in a minute before buying again.", { orderId });
+        throw new ServiceError(409, "order_in_flight", "Your last checkout is still confirming. Check Accounts in a minute before buying again.", { orderId });
       }
       await this.update(cur, { status: "expired", failure: REPLACED_QUOTE });
       await this.releaseDiscount(cur);

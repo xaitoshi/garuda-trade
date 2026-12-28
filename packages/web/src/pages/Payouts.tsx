@@ -66,6 +66,27 @@ function PayoutsView() {
   const canRequest = Boolean(funded && q?.eligible && !live && !busy && !payoutsOff);
   const st = live ? payoutStatusText(live) : undefined;
 
+  if (!pending && !histPending && list.data && !funded && all.length === 0) {
+    const challenge = list.data.find((c) => c.status === "active" && !c.demo);
+    return (
+      <main className="pg-narrow" data-testid="payouts">
+        <h1 className="pt">Payouts</h1>
+        <section className="panel set pay-how">
+          <h2>How you get paid</h2>
+          <ol>
+            <li><b>Pass a challenge</b><span>You get a funded account.</span></li>
+            <li><b>Make a profit on it</b><span>You keep {pct(split, 0)}. The smallest payout is {usd(min)}.</span></li>
+            <li><b>Request a payout here</b><span>It arrives as USDC in your wallet.</span></li>
+          </ol>
+          {challenge
+            ? <Link className="btn btn-fire" to={`/terminal/${challenge.id}`}>Continue your challenge</Link>
+            : <Link className="btn btn-fire" to="/challenges">Choose a challenge</Link>}
+        </section>
+        <p className="page-links"><Link to="/verify">Rules and all payouts</Link></p>
+      </main>
+    );
+  }
+
   return (
     <main className="pg-payouts" data-testid="payouts">
       <div className="hdr">

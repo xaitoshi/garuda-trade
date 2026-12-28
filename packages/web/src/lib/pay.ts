@@ -154,7 +154,7 @@ function applySponsorFeePayer(tx: Transaction, buyer: PublicKey, feePayer: Publi
   }
 }
 
-export const UNCLEAR_PAYMENT_MESSAGE = "We could not confirm whether the payment was sent. Do not pay again yet: refresh this page in a minute, or look in Barracks.";
+export const UNCLEAR_PAYMENT_MESSAGE = "We could not confirm whether the payment was sent. Do not pay again yet: refresh this page in a minute, or look in Accounts.";
 
 /**
  * Send with the fee covered. Exactly one attempt through one route: trying the other route after an unclear failure could
@@ -357,4 +357,4 @@ export async function confirmPayment(orderId: string, signature: string, tries =
 }
 
 /** Shown when the server poll gives up while the payment is still pending. Never tells the buyer to pay again. */
-export const STILL_PROCESSING_MESSAGE = "Your payment was sent but is still processing. Refresh this page in a minute to check, or look in Barracks. Do not pay again.";
+export const STILL_PROCESSING_MESSAGE = "Your payment was sent but is still processing. Refresh this page in a minute to check, or look in Accounts. Do not pay again.";

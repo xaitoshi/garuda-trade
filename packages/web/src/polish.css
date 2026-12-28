@@ -172,3 +172,62 @@
 .dep-bal{margin:4px 0 10px;font-size:32px;font-weight:600;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .dep-bal span{font-size:15px;font-weight:500;letter-spacing:0;color:#8b8e98}
 .ck-body .ck-short{margin:8px 0 14px;font-size:15px}
+
+/* first steps: what a challenge is, before the prices */
+.gate-link{display:inline-flex;align-items:center;min-height:40px;color:#c9cbd2;font-size:14px;text-decoration:underline;text-underline-offset:3px}
+.ch-intro{max-width:1080px;margin:0 auto 22px}
+.ch-intro h1{margin:0 0 16px}
+.ch-intro ol,.pay-how ol{list-style:none;counter-reset:n;margin:0;padding:0;display:grid;gap:14px}
+.ch-intro ol{grid-template-columns:repeat(3,1fr);gap:24px}
+.ch-intro li,.pay-how li{counter-increment:n;position:relative;padding-left:40px;font-size:14px;line-height:1.45}
+.ch-intro li::before,.pay-how li::before{content:counter(n);position:absolute;left:0;top:0;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#24262b;color:#f4f4f5;font:600 13px Inter,sans-serif}
+.ch-intro li b,.pay-how li b{display:block;font-size:16px;color:#f4f4f5}
+.ch-intro li span,.pay-how li span{color:#a6a8b1}
+.pay-how ol{margin:14px 0 20px}.pay-how .btn{width:100%;min-height:48px}
+.pg-challenges .promo{margin-top:22px}
+
+/* accounts: state and the way in first, the art after */
+.ac-hd{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+.ac-hd h1{margin:0}
+.ac-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px}
+.ac-top b{display:block;font-size:22px;font-weight:600;letter-spacing:-.02em}
+.ac-top .mute{font-size:14px}
+.ac-prog{margin:0 0 16px}
+.ac-prog div{display:flex;justify-content:space-between;gap:12px;padding:9px 0;font-size:15px}
+.ac-prog dt{color:#a6a8b1}.ac-prog dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums}
+.btn.ac-go{width:100%;min-height:48px;box-sizing:border-box}
+:root main.pg-barracks .lay.one{grid-template-columns:minmax(0,560px)}
+.pg-barracks .stats{grid-template-columns:repeat(3,1fr)}
+.tbl .mute[colspan]{white-space:normal}
+@media(max-width:820px){
+  .ch-intro ol{grid-template-columns:1fr;gap:12px}
+  .ch-intro h1{font-size:34px}
+  :root main.pg-challenges .cards{gap:12px}
+  :root main.pg-challenges .cd-body{padding:18px 18px 16px}
+  :root main.pg-challenges .cd .hr{margin:12px 0 4px}
+  :root main.pg-challenges .cd .rw{padding:6px 0;font-size:14px}
+  :root main.pg-challenges .cd .ic{margin-bottom:0}
+  :root main.pg-challenges .cd.demo .demo-ic,:root main.pg-challenges .cd.demo .hr{display:none}
+  :root main.pg-challenges .cd.demo .rw{display:none}
+  :root main.pg-challenges .cd.demo .cbtn{margin-top:12px}
+  :root main.pg-challenges .cd{min-height:0}
+  :root main.pg-barracks .kc{min-height:92px}
+  :root main.pg-barracks .grid{gap:10px}
+}
+
+/* phone nav: lower and narrower, the open tab is a filled pill */
+@media(max-width:820px){
+  :root .mnav{left:50%;right:auto;width:min(372px,calc(100vw - 24px));box-sizing:border-box;transform:translateX(-50%);bottom:calc(8px + env(safe-area-inset-bottom));gap:2px;padding:4px;border-radius:18px}
+  :root .mnav a{gap:3px;min-height:46px;padding:5px 0 4px;box-sizing:border-box;justify-content:center;border-radius:14px;font-size:10.5px;line-height:1.2}
+  :root .mnav a svg{width:20px;height:20px}
+  :root .mnav a.on{background:#2a2b30}
+  :root .mnav a.on svg{transform:none}
+  :root .mnav::after{content:none}
+  :root .t-tradebar{bottom:calc(70px + env(safe-area-inset-bottom))}
+  :root body:has(.t-tradebar){padding-bottom:calc(128px + env(safe-area-inset-bottom))}
+}
+/* phone account list: status on the right, so it cannot cover the name */
+@media(max-width:820px){
+  :root main.pg-barracks .kc .top2{left:auto;right:12px;width:auto}
+  :root main.pg-barracks .kc .top2 .mono{display:none}
+}

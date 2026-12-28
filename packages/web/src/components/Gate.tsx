@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { useSession } from "../lib/session";
 import { KnightImg } from "./Art";
 import { WalletButton } from "./TopBar";
@@ -26,6 +27,7 @@ export function Gate({ children, title, note }: { children: ReactNode; title?: s
         ) : (
           <WalletButton />
         )}
+        <p><Link className="gate-link" to="/challenges">New here? See how challenges work</Link></p>
         {error && <p className="dn" style={{ fontSize: 13 }}>{error}</p>}
       </div>
     </main>

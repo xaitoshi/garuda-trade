@@ -51,7 +51,7 @@ export interface ClaimResult {
 }
 
 /** Shown when the knight was sent but the server has not seen it yet. Never tells the user to claim again. */
-export const CLAIM_STILL_PROCESSING = "Your knight was sent but is still minting. Refresh in a minute or look in Barracks. Do not claim again.";
+export const CLAIM_STILL_PROCESSING = "Your knight was sent but is still minting. Refresh in a minute or look in Accounts. Do not claim again.";
 
 export const base64Bytes = (b64: string): Uint8Array => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const bytesBase64 = (bytes: Uint8Array): string => {

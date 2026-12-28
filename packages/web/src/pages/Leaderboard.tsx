@@ -24,7 +24,7 @@ export function Leaderboard() {
     <main className="pg-leaderboard" data-testid="leaderboard">
       <div className="eyebrow">Leaderboard</div>
       <h1 className="pt">Evaluation and funded knights.</h1>
-      <p className="mute lb-lead">Every paid account appears here by default, with live equity and return. Hide yours from Barracks if you want it off the board. Wallets stay private unless you turn that on.</p>
+      <p className="mute lb-lead">Every paid account appears here by default, with live equity and return. Hide yours in Accounts if you want it off the board. Wallets stay private unless you turn that on.</p>
       <div className="filters" style={{ margin: "18px 0 16px" }}>
         <div className="seg2" role="tablist" aria-label="Leaderboard stage">
           {FILTERS.map((f) => (
