@@ -83,11 +83,22 @@
 }
 /* no room beside the price on a phone: bid and ask are in the order book there */
 @media(max-width:480px){:root main.pg-terminal:not(.is-desk) .ch-h .mkt-stats{display:none}}
-/* a tablet or a narrow window: chart and order form side by side, no room for the book */
+/* a narrow window: the same three columns, only slimmer; the icon hides the book */
 @media(min-width:821px) and (max-width:1180px){
-  :root main.pg-terminal:not(.is-desk) .t-grid,:root main.pg-terminal:not(.is-desk) .t-grid.book-collapsed{grid-template-columns:minmax(0,1fr) 288px;grid-template-rows:minmax(0,1fr)}
-  :root main.pg-terminal:not(.is-desk) .t-grid>.bookp,:root main.pg-terminal:not(.is-desk) .ch-ic button[aria-label="Order book"]{display:none}
+  :root main.pg-terminal:not(.is-desk) .t-grid{grid-template-columns:minmax(0,1fr) 184px 256px;grid-template-rows:minmax(0,1fr)}
+  :root main.pg-terminal:not(.is-desk) .t-grid.book-collapsed{grid-template-columns:minmax(0,1fr) 256px}
+  :root main.pg-terminal:not(.is-desk) .t-grid>*{grid-row:1;min-width:0}
+  :root main.pg-terminal .bookp :is(.bk-hd,.bk-row,.bk-tr){padding-left:8px;padding-right:8px;font-size:11px}
+  :root main.pg-terminal .bookp .bk-tabs{gap:10px;padding:0 8px}
+  :root main.pg-terminal .bookp .bk-mid{white-space:nowrap;gap:6px;padding-left:8px;padding-right:8px;font-size:10px}
+  :root main.pg-terminal .bookp .bk-tabs button:not(.bk-hide){font-size:11.5px}
 }
+@media(min-width:821px) and (max-width:1000px){
+  :root main.pg-terminal .ch-h{gap:8px}
+  :root main.pg-terminal:not(.is-desk) .ch-h .mkt-stats{display:none} /* bid and ask are in the book beside it */
+  :root main.pg-terminal .ch-bar .ohlc{display:none}
+}
+@media(min-width:1001px) and (max-width:1180px){:root main.pg-terminal .ch-h .mkt-stats>div:nth-child(n+4){display:none}}
 
 /*
  * One look for every switch inside a page (the menus keep their boxes): plain words, the current one is white with three dots under it. No pill behind
