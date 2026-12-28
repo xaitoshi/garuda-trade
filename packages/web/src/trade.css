@@ -83,3 +83,8 @@
 }
 /* no room beside the price on a phone: bid and ask are in the order book there */
 @media(max-width:480px){:root main.pg-terminal:not(.is-desk) .ch-h .mkt-stats{display:none}}
+/* a tablet or a narrow window: chart and order form side by side, no room for the book */
+@media(min-width:821px) and (max-width:1180px){
+  :root main.pg-terminal:not(.is-desk) .t-grid,:root main.pg-terminal:not(.is-desk) .t-grid.book-collapsed{grid-template-columns:minmax(0,1fr) 288px;grid-template-rows:minmax(0,1fr)}
+  :root main.pg-terminal:not(.is-desk) .t-grid>.bookp,:root main.pg-terminal:not(.is-desk) .ch-ic button[aria-label="Order book"]{display:none}
+}
