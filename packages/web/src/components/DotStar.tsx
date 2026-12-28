@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 
 /**
- * Garuda Points mark: a dot-matrix tapered cross (lit gold dots on a dim dot grid) drawn on a canvas.
+ * Garuda Points mark: a dot-matrix tapered cross (lit orange dots on a dim dot grid) drawn on a canvas.
  * - assemble: on mount the lit dots fly in from a scatter and settle (about 0.8 s)
  * - shimmer: one soft diagonal pass every few seconds (rare, not a loop of noise)
  * - burst: dots radiate out from the mark when points are earned; "big" (pass / funded bonus) is larger and longer
@@ -64,8 +64,8 @@ export function starDots(cols: number): Dot[] {
   return out;
 }
 
-const GOLD = [255, 204, 102];
-const WHITE = [255, 246, 222];
+const LIT = [255, 95, 1];
+const HOT = [255, 206, 170];
 const UNLIT = "rgba(255,255,255,0.075)";
 
 export function DotStar({ size, cols = 11, burst, pulse, dim, className, ...rest }: DotStarProps) {
@@ -112,7 +112,7 @@ export function DotStar({ size, cols = 11, burst, pulse, dim, className, ...rest
     const half = (cols - 1) / 2;
     const parts = (() => {
       const r = rng(cols * 31 + 7);
-      return Array.from({ length: 40 }, () => ({ a: r() * Math.PI * 2, v: 0.55 + r() * 0.7, s: 0.6 + r() * 0.8, gold: r() > 0.25 }));
+      return Array.from({ length: 40 }, () => ({ a: r() * Math.PI * 2, v: 0.55 + r() * 0.7, s: 0.6 + r() * 0.8, main: r() > 0.25 }));
     })();
     ev.current.born = performance.now();
     let raf = 0;
@@ -157,10 +157,10 @@ export function DotStar({ size, cols = 11, burst, pulse, dim, className, ...rest
         if (dim) b *= 0.45;
         b = Math.min(1.35, b);
         const w = Math.max(0, Math.min(1, b - 0.85) * 2.5);
-        const col = GOLD.map((g, i) => Math.round(g + (WHITE[i]! - g) * w));
+        const col = LIT.map((g, i) => Math.round(g + (HOT[i]! - g) * w));
         ctx.globalAlpha = k * Math.min(1, b);
         ctx.fillStyle = "rgb(" + col.join(",") + ")";
-        ctx.shadowColor = "rgba(255,194,74,0.65)";
+        ctx.shadowColor = "rgba(255,95,1,0.65)";
         ctx.shadowBlur = dim ? 0 : rDot * 1.6;
         ctx.beginPath();
         ctx.arc(x, y, rDot * (0.9 + 0.1 * k), 0, Math.PI * 2);
@@ -177,7 +177,7 @@ export function DotStar({ size, cols = 11, burst, pulse, dim, className, ...rest
           const dist = size * 0.35 + reach * p * q.v;
           const fall = e.big ? 0.25 * size * p * p : 0;
           ctx.globalAlpha = Math.max(0, 1 - tb / bDur) * 0.95;
-          ctx.fillStyle = q.gold ? "rgb(255,204,102)" : "rgb(255,246,222)";
+          ctx.fillStyle = q.main ? "rgb(255,95,1)" : "rgb(255,206,170)";
           ctx.beginPath();
           ctx.arc(cx + Math.cos(q.a) * dist, cy + Math.sin(q.a) * dist + fall, rDot * q.s * (1 - 0.5 * p), 0, Math.PI * 2);
           ctx.fill();
@@ -186,7 +186,7 @@ export function DotStar({ size, cols = 11, burst, pulse, dim, className, ...rest
         const rr = size * 0.4 + size * (e.big ? 1.1 : 0.7) * ring;
         const steps = e.big ? 36 : 24;
         ctx.globalAlpha = Math.max(0, 1 - tb / (bDur * 0.7)) * 0.7;
-        ctx.fillStyle = "rgb(255,204,102)";
+        ctx.fillStyle = "rgb(255,95,1)";
         for (let i = 0; i < steps; i++) {
           const a = (i / steps) * Math.PI * 2;
           ctx.beginPath();
