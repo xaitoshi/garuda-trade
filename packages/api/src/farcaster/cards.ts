@@ -308,7 +308,7 @@ function profitSinceLevel(c: Challenge): number {
   const sc = c.scaling;
   let n = 0;
   for (const f of c.account.fills.slice(sc?.fillsFrom ?? 0)) n += f.realizedPnl - f.fee;
-  for (const p of c.account.fundingPayments.slice(sc?.fundingFrom ?? 0)) n -= p.amount;
+  for (const p of c.account.fundingLedger().slice(sc?.fundingFrom ?? 0)) n -= p.amount;
   for (const a of c.account.adjustments) if (a.kind === "trade_correction" && a.ts >= (sc?.levelSince ?? 0)) n += a.amount;
   return n;
 }
@@ -318,7 +318,7 @@ function evaluationView(c: Challenge): ProgressCard["evaluation"] {
     startingBalance: c.account.startingBalance,
     balance: c.account.balance,
     openPositions: c.account.positions.size,
-    ledger: dailyLedger(c.account.fills, c.account.fundingPayments, undefined, correctionsFromAdjustments(c.account.adjustments)),
+    ledger: dailyLedger(c.account.fills, c.account.fundingLedger(), undefined, correctionsFromAdjustments(c.account.adjustments)),
     bestDayMaxShare: limitsForTier(c.tier, c.stage, c.account.startingBalance).bestDayMaxShare,
   });
   return {

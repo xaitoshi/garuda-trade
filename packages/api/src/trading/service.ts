@@ -320,7 +320,7 @@ export class TradingService {
       startingBalance: rt.account.startingBalance,
       orders: [...rt.account.orders.values()],
       fills: rt.account.fills,
-      fundingPayments: rt.account.fundingPayments,
+      fundingPayments: rt.account.fundingLedger(),
       marks: Object.fromEntries(rt.account.marks),
       fundingAccruedTo: Object.fromEntries(rt.account.fundingAccruedTo),
       seq: rt.account.seq,
@@ -585,7 +585,7 @@ export class TradingService {
     const equity = rt.account.equity();
     const ledger = dailyLedger(
       rt.account.fills.map((f) => ({ ts: f.ts, side: f.side, size: f.size, realizedPnl: f.realizedPnl, fee: f.fee, positionAfter: f.positionAfter })),
-      rt.account.fundingPayments.map((p) => ({ ts: p.ts, amount: p.amount })),
+      rt.account.fundingLedger().map((p) => ({ ts: p.ts, amount: p.amount })),
       undefined,
       correctionsFromAdjustments(rt.account.adjustments),
     );

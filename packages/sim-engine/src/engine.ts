@@ -322,13 +322,25 @@ export class SimEngine {
     account.fundingAccruedTo.set(symbol, now);
     if (from === undefined || now <= from) return undefined;
     const size = account.positionSize(symbol);
-    if (Math.abs(size) <= EPS) return undefined;
+    const open = account.pendingFunding.get(symbol);
+    if (Math.abs(size) <= EPS) {
+      if (open) account.flushFunding(symbol);
+      return undefined;
+    }
     const hours = (now - from) / 3_600_000;
     const amount = size * markPrice * rateHourly * hours;
     account.balance -= amount;
     account.fundingPaid += amount;
     const payment: FundingPayment = { symbol, amount, rateHourly, markPrice, positionSize: size, ts: now };
-    account.fundingPayments.push(payment);
+    // One ledger entry per symbol per UTC hour: keep adding to the open entry while the accrual is contiguous, in the
+    // same hour, for the same position. Otherwise close it into the ledger and open a new one.
+    const HOUR = 3_600_000;
+    if (open && open.ts === from && Math.floor(open.ts / HOUR) === Math.floor(now / HOUR) && Math.abs(open.positionSize - size) <= EPS) {
+      account.pendingFunding.set(symbol, { ...payment, amount: open.amount + amount });
+    } else {
+      if (open) account.flushFunding(symbol);
+      account.pendingFunding.set(symbol, payment);
+    }
     return payment;
   }
 

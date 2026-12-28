@@ -1600,7 +1600,7 @@ export class ChallengeService {
 
   /** Per-UTC-day realized P&L and trading days, from the ledger (fills and funding). */
   private ledgerOf(ch: Challenge, since?: number): DailyLedger {
-    return dailyLedger(ch.account.fills, ch.account.fundingPayments, since, correctionsFromAdjustments(ch.account.adjustments));
+    return dailyLedger(ch.account.fills, ch.account.fundingLedger(), since, correctionsFromAdjustments(ch.account.adjustments));
   }
 
   /** Progress on the four Path to Funded pass requirements (rulebook section 9). */
@@ -1900,7 +1900,7 @@ export class ChallengeService {
   private profitSinceLevel(ch: Challenge, sc: FundedScaling): number {
     let n = 0;
     for (const f of ch.account.fills.slice(sc.fillsFrom ?? 0)) n += f.realizedPnl - f.fee;
-    for (const p of ch.account.fundingPayments.slice(sc.fundingFrom ?? 0)) n -= p.amount;
+    for (const p of ch.account.fundingLedger().slice(sc.fundingFrom ?? 0)) n -= p.amount;
     for (const a of ch.account.adjustments) if (a.kind === "trade_correction" && a.ts >= (sc.levelSince ?? 0)) n += a.amount;
     return n;
   }
@@ -1947,6 +1947,7 @@ export class ChallengeService {
     sc.level = p.next.level;
     sc.levelSince = t;
     sc.fillsFrom = ch.account.fills.length;
+    ch.account.flushFunding(); // the account is flat: close any open hourly entry so the new level counts from here
     sc.fundingFrom = ch.account.fundingPayments.length;
     sc.payoutsSinceLevel = [];
     ch.ceremonies.push({

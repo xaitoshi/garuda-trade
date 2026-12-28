@@ -24,6 +24,8 @@ interface PersistedState {
   risk: RiskMonitorState;
   marks: Record<string, number>;
   fundingAccruedTo: Record<string, number>;
+  /** Open hourly funding entries, not yet in funding_payments (SimAccount.pendingFunding). */
+  pendingFunding?: FundingPayment[];
   fundingRates: Record<string, number>;
   seq: number;
   dataSource?: Challenge["dataSource"];
@@ -160,6 +162,7 @@ export class PgChallengeStore implements ChallengeStore {
       risk: structuredClone(c.risk.state) as RiskMonitorState,
       marks: Object.fromEntries(c.account.marks),
       fundingAccruedTo: Object.fromEntries(c.account.fundingAccruedTo),
+      ...(c.account.pendingFunding.size ? { pendingFunding: [...c.account.pendingFunding.values()] } : {}),
       fundingRates: Object.fromEntries(c.fundingRates),
       seq: c.account.seq,
       dataSource: c.dataSource,
@@ -266,6 +269,7 @@ export class PgChallengeStore implements ChallengeStore {
       orders: ledger.orders,
       fills: ledger.fills,
       fundingPayments: ledger.funding,
+      pendingFunding: state.pendingFunding,
       adjustments: ledger.adjustments,
       marks: state.marks,
       fundingAccruedTo: state.fundingAccruedTo,
@@ -326,10 +330,11 @@ export class PgChallengeStore implements ChallengeStore {
    * challenge row. `ok` when they agree to within `tolerance` USD (floating-point summation order only).
    */
   async verifyLedger(id: string, tolerance = 1e-6): Promise<{ ok: boolean; storedBalance: number; replayedBalance: number; diff: number; fills: number } | undefined> {
-    const row = (await this.db.query<Row>("SELECT starting_balance, balance FROM challenges WHERE id = $1", [id])).rows[0];
+    const row = (await this.db.query<Row>("SELECT starting_balance, balance, state FROM challenges WHERE id = $1", [id])).rows[0];
     if (!row) return undefined;
     const ledger = await this.readLedger(this.db, id);
-    const acct = SimAccount.restore({ id, startingBalance: openingSize(num(row.starting_balance), ledger.adjustments), orders: ledger.orders, fills: ledger.fills, fundingPayments: ledger.funding, adjustments: ledger.adjustments });
+    const pendingFunding = json<PersistedState>(row.state).pendingFunding;
+    const acct = SimAccount.restore({ id, startingBalance: openingSize(num(row.starting_balance), ledger.adjustments), orders: ledger.orders, fills: ledger.fills, fundingPayments: ledger.funding, pendingFunding, adjustments: ledger.adjustments });
     const diff = Math.abs(acct.balance - num(row.balance));
     return { ok: diff <= tolerance, storedBalance: num(row.balance), replayedBalance: acct.balance, diff, fills: ledger.fills.length };
   }
