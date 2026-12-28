@@ -5,7 +5,7 @@ import { PublicKey, type Connection, type Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { api, ApiError, errorText, setApiToken, setUnauthorizedHandler } from "./api";
 import type { Health, Rules } from "./types";
-import { usePoll } from "./hooks";
+import { forgetPolls, usePoll } from "./hooks";
 import { usePrivyState, type PrivyLoginMethod } from "./privyState";
 import { storedRef } from "./ref";
 
@@ -124,6 +124,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const rules = usePoll(() => api.rules(), 600_000, "rules");
 
   const apply = useCallback((s: Stored | null) => {
+    forgetPolls(); // another wallet must not see this one's accounts
     setApiToken(s?.token);
     setStored(s);
     try {

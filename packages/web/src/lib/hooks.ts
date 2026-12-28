@@ -11,13 +11,19 @@ export interface Polled<T> {
 
 const FIRST_RETRY_MS = 5_000;
 
-/** Run `fn` now and every `ms`; pauses while the tab is hidden. `key` restarts it. */
-export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabled = true): Polled<T> {
-  const [data, setData] = useState<T>();
+/** Last answers by name, so a page opened again shows them at once instead of a placeholder. Belongs to one signed-in wallet. */
+const memory = new Map<string, unknown>();
+export const forgetPolls = () => memory.clear();
+
+/** Run `fn` now and every `ms`; pauses while the tab is hidden. `key` restarts it. `remember` names the answer in `memory`. */
+export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabled = true, remember?: string): Polled<T> {
+  const [data, setData] = useState<T | undefined>(() => (remember ? (memory.get(remember) as T | undefined) : undefined));
   const [error, setError] = useState<unknown>();
-  const [loading, setLoading] = useState(enabled);
+  const [loading, setLoading] = useState(enabled && data === undefined);
   const fnRef = useRef(fn);
   fnRef.current = fn;
+  const nameRef = useRef(remember);
+  nameRef.current = remember;
   const alive = useRef(true);
   // Requests belong to one run of the effect (one `key`): a late answer from a previous key is dropped, and a tick is
   // skipped while this run's previous request is still open, so a slow API never piles requests up.
@@ -32,6 +38,7 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabl
       const v = await fnRef.current();
       if (alive.current && g === gen.current) {
         loaded.current = true;
+        if (nameRef.current) memory.set(nameRef.current, v);
         setData(v);
         setError(undefined);
       }
@@ -57,7 +64,9 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabl
       setLoading(false);
       return () => void (alive.current = false);
     }
-    setLoading(true);
+    const known = nameRef.current ? (memory.get(nameRef.current) as T | undefined) : undefined;
+    if (known !== undefined) setData(known);
+    setLoading(known === undefined);
     void run(g);
     const t = setInterval(() => {
       if (document.visibilityState !== "hidden" && !inFlight.current) void run(g);

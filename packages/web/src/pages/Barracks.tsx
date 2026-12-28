@@ -8,7 +8,7 @@ import { LEVELS, artState, knightView, tierDisplayName, type KnightLevel } from 
 import { dayLabel, pctSigned, usd } from "../lib/format";
 import { Gate } from "../components/Gate";
 import { KnightImg } from "../components/Art";
-import { requirements } from "../components/PathToFunded";
+import { AccountSummary } from "../components/AccountSummary";
 import { PageSkeleton } from "../components/Skeleton";
 import { CeremonyOverlay } from "../components/Ceremony";
 import type { Ceremony } from "../lib/ceremony";
@@ -24,7 +24,7 @@ export function Barracks() {
 function BarracksView() {
   const { id } = useParams();
   const nav = useNavigate();
-  const list = usePoll(() => api.challenges(), 8000, "barracks");
+  const list = usePoll(() => api.challenges(), 8000, "barracks", true, "challenges");
   const [filter, setFilter] = useState<Filter>("all");
   const cards = groupKnights(list.data ?? []);
   const detail = useRef<HTMLDivElement>(null);
@@ -121,21 +121,14 @@ function Detail({ k }: { k: KnightCard }) {
         </div>
         <span className={`st ${stClass(k.status)}`}>{k.status}</span>
       </div>
-      {wounded && <p className="mute">This account hit a loss limit. Revive it to keep trading.</p>}
-      <dl className="ac-prog" data-testid="account-progress">
-        <div><dt>Equity</dt><dd>{usd(k.c.account.equity, 2)}</dd></div>
-        {!wounded && k.c.stage === "evaluation" && k.c.pathToFunded && requirements(k.c.pathToFunded).filter((r) => r.id !== "flat").map((r) => (
-          <div key={r.id} title={r.hint}><dt>{r.label.replace(", closed trades", "")}</dt><dd className={r.ok && r.id !== "bestday" ? "up" : ""}>{r.value}</dd></div>
-        ))}
-      </dl>
+      <AccountSummary c={k.c} />
       {wounded ? (
         <Link className="btn btn-fire ac-go" to={`/revive/${k.c.id}`} data-testid="detail-revive">Revive</Link>
       ) : (
         <Link className="btn btn-fire ac-go" to={`/terminal/${k.c.id}`} data-testid="detail-enter">Trade this account</Link>
       )}
-      <div className="dstage" style={{ marginTop: 14 }}>
-        <KnightImg level={v.level} state={artState(k.c)} fill alt="" />
-      </div>
+      {!v.demo && <details className="ac-more">
+        <summary>Knight and progress</summary>
       {!v.demo && (
         <div className="stats">
           <div><b>{k.battles}</b><span>Attempts</span></div>
@@ -176,6 +169,7 @@ function Detail({ k }: { k: KnightCard }) {
           {k.c.listing?.optedOut ? "Show on leaderboard" : "Hide from leaderboard"}
         </button>
       </div>}
+      </details>}
       {replay && <CeremonyOverlay ceremony={replay} onClose={() => setReplay(null)} />}
     </div>
   );

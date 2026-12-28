@@ -269,7 +269,6 @@ svg text,svg text.mono,svg text.ax{font-family:Inter,sans-serif}
 /* pages, menus and ticket bodies arrive the way Pilot screens do */
 @keyframes pilot-page-enter{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
 @keyframes pilot-pop{from{opacity:0;transform:translateY(-4px) scale(.98)}to{opacity:1;transform:none}}
-:root main{animation:pilot-page-enter var(--motion-screen) var(--motion-ease) both}
 :root .menu{transform-origin:top right;animation:pilot-pop 240ms var(--motion-ease) both}
 :root main .tk-b>.fld,:root main .tk-b>.note{animation:pilot-page-enter var(--motion-fast) var(--motion-ease) both}
 :root main .rail-dots span{transition:width 180ms var(--motion-ease)}

@@ -4,12 +4,13 @@ import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { tierDisplayName } from "../lib/knight";
 import { usd } from "../lib/format";
+import { Icon, type IconName } from "./Icon";
 import { useSession } from "../lib/session";
 import { useUsdcBalance } from "../lib/wallet";
 import type { ChallengeState } from "../lib/types";
 
 /** The one section the phone bar has no room for. Hidden on wide screens, where the top nav has it. */
-const PHONE_LINKS = [["/sandbox", "AI agents"]] as const;
+const PHONE_LINKS = [["/sandbox", "agent", "AI agents"]] as const;
 
 /** A short menu. Sections of the site are in the nav, this has only what is about you. */
 export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -38,8 +39,8 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
   }, [open, onClose]);
 
   if (!open) return null;
-  const item = (to: string, label: string, note?: string) => (
-    <Link key={to} className="acct-item" to={to} onClick={onClose}><span>{label}</span>{note && <small>{note}</small>}</Link>
+  const item = (to: string, icon: IconName, label: string, note?: string) => (
+    <Link key={to} className="acct-item" to={to} onClick={onClose}><Icon name={icon} /><span>{label}</span>{note && <small>{note}</small>}</Link>
   );
   const current = accounts.filter((c) => c.status === "active").slice(0, 2);
 
@@ -49,17 +50,17 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
       <div className="acct-pop" role="dialog" aria-label="Account" data-testid="account-menu">
         {current.map((c) => (
           <Link key={c.id} className="acct-item" to={`/terminal/${c.id}`} onClick={onClose} data-testid="account-knight">
-            <span>{c.knight || "Knight"}</span><small>{tierDisplayName(c.tier)}{c.stage === "funded" ? " · funded" : ""}</small>
+            <Icon name="knight" /><span>{c.knight || "Knight"}</span><small>{tierDisplayName(c.tier)}{c.stage === "funded" ? " · funded" : ""}</small>
           </Link>
         ))}
         <Link className="btn btn-fire acct-capital" to="/challenges" onClick={onClose} data-testid="get-capital">{accounts.length ? "New challenge" : "Start a challenge"}</Link>
         <nav aria-label="Account">
-          {item("/wallet", "Wallet", balance.usd === undefined ? undefined : `${usd(balance.usd, 2)} USDC`)}
-          {item("/invite", "Invite friends")}
-          {item("/settings", "Settings")}
+          {item("/wallet", "wallet", "Wallet", balance.usd === undefined ? undefined : `${usd(balance.usd, 2)} USDC`)}
+          {item("/invite", "gift", "Invite friends")}
+          {item("/settings", "settings", "Settings")}
         </nav>
-        <nav className="acct-phone" aria-label="More pages">{PHONE_LINKS.map(([to, label]) => item(to, label))}</nav>
-        <button className="acct-item acct-out" type="button" onClick={() => { onClose(); void signOut(); }} data-testid="disconnect">Sign out</button>
+        <nav className="acct-phone" aria-label="More pages">{PHONE_LINKS.map(([to, icon, label]) => item(to, icon, label))}</nav>
+        <button className="acct-item acct-out" type="button" onClick={() => { onClose(); void signOut(); }} data-testid="disconnect"><Icon name="exit" /><span>Sign out</span></button>
       </div>
     </>,
     document.body,

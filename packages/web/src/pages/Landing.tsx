@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { api } from "../lib/api";
+import { usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { COMMON_RULES, PAID_TIER_ORDER, TIERS } from "@garuda/rules";
 import { LEVELS, artKey, fallbackScalingTable } from "../lib/knight";
@@ -25,7 +27,12 @@ export function Landing() {
   const c = rules?.common ?? FALLBACK.common;
   const t = rules?.tiers ?? FALLBACK.tiers;
   const paid = PAID_TIER_ORDER.map((tier) => ({ tier, art: artKey(tier), ...t[tier] }));
+  const waitlist = new Set<string>(usePoll(() => api.launch(), 60_000, "launch-home", true, "launch").data?.waitlist ?? []);
   const page = useRef<HTMLElement>(null);
+  // A shared /#faq link: the browser looked for the section before React drew it.
+  useEffect(() => {
+    if (window.location.hash.length > 1) document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
+  }, []);
   // phone: the tier cards are a swipe row with page dots under it
   const tiersRow = useRef<HTMLDivElement>(null);
   const [tierAt, setTierAt] = useState(0);
@@ -129,7 +136,7 @@ export function Landing() {
       <section className="s wrap" id="trials">
         <div className="s-head rv">
           <div><div className="eyebrow">Challenges</div><h2>Pick your trial.</h2></div>
-          <p className="lead">Every tier is open. Same rules at every size. Pay the fee in USDC.</p>
+          <p className="lead">Same rules at every size. Pay the fee in USDC.</p>
         </div>
         <div className="tiers rv" ref={tiersRow} onScroll={onTiersScroll}>
           {paid.map((p) => (
@@ -145,7 +152,7 @@ export function Landing() {
               </dl>
               <div className="tier-foot">
                 <div className="fee"><span>Fee</span><b><DotNumber value={usd(p.fee)} /></b></div>
-                <Link className="btn btn-ghost" to={`/challenges?tier=${p.tier}`}>Start</Link>
+                <Link className="btn btn-ghost" to={`/challenges?tier=${p.tier}`}>{waitlist.has(p.tier) ? "Join waitlist" : "Start"}</Link>
               </div>
             </article>
           ))}

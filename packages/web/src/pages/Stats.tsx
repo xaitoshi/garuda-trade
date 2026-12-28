@@ -1,12 +1,10 @@
-import { useEffect, useState } from "react";
-import { api } from "../lib/api";
+import { api, errorText } from "../lib/api";
+import { usePoll } from "../lib/hooks";
 
 export function Stats() {
-  const [row, setRow] = useState<Awaited<ReturnType<typeof api.stats>> | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    api.stats().then(setRow).catch((e) => setErr(e instanceof Error ? e.message : "Could not load"));
-  }, []);
+  const poll = usePoll<Awaited<ReturnType<typeof api.stats>>>(async () => api.stats(), 60_000, "stats", true, "stats");
+  const row = poll.data ?? null;
+  const err = row === null && poll.error ? errorText(poll.error) : null;
   const hours = row?.payouts.medianTimeToPayMs === null || row?.payouts.medianTimeToPayMs === undefined ? null : row.payouts.medianTimeToPayMs / 3_600_000;
   return (
     <main className="pg-stats" data-testid="stats">

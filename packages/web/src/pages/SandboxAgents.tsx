@@ -83,7 +83,7 @@ export function SandboxAgents({ tab, onTab }: { tab: "agents" | "backtest"; onTa
         </div>
         <div className="agents-head-r">
           <div className="agents-toggle" role="tablist" aria-label="Sandbox views">
-            <button type="button" role="tab" aria-selected={tab === "agents"} className={tab === "agents" ? "on" : ""} data-testid="tab-agents">My agents</button>
+            <button type="button" role="tab" aria-selected={tab === "agents"} className={tab === "agents" ? "on" : ""} data-testid="tab-agents">Agents</button>
             <button type="button" role="tab" aria-selected={tab === "backtest"} className={tab === "backtest" ? "on" : ""} onClick={() => onTab("backtest")} data-testid="tab-backtest">Backtest</button>
           </div>
           <button className="btn btn-fire" type="button" data-testid="new-agent" onClick={() => { if (!signedIn) void signIn(); else setCreating(true); }}>+ New agent</button>

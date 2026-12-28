@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, errorText } from "../lib/api";
 import { castClose } from "../lib/desk";
 import { useTerminalHost } from "../lib/terminalHost";
@@ -16,7 +16,13 @@ import { reverseNotice } from "../lib/positionActions";
 type Tab = "positions" | "orders" | "history" | "activity" | "balances";
 
 export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeState; onState: (s: ChallengeState) => void; reload: () => Promise<void>; onNotice?: (note: { ok: boolean; text: string }) => void }) {
-  const [tab, setTab] = useState<Tab>("positions");
+  // ?tab=history opens that tab and brings the panel into view.
+  const asked = useSearchParams()[0].get("tab");
+  const [tab, setTab] = useState<Tab>(asked === "history" || asked === "activity" ? asked : "positions");
+  const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (asked) panel.current?.scrollIntoView({ block: "center" });
+  }, [asked]);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const live = c.status === "active" && c.lifecycle === "active";
@@ -72,7 +78,7 @@ export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeS
   };
 
   return (
-    <div className="panel" data-testid="positions-panel">
+    <div className="panel" data-testid="positions-panel" ref={panel}>
       {closing && closingPos && (
         <ClosePosition
           key={closing.symbol + closing.type}

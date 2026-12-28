@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
 import { API_URL } from "../lib/config";
-import { api } from "../lib/api";
+import { api, errorText } from "../lib/api";
+import { usePoll } from "../lib/hooks";
 
 type VerifyDoc = {
   entity?: { name?: string; site?: string; venue?: string };
@@ -17,11 +17,9 @@ type VerifyDoc = {
 };
 
 export function Verify() {
-  const [doc, setDoc] = useState<VerifyDoc | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    api.transparency().then((d) => setDoc(d as VerifyDoc)).catch((e) => setErr(e instanceof Error ? e.message : "Could not load"));
-  }, []);
+  const poll = usePoll<VerifyDoc>(async () => (await api.transparency()) as VerifyDoc, 60_000, "verify", true, "verify");
+  const doc = poll.data ?? null;
+  const err = doc === null && poll.error ? errorText(poll.error) : null;
   return (
     <main className="pg-verify" data-testid="verify">
       <h1 className="pt">All payouts</h1>
@@ -63,7 +61,6 @@ export function Verify() {
           <section className="panel" style={{ padding: 18 }}>
             <h2>{doc.entity?.name}</h2>
             <p className="mute">{doc.entity?.venue}. Version {doc.version}.</p>
-            <p><a href={doc.source} target="_blank" rel="noreferrer">Rule source</a></p>
             <ul>
               <li>Profit target {pct(doc.rules?.common?.profitTargetPct)}</li>
               <li>Daily loss {pct(doc.rules?.common?.dailyLossPct)} — soft daily lock: flatten and pause until 00:00 UTC. The account stays alive.</li>

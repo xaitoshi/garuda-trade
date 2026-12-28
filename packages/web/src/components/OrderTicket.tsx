@@ -146,7 +146,9 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   const tpEst = ticketBracketEstimate({ side: bracketSide, entry: quote, exit: tp, size: orderedSize, wrongSide: tpBad, reduceOnly, blocked: stopBlocked });
   const slEst = ticketBracketEstimate({ side: bracketSide, entry: quote, exit: sl, size: orderedSize, wrongSide: slBad, reduceOnly, blocked: stopBlocked });
   const sizeBad = !(size > 0);
-  const canSubmit = !busy && !dead && !(dailyLocked && !reduceOnly) && !untradable && !sizeBad && !limitBad && !stopBad && !tpBad && !slBad && Boolean(m);
+  // The leverage on the button is a promise about size: past it the order is stopped here, not only at the market's cap.
+  const maxNotional = c.account.equity * leverage, tooBig = !reduceOnly && notional > maxNotional * 1.005;
+  const canSubmit = !busy && !dead && !(dailyLocked && !reduceOnly) && !untradable && !sizeBad && !tooBig && !limitBad && !stopBad && !tpBad && !slBad && Boolean(m);
 
   async function submit() {
     setBusy(true);
@@ -186,7 +188,9 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
 
   const label = long ? "Buy / Long" : "Sell / Short";
   const pos = c.positions.find((p) => p.symbol === symbol);
-  const pctNow = pct ?? 0;
+  // Typed amounts move the slider too.
+  const pctNow = pct ?? Math.min(1, notional / Math.max(1, c.account.equity * leverage));
+  const locksFirst = c.stage === "evaluation" || c.stage === "funded" ? c.risk.dailyRemaining < c.risk.drawdownRemaining : false;
   const margin = leverage > 0 ? notional / leverage : notional;
   return (
     <div className="panel tk" data-testid="order-ticket">
@@ -266,7 +270,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
             </span>
           </div>
           <div className="tk-row">
-            <span>Available balance</span>
+            <span>{locksFirst ? "You can lose today" : "You can still lose"}</span>
             <b>{usd(c.risk.bufferRemaining, 2)}</b>
           </div>
           <div className="tk-row">
@@ -369,7 +373,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
           </>
         )}
         <button type="button" className="btn btn-fire tk-submit" disabled={!canSubmit} onClick={() => void submit()} data-testid="submit-order">
-          {busy ? "Placing..." : dead ? "Challenge is not live" : dailyLocked && !reduceOnly ? "Daily loss locked" : untradable ? "Market closed" : `${label} ${symbol}`}
+          {busy ? "Placing..." : dead ? "Challenge is not live" : dailyLocked && !reduceOnly ? "Daily loss locked" : untradable ? "Market closed" : tooBig ? `Too big: max ${usd(maxNotional, 0)} at ${leverage}×` : `${label} ${symbol}`}
         </button>
         {dailyLocked && <div className="mute note" data-testid="ticket-daily-lock">Daily loss limit hit. New opens pause until 00:00 UTC. Reduce-only closes still work.</div>}
         {untradable && m?.tradableReason && <div className="mute note">{closedText(m.tradableReason)}</div>}
@@ -379,8 +383,8 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
           </div>
         )}
         <div className="est">
-          <div title="Mark price where this position alone would end the challenge (equity reaches the breach floor)">
-            <span>Breach price ≈</span>
+          <div title={locksFirst ? "At this price the daily loss limit is reached: positions close and trading opens again at 00:00 UTC" : "At this price the total loss limit is reached and the account fails"}>
+            <span>{locksFirst ? "Trading locks at ≈" : "Account fails at ≈"}</span>
             <b>{breach ? px(breach, symbol) : "—"}</b>
           </div>
           <div>
@@ -449,6 +453,7 @@ const REASONS: Record<string, string> = {
   stale_book: "The order book is too old to fill against. Try again in a moment.",
   book_mark_divergence: "The order book does not match the mark, so the order was not filled. Try again in a moment.",
   no_liquidity: "The book has no liquidity on that side right now.",
+  opposite_on_other_account: "Another of your accounts holds the opposite position in this market. Hedging between your own accounts is against the rules.",
   "circuit_breaker:spread": "Paused: the spread is unusually wide.",
   "circuit_breaker:depth": "Paused: the book is too thin right now.",
   leverage_cap_exceeded: "That would exceed the leverage cap.",

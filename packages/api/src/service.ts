@@ -1244,6 +1244,24 @@ export class ChallengeService {
     return { accepted: false, reason, fills: [], events, combat, state: this.view(ch) };
   }
 
+  /**
+   * Rulebook, Anti-Farming 1: no opposite positions across accounts of one trader. True when this order would leave the
+   * account long (short) while another paid account of the same wallet is short (long) on the same market. Orders that
+   * only bring the position down are always allowed.
+   */
+  private async hedgesOwnAccount(ch: Challenge, symbol: string, side: "buy" | "sell", size: number): Promise<boolean> {
+    if (!ch.wallet || ch.tier === "demo") return false;
+    const after = ch.account.positionSize(symbol) + (side === "buy" ? size : -size);
+    const direction = Math.abs(after) < 1e-9 ? 0 : Math.sign(after);
+    if (!direction || direction !== (side === "buy" ? 1 : -1)) return false;
+    for (const r of await this.store.summaries({ wallet: ch.wallet, status: "active" })) {
+      if (r.id === ch.id || r.tier === "demo" || r.lifecycle === "archived") continue;
+      const held = (await this.store.get(r.id))?.account.positionSize(symbol) ?? 0;
+      if (Math.abs(held) > 1e-9 && Math.sign(held) !== direction) return true;
+    }
+    return false;
+  }
+
   private async placeOrderInner(ch: Challenge, input: PlaceOrderInput, clientOrderId?: string): Promise<PlaceOrderResult> {
     if (ch.lifecycle === "archived") throw new ServiceError(409, "account_archived", "Archived accounts cannot trade");
     if (ch.risk.status !== "active") throw new ServiceError(409, "challenge_not_active", `challenge is ${ch.risk.status}`);
@@ -1284,6 +1302,8 @@ export class ChallengeService {
       if (!check.ok) return this.reject(ch, check.reason ?? "book_mark_divergence");
     }
     this.ingest(ch, snap);
+
+    if (!reduceOnly && (await this.hedgesOwnAccount(ch, symbol, input.side, input.size))) return this.reject(ch, "opposite_on_other_account");
 
     if (!reduceOnly) {
       if (this.haltedSymbols.has(symbol)) return this.reject(ch, "feed_halted");

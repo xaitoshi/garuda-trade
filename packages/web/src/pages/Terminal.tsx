@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, errorText, isTransient } from "../lib/api";
 import { fundedTerminalUrl } from "../lib/desk";
 import { useTerminalHost } from "../lib/terminalHost";
@@ -46,7 +46,7 @@ export function Terminal({ desk = false }: { desk?: boolean } = {}) {
 
 /** /terminal with no id: jump to the latest live challenge, or offer to start one. */
 function Pick({ desk = false }: { desk?: boolean }) {
-  const list = usePoll(() => api.challenges(), 15_000, "pick");
+  const list = usePoll(() => api.challenges(), 15_000, "pick", true, "challenges");
   const { wallet } = useSession();
   const nav = useNavigate();
   const home = desk ? "/m/desk" : "/terminal";
@@ -119,7 +119,7 @@ function Pick({ desk = false }: { desk?: boolean }) {
 const SLOW_MS = 10_000;
 
 function TerminalView({ id, desk = false }: { id: string; desk?: boolean }) {
-  const st = usePoll(() => api.challenge(id), POLL.stateMs, id);
+  const st = usePoll(() => api.challenge(id), POLL.stateMs, id, true, `challenge:${id}`);
   const c = st.data;
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -168,7 +168,12 @@ function TerminalView({ id, desk = false }: { id: string; desk?: boolean }) {
 function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onState: (s: ChallengeState) => void; reload: () => Promise<void>; desk?: boolean }) {
   const { placeOrder } = useTerminalHost();
   const { rules } = useSession();
-  const [symbol, setSymbol] = useState("SOL");
+  const [query] = useSearchParams();
+  // /terminal/:id?market=BTC opens on that market. An unknown one falls back to SOL.
+  const [symbol, setSymbol] = useState(() => {
+    const asked = query.get("market");
+    return asked && rules?.markets.some((x) => x.symbol === asked) ? asked : "SOL";
+  });
   // phones: the order ticket is a bottom sheet opened from the Trade bar
   const [sheet, setSheet] = useState(false);
   const [sheetSide, setSheetSide] = useState<"buy" | "sell">("buy");
@@ -213,7 +218,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   };
   const sideBook = !mobile && !bookCollapsed;
 
-  const market = usePoll(() => api.market(symbol, 14), POLL.marketMs, symbol);
+  const market = usePoll(() => api.market(symbol, 14), POLL.marketMs, symbol, true, `market:${symbol}`);
   // history grows as the user scrolls back: 200 bars first, then more, up to the API's cap
   const [depth, setDepth] = useState({ key: "", bars: 200, done: false });
   const histKey = `${symbol}:${tf}`;
@@ -532,7 +537,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                 {picking && <MarketPicker markets={rules?.markets ?? []} current={symbol} onPick={setSymbol} onClose={() => setPicking(false)} />}
                 <div className="px">
                   <b data-testid="mark">{m ? px(m.mark, symbol) : "..."}</b>
-                  {chg !== undefined && <span className={`${chg >= 0 ? "up" : "dn"} mono`} style={{ fontSize: 12 }}>{pctSigned(chg, 2)}</span>}
+                  {chg !== undefined && <span className={`${chg >= 0 ? "up" : "dn"} mono`} style={{ fontSize: 12 }} title="Change over the bars on the chart">{pctSigned(chg, 2)}</span>}
                 </div>
                 <MarketStats m={m} />
               </div>

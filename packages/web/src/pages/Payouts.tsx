@@ -23,10 +23,10 @@ const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T"
 
 function PayoutsView() {
   const { rules, wallet } = useSession();
-  const list = usePoll(() => api.challenges(), 10_000, "payouts-list");
+  const list = usePoll(() => api.challenges(), 10_000, "payouts-list", true, "challenges");
   const funded = (list.data ?? []).filter((c) => c.stage === "funded").sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
   const quote = usePoll(() => (funded ? api.payoutQuote(funded.id) : Promise.resolve(null)), 10_000, funded?.id ?? "none");
-  const history = usePoll(() => api.payouts(), 5_000, "payouts-history");
+  const history = usePoll(() => api.payouts(), 5_000, "payouts-history", true, "payouts");
   const q = quote.data;
   const all = history.data ?? [];
   // first load: placeholders, never "you have no funded account" or $0 before the answer is in
@@ -73,6 +73,7 @@ function PayoutsView() {
         <h1 className="pt">My payouts</h1>
         <section className="panel set pay-how">
           <h2>How you get paid</h2>
+          {payoutsOff && <p data-testid="payouts-off">Payouts are not switched on yet. Nothing can be withdrawn today.</p>}
           <ol>
             <li><b>Pass a challenge</b><span>You get a funded account.</span></li>
             <li><b>Make a profit on it</b><span>You keep {pct(split, 0)}. The smallest payout is {usd(min)}.</span></li>

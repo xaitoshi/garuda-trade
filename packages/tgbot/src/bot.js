@@ -293,10 +293,11 @@ async function traderDetail(id) {
 	const mine = (snap.challenges || []).filter((c) => c.wallet === t.wallet).sort((a, b) => b.createdAt - a.createdAt);
 	const live = mine.filter(isLive).slice(0, 24);
 	const ids = new Set(mine.map((c) => c.id));
-	const [details, fills] = await Promise.all([inChunks(live, 6, (c) => api.account(c.id)), readFills(db, [...ids], 0, 300)]);
+	const [found, details, fills] = await Promise.all([flags(), inChunks(live, 6, (c) => api.account(c.id)), readFills(db, [...ids], 0, 300)]);
 	const label = new Map(mine.map((c) => [c.id, { tier: c.tier, stage: c.stage, knight: c.knight }]));
 	return {
 		trader: t,
+		flags: (found || []).filter((f) => f.wallets.includes(t.wallet)).map((f) => ({ severity: f.severity, text: f.text, lastAt: f.lastAt })),
 		liveAccounts: live.map((c, i) => ({ id: c.id, tier: c.tier, stage: c.stage, knight: c.knight, createdAt: c.createdAt, detail: details[i] && { ...details[i], positions: details[i].positions.map((p) => ({ ...p, ...positionExtras(p, details[i].openOrders, details[i].risk.bufferRemaining) })) } })),
 		ended: mine.filter((c) => !isLive(c)).map((c) => ({ id: c.id, tier: c.tier, stage: c.stage, status: c.status, lifecycle: c.lifecycle, knight: c.knight, createdAt: c.createdAt, startingBalance: c.startingBalance, balance: c.balance })),
 		fills: (fills || []).map((f) => ({ ...f, ...label.get(f.challengeId) })),
@@ -374,6 +375,7 @@ async function traderText(text) {
 		out.push(x.positions.length ? `Positions (${x.positions.length})\n${mono(x.positions.slice(0, 6).flatMap((p, k) => (k ? [RULER, ...posBlock(p)] : posBlock(p))))}` : "No open positions");
 		if (x.openOrders.length) out.push(`Open orders (${x.openOrders.length})\n${mono(x.openOrders.slice(0, 8).map(orderRow))}`);
 	}
+	if (d.flags.length) out.splice(1, 0, d.flags.slice(0, 5).map((f) => `${FLAG[f.severity]} ${esc(f.text)}`).join("\n"));
 	if (!d.liveAccounts.length) out.push("No live accounts");
 	if (d.fills.length) out.push(`Last trades\n${mono(d.fills.slice(0, 6).flatMap(tradeRow))}`);
 	out.push(`All time\n${mono([
@@ -419,6 +421,35 @@ async function scanWatched() {
 	save();
 }
 
+// ------------------------------------------------------------------ hedging and linked accounts (found by the API)
+const FLAG = { high: "🚨", medium: "⚠️", low: "🔗" };
+let flagCache = null;
+async function flags() {
+	if (flagCache && Date.now() - flagCache.at < 60_000) return flagCache.v;
+	const r = await api.integrity(), v = r && Array.isArray(r.findings) ? r.findings : null;
+	if (v) flagCache = { at: Date.now(), v };
+	return v;
+}
+const flagLine = (f) => `${FLAG[f.severity] || "•"} ${esc(f.text)}\n${agoText(f.lastAt)}${f.wallets.map((w) => ` · /t_${traderId(w)}`).join("")}`;
+async function flagsText() {
+	const v = await flags();
+	if (!v) return "The check is unavailable right now.";
+	const real = v.filter((f) => f.severity !== "low"), hints = v.length - real.length;
+	return `<b>🕵️ SUSPICIOUS TRADING</b> · 45 days\n\n${real.slice(0, 20).map(flagLine).join("\n\n") || "Nothing found."}${hints ? `\n\n🔗 ${hints} pairs of wallets share a network. That alone proves nothing.` : ""}\n\nPayouts of these accounts wait for your approval. Hedges on other firms cannot be seen from here.`;
+}
+async function scanFlags() {
+	const v = await flags();
+	if (!v) return;
+	const first = !state.flagsSeen; // the first run learns what is already there, without a burst of messages
+	for (const f of v.filter((x) => x.severity === "high")) {
+		const known = seen(`flag:${f.key}`, Date.now());
+		state.seen[`flag:${f.key}`] = Date.now(); // stays known while the finding lasts
+		if (!known && !first) await alert("risk", `${FLAG.high} <b>Possible hedging</b>\n${flagLine(f)}`);
+	}
+	state.flagsSeen = true;
+	save();
+}
+
 async function payoutsText() {
 	const snap = await snapshot();
 	const open = (snap.payouts || []).filter((p) => OPEN_PAYOUTS.has(p.status)).sort((a, b) => a.createdAt - b.createdAt);
@@ -458,6 +489,7 @@ const HELP = [
 	"/t &lt;name or wallet&gt; — one trader: accounts, positions, orders, trades",
 	"/watch_id · /unwatch_id — a message on every trade of one person",
 	"/a &lt;id&gt; — one account",
+	"/suspicious — hedging, copied trades and linked accounts",
 	"/payouts — open and recent payouts",
 	"/refs — referrals · /health — API, feed and routing status",
 	"/dash — dashboard (Mini App) · /mute /unmute — alerts",
@@ -572,7 +604,7 @@ async function digest() {
 // ------------------------------------------------------------------ commands (long polling)
 const CMDS = [
 	["stats", "Summary: /stats day|week|month|all"], ["today", "Last 24 hours"], ["week", "Last 7 days"], ["month", "Last 30 days"],
-	["money", "Revenue, codes and refunds"], ["funnel", "30-day funnel"], ["risk", "Accounts closest to breach"], ["traders", "All traders"], ["positions", "Open positions now"], ["accounts", "Top PnL"], ["payouts", "Payouts"],
+	["money", "Revenue, codes and refunds"], ["funnel", "30-day funnel"], ["risk", "Accounts closest to breach"], ["traders", "All traders"], ["positions", "Open positions now"], ["suspicious", "Hedging and linked accounts"], ["accounts", "Top PnL"], ["payouts", "Payouts"],
 	["health", "API and feed status"], ["refs", "Referrals"], ["dash", "Open the dashboard"], ["mute", "Mute alerts"], ["unmute", "Unmute alerts"], ["help", "Help"],
 ];
 async function runCommand(chat, raw) {
@@ -600,6 +632,7 @@ async function runCommand(chat, raw) {
 		case "/accounts": case "/top": return sendTo(chat, await accountsText("top"));
 		case "/a": return sendTo(chat, await accountText(args[0]));
 		case "/payouts": return sendTo(chat, await payoutsText(), dashKeyboard("💸 Payouts in the dashboard", "#payouts"));
+		case "/suspicious": case "/flags": return sendTo(chat, await flagsText(), dashKeyboard("⚔️ Traders in the dashboard", "#traders"));
 		case "/refs": return sendTo(chat, await refsText());
 		case "/health": return sendTo(chat, await healthText());
 		case "/dash": return sendTo(chat, "📊 Garuda dashboard", dashKeyboard());
@@ -763,6 +796,7 @@ if (isMain) {
 	const safe = (name, fn) => () => fn().catch((e) => console.log(name, e && e.message));
 	setInterval(safe("alerts", scanAlerts), 30_000); safe("alerts", scanAlerts)();
 	setInterval(safe("watch", scanWatched), 15_000);
+	setInterval(safe("flags", scanFlags), 120_000); safe("flags", scanFlags)();
 	setInterval(safe("health", watchHealth), 60_000); safe("health", watchHealth)();
 	setInterval(() => {
 		const hour = Number(new Date().toLocaleString("en-GB", { timeZone: TZ, hour: "2-digit", hour12: false }));

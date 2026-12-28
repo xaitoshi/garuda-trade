@@ -23,6 +23,7 @@ import { ClaimError, claimServiceError, type ClaimCodeService } from "./claim-co
 import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
 import { WALLET_SORT_KEYS, listWallets } from "./admin-wallets.js";
 import { TRACK_LIMIT, TRAFFIC_RANGES, clientIp, type TrafficService } from "./traffic.js";
+import type { IntegrityService } from "./integrity.js";
 import type { JourneyService } from "./journey.js";
 import { SGT_OFFSET_MS, buildAdminStats, dailySince } from "./admin-stats.js";
 import type { PointsService } from "./points.js";
@@ -267,6 +268,8 @@ export interface AppOptions {
   traffic?: TrafficService;
   /** Visitor journeys (docs/prd/visitor-journeys.md). Absent: POST /track/journey and GET /admin/journeys do not exist. */
   journeys?: JourneyService;
+  /** Hedging and linked accounts, for the admin bot (GET /admin/integrity). */
+  integrity?: IntegrityService;
   /** Farcaster mini app. Handles default to memory. Origin defaults to https://garuda.markets. */
   traders?: FarcasterRouteOpts["traders"];
   /**
@@ -1182,6 +1185,11 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     });
     const journeyQuery = z.object({ range: z.enum(Object.keys(TRAFFIC_RANGES) as [keyof typeof TRAFFIC_RANGES, ...(keyof typeof TRAFFIC_RANGES)[]]).default("7d") });
     app.get("/admin/journeys", async (req) => journeys.report(journeyQuery.parse(req.query ?? {}).range));
+  }
+
+  if (opts.integrity) {
+    const integrity = opts.integrity;
+    app.get("/admin/integrity", async () => ({ findings: await integrity.findings() }));
   }
 
   if (opts.referrals) {

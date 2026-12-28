@@ -24,6 +24,9 @@ export function TokenIcon({ symbol, size = 26 }: { symbol: string; size?: number
   );
 }
 
+/** So "bitcoin" and "apple" find something, not only tickers. */
+const FULL_NAME: Record<string, string> = { BTC: "BITCOIN", ETH: "ETHEREUM", SOL: "SOLANA", HYPE: "HYPERLIQUID", ZEC: "ZCASH", JUP: "JUPITER", UNI: "UNISWAP", DOGE: "DOGECOIN", TRX: "TRON", BNB: "BINANCE", LTC: "LITECOIN", LINK: "CHAINLINK", AAPL: "APPLE", AMZN: "AMAZON", GOOGL: "GOOGLE ALPHABET", META: "META FACEBOOK", MSFT: "MICROSOFT", NVDA: "NVIDIA", TSLA: "TESLA", NFLX: "NETFLIX", COIN: "COINBASE", HOOD: "ROBINHOOD", INTC: "INTEL", ORCL: "ORACLE", PLTR: "PALANTIR", BABA: "ALIBABA", MSTR: "MICROSTRATEGY STRATEGY", SPY: "S&P 500 SP500", QQQ: "NASDAQ", WTIOIL: "CRUDE OIL", ANT: "ANTHROPIC" };
+
 type Row = { symbol: string; class: string; maxLeverage: number; evalOnly?: boolean };
 
 /** The market strip button: token, symbol, leverage badge and a chevron, opening the markets dialog. */
@@ -54,7 +57,7 @@ export function MarketPicker({ markets, current, onPick, onClose }: { markets: R
 
   const rows = useMemo(() => {
     const needle = q.trim().toUpperCase();
-    if (needle) return markets.filter((m) => m.symbol.includes(needle));
+    if (needle) return markets.filter((m) => m.symbol.includes(needle) || (FULL_NAME[m.symbol] ?? "").includes(needle));
     const g = GROUPS.find((x) => x.id === group)!;
     return markets.filter((m) => g.test(m.class));
   }, [markets, q, group]);

@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api } from "../lib/api";
+import { api, errorText } from "../lib/api";
+import { usePoll } from "../lib/hooks";
 import { artLevel, publicTierLabel } from "../lib/ceremony";
 import { knightBadgeSrc } from "../lib/agents";
 import { usd, usdSigned } from "../lib/format";
@@ -13,12 +14,10 @@ const FILTERS: { id: LeaderFilter; label: string }[] = [
 ];
 
 export function Leaderboard() {
-  const [rows, setRows] = useState<LeaderboardRow[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
+  const poll = usePoll<LeaderboardRow[]>(async () => (await api.leaderboard()).rows, 60_000, "leaderboard", true, "leaderboard");
+  const rows = poll.data ?? null;
+  const err = rows === null && poll.error ? errorText(poll.error) : null;
   const [filter, setFilter] = useState<LeaderFilter>("all");
-  useEffect(() => {
-    api.leaderboard().then((r) => setRows(r.rows)).catch((e) => setErr(e instanceof Error ? e.message : "Could not load"));
-  }, []);
   const shown = useMemo(() => (rows ? filterLeaderboard(rows, filter) : []), [rows, filter]);
   return (
     <main className="pg-leaderboard" data-testid="leaderboard">

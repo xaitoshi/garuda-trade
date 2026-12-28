@@ -26,6 +26,7 @@ import { MAX_PER_CHECKOUT, clampQuantity, maxQuantity, quantityLabel, totalUsd }
 import { checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, isWalletAlreadyClaimed, normaliseCode, type CodeCheck } from "../lib/claimCode";
 import { CONFIRMING_LABEL, checkoutExplorerUrl, checkoutNetworkLabel, knightMintLabel, showConfirmingSpinner, type KnightMintStatus } from "../lib/checkoutTransition";
 import type { Health, PaymentInstructions, PurchaseAllowance, Rules, TierId, TierSpec } from "../lib/types";
+import { Icon, type IconName } from "../components/Icon";
 import { Check, KnightImg, Lock, Logo } from "../components/Art";
 import { CheckoutTransition, ConfirmDots } from "../components/CheckoutTransition";
 import { WalletButton } from "../components/TopBar";
@@ -57,7 +58,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const [openTier, setOpenTier] = useState<TierId | null>(null);
   const [wlOpen, setWlOpen] = useState<TierId | null>(null);
   // Refetch when the session wallet appears, so an allowlisted wallet picks up testSlot without waiting on the interval.
-  const launchQ = usePoll(() => api.launch(), 15_000, signedIn && address ? address : "anon", true);
+  const launchQ = usePoll(() => api.launch(), 15_000, signedIn && address ? address : "anon", true, "launch");
   const launch = launchQ.data ?? null;
   const wl = new Set<TierId>(launch?.waitlist ?? []);
   const sq = launch?.squire;
@@ -90,7 +91,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const pts = usePoints(address, signedIn);
   const [usePts, setUsePts] = useState(false);
 
-  const list = usePoll(() => api.challenges(), 15_000, "ch-list", signedIn);
+  const list = usePoll(() => api.challenges(), 15_000, "ch-list", signedIn, "challenges");
   const wounded = (list.data ?? []).filter((c) => c.status === "wounded");
   // What the wallet may still buy of the selected tier (per-wallet cap). Older servers have no route: ignore.
   const [allowance, setAllowance] = useState<PurchaseAllowance | null>(null);
@@ -468,12 +469,12 @@ function TierCard({ id, spec, rules, pill, note, btn, locked, selected, onPick, 
         {pill.text}
       </span>
       <div className="hr" />
-      <Row k="Account size" v={usd(spec.accountSize, 0)} />
-      <Row k="Profit target" v={`${usd(spec.accountSize * c.profitTargetPct, 0)} (${pct(c.profitTargetPct, 0)})`} />
-      <Row k="Max loss in a day" v={`${usd(spec.accountSize * c.dailyLossPct, 0)} (${pct(c.dailyLossPct, 0)})`} />
-      <Row k="Max loss in total" v={`${usd(spec.accountSize * c.maxDrawdownPct, 0)} (${pct(c.maxDrawdownPct, 0)})`} />
-      <Row k={demo ? "Leads to funding" : "Your share of profit"} v={demo ? "No" : pct(c.profitSplit, 0)} />
-      <Row k="Time limit" v="None" />
+      <Row icon="wallet" k="Account size" v={usd(spec.accountSize, 0)} />
+      <Row icon="target" k="Profit target" v={`${usd(spec.accountSize * c.profitTargetPct, 0)} (${pct(c.profitTargetPct, 0)})`} />
+      <Row icon="sun" k="Daily loss" v={`${usd(spec.accountSize * c.dailyLossPct, 0)} (${pct(c.dailyLossPct, 0)})`} />
+      <Row icon="shield" k="Total loss" v={`${usd(spec.accountSize * c.maxDrawdownPct, 0)} (${pct(c.maxDrawdownPct, 0)})`} />
+      <Row icon="split" k={demo ? "Leads to funding" : "Your share"} v={demo ? "No" : pct(c.profitSplit, 0)} />
+      <Row icon="clock" k="Time limit" v="None" />
       <button className={`cbtn ${locked ? "dis" : ""}`} disabled={locked || disabled || !onPick} onClick={onPick} data-testid={`pick-${id}`}>
         {locked && <Lock />} {btn}
       </button>
@@ -531,9 +532,9 @@ function DevnetNote({ chain }: { chain: Health["chain"] }) {
   );
 }
 
-const Row = ({ k, v }: { k: string; v: string }) => (
+const Row = ({ k, v, icon }: { k: string; v: string; icon: IconName }) => (
   <div className="rw">
-    <span>{k}</span>
+    <span><Icon name={icon} size={15} />{k}</span>
     <b>{v}</b>
   </div>
 );

@@ -47,6 +47,7 @@ export function makeApi(base, adminToken) {
 		stats: () => get("/admin/stats", true),
 		overview: () => get("/admin/overview", true),
 		traffic: (range = "7d") => get(`/admin/traffic?range=${range === "30d" ? "30d" : "7d"}`, true),
+		integrity: () => get("/admin/integrity", true),
 		journeys: (range = "7d") => get(`/admin/journeys?range=${range === "30d" ? "30d" : "7d"}`, true),
 		launch: () => get("/admin/launch", true),
 		referrals: () => get("/admin/referrals", true),

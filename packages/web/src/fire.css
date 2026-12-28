@@ -1,16 +1,14 @@
 /*
  * The look of the admin dashboard on the site: black, dark cards, and one orange.
- * Orange marks the main action, where you are, and the key figure. Green and red mean only profit and loss.
+ * Orange is light and small marks: glows, card corners, title squares, the active tab. Buttons are white. Green and red mean only profit and loss.
  */
 :root{--fire:#ff5f01;--fire-soft:#ff5f0124;--fire-ink:#160a02}
 .app,body{accent-color:var(--fire)}
 :root :focus-visible{outline-color:var(--fire)}
 
-/* main actions */
-:root :is(.btn-fire,.cbtn,.wbtn):not(:disabled):not(.dis){background:var(--fire);color:var(--fire-ink);border-color:transparent}
-:root :is(.btn-fire,.cbtn,.wbtn):hover:not(:disabled):not(.dis){background:#ff7a29}
-:root .cd.demo .cbtn:not(:disabled){background:#2a2c32;color:#f4f4f5}
-:root .cd.demo .cbtn:hover:not(:disabled){background:#393c44}
+/* buttons stay white; the ones that used the accent as a fill follow them */
+:root :is(.chart-style button.on,.acct-tiers button.on,.pg-sandbox .chips button.on,.pg-sandbox .composer-send,.so-btn-fire){background:#f2f2f3;border-color:#f2f2f3;color:#161618}
+:root .btn-fire{box-shadow:none}
 
 /* where you are */
 :root .top .tabs{background:#111112;border:1px solid #ffffff12}
@@ -77,3 +75,93 @@
 :root main.pg-sandbox.docs pre{max-width:100%;box-sizing:border-box}
 :root main:is(.pg-agents,.pg-competition){padding-top:24px}
 @media(max-width:820px){:root main:is(.pg-agents,.pg-competition,.pg-info){padding-top:14px}}
+
+/* account at a glance */
+.am{margin:18px 0 20px}
+.am-t{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px}
+.am h2{margin:0;font-size:22px;font-weight:600;letter-spacing:-.02em}
+.am h2[data-tone=bad]{color:var(--negative,#ff4953)}.am h2[data-tone=warn]{color:#f6b045}.am h2[data-tone=good]{color:var(--positive,#3ce362)}
+.am p{margin:4px 0 0;font-size:14px;color:#c9cbd2}
+.am-n{flex:none;text-align:right;font-variant-numeric:tabular-nums}
+.am-n b{display:block;font-size:20px;font-weight:600}.am-n em{font-style:normal;font-size:13px}
+/* the battle card as a strip: it holds in the narrow column beside a list, on a wide card and on a phone */
+:root main.pg-barracks .am .vs{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin:0;padding:12px 14px;min-height:0;height:auto}
+:root main.pg-barracks .am .vs-side{display:grid;grid-template-columns:54px minmax(0,1fr);align-items:center;gap:12px;width:auto}
+:root main.pg-barracks .am .vs-side.b{grid-template-columns:minmax(0,1fr) 54px}
+:root main.pg-barracks .am .vs-side.b .vs-por{order:2}
+:root main.pg-barracks .am .vs-por{width:54px;height:54px}
+:root main.pg-barracks .am .vs-info{gap:5px}
+:root main.pg-barracks .am .vs-num{display:grid;gap:1px}
+:root main.pg-barracks .am .vs-num b{font-size:20px}
+:root main.pg-barracks .am .vs-side.b .vs-num{justify-items:end}
+:root main.pg-barracks .am :is(.vs-mid,.vs-foot){display:none}
+.am-q{margin-top:20px}
+.am-q h3{display:flex;justify-content:space-between;margin:0 0 4px;font-size:14px;font-weight:600}.am-q h3 span{color:#a6a8b1;font-weight:400}
+.am-q ul{list-style:none;margin:0;padding:0}
+.am-q li{display:flex;align-items:center;gap:10px;min-height:38px;font-size:14px;color:#c9cbd2}
+.am-q li b{margin-left:auto;padding-left:10px;white-space:nowrap;color:#f4f4f5;font-weight:600;font-variant-numeric:tabular-nums}
+.am-q i{display:grid;place-items:center;flex:none;width:18px;height:18px;border:1px solid #ffffff38;border-radius:4px;font:600 12px Inter,sans-serif}
+.am-q .ok{color:#f4f4f5}.am-q .ok i{background:var(--fire);border-color:var(--fire);color:var(--fire-ink)}
+.ac-more{margin-top:14px}
+.ac-more summary{display:flex;align-items:center;justify-content:space-between;min-height:44px;font-size:14px;color:#c9cbd2;cursor:pointer;list-style:none}
+.ac-more summary::-webkit-details-marker{display:none}
+.ac-more summary::after{content:"+";font-size:20px;color:var(--fire)}.ac-more[open] summary::after{content:"\2212"}
+:root main.pg-barracks:has(.lay.one){max-width:640px}
+:root main.pg-barracks .lay.one{grid-template-columns:minmax(0,1fr)}
+
+/* the page does not move sideways when a longer page brings the scrollbar */
+@media(min-width:821px){html{scrollbar-gutter:stable}}
+
+/* sizes: the main thing of a page fits the first screen of a laptop (about 1534x730) and of a phone */
+:root main:not(.pg-landing) h1.pt{font-size:clamp(26px,2.4vw,32px);margin-bottom:8px}
+:root main:not(.pg-landing):not(.ci) h1.pt+p{font-size:15px;margin-bottom:16px}
+:root main:not(.pg-landing):not(.pg-terminal){padding-top:14px}
+:root .top{min-height:52px;padding-top:6px;padding-bottom:6px}
+.sn{padding-top:2px}.sn a{min-height:32px;padding:0 12px}
+.ac-hd{margin-bottom:12px}
+.ac-top{margin-bottom:0}.ac-top b{font-size:18px}
+:root .panel.det{padding:18px 20px}
+.am{margin:14px 0 16px}.am-t{margin-bottom:12px}.am h2{font-size:19px}
+.am-q{margin-top:14px}.am-q li{min-height:32px}
+.ch-intro{margin-bottom:14px}.ch-intro h1{margin-bottom:10px!important}
+.set{padding:16px 18px}
+@media(min-width:900px){
+  :root main.pg-challenges .cd-body{padding:16px 14px 14px}
+  :root main.pg-challenges .cd .ic{display:none}
+  :root main.pg-challenges .cd .hr{margin:10px 0 4px}
+  :root main.pg-challenges .cd .rw{padding:5px 0;font-size:13px}
+  :root main.pg-challenges .cd .cp b{font-size:30px}
+  :root main.pg-challenges .cbtn{margin-top:10px;min-height:42px}
+  :root main.pg-challenges .cd{min-height:0}
+}
+
+/* several accounts: a slim list, then the chosen one */
+:root main.pg-barracks:not(:has(.lay.one)){max-width:960px}
+:root main.pg-barracks .lay:not(.one){grid-template-columns:280px minmax(0,1fr);gap:14px;align-items:start}
+:root main.pg-barracks .lay:not(.one) .grid{display:grid;grid-template-columns:1fr;gap:8px}
+:root main.pg-barracks .kc{min-height:66px}
+:root main.pg-barracks .kc .stage{left:auto;width:42%;opacity:.55;-webkit-mask:linear-gradient(270deg,#000,#0000);mask:linear-gradient(270deg,#000,#0000)}
+:root main.pg-barracks .kc .kc-foot{padding:10px 14px}
+:root main.pg-barracks .kc .top2{display:none}
+:root main.pg-barracks .kc .nm{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+:root main.pg-barracks .kc.sel{border-color:var(--fire)}
+@media(max-width:760px){
+  :root main.pg-barracks .lay:not(.one){grid-template-columns:minmax(0,1fr);gap:10px}
+  :root main.pg-barracks .lay:not(.one) .grid{grid-template-columns:none;grid-auto-flow:column;grid-auto-columns:minmax(156px,46%);overflow-x:auto;scrollbar-width:none}
+  :root main.pg-barracks .kc{min-height:58px}
+  :root main.pg-barracks .kc .mt span:first-child{display:none}
+  :root main.pg-barracks .lay:not(.one) .ac-top{display:none}
+  :root main.pg-barracks .panel.det{padding:14px 16px}
+}
+
+/* icons beside labels */
+.ic-l{flex:none;color:#8b8e98}
+.acct-item{gap:12px}.acct-item>span{flex:1;text-align:left}.acct-item:hover .ic-l{color:var(--fire)}
+.sn a{gap:7px}.sn a.on .ic-l{color:var(--fire)}
+:root .cd .rw span{display:inline-flex;align-items:center;gap:7px}
+.am-q i{width:20px;height:20px;border:0}.am-q i .ic-l{color:var(--fire)}
+.am-q .ok i{width:18px;height:18px;margin:0 1px}
+@media(max-width:480px){.sn a{padding:0 10px;gap:5px}}
+:root .cd .rw{align-items:center;gap:6px}
+:root .cd .rw span{white-space:nowrap}
+@media(min-width:900px){:root main.pg-challenges .cd .rw{font-size:12.5px}}

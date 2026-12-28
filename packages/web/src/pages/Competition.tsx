@@ -1,14 +1,12 @@
-import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, errorText } from "../lib/api";
+import { usePoll } from "../lib/hooks";
 import { knightBadgeSrc, type CompetitionRow } from "../lib/agents";
 
 export function Competition() {
-  const [rows, setRows] = useState<CompetitionRow[] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    api.competitionLeaderboard().then((r) => setRows(r.rows)).catch((e) => setErr(errorText(e)));
-  }, []);
+  const poll = usePoll<CompetitionRow[]>(async () => (await api.competitionLeaderboard()).rows, 60_000, "competition", true, "competition");
+  const rows = poll.data ?? null;
+  const err = rows === null && poll.error ? errorText(poll.error) : null;
   return (
     <main className="pg-competition" data-testid="competition">
       <h1 className="pt">Competition</h1>
