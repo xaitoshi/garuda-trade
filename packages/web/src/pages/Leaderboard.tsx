@@ -52,22 +52,23 @@ export function Leaderboard() {
               </tr>
             </thead>
             <tbody>
-              {shown.map((r) => {
+              {shown.map((r, i) => {
                 const art = artLevel(r.tier);
                 const avatar = art === "pixel" ? "pixel" : (`${art}` as "1" | "2" | "3" | "4");
                 return (
                 <tr key={r.id} data-testid="leaderboard-row" data-stage={r.stage} data-status={r.status}>
-                  <td><img className="lb-badge" src={knightBadgeSrc(avatar, r.status !== "breached")} alt="" width={36} height={36} /></td>
+                  <td><span className="lb-n">{i + 1}</span><img className="lb-badge" src={knightBadgeSrc(avatar, r.status !== "breached")} alt="" width={36} height={36} /></td>
                   <td>
                     <Link to={`/a/${r.id}`}>{r.knight}</Link>
-                    {r.wallet ? <div className="mute">{r.wallet.slice(0, 4)}…{r.wallet.slice(-4)}</div> : null}
+                    <div className="lb-sub">{publicTierLabel(r.tier, r.level)} · {usd(r.size)}{r.stage === "funded" ? " · funded" : ""}{r.status !== "active" ? ` · ${statusLabel(r.status).toLowerCase()}` : ""}</div>
+                    {r.wallet ? <div className="mute lb-w">{r.wallet.slice(0, 4)}…{r.wallet.slice(-4)}</div> : null}
                   </td>
                   <td><span className={`lb-stage ${r.stage}`}>{stageLabel(r.stage)}</span></td>
                   <td>{publicTierLabel(r.tier, r.level)}</td>
                   <td>{usd(r.size)}</td>
                   <td>{usd(r.equity, 2)}</td>
-                  <td className={r.pnlUsd >= 0 ? "up" : "dn"}>{usdSigned(r.pnlUsd, 2)}</td>
-                  <td className={r.returnPct >= 0 ? "up" : "dn"}>{r.returnPct.toFixed(2)}%</td>
+                  <td className={r.pnlUsd > 0 ? "up" : r.pnlUsd < 0 ? "dn" : ""}>{usdSigned(r.pnlUsd, 2)}</td>
+                  <td className={r.returnPct > 0 ? "up" : r.returnPct < 0 ? "dn" : ""}>{r.returnPct > 0 ? "+" : ""}{r.returnPct.toFixed(2)}%<small className="lb-sub">{usdSigned(r.pnlUsd, 2)}</small></td>
                   <td><span className={`lb-status ${r.status}`}>{statusLabel(r.status)}</span></td>
                   <td>{usd(r.payoutsUsd, 2)}</td>
                 </tr>
