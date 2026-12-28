@@ -94,12 +94,6 @@ button.wallet{cursor:pointer}
 .pg-terminal .range::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:var(--bone);border:3px solid var(--ink);box-shadow:0 0 0 1px var(--line2)}
 .pg-terminal .tk .note{margin-top:2px}
 .pg-terminal .logp{height:auto;overflow:hidden}
-.pg-terminal .lg-scroll{--rows:4;height:calc(var(--rows) * 58px);overflow-y:auto;scroll-snap-type:y mandatory;scrollbar-width:thin;scrollbar-color:var(--line2) transparent}
-.pg-terminal .lg{height:58px;box-sizing:border-box;overflow:hidden;scroll-snap-align:start;align-items:center}
-.pg-terminal .lg .li{display:grid;place-items:center}
-.pg-terminal .lg > div{min-width:0}
-.pg-terminal .lg > div > div,.pg-terminal .lg small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
-.pg-terminal .lg-empty{padding:22px 18px;font-size:13.5px}
 .pg-terminal .tag.dn{color:var(--red);border-color:rgba(255,95,109,.4)}
 .pg-terminal button.chip:hover{border-color:var(--mute)}
 .pg-terminal .cc .ph{flex-wrap:wrap;gap:12px}

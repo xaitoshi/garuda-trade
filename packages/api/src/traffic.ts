@@ -159,11 +159,41 @@ export function clientIp(headers: Record<string, string | string[] | undefined>,
 /** The SGT day number (days since epoch). Salts rotate at SGT midnight so a visitor never straddles an SGT day. */
 export const sgtDay = (ts: number): number => Math.floor((ts + SGT_OFFSET_MS) / DAY_MS);
 
-export const dailySalt = (secret: string, ts: number): string => createHash("sha256").update(`${secret}|${sgtDay(ts)}`).digest("hex");
+/**
+ * sha256(secret | ip | user agent). Neither input is recoverable from it. It stays the same from day to day, so a person
+ * who comes back is one visitor and not one per day (until December 2026 the salt changed daily).
+ */
+export function visitorHash(secret: string, ip: string, ua: string): string {
+  return createHash("sha256").update(`${secret}|visitor|${ip}|${ua}`).digest("hex").slice(0, 32);
+}
 
-/** sha256(daily salt | ip | user agent). Neither input is recoverable from it, and it changes every SGT day. */
-export function visitorHash(secret: string, ts: number, ip: string, ua: string): string {
-  return createHash("sha256").update(`${dailySalt(secret, ts)}|${ip}|${ua}`).digest("hex").slice(0, 32);
+/**
+ * Who is who: sessions that share a visitor hash or a wallet are one person. This joins a phone and a laptop signed in
+ * to the same wallet, and a person whose address changed in the middle of a session. Returns a person key per session.
+ */
+export function peopleBySession(rows: Pick<PageView, "sessionId" | "visitorHash" | "wallet">[]): Map<string, string> {
+  const parent = new Map<string, string>();
+  const root = (k: string): string => {
+    let r = k;
+    while (parent.has(r) && parent.get(r) !== r) r = parent.get(r)!;
+    for (let c = k; c !== r; ) {
+      const next = parent.get(c)!;
+      parent.set(c, r);
+      c = next;
+    }
+    return r;
+  };
+  const join = (a: string, b: string) => {
+    if (!parent.has(a)) parent.set(a, a);
+    if (!parent.has(b)) parent.set(b, b);
+    const x = root(a), y = root(b);
+    if (x !== y) parent.set(y, x);
+  };
+  for (const r of rows) {
+    join(`s:${r.sessionId}`, `v:${r.visitorHash}`);
+    if (r.wallet) join(`s:${r.sessionId}`, `w:${r.wallet}`);
+  }
+  return new Map([...new Set(rows.map((r) => r.sessionId))].map((id) => [id, root(`s:${id}`)]));
 }
 
 const cap = (v: unknown, n: number): string | null => {
@@ -282,7 +312,7 @@ export class TrafficService {
       const input = parseTrackBody(body);
       if (!input) return false;
       const ts = this.now();
-      await this.store.insert({ id: randomUUID(), ts, ...input, visitorHash: visitorHash(this.secret, ts, ip, ua!.slice(0, 400)) });
+      await this.store.insert({ id: randomUUID(), ts, ...input, visitorHash: visitorHash(this.secret, ip, ua!.slice(0, 400)) });
       void this.maybePrune(ts);
       return true;
     } catch {
@@ -371,22 +401,24 @@ export function buildTraffic(i: { now: number; range: TrafficRange; rows: PageVi
   interface Sess { visitor: string; first: PageView; walletLater: boolean; walletFirst: boolean; device: Device }
   const bySession = new Map<string, Sess>();
 
+  const people = peopleBySession(rows);
   for (const r of rows) { // oldest first
-    visitors.add(r.visitorHash);
+    const person = people.get(r.sessionId)!;
+    visitors.add(person);
     sessions.add(r.sessionId);
     const d = daily[sgtDay(r.ts) - firstDay];
-    d?.visitors.add(r.visitorHash);
+    d?.visitors.add(person);
     d?.sessions.add(r.sessionId);
     if (r.event === "view") {
       views++;
       if (d) d.views++;
       const p = pages.get(r.path) ?? { views: 0, visitors: new Set<string>() };
       p.views++;
-      p.visitors.add(r.visitorHash);
+      p.visitors.add(person);
       pages.set(r.path, p);
     }
     const s = bySession.get(r.sessionId);
-    if (!s) bySession.set(r.sessionId, { visitor: r.visitorHash, first: r, walletFirst: r.wallet !== null, walletLater: false, device: r.device });
+    if (!s) bySession.set(r.sessionId, { visitor: person, first: r, walletFirst: r.wallet !== null, walletLater: false, device: r.device });
     else if (r.wallet !== null && !s.walletFirst) s.walletLater = true;
   }
 

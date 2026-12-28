@@ -24,7 +24,7 @@ The site counts no visits. Anthony cannot see traffic, where it comes from, or h
 - Real IP: `X-Real-IP`, else first `X-Forwarded-For`, else socket. Per-IP limit 60/min (own limiter; the route is exempt from the global 300/min so tracking never eats a user's API budget).
 - Bots dropped by UA: empty UA, bot, crawler, spider, slurp, headless, preview, link and chat fetchers, curl/wget/python/etc.
 - Every field is length-capped. Dynamic paths collapse (`/terminal/abc` becomes `/terminal/:id`) so top pages stay readable and no account id is stored.
-- `visitor_hash = sha256(daily salt | ip | user-agent)`. Salt = sha256(secret | SGT day). Secret is `GARUDA_TRAFFIC_SECRET` or random per process. Raw IP and UA are never stored or logged. A visitor seen on two days counts twice (that is the privacy trade).
+- `visitor_hash = sha256(secret | visitor | ip | user-agent)`. It does not change from day to day, so a returning person is one visitor. Sessions that share a hash or a wallet count as one person. Secret is `GARUDA_TRAFFIC_SECRET` or random per process. Raw IP and UA are never stored or logged. A visitor seen on two days counts twice (that is the privacy trade).
 - Table `page_views` (migration 026): ts, event, path, referrer_host, utm_source, utm_medium, utm_campaign, device, session_id, visitor_hash, wallet (nullable). Rows older than 180 days are pruned.
 - `GET /admin/traffic?range=7d|30d` behind the normal admin auth. Aggregates only.
 

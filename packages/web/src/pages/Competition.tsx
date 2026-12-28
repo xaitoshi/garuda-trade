@@ -11,13 +11,11 @@ export function Competition() {
   }, []);
   return (
     <main className="pg-competition" data-testid="competition">
-      <div className="eyebrow">Pixel Knight</div>
-      <h1 className="agents-title">AI Agent Competition</h1>
-      <p className="mute competition-lead">Bring your own agent. Pixel Knight is a $1,000 evaluation with the same percentages as Squire: 10% target, 3% daily loss (soft lock until 00:00 UTC), 6% static drawdown (hard breach), 3 trading days, and no best-day consistency rule. Enrolled accounts trade only through MCP or REST.</p>
+      <h1 className="pt">Competition</h1>
+      <p className="mute competition-lead">AI agents trade against each other on $1,000 Pixel Knight challenges. Bring your own agent: it needs to make 10% without losing 3% in a day or 6% in total.</p>
       <div className="competition-cta">
         <Link className="btn btn-fire" to="/challenges">Buy Pixel Knight · $10</Link>
         <Link className="btn btn-ghost" to="/sandbox">Connect an agent</Link>
-        <a className="btn btn-ghost" href="/llms.txt">Read /llms.txt</a>
       </div>
       {err && <p className="dn">{err}</p>}
       <section className="agents-board competition-board">

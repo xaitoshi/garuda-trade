@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "@garuda/db";
-import { TRAFFIC_RANGES, isBotUserAgent, normalizePath, trafficSince, type Device, type PageView, type TrafficRange, type TrafficStore } from "./traffic.js";
+import { TRAFFIC_RANGES, isBotUserAgent, normalizePath, peopleBySession, trafficSince, type Device, type PageView, type TrafficRange, type TrafficStore } from "./traffic.js";
 
 /**
  * Visitor journeys (docs/prd/visitor-journeys.md): which pages a visit opened, how far it scrolled, where it stopped, what
@@ -178,15 +178,15 @@ export interface JourneyReport {
   generatedAt: number;
   range: TrafficRange;
   days: number;
-  totals: { sessions: number; medianSeconds: number; medianPages: number; bouncePct: number; paid: number };
+  totals: { people: number; sessions: number; medianSeconds: number; medianPages: number; bouncePct: number; paid: number };
   /** Sessions that reached each step, in order. A step counts only when the ones before it were reached. */
-  funnel: { key: string; label: string; sessions: number }[];
-  cardFunnel: { key: string; label: string; sessions: number }[];
+  funnel: { key: string; label: string; people: number }[];
+  cardFunnel: { key: string; label: string; people: number }[];
   /** Why payments failed, by sessions. */
-  failures: { reason: string; sessions: number }[];
-  pages: { path: string; sessions: number; medianSeconds: number; medianDepth: number; exitPct: number }[];
-  stops: { path: string; section: string; sessions: number; medianSeconds: number }[];
-  clicks: { path: string; label: string; clicks: number; sessions: number }[];
+  failures: { reason: string; people: number }[];
+  pages: { path: string; people: number; medianSeconds: number; medianDepth: number; exitPct: number }[];
+  stops: { path: string; section: string; people: number; medianSeconds: number }[];
+  clicks: { path: string; label: string; clicks: number; people: number }[];
   journeys: {
     id: string;
     startedAt: number;
@@ -224,18 +224,22 @@ export function buildJourneys(i: { now: number; range: TrafficRange; events: Jou
     else if (v.wallet !== null) m.signedIn = true;
   }
 
-  const pages = new Map<string, { sessions: Set<string>; seconds: number[]; depth: number[]; exits: number }>();
-  const stops = new Map<string, { path: string; section: string; perSession: Map<string, number> }>();
-  const clicks = new Map<string, { path: string; label: string; clicks: number; sessions: Set<string> }>();
+  // Counts below are people, not visits: the same person coming back five times is one.
+  const people = peopleBySession(i.views);
+  const pages = new Map<string, { people: Set<string>; seconds: number[]; depth: number[]; exits: number }>();
+  const stops = new Map<string, { path: string; section: string; perSession: Map<string, number>; people: Set<string> }>();
+  const clicks = new Map<string, { path: string; label: string; clicks: number; people: Set<string> }>();
   const failures = new Map<string, Set<string>>();
-  const reached = { visit: 0, challenges: 0, signin: 0, signed: 0, pay: 0, paid: 0 };
-  const card = { pay_card: 0, card_window: 0, usdc_arrived: 0, paid: 0 };
+  const set = () => new Set<string>();
+  const reached = { visit: set(), challenges: set(), signin: set(), signed: set(), pay: set(), paid: set() };
+  const card = { pay_card: set(), card_window: set(), usdc_arrived: set(), paid: set() };
   const lengths: number[] = [];
   const pageCounts: number[] = [];
   let bounced = 0;
   const journeys: JourneyReport["journeys"] = [];
 
   for (const [sid, list] of sessions) {
+    const who = people.get(sid) ?? `s:${sid}`;
     // A page can report its leave more than once (the tab was hidden, then came back): the last totals win.
     const visits = new Map<number, { path: string; seconds: number; depth: number }>();
     const steps = new Set<string>();
@@ -251,29 +255,30 @@ export function buildJourneys(i: { now: number; range: TrafficRange; events: Jou
         steps.add(e.target!);
         if (e.target === "pay_failed") {
           const reason = e.detail ?? "other";
-          failures.set(reason, (failures.get(reason) ?? new Set()).add(sid));
+          failures.set(reason, (failures.get(reason) ?? new Set()).add(who));
         }
       }
       if (e.kind === "stop") {
         const key = `${e.path}\n${e.target}`;
-        const s = stops.get(key) ?? { path: e.path, section: e.target!, perSession: new Map() };
+        const s = stops.get(key) ?? { path: e.path, section: e.target!, perSession: new Map(), people: new Set() };
         s.perSession.set(sid, (s.perSession.get(sid) ?? 0) + (e.seconds ?? 0));
+        s.people.add(who);
         stops.set(key, s);
       }
       if (e.kind === "click") {
         hasClick = true;
         const key = `${e.path}\n${e.target}`;
-        const c = clicks.get(key) ?? { path: e.path, label: e.target!, clicks: 0, sessions: new Set() };
+        const c = clicks.get(key) ?? { path: e.path, label: e.target!, clicks: 0, people: new Set() };
         c.clicks++;
-        c.sessions.add(sid);
+        c.people.add(who);
         clicks.set(key, c);
       }
     }
     const ordered = [...visits.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
     const last = ordered[ordered.length - 1]!;
     for (const v of ordered) {
-      const p = pages.get(v.path) ?? { sessions: new Set(), seconds: [], depth: [], exits: 0 };
-      p.sessions.add(sid);
+      const p = pages.get(v.path) ?? { people: new Set(), seconds: [], depth: [], exits: 0 };
+      p.people.add(who);
       p.seconds.push(v.seconds);
       p.depth.push(v.depth);
       if (v === last) p.exits++;
@@ -294,17 +299,17 @@ export function buildJourneys(i: { now: number; range: TrafficRange; events: Jou
     f.challenges = onChallenges || f.pay;
     f.signed = f.challenges && (signedIn || f.pay);
     f.signin = f.challenges && (f.signed || steps.has("signin_open") || steps.has("signin_window"));
-    reached.visit++;
-    if (f.challenges) reached.challenges++;
-    if (f.signin) reached.signin++;
-    if (f.signed) reached.signed++;
-    if (f.pay) reached.pay++;
-    if (f.paid) reached.paid++;
+    reached.visit.add(who);
+    if (f.challenges) reached.challenges.add(who);
+    if (f.signin) reached.signin.add(who);
+    if (f.signed) reached.signed.add(who);
+    if (f.pay) reached.pay.add(who);
+    if (f.paid) reached.paid.add(who);
     if (steps.has("pay_card")) {
-      card.pay_card++;
-      if (steps.has("card_window")) card.card_window++;
-      if (steps.has("usdc_arrived")) card.usdc_arrived++;
-      if (paid) card.paid++;
+      card.pay_card.add(who);
+      if (steps.has("card_window")) card.card_window.add(who);
+      if (steps.has("usdc_arrived")) card.usdc_arrived.add(who);
+      if (paid) card.paid.add(who);
     }
 
     const t0 = list[0]!.ts;
@@ -324,25 +329,25 @@ export function buildJourneys(i: { now: number; range: TrafficRange; events: Jou
     generatedAt: i.now,
     range: i.range,
     days: TRAFFIC_RANGES[i.range],
-    totals: { sessions: n, medianSeconds: median(lengths), medianPages: median(pageCounts), bouncePct: pct(bounced, n), paid: reached.paid },
+    totals: { people: reached.visit.size, sessions: n, medianSeconds: median(lengths), medianPages: median(pageCounts), bouncePct: pct(bounced, n), paid: reached.paid.size },
     funnel: [
-      { key: "visit", label: "Visited", sessions: reached.visit },
-      { key: "challenges", label: "Opened Challenges", sessions: reached.challenges },
-      { key: "signin", label: "Opened sign-in", sessions: reached.signin },
-      { key: "signed", label: "Signed in", sessions: reached.signed },
-      { key: "pay", label: "Pressed Pay", sessions: reached.pay },
-      { key: "paid", label: "Paid", sessions: reached.paid },
+      { key: "visit", label: "Visited", people: reached.visit.size },
+      { key: "challenges", label: "Opened Challenges", people: reached.challenges.size },
+      { key: "signin", label: "Opened sign-in", people: reached.signin.size },
+      { key: "signed", label: "Signed in", people: reached.signed.size },
+      { key: "pay", label: "Pressed Pay", people: reached.pay.size },
+      { key: "paid", label: "Paid", people: reached.paid.size },
     ],
     cardFunnel: [
-      { key: "pay_card", label: "Pressed Pay with card", sessions: card.pay_card },
-      { key: "card_window", label: "Card window opened", sessions: card.card_window },
-      { key: "usdc_arrived", label: "USDC arrived", sessions: card.usdc_arrived },
-      { key: "paid", label: "Paid", sessions: card.paid },
+      { key: "pay_card", label: "Pressed Pay with card", people: card.pay_card.size },
+      { key: "card_window", label: "Card window opened", people: card.card_window.size },
+      { key: "usdc_arrived", label: "USDC arrived", people: card.usdc_arrived.size },
+      { key: "paid", label: "Paid", people: card.paid.size },
     ],
-    failures: [...failures].map(([reason, s]) => ({ reason, sessions: s.size })).sort((a, b) => b.sessions - a.sessions),
-    pages: [...pages].map(([path, p]) => ({ path, sessions: p.sessions.size, medianSeconds: median(p.seconds), medianDepth: median(p.depth), exitPct: pct(p.exits, p.seconds.length) })).sort((a, b) => b.sessions - a.sessions).slice(0, 15),
-    stops: [...stops.values()].map((s) => ({ path: s.path, section: s.section, sessions: s.perSession.size, medianSeconds: median([...s.perSession.values()]) })).sort((a, b) => b.sessions * b.medianSeconds - a.sessions * a.medianSeconds).slice(0, 20),
-    clicks: [...clicks.values()].map((c) => ({ path: c.path, label: c.label, clicks: c.clicks, sessions: c.sessions.size })).sort((a, b) => b.clicks - a.clicks).slice(0, 25),
+    failures: [...failures].map(([reason, s]) => ({ reason, people: s.size })).sort((a, b) => b.people - a.people),
+    pages: [...pages].map(([path, p]) => ({ path, people: p.people.size, medianSeconds: median(p.seconds), medianDepth: median(p.depth), exitPct: pct(p.exits, p.seconds.length) })).sort((a, b) => b.people - a.people).slice(0, 15),
+    stops: [...stops.values()].map((s) => ({ path: s.path, section: s.section, people: s.people.size, medianSeconds: median([...s.perSession.values()]) })).sort((a, b) => b.people * b.medianSeconds - a.people * a.medianSeconds).slice(0, 20),
+    clicks: [...clicks.values()].map((c) => ({ path: c.path, label: c.label, clicks: c.clicks, people: c.people.size })).sort((a, b) => b.clicks - a.clicks).slice(0, 25),
     journeys: journeys.sort((a, b) => b.startedAt - a.startedAt).slice(0, MAX_JOURNEYS),
   };
 }

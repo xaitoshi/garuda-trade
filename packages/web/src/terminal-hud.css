@@ -1,7 +1,6 @@
 /* Compact terminal HUD: one slim status bar, optional Stats drawer. */
 :root main.pg-terminal{padding:8px 16px 10px;--book-col-w:270px;--trade-col-w:360px}
 @media(min-width:821px){
-  :root main.pg-terminal:not(.is-desk) .lg-scroll{--rows:2;height:116px!important}
   :root main.pg-terminal:not(.is-desk) .btm > .panel{max-height:168px;overflow:auto}
   :root main.pg-terminal:not(.is-desk) .btm{margin-top:8px}
   :root main.pg-terminal:not(.is-desk):not(.echoes-open) .t-grid{
@@ -26,10 +25,6 @@
   }
   :root main.pg-terminal:not(.is-desk) .t-grid.book-collapsed{
     grid-template-columns:minmax(0,1fr) var(--trade-col-w);
-  }
-  :root main.pg-terminal:not(.is-desk) .btm{
-    grid-template-columns:minmax(0,1fr) var(--trade-col-w);
-    align-items:stretch;
   }
 }
 :root main.pg-terminal .term-hud{

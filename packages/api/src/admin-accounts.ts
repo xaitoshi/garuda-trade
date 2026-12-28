@@ -214,7 +214,7 @@ export async function accountDetail(svc: ChallengeService, id: string, codeFromR
       effectiveLeverage: state.account.effectiveLeverage,
     },
     positions: state.positions.map((p): AdminPosition => ({ ...p, leverage: p.notional / equity })),
-    openOrders: state.openOrders.map((o) => ({ id: o.id, symbol: o.symbol, side: o.side, type: o.type, size: o.size, remaining: o.remaining, limitPrice: o.limitPrice, reduceOnly: o.reduceOnly })),
+    openOrders: state.openOrders.map((o) => ({ id: o.id, symbol: o.symbol, side: o.side, type: o.type, size: o.size, remaining: o.remaining, limitPrice: o.limitPrice, triggerPrice: o.triggerPrice, reduceOnly: o.reduceOnly })),
     recentFills: fills.slice().reverse().map(toTrade),
     closedTrades: fills.filter((f) => f.closedSize > 0).reverse().map(toTrade),
   };

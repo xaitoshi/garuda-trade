@@ -79,7 +79,7 @@ export function SandboxAgents({ tab, onTab }: { tab: "agents" | "backtest"; onTa
     <main className="pg-agents" data-testid="sandbox">
       <div className="agents-head">
         <div>
-          <h1 className="agents-title">My agents <span>{agents?.length ?? 0}</span></h1>
+          <h1 className="pt agents-title">My agents <span>{agents?.length ?? 0}</span></h1>
         </div>
         <div className="agents-head-r">
           <div className="agents-toggle" role="tablist" aria-label="Sandbox views">

@@ -15,7 +15,7 @@ import {
   normalizePath,
   parseTrackBody,
   trafficSince,
-  visitorHash,
+  visitorHash, peopleBySession,
   type PageView,
 } from "../src/index.js";
 import { makeRig } from "./helpers.js";
@@ -56,23 +56,20 @@ describe("visitor hash: no raw IP or user agent is stored", () => {
     expect(store.rows[0]!.visitorHash).toMatch(/^[0-9a-f]{32}$/);
   });
 
-  it("is sha256(daily salt | ip | ua): stable within an SGT day, different the next day, per IP and per UA", () => {
-    const a = visitorHash("s", NOW, IP, UA);
-    expect(visitorHash("s", NOW + 3_600_000, IP, UA)).toBe(a);
-    expect(visitorHash("s", NOW + 86_400_000, IP, UA)).not.toBe(a);
-    expect(visitorHash("s", NOW, "203.0.113.78", UA)).not.toBe(a);
-    expect(visitorHash("s", NOW, IP, UA + "x")).not.toBe(a);
-    expect(visitorHash("other", NOW, IP, UA)).not.toBe(a);
-    const salt = createHash("sha256").update("s|" + Math.floor((NOW + 8 * 3_600_000) / 86_400_000)).digest("hex");
-    expect(a).toBe(createHash("sha256").update(salt + "|" + IP + "|" + UA).digest("hex").slice(0, 32));
+  it("is sha256(secret | visitor | ip | ua): per IP, per UA and per secret, and the same from day to day", () => {
+    const a = visitorHash("s", IP, UA);
+    expect(visitorHash("s", "203.0.113.78", UA)).not.toBe(a);
+    expect(visitorHash("s", IP, UA + "x")).not.toBe(a);
+    expect(visitorHash("other", IP, UA)).not.toBe(a);
+    expect(a).toBe(createHash("sha256").update("s|visitor|" + IP + "|" + UA).digest("hex").slice(0, 32));
   });
 
-  it("rotates at SGT midnight, not UTC midnight", () => {
-    const beforeSgtMidnight = Date.UTC(2026, 11, 14, 15, 59, 0); // 23:59 SGT
-    const afterSgtMidnight = Date.UTC(2026, 11, 14, 16, 1, 0); // 00:01 SGT next day
-    const afterUtcMidnight = Date.UTC(2026, 11, 14, 0, 1, 0); // 08:01 SGT, same SGT day as NOW
-    expect(visitorHash("s", beforeSgtMidnight, IP, UA)).not.toBe(visitorHash("s", afterSgtMidnight, IP, UA));
-    expect(visitorHash("s", afterUtcMidnight, IP, UA)).toBe(visitorHash("s", NOW, IP, UA));
+  it("joins sessions that share a visitor hash or a wallet into one person", () => {
+    const row = (sessionId: string, hash: string, wallet: string | null = null) => ({ sessionId, visitorHash: hash, wallet });
+    const p = peopleBySession([row("a", "h1"), row("b", "h1", "W"), row("c", "h2", "W"), row("d", "h2"), row("e", "h3")]);
+    expect(new Set(["a", "b", "c", "d"].map((x) => p.get(x))).size).toBe(1);
+    expect(p.get("e")).not.toBe(p.get("a"));
+    expect(peopleBySession([]).size).toBe(0);
   });
 
   it("reads the real client IP: X-Real-IP, then the first X-Forwarded-For hop, then the socket", () => {

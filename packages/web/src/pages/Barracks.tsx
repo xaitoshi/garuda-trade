@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../lib/api";
+import { activityLines } from "../lib/activity";
 import { usePoll } from "../lib/hooks";
 import { FILTERS, groupKnights, matches, type Filter, type KnightCard } from "../lib/barracks";
 import { LEVELS, artState, knightView, tierDisplayName, type KnightLevel } from "../lib/knight";
@@ -110,7 +111,7 @@ function Detail({ k }: { k: KnightCard }) {
   const [replay, setReplay] = useState<Ceremony | null>(null);
   const ceremonies = (k.c.ceremonies ?? []) as Ceremony[];
   const wounded = k.status === "wounded";
-  const notable = k.c.combatLog.filter((e) => ["advance", "warning", "breach", "pass"].includes(e.kind)).slice(-3).reverse();
+  const notable = activityLines(k.c.combatLog, k.c.knight).slice(0, 3);
   return (
     <div className="panel det" data-testid="knight-detail">
       <div className="ac-top">
@@ -160,7 +161,7 @@ function Detail({ k }: { k: KnightCard }) {
       </div>}
       <div className="bh">
         {notable.map((e, i) => (
-          <div key={i}><span>{e.text.length > 64 ? `${e.text.slice(0, 62)}...` : e.text}</span><small>{dayLabel(e.ts).slice(0, 6)}</small></div>
+          <div key={i}><span>{e.title}</span><small>{dayLabel(e.ts).slice(0, 6)}</small></div>
         ))}
       </div>
       {!v.demo && <div className="kd-acts">

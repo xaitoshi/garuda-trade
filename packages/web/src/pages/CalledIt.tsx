@@ -231,8 +231,7 @@ export function CalledIt() {
   return (
     <main className="ci">
       <section className="ci-hero">
-        <div className="eyebrow">Called it</div>
-        <h1 className="pt">Pin the tweet. Show the receipts.</h1>
+        <h1 className="pt">Called It</h1>
         <p className="ci-sub">Paste any X post and a ticker. We pin it to the exact candle it went out on and show the move since. No screenshots, no excuses.</p>
         <form className="ci-form" onSubmit={submit}>
           <label className="ci-field ci-field-url">

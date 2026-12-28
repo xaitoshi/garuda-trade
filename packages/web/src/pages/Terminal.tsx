@@ -30,7 +30,6 @@ import { MarketButton, MarketPicker } from "../components/MarketPicker";
 import { MarketFavorites, MarketStats } from "../components/MarketFavorites";
 import { BookPanel, type BookView } from "../components/BookPanel";
 import { PositionsPanel } from "../components/Positions";
-import { CombatLog } from "../components/CombatLog";
 import { PathToFundedPanel } from "../components/PathToFunded";
 import { EchoesOverlay } from "../components/EchoesOverlay";
 import { formatEchoSpan } from "../lib/echoes";
@@ -644,7 +643,6 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
       </div>
       <div className="btm">
         <PositionsPanel c={c} onState={onState} reload={reload} onNotice={showToast} />
-        <CombatLog entries={c.combatLog} />
       </div>
       {/* Desktop keeps the meter cards. The desk opens the same numbers from the strip. */}
       {!desk && <PathToFundedPanel c={c} />}

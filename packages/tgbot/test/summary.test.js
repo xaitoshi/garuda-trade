@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { windowStats, liveStats, dailySeries, originOf, shortWallet, buildTraders, sortTraders, findTraders, traderId } from "../src/data.js";
+import { windowStats, liveStats, dailySeries, originOf, shortWallet, buildTraders, sortTraders, findTraders, traderId, positionExtras, cols } from "../src/data.js";
 
 process.argv[1] = "vitest"; // bot.js runs its main block only when it is the entry script
 const { verifyInitData } = await import("../src/bot.js");
@@ -125,5 +125,26 @@ describe("traders", () => {
 		expect(findTraders(rows, traderId("WalletThree")).map((r) => r.wallet)).toEqual(["WalletThree"]);
 		expect(findTraders(rows, "")).toEqual([]);
 		expect(sortTraders(rows, "active")[0].wallet).toBe("WalletTwo22");
+	});
+});
+
+describe("position rows", () => {
+	const p = { symbol: "BTC", side: "long", size: 0.2, entryPrice: 48000, markPrice: 48500, unrealizedPnl: 100 };
+	const orders = [
+		{ symbol: "BTC", side: "sell", type: "limit", reduceOnly: true, limitPrice: 49000 },
+		{ symbol: "BTC", side: "sell", type: "stop", reduceOnly: true, triggerPrice: 47000 },
+		{ symbol: "ETH", side: "sell", type: "stop", reduceOnly: true, triggerPrice: 1 },
+		{ symbol: "BTC", side: "buy", type: "stop", reduceOnly: false, triggerPrice: 50000 },
+	];
+	it("finds this position's take profit, stop loss and the price where the account fails", () => {
+		const x = positionExtras(p, orders, 200);
+		expect(x).toMatchObject({ tp: 49000, sl: 47000, failPrice: 47500 });
+		expect(x.pnlPct).toBeCloseTo(0.0104, 4);
+		expect(positionExtras({ ...p, side: "short" }, [], 200)).toMatchObject({ tp: null, sl: null, failPrice: 49500 });
+		expect(positionExtras(p, [], 1e6).failPrice).toBeNull(); // cannot fall that far
+	});
+	it("lines up two columns", () => {
+		expect(cols("Entry", "48,000", 20)).toBe("Entry         48,000");
+		expect(cols("A long label here", "123456", 10)).toBe("A long label here 123456");
 	});
 });

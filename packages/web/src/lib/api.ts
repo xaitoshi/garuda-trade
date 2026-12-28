@@ -101,6 +101,7 @@ export const api = {
 
   challenges: () => call<{ challenges: ChallengeState[] }>("/challenges").then((r) => r.challenges),
   challenge: (id: string) => call<ChallengeState>(`/challenges/${id}`),
+  accountLog: (id: string) => call<{ entries: ChallengeState["combatLog"] }>(`/challenges/${id}/combat-log?limit=500`),
   createDemo: (knight?: string, wallet?: string) => post<ChallengeState>("/challenges", { tier: "demo", knight, wallet }),
   createFunded: (tier: TierId, knightAsset?: string, wallet?: string) => post<ChallengeState>("/challenges", { tier, stage: "funded", knightAsset, wallet }),
   /** Path to Funded: claim the funded account on a passed challenge (then the risk review). */

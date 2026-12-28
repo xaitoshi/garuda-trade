@@ -295,7 +295,6 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
             <li><b>Make {pct(common.profitTargetPct, 0)}</b><span>Trade practice money. Do not lose {pct(common.dailyLossPct, 0)} in a day or {pct(common.maxDrawdownPct, 0)} in total.</span></li>
             <li><b>Keep {pct(common.profitSplit, 0)}</b><span>Pass, trade our account, get paid in USDC.</span></li>
           </ol>
-          <Link className="gate-link" to="/challenges/rules">All rules</Link>
         </header>
       )}
       {!mini && <DevnetNote chain={health?.chain} />}

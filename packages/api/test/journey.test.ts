@@ -37,15 +37,31 @@ describe("visitor journeys", () => {
     await svc.record(body("session-failed", [ev("page", 1, "/challenges", 9_000), ev("step", 1, "/challenges", 8_000, { target: "pay_usdc" }), ev("step", 1, "/challenges", 7_000, { target: "pay_failed", detail: "not enough USDC" })]), UA);
     expect(await svc.record(body("session-bot0", buyer), "curl/8.0 something")).toBe(0);
     const r = await svc.report("7d");
-    expect(r.funnel.map((f) => f.sessions)).toEqual([3, 2, 2, 2, 2, 1]);
-    expect(r.cardFunnel.map((f) => f.sessions)).toEqual([1, 1, 1, 1]);
-    expect(r.failures).toEqual([{ reason: "not enough USDC", sessions: 1 }]);
-    expect(r.totals).toMatchObject({ sessions: 3, bouncePct: 33, paid: 1 });
-    expect(r.stops).toEqual([{ path: "/", section: "How it works", sessions: 1, medianSeconds: 9 }]);
+    expect(r.funnel.map((f) => f.people)).toEqual([3, 2, 2, 2, 2, 1]);
+    expect(r.cardFunnel.map((f) => f.people)).toEqual([1, 1, 1, 1]);
+    expect(r.failures).toEqual([{ reason: "not enough USDC", people: 1 }]);
+    expect(r.totals).toMatchObject({ people: 3, sessions: 3, bouncePct: 33, paid: 1 });
+    expect(r.stops).toEqual([{ path: "/", section: "How it works", people: 1, medianSeconds: 9 }]);
     const j = r.journeys.find((x) => x.paid)!;
     expect(j).toMatchObject({ seconds: 55, lastPath: "/challenges", signedIn: true });
     expect(j.events[0]).toEqual({ at: 0, kind: "page", path: "/" });
     expect(JSON.stringify(r)).not.toContain("session-buyer");
+  });
+
+  it("counts a person once, however many times they come back", async () => {
+    const traffic = new InMemoryTrafficStore();
+    const view = (id: string, sessionId: string, visitorHash: string, wallet: string | null) =>
+      traffic.insert({ id, ts: NOW - 60_000, event: "view", path: "/challenges", referrerHost: null, utmSource: null, utmMedium: null, utmCampaign: null, device: "mobile", sessionId, visitorHash, wallet });
+    await view("1", "session-a1", "phone", null);
+    await view("2", "session-a2", "phone", "WalletA");
+    await view("3", "session-a3", "laptop", "WalletA"); // another device, the same wallet
+    await view("4", "session-b1", "other", null);
+    const svc = new JourneyService({ store: new InMemoryJourneyStore(), traffic, now: () => NOW });
+    for (const s of ["session-a1", "session-a2", "session-a3", "session-b1"]) await svc.record(body(s, [ev("page", 1, "/challenges", 9_000), ev("step", 1, "/challenges", 5_000, { target: "pay_usdc" })]), UA);
+    const r = await svc.report("7d");
+    expect(r.totals).toMatchObject({ people: 2, sessions: 4 });
+    expect(r.funnel.map((f) => f.people)).toEqual([2, 2, 2, 2, 2, 0]);
+    expect(r.pages[0]).toMatchObject({ path: "/challenges", people: 2 });
   });
 
   it("round-trips through the database and prunes", async () => {

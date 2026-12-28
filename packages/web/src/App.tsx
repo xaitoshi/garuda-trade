@@ -45,6 +45,7 @@ import { JourneyTracker } from "./components/JourneyTracker";
 import { EmailPrompt } from "./components/EmailPrompt";
 import { SignInDialog } from "./components/SignInDialog";
 import { BackLink } from "./components/BackLink";
+import { SectionNav } from "./components/SectionNav";
 
 function WalletRoot({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
@@ -94,6 +95,7 @@ function Shell() {
       <SignInDialog />
       {!bare && !mini && <ReferralCapture />}
       {!bare && !mini && <TopBar landing={landing} />}
+      {!bare && !mini && <SectionNav />}
       {!bare && !mini && <BackLink />}
       <Routes>
         <Route path="/" element={<Landing />} />

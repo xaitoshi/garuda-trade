@@ -17,7 +17,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
 	DAY, PERIODS, PERIOD_LABEL, loadEnvFiles, makeApi, makeDb, readOrders, readChallenges, readRiskEvents, readPayouts, readWallets, readClaims,
-	readWaitlist, readActiveTraders, readFillStats, readFills, buildTraders, sortTraders, findTraders, traderId, windowStats, liveStats, dailySeries, breakdowns, originOf, shortWallet, OPEN_PAYOUTS, REVENUE_STATUSES,
+	readWaitlist, readActiveTraders, readFillStats, readFills, buildTraders, sortTraders, findTraders, traderId, positionExtras, cols, windowStats, liveStats, dailySeries, breakdowns, originOf, shortWallet, OPEN_PAYOUTS, REVENUE_STATUSES,
 } from "./data.js";
 
 const DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -76,7 +76,9 @@ async function broadcast(text, extra) {
 }
 const dashKeyboard = (label = "📊 Open dashboard", hash = "") => ({ reply_markup: { inline_keyboard: [[{ text: label, web_app: { url: DASH_URL + hash } }]] } });
 
-const traderKeyboard = (id) => ({ reply_markup: { inline_keyboard: [[{ text: "⚔️ Full page", web_app: { url: `${DASH_URL}#trader-${id}` } }]] } });
+const REFRESH = "🔄 Refresh";
+const positionsKeyboard = () => ({ reply_markup: { inline_keyboard: [[{ text: REFRESH, callback_data: "positions" }, { text: "📌 Dashboard", web_app: { url: `${DASH_URL}#traders` } }]] } });
+const traderKeyboard = (id) => ({ reply_markup: { inline_keyboard: [[{ text: REFRESH, callback_data: `t_${id}` }, { text: "⚔️ Full page", web_app: { url: `${DASH_URL}#trader-${id}` } }]] } });
 
 // ------------------------------------------------------------------ formatting
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -209,7 +211,7 @@ async function funnelText() {
 	const fundedW = new Set(ch.filter((c) => c.stage === "funded").map((c) => c.wallet));
 	const paidOut = new Set((snap.payouts || []).filter((p) => p.status === "paid" && inW(p.updatedAt)).map((p) => p.wallet));
 	const steps = [
-		["Visitors", tr ? tr.totals.visitors : null],
+		["Unique visitors", tr ? tr.totals.visitors : null],
 		["Connected a wallet", tr && tr.conversion ? tr.conversion.connectedVisitors : null],
 		["New wallets (signed in)", walletsNew.length],
 		["…opened a demo", demoW.size],
@@ -233,11 +235,11 @@ async function pathsText(range) {
 	const j = await api.journeys(range);
 	const L = [`<b>🧭 VISITOR PATHS · ${range === "30d" ? "30" : "7"} DAYS</b>`];
 	if (!j || !j.totals.sessions) return L.concat("No visits recorded yet.").join("\n\n");
-	L.push(`Visits <b>${n0(j.totals.sessions)}</b> · median ${dur(j.totals.medianSeconds)} · left at once ${j.totals.bouncePct}%`);
-	const top = j.funnel[0].sessions;
-	L.push(j.funnel.map((s, i) => `${i + 1}. ${esc(s.label)}: <b>${n0(s.sessions)}</b>${i ? ` · ${pct(s.sessions / top)}` : ""}`).join("\n"));
-	if (j.failures.length) L.push("<b>Why payments fail</b>\n" + j.failures.slice(0, 6).map((f) => `• ${esc(f.reason)}: ${n0(f.sessions)}`).join("\n"));
-	if (j.stops.length) L.push("<b>Where they stop</b>\n" + j.stops.slice(0, 6).map((s) => `• ${esc(s.section)} (${esc(s.path)}): ${dur(s.medianSeconds)} · ${n0(s.sessions)} visits`).join("\n"));
+	L.push(`Unique visitors <b>${n0(j.totals.people)}</b> · ${n0(j.totals.sessions)} visits · median ${dur(j.totals.medianSeconds)} · left at once ${j.totals.bouncePct}%`);
+	const top = j.funnel[0].people;
+	L.push(j.funnel.map((s, i) => `${i + 1}. ${esc(s.label)}: <b>${n0(s.people)}</b>${i ? ` · ${pct(s.people / top)}` : ""}`).join("\n"));
+	if (j.failures.length) L.push("<b>Why payments fail</b>\n" + j.failures.slice(0, 6).map((f) => `• ${esc(f.reason)}: ${n0(f.people)}`).join("\n"));
+	if (j.stops.length) L.push("<b>Where they stop</b>\n" + j.stops.slice(0, 6).map((s) => `• ${esc(s.section)} (${esc(s.path)}): ${dur(s.medianSeconds)} · ${n0(s.people)} people`).join("\n"));
 	if (j.clicks.length) L.push("<b>What they click</b>\n" + j.clicks.slice(0, 8).map((c) => `• ${esc(c.label)} (${esc(c.path)}): ${n0(c.clicks)}`).join("\n"));
 	return L.join("\n\n");
 }
@@ -295,7 +297,7 @@ async function traderDetail(id) {
 	const label = new Map(mine.map((c) => [c.id, { tier: c.tier, stage: c.stage, knight: c.knight }]));
 	return {
 		trader: t,
-		liveAccounts: live.map((c, i) => ({ id: c.id, tier: c.tier, stage: c.stage, knight: c.knight, createdAt: c.createdAt, detail: details[i] })),
+		liveAccounts: live.map((c, i) => ({ id: c.id, tier: c.tier, stage: c.stage, knight: c.knight, createdAt: c.createdAt, detail: details[i] && { ...details[i], positions: details[i].positions.map((p) => ({ ...p, ...positionExtras(p, details[i].openOrders, details[i].risk.bufferRemaining) })) } })),
 		ended: mine.filter((c) => !isLive(c)).map((c) => ({ id: c.id, tier: c.tier, stage: c.stage, status: c.status, lifecycle: c.lifecycle, knight: c.knight, createdAt: c.createdAt, startingBalance: c.startingBalance, balance: c.balance })),
 		fills: (fills || []).map((f) => ({ ...f, ...label.get(f.challengeId) })),
 		events: (snap.risk || []).filter((r) => ids.has(r.challengeId)).sort((a, b) => b.ts - a.ts).slice(0, 40).map((r) => ({ type: r.type, ts: r.ts, rule: r.data.rule || null, ...label.get(r.challengeId) })),
@@ -316,7 +318,7 @@ async function openPositions() {
 	const rows = details.flatMap((d, i) => {
 		const c = owner.get(open[i].id) || {};
 		return ((d && d.positions) || []).map((p) => ({ traderId: c.wallet ? traderId(c.wallet) : null, wallet: open[i].wallet, accountId: open[i].id, knight: c.knight, tier: open[i].tier, stage: open[i].stage, equity: open[i].equity, drawdownUsedPct: open[i].drawdownUsedPct, dailyUsedPct: open[i].dailyUsedPct,
-			symbol: p.symbol, side: p.side, size: p.size, entryPrice: p.entryPrice, markPrice: p.markPrice, notional: p.notional, unrealizedPnl: p.unrealizedPnl, leverage: p.leverage }));
+			symbol: p.symbol, side: p.side, size: p.size, entryPrice: p.entryPrice, markPrice: p.markPrice, notional: p.notional, unrealizedPnl: p.unrealizedPnl, leverage: p.leverage, ...positionExtras(p, d.openOrders, d.risk.bufferRemaining) }));
 	}).sort((a, b) => Math.abs(b.notional) - Math.abs(a.notional));
 	const v = { rows, accounts: open.length, shownAccounts: Math.min(60, open.length), missing: details.filter((d) => !d).length };
 	posCache = { at: Date.now(), v };
@@ -327,7 +329,24 @@ const signed = (v) => `${v >= 0 ? "+" : "-"}${usd(Math.abs(v))}`;
 const agoText = (ts) => { if (!ts) return "never"; const s = (Date.now() - ts) / 1000; return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)}m ago` : s < 129600 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`; };
 const price = (v) => Number(Number(v).toPrecision(6)).toLocaleString("en-US", { maximumFractionDigits: 8 });
 const traderName = (t) => esc(t.names[0] || shortWallet(t.wallet));
-const posLine = (p) => `${p.side === "long" ? "🟢" : "🔴"} ${esc(p.symbol)} ${esc(p.side)} ${usd(Math.abs(p.notional))} · ${price(p.entryPrice)} → ${price(p.markPrice)} · ${Number(p.leverage || 0).toFixed(1)}x · <b>${signed(p.unrealizedPnl)}</b>`;
+const money = (v) => `$${Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const plus = (v) => `${v < 0 ? "-" : "+"}${money(v)}`;
+const plusPct = (v) => `${v < 0 ? "-" : "+"}${Math.abs(v * 100).toFixed(2)}%`;
+const bar = (v) => { const n = Math.max(0, Math.min(10, Math.round((v || 0) * 10))); return "█".repeat(n) + "░".repeat(10 - n); };
+const RULER = "─".repeat(30);
+const mono = (lines) => `<pre>${esc(lines.filter(Boolean).join("\n"))}</pre>`;
+/** One position as the terminal's row, turned on its side to fit a phone. */
+const posBlock = (p) => [
+	cols(`${p.symbol}-PERP`, `${p.side.toUpperCase()} ${Number(p.leverage || 0).toFixed(1)}x`),
+	cols("PnL", `${plus(p.unrealizedPnl)} ${plusPct(p.pnlPct)}`),
+	cols("Size", `${Number(Math.abs(p.size).toPrecision(5))} = ${usd(Math.abs(p.notional))}`),
+	cols("Entry", price(p.entryPrice)), cols("Mark", price(p.markPrice)),
+	cols("TP / SL", `${p.tp ? price(p.tp) : "none"} / ${p.sl ? price(p.sl) : "none"}`),
+	p.failPrice && cols("Account fails at", price(p.failPrice)),
+];
+const orderRow = (o) => cols(`${o.side.toUpperCase()} ${o.symbol} ${o.type}`, o.limitPrice || o.triggerPrice ? price(o.limitPrice || o.triggerPrice) : "market");
+const shortTime = (ts) => new Date(ts).toLocaleString("en-GB", { timeZone: TZ, day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).replace(",", "");
+const tradeRow = (f) => [cols(`${shortTime(f.ts)} ${f.side.toUpperCase()} ${f.symbol}`, f.closedSize > 0 ? plus(f.realizedPnl) : "open"), cols(`  ${usd(f.notional)} @ ${price(f.price)}`, f.forced ? "forced" : "")];
 const fillLine = (f) => `${f.side === "buy" ? "🟢" : "🔴"} ${esc(f.side)} ${esc(f.symbol)} ${usd(f.notional)} @ ${price(f.price)}${f.closedSize > 0 ? ` · closed ${signed(f.realizedPnl)}` : ""}${f.forced ? " · forced" : ""}`;
 
 async function tradersText() {
@@ -340,23 +359,37 @@ async function traderText(text) {
 	const found = findTraders(await traders(), text);
 	if (!found.length) return "No such trader.";
 	if (found.length > 1) return `${found.length} match:\n${sortTraders(found, "active").slice(0, 15).map((t) => `• ${traderName(t)} · ${esc(shortWallet(t.wallet))} /t_${t.id}`).join("\n")}`;
-	const d = await traderDetail(found[0].id), t = d.trader;
-	const out = [`<b>⚔️ ${traderName(t)}</b> · ${esc(shortWallet(t.wallet))}\nSpent ${usd(t.spentUsd)} · paid out ${usd(t.paidOutUsd)}\nAccounts ${t.accounts} (${t.live} live, ${t.passed} passed, ${t.failed} failed)${t.demos ? ` · demos ${t.demos}` : ""}\nTrades ${n0(t.trades)} · win rate ${pct(t.winRate)} · realized ${signed(t.realizedUsd)} · volume ${big(t.volumeUsd)}\nLast trade ${agoText(t.lastTradeAt)}`];
-	for (const a of d.liveAccounts.slice(0, 6)) {
-		const x = a.detail;
-		if (!x) { out.push(`<b>${esc(tierName(a.tier))}</b> · data unavailable`); continue; }
-		const s = x.account;
-		out.push(`<b>${esc(tierName(a.tier))}${a.stage === "funded" ? " funded" : ""}</b> · ${usd(s.equity)} (${signed(s.equity - s.startBalance)})\nDay limit used ${pct(s.dailyUsedPct)} · total ${pct(s.drawdownUsedPct)} · ${usd(x.risk.bufferRemaining)} before it fails${s.targetProgressPct != null ? ` · target ${pct(s.targetProgressPct)}` : ""}\n${x.positions.map(posLine).join("\n") || "No open positions"}${x.openOrders.length ? `\nOrders: ${x.openOrders.slice(0, 6).map((o) => `${esc(o.side)} ${esc(o.symbol)} ${esc(o.type)}${o.limitPrice ? ` @ ${price(o.limitPrice)}` : ""}`).join(" · ")}` : ""}`);
+	const d = await traderDetail(found[0].id), t = d.trader, out = [];
+	out.push(`<b>⚔️ ${traderName(t)}</b> · ${esc(shortWallet(t.wallet))}\nLast trade ${agoText(t.lastTradeAt)}`);
+	for (const a of d.liveAccounts.slice(0, 5)) {
+		const x = a.detail, name = `<b>${esc(tierName(a.tier))} ${a.tier === "demo" ? "account" : a.stage === "funded" ? "funded" : "challenge"}</b>`;
+		if (!x) { out.push(`${name}\nData unavailable`); continue; }
+		const s = x.account, r = x.risk, pnl = s.equity - s.startBalance;
+		out.push(`${name}\n${mono([
+			cols("Equity", money(s.equity)), cols("PnL", `${plus(pnl)} ${plusPct(s.pnlPct)}`), RULER,
+			cols(`Day loss ${bar(s.dailyUsedPct)}`, pct(s.dailyUsedPct)), cols(`Max loss ${bar(s.drawdownUsedPct)}`, pct(s.drawdownUsedPct)),
+			s.targetProgressPct != null && cols(`Target   ${bar(s.targetProgressPct)}`, pct(s.targetProgressPct)),
+			cols("Left before it fails", money(r.bufferRemaining)),
+		])}`);
+		out.push(x.positions.length ? `Positions (${x.positions.length})\n${mono(x.positions.slice(0, 6).flatMap((p, k) => (k ? [RULER, ...posBlock(p)] : posBlock(p))))}` : "No open positions");
+		if (x.openOrders.length) out.push(`Open orders (${x.openOrders.length})\n${mono(x.openOrders.slice(0, 8).map(orderRow))}`);
 	}
-	if (d.fills.length) out.push(`<b>Last trades</b>\n${d.fills.slice(0, 8).map((f) => `${agoText(f.ts)} · ${fillLine(f)}`).join("\n")}`);
-	out.push(`Follow every trade: /watch_${t.id}`);
+	if (!d.liveAccounts.length) out.push("No live accounts");
+	if (d.fills.length) out.push(`Last trades\n${mono(d.fills.slice(0, 6).flatMap(tradeRow))}`);
+	out.push(`All time\n${mono([
+		cols("Trades", n0(t.trades)), cols("Win rate", pct(t.winRate)), cols("Realized", plus(t.realizedUsd)), cols("Volume", big(t.volumeUsd)), RULER,
+		cols("Accounts", `${t.live} live, ${t.passed} won, ${t.failed} lost`), cols("Paid us / we paid", `${usd(t.spentUsd)} / ${usd(t.paidOutUsd)}`),
+	])}`);
+	out.push((state.watch[t.id] || []).length ? `👁 Watched. Stop: /unwatch_${t.id}` : `Get every trade as a message: /watch_${t.id}`);
 	return out.join("\n\n");
 }
 async function positionsText() {
 	const r = await openPositions();
 	if (!r) return "Admin API unavailable (needs GARUDA_ADMIN_TOKEN).";
 	const pnl = r.rows.reduce((a, p) => a + p.unrealizedPnl, 0);
-	return `<b>📌 OPEN NOW</b> · ${r.rows.length} positions · ${signed(pnl)}\n\n${r.rows.slice(0, 15).map((p) => `${posLine(p)}\n${esc(p.knight || p.wallet || "")} · ${esc(tierName(p.tier))}${p.stage === "funded" ? " 🏆" : ""}${p.traderId ? ` /t_${p.traderId}` : ""}`).join("\n\n") || "Nobody holds a position."}${r.rows.length > 15 ? `\n\n${r.rows.length - 15} more in the dashboard.` : ""}${r.missing ? `\n\n${r.missing} accounts did not answer.` : ""}`;
+	const head = `<b>📌 OPEN POSITIONS</b>\n${mono([cols("Positions", r.rows.length), cols("Total size", big(r.rows.reduce((a, p) => a + Math.abs(p.notional), 0))), cols("Total PnL", plus(pnl))])}`;
+	const rows = r.rows.slice(0, 12).map((p) => `<b>${esc(p.knight || p.wallet || "")}</b> · ${esc(tierName(p.tier))}${p.stage === "funded" ? " funded" : ""}${p.traderId ? ` /t_${p.traderId}` : ""}\n${mono(posBlock(p))}`);
+	return [head, ...(rows.length ? rows : ["Nobody holds a position."]), r.rows.length > 12 && `${r.rows.length - 12} more in the dashboard.`, r.missing && `${r.missing} accounts did not answer.`].filter(Boolean).join("\n\n");
 }
 async function watchText(chat, id, on) {
 	const t = (await traders()).find((x) => x.id === id);
@@ -550,7 +583,7 @@ async function runCommand(chat, raw) {
 	if (link) return link[1] === "t" ? sendTo(chat, await traderText(link[2]), traderKeyboard(link[2])) : sendTo(chat, await watchText(chat, link[2], link[1] === "watch"));
 	switch (cmd) {
 		case "/traders": return sendTo(chat, await tradersText(), dashKeyboard("⚔️ Traders in the dashboard", "#traders"));
-		case "/positions": case "/pos": return sendTo(chat, await positionsText(), dashKeyboard("📌 Open in the dashboard", "#traders"));
+		case "/positions": case "/pos": return sendTo(chat, await positionsText(), positionsKeyboard());
 		case "/t": case "/trader": {
 			const hit = findTraders(await traders(), args.join(" "));
 			return sendTo(chat, await traderText(args.join(" ")), hit.length === 1 ? traderKeyboard(hit[0].id) : undefined);
@@ -575,10 +608,21 @@ async function runCommand(chat, raw) {
 		default: return sendTo(chat, HELP);
 	}
 }
+/** The Refresh button under a trader or the positions list: the same message with fresh numbers. */
+async function refresh(q) {
+	const chat = q.message && q.message.chat.id, ok = state.subs.includes(chat), id = /^t_([0-9a-f]{8})$/.exec(q.data || "");
+	await tg("answerCallbackQuery", { callback_query_id: q.id });
+	if (!ok || !(id || q.data === "positions")) return;
+	const text = id ? await traderText(id[1]) : await positionsText(), keys = id ? traderKeyboard(id[1]) : positionsKeyboard();
+	if (plainLen(text) > 3900) return sendTo(chat, text, keys); // too long for one message: it was sent in parts, so send it again
+	const r = await tg("editMessageText", { chat_id: chat, message_id: q.message.message_id, text: `${text}\n\nUpdated ${new Date().toLocaleTimeString("en-GB", { timeZone: TZ })}`, parse_mode: "HTML", disable_web_page_preview: true, ...keys });
+	if (!r || !r.ok) console.log("edit failed:", r && r.description);
+}
 async function poll() {
-	const r = await tg("getUpdates", { offset: state.offset, timeout: 25, allowed_updates: ["message"] });
+	const r = await tg("getUpdates", { offset: state.offset, timeout: 25, allowed_updates: ["message", "callback_query"] });
 	for (const u of (r && r.result) || []) {
 		state.offset = u.update_id + 1;
+		if (u.callback_query) { await refresh(u.callback_query).catch((e) => console.log("refresh failed", e && e.message)); continue; }
 		const m = u.message;
 		if (!m || !m.text) continue;
 		const chat = m.chat.id, text = m.text.trim();

@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { API_URL } from "../lib/config";
 import { api } from "../lib/api";
 
@@ -25,12 +24,42 @@ export function Verify() {
   }, []);
   return (
     <main className="pg-verify" data-testid="verify">
-      <h1 className="pt">Rules and payouts</h1>
-      <p className="mute">The exact rules the trading engine uses, and every payout we have made.</p>
+      <h1 className="pt">All payouts</h1>
+      <p className="mute">Every payout we have made, with its transaction, and the exact rules the trading engine uses.</p>
       {err && <p className="dn">{err}</p>}
       {!doc && !err && <p className="mute">Loading…</p>}
       {doc && (
         <div className="verify-grid">
+          <section className="panel" style={{ padding: 18 }}>
+            <h2>Reserve</h2>
+            {!doc.reserve?.address && <p className="empty-note" data-testid="reserve-empty">No reserve address is published.</p>}
+            {doc.reserve?.address && (
+              <p>
+                <a href={doc.reserve.explorerUrl ?? undefined}>{doc.reserve.address}</a>
+                <br />
+                {doc.reserve.balanceUsd === null ? `Balance ${doc.reserve.reason ?? "unavailable"}.` : `${doc.reserve.balanceUsd} USDC`}
+              </p>
+            )}
+            <h2>Payouts</h2>
+            <p>{doc.payoutStats?.count ?? 0} paid · ${doc.payoutStats?.totalUsd ?? 0}</p>
+            <p><a href={`${API_URL}/verify/payouts.csv`}>Download CSV</a></p>
+            {(doc.payouts ?? []).length === 0 && <p className="empty-note">No payouts yet.</p>}
+            {(doc.payouts ?? []).length > 0 && (
+              <table className="verify-table">
+                <thead><tr><th>When</th><th>USD</th><th>Status</th><th></th></tr></thead>
+                <tbody>
+                  {doc.payouts!.map((p) => (
+                    <tr key={p.id}>
+                      <td>{new Date(p.paidAt ?? p.createdAt).toISOString().slice(0, 10)}</td>
+                      <td>{p.amountUsd}</td>
+                      <td>{p.status}</td>
+                      <td>{p.explorerUrl ? <a href={p.explorerUrl}>tx</a> : ""}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </section>
           <section className="panel" style={{ padding: 18 }}>
             <h2>{doc.entity?.name}</h2>
             <p className="mute">{doc.entity?.venue}. Version {doc.version}.</p>
@@ -53,36 +82,6 @@ export function Verify() {
                 <ul>{c.changes.map((line) => <li key={line}>{line}</li>)}</ul>
               </div>
             ))}
-          </section>
-          <section className="panel" style={{ padding: 18 }}>
-            <h2>Reserve</h2>
-            {!doc.reserve?.address && <p className="empty-note" data-testid="reserve-empty">No reserve address is published.</p>}
-            {doc.reserve?.address && (
-              <p>
-                <a href={doc.reserve.explorerUrl ?? undefined}>{doc.reserve.address}</a>
-                <br />
-                {doc.reserve.balanceUsd === null ? `Balance ${doc.reserve.reason ?? "unavailable"}.` : `${doc.reserve.balanceUsd} USDC`}
-              </p>
-            )}
-            <h2>Payouts</h2>
-            <p>{doc.payoutStats?.count ?? 0} paid · ${doc.payoutStats?.totalUsd ?? 0}</p>
-            <p><a href={`${API_URL}/verify/payouts.csv`}>Download CSV</a> · <Link to="/stats">Stats</Link></p>
-            {(doc.payouts ?? []).length === 0 && <p className="empty-note">No payouts yet.</p>}
-            {(doc.payouts ?? []).length > 0 && (
-              <table className="verify-table">
-                <thead><tr><th>When</th><th>USD</th><th>Status</th><th></th></tr></thead>
-                <tbody>
-                  {doc.payouts!.map((p) => (
-                    <tr key={p.id}>
-                      <td>{new Date(p.paidAt ?? p.createdAt).toISOString().slice(0, 10)}</td>
-                      <td>{p.amountUsd}</td>
-                      <td>{p.status}</td>
-                      <td>{p.explorerUrl ? <a href={p.explorerUrl}>tx</a> : ""}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
           </section>
         </div>
       )}

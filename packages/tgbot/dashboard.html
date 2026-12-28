@@ -110,6 +110,10 @@ nav.tabs button.on span { filter: none; opacity: 1; }
 .more{width:100%;min-height:44px;margin-top:8px;border:0;border-radius:12px;background:#1d1e22;color:#c9cbd2;font:600 14px Inter,sans-serif;cursor:pointer}
 .wal{display:block;margin:6px 0 0;font:500 12px/1.5 ui-monospace,Menlo,monospace;color:#a6a8b1;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 .lim{display:grid;grid-template-columns:84px 1fr 44px;gap:10px;align-items:center;font-size:13px;margin-top:8px}.lim .meter{width:auto!important}
+.pos{padding:12px 0;border-bottom:1px solid #ffffff10}.pos:last-child{border-bottom:0}
+.pos-h{display:flex;align-items:center;gap:8px;font-size:15px}.pos-h .r{margin-left:auto;font-variant-numeric:tabular-nums}.pos-h small{font-size:12px;font-weight:400}
+.pos-w{margin-top:3px;font-size:12px;color:#a6a8b1}
+.pos-g{display:grid;grid-template-columns:repeat(3,1fr);gap:9px 10px;margin-top:10px;font-size:13px}.pos-g span{display:block;font-size:11px;color:#8b8e98}.pos-g b{font-weight:600;font-variant-numeric:tabular-nums}
 </style>
 </head>
 <body>
@@ -185,10 +189,10 @@ nav.tabs button.on span { filter: none; opacity: 1; }
 	<section id="t-path" hidden>
 		<div class="seg" id="jrRange"><button data-v="7d" class="on">7D</button><button data-v="30d">30D</button></div>
 		<div class="kpis" id="jrK" style="margin-top:12px"></div>
-		<div class="card"><h2>Path to purchase <span class="r">visits</span></h2><div class="funnel" id="jrF"></div></div>
+		<div class="card"><h2>Path to purchase <span class="r">people</span></h2><div class="funnel" id="jrF"></div></div>
 		<div class="grid2">
 			<div class="card"><h2>Card payments</h2><div id="jrC"></div></div>
-			<div class="card"><h2>Why payments fail <span class="r">visits</span></h2><div id="jrX"></div></div>
+			<div class="card"><h2>Why payments fail <span class="r">people</span></h2><div id="jrX"></div></div>
 		</div>
 		<div class="card"><h2>Pages <span class="r">median per visit</span></h2><div class="scroll"><table id="jrP"></table></div></div>
 		<div class="card"><h2>Where they stop <span class="r">section on screen</span></h2><div id="jrS"></div></div>
@@ -395,7 +399,11 @@ const tone = (v) => (v >= 0 ? "up" : "down");
 const px = (v) => Number(Number(v).toPrecision(6)).toLocaleString("en-US", { maximumFractionDigits: 8 });
 const when = (ts) => new Date(ts).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" });
 const li = (ic, t, s, amt, cls, attr) => `<div class="li${attr ? " tap" : ""}" ${attr || ""}><div class="ic">${ic}</div><div class="grow"><div class="t">${t}</div><div class="s">${s}</div></div><div class="amt ${cls || ""}">${amt}</div></div>`;
-const posRow = (p, who) => li(p.side === "long" ? "🟢" : "🔴", `${esc(p.symbol)} ${esc(p.side)} ${usd(Math.abs(p.notional))}`, `${who ? who + " · " : ""}${px(p.entryPrice)} → ${px(p.markPrice)} · ${Number(p.leverage || 0).toFixed(1)}x`, sgn(p.unrealizedPnl), tone(p.unrealizedPnl), who && p.traderId ? `data-trader="${esc(p.traderId)}"` : "");
+const cell = (k, v, c) => `<div><span>${k}</span><b class="${c || ""}">${v}</b></div>`;
+const posRow = (p, who) => `<div class="pos${who && p.traderId ? " tap" : ""}" ${who && p.traderId ? `data-trader="${esc(p.traderId)}"` : ""}>
+	<div class="pos-h"><b>${esc(p.symbol)}-PERP</b><span class="pill ${p.side === "long" ? "pos" : "neg"}">${esc(p.side)} ${Number(p.leverage || 0).toFixed(1)}x</span><b class="r ${tone(p.unrealizedPnl)}">${sgn(p.unrealizedPnl)}<small> ${p.pnlPct >= 0 ? "+" : ""}${((p.pnlPct || 0) * 100).toFixed(2)}%</small></b></div>
+	${who ? `<div class="pos-w">${who}</div>` : ""}
+	<div class="pos-g">${cell("Size", usd(Math.abs(p.notional)))}${cell("Entry", px(p.entryPrice))}${cell("Mark", px(p.markPrice))}${cell("Take profit", p.tp ? px(p.tp) : "—", p.tp ? "up" : "")}${cell("Stop loss", p.sl ? px(p.sl) : "—", p.sl ? "down" : "")}${cell("Fails at", p.failPrice ? px(p.failPrice) : "—")}</div></div>`;
 async function loadPositions() {
 	const r = await get("positions").catch(() => null);
 	if (!r) { $("posR").textContent = ""; $("posL").innerHTML = '<div class="empty">Admin API unavailable</div>'; return; }
@@ -420,7 +428,7 @@ function liveCard(a) {
 		<div class="kpis">${kpi("Equity", usd(s.equity))}${kpi("Profit", sgn(s.equity - s.startBalance), null, null, s.equity >= s.startBalance ? "pos" : "neg")}${kpi("Until it fails", usd(d.risk.bufferRemaining))}${kpi("Exposure", big(m.grossNotional) + " · " + Number(m.effectiveLeverage || 0).toFixed(1) + "x")}</div>
 		${lim("Day limit", s.dailyUsedPct)}${lim("Total limit", s.drawdownUsedPct)}${s.targetProgressPct == null ? "" : `<div class="lim"><span class="muted">Target</span><div class="meter ok"><i style="width:${Math.max(0, Math.min(100, s.targetProgressPct * 100))}%"></i></div><span>${pct(s.targetProgressPct)}</span></div>`}
 		<div style="margin-top:10px">${d.positions.map((p) => posRow(p)).join("") || '<div class="empty">No open positions</div>'}
-		${d.openOrders.map((o) => li("⏳", `${esc(o.side)} ${esc(o.symbol)} ${esc(o.type)}`, `size ${o.remaining} of ${o.size}${o.reduceOnly ? " · reduce only" : ""}`, o.limitPrice ? px(o.limitPrice) : "")).join("")}</div>
+		${d.openOrders.map((o) => li("⏳", `${esc(o.side)} ${esc(o.symbol)} ${esc(o.type)}`, `size ${o.remaining} of ${o.size}${o.reduceOnly ? " · reduce only" : ""}`, o.limitPrice || o.triggerPrice ? px(o.limitPrice || o.triggerPrice) : "")).join("")}</div>
 		<div class="muted" style="font-size:12px;margin-top:8px">Realized ${usd(m.realizedPnl)} · fees ${usd(m.feesPaid)} · funding ${usd(m.fundingPaid)}</div></div>`;
 }
 async function loadTrader() {
@@ -496,9 +504,9 @@ async function loadTraf() {
 	if (!S) await loadSummary().catch(() => {});
 	if (!t || !t.totals) { $("trK").innerHTML = '<div class="empty">Traffic unavailable</div>'; }
 	else {
-		$("trK").innerHTML = [kpi("Visitors", n0(t.totals.visitors), null, null, "fire"), kpi("Sessions", n0(t.totals.sessions)), kpi("Wallet conversion", t.conversion.ratePct == null ? "—" : t.conversion.ratePct + "%", null, null, "pos"), kpi("New wallets", n0(t.newWallets))].join("");
+		$("trK").innerHTML = [kpi("Unique visitors", n0(t.totals.visitors), null, null, "fire"), kpi("Sessions", n0(t.totals.sessions)), kpi("Wallet conversion", t.conversion.ratePct == null ? "—" : t.conversion.ratePct + "%", null, null, "pos"), kpi("New wallets", n0(t.newWallets))].join("");
 		lineChart($("cTr"), t.daily, [{ key: "visitors", label: "Visitors", color: "#ff5f01", area: true }, { key: "sessions", label: "Sessions", color: "#6aa8ff" }], { h: 170 });
-		const steps = [["Visitors", t.totals.visitors], ["Signed-out visitors", t.conversion.anonVisitors], ["Connected a wallet", t.conversion.connectedVisitors], ["New wallets", t.newWallets]];
+		const steps = [["Unique visitors", t.totals.visitors], ["Signed-out visitors", t.conversion.anonVisitors], ["Connected a wallet", t.conversion.connectedVisitors], ["New wallets", t.newWallets]];
 		const top = Math.max(1, steps[0][1] || 1);
 		$("trF").innerHTML = steps.map(([k, v], i) => `<div class="st"><div class="cap"><span>${k}</span><span>${i ? pct((v || 0) / top) : ""}</span></div><div class="bar" style="width:${Math.max(12, ((v || 0) / top) * 100)}%;opacity:${1 - i * 0.16}">${n0(v)}</div></div>`).join("");
 		const src = [...t.topReferrers.map((r) => [r.host, r.sessions]), ["direct", t.directSessions], ...t.topUtmSources.map((u) => ["utm · " + u.source, u.sessions])].sort((a, b) => b[1] - a[1]).slice(0, 10);
@@ -528,15 +536,15 @@ async function loadPath() {
 	const j = await get("journeys?range=" + jrRange).catch((e) => { if (/404/.test(e.message)) return null; throw e; });
 	if (!j) { $("jrK").innerHTML = '<div class="empty">No path data yet. It starts after the site update that adds it.</div>'; return; }
 	const T = j.totals, none = '<div class="empty">Nothing in this range yet</div>';
-	$("jrK").innerHTML = [kpi("Visits", n0(T.sessions), null, null, "fire"), kpi("Median time", dur(T.medianSeconds)), kpi("Left at once", T.bouncePct + "%", null, null, T.bouncePct > 50 ? "neg" : ""), kpi("Visits that paid", n0(T.paid), null, null, "pos")].join("");
-	const top = Math.max(1, j.funnel[0].sessions);
-	$("jrF").innerHTML = j.funnel.map((s, i) => { const prev = i ? j.funnel[i - 1].sessions : 0, lost = prev - s.sessions; return `<div class="st"><div class="cap"><span>${esc(s.label)}</span><span>${i ? `${pct(s.sessions / top)}${lost > 0 ? ` · <span class="down">−${n0(lost)}</span>` : ""}` : ""}</span></div><div class="bar" style="width:${Math.max(12, (s.sessions / top) * 100)}%;opacity:${1 - i * 0.12}">${n0(s.sessions)}</div></div>`; }).join("");
-	$("jrC").innerHTML = j.cardFunnel[0].sessions ? j.cardFunnel.map((s) => barRow(esc(s.label), "", s.sessions, j.cardFunnel[0].sessions, n0(s.sessions))).join("") : '<div class="empty">Nobody pressed Pay with card yet</div>';
-	$("jrX").innerHTML = j.failures.length ? j.failures.map((f) => barRow(esc(f.reason), "", f.sessions, j.failures[0].sessions, n0(f.sessions))).join("") : '<div class="empty">No failed payments</div>';
-	$("jrP").innerHTML = `<tr><th>Page</th><th>Visits</th><th>Time</th><th>Scrolled</th><th>Left here</th></tr>` + (j.pages.map((p) => `<tr><td>${esc(p.path)}</td><td>${n0(p.sessions)}</td><td>${dur(p.medianSeconds)}</td><td>${p.medianDepth}%</td><td class="${p.exitPct >= 60 ? "down" : "muted"}">${p.exitPct}%</td></tr>`).join("") || '<tr><td colspan="5" class="empty">Nothing yet</td></tr>');
+	$("jrK").innerHTML = [kpi("Unique visitors", n0(T.people), null, null, "fire"), kpi("Visits", n0(T.sessions)), kpi("Median time", dur(T.medianSeconds)), kpi("Left at once", T.bouncePct + "%", null, null, T.bouncePct > 50 ? "neg" : ""), kpi("Visits that paid", n0(T.paid), null, null, "pos")].join("");
+	const top = Math.max(1, j.funnel[0].people);
+	$("jrF").innerHTML = j.funnel.map((s, i) => { const prev = i ? j.funnel[i - 1].people : 0, lost = prev - s.people; return `<div class="st"><div class="cap"><span>${esc(s.label)}</span><span>${i ? `${pct(s.people / top)}${lost > 0 ? ` · <span class="down">−${n0(lost)}</span>` : ""}` : ""}</span></div><div class="bar" style="width:${Math.max(12, (s.people / top) * 100)}%;opacity:${1 - i * 0.12}">${n0(s.people)}</div></div>`; }).join("");
+	$("jrC").innerHTML = j.cardFunnel[0].people ? j.cardFunnel.map((s) => barRow(esc(s.label), "", s.people, j.cardFunnel[0].people, n0(s.people))).join("") : '<div class="empty">Nobody pressed Pay with card yet</div>';
+	$("jrX").innerHTML = j.failures.length ? j.failures.map((f) => barRow(esc(f.reason), "", f.people, j.failures[0].people, n0(f.people))).join("") : '<div class="empty">No failed payments</div>';
+	$("jrP").innerHTML = `<tr><th>Page</th><th>People</th><th>Time</th><th>Scrolled</th><th>Left here</th></tr>` + (j.pages.map((p) => `<tr><td>${esc(p.path)}</td><td>${n0(p.people)}</td><td>${dur(p.medianSeconds)}</td><td>${p.medianDepth}%</td><td class="${p.exitPct >= 60 ? "down" : "muted"}">${p.exitPct}%</td></tr>`).join("") || '<tr><td colspan="5" class="empty">Nothing yet</td></tr>');
 	const sm = Math.max(1, ...j.stops.map((s) => s.medianSeconds)), cm = Math.max(1, ...j.clicks.map((c) => c.clicks));
-	$("jrS").innerHTML = j.stops.slice(0, 12).map((s) => barRow(esc(s.section), `${esc(s.path)} · ${n0(s.sessions)} visits`, s.medianSeconds, sm, dur(s.medianSeconds))).join("") || none;
-	$("jrB").innerHTML = j.clicks.slice(0, 15).map((c) => barRow(esc(c.label), `${esc(c.path)} · ${n0(c.sessions)} visits`, c.clicks, cm, n0(c.clicks))).join("") || none;
+	$("jrS").innerHTML = j.stops.slice(0, 12).map((s) => barRow(esc(s.section), `${esc(s.path)} · ${n0(s.people)} people`, s.medianSeconds, sm, dur(s.medianSeconds))).join("") || none;
+	$("jrB").innerHTML = j.clicks.slice(0, 15).map((c) => barRow(esc(c.label), `${esc(c.path)} · ${n0(c.people)} people`, c.clicks, cm, n0(c.clicks))).join("") || none;
 	$("jrL").innerHTML = j.journeys.map((v) => `<details class="jr" data-k="${esc(v.id)}"${opened.has(v.id) ? " open" : ""}><summary><div class="ic">${v.device === "mobile" ? "📱" : v.device === "tablet" ? "📲" : "🖥"}</div><div class="grow"><div class="t">${esc(v.source)}${v.paid ? ' <span class="pill pos">paid</span>' : v.signedIn ? ' <span class="pill fire">signed in</span>' : ""}</div><div class="s">${ago(v.startedAt)} ago · last page ${esc(v.lastPath)}</div></div><div class="amt">${dur(v.seconds)}</div></summary><ol>${v.events.map(eventRow).join("")}</ol></details>`).join("") || none;
 }
 $("jrL").addEventListener("toggle", (e) => { const k = e.target.dataset && e.target.dataset.k; if (k) opened[e.target.open ? "add" : "delete"](k); }, true);

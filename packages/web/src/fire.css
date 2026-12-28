@@ -1,0 +1,79 @@
+/*
+ * The look of the admin dashboard on the site: black, dark cards, and one orange.
+ * Orange marks the main action, where you are, and the key figure. Green and red mean only profit and loss.
+ */
+:root{--fire:#ff5f01;--fire-soft:#ff5f0124;--fire-ink:#160a02}
+.app,body{accent-color:var(--fire)}
+:root :focus-visible{outline-color:var(--fire)}
+
+/* main actions */
+:root :is(.btn-fire,.cbtn,.wbtn):not(:disabled):not(.dis){background:var(--fire);color:var(--fire-ink);border-color:transparent}
+:root :is(.btn-fire,.cbtn,.wbtn):hover:not(:disabled):not(.dis){background:#ff7a29}
+:root .cd.demo .cbtn:not(:disabled){background:#2a2c32;color:#f4f4f5}
+:root .cd.demo .cbtn:hover:not(:disabled){background:#393c44}
+
+/* where you are */
+:root .top .tabs{background:#111112;border:1px solid #ffffff12}
+:root .top .tabs a{color:#a6a8b1}
+:root .top .tabs a:hover{color:#f4f4f5}
+:root .top .tabs a.on{color:#f4f4f5;font-weight:600}
+:root :is(.tabs,.seg2,.tabs2,.tb,.tf,.flt,.sw)::after{background:var(--fire);box-shadow:-4px 0 var(--fire),4px 0 var(--fire)}
+@media(max-width:820px){:root .mnav a.on svg{color:var(--fire)}}
+
+/* cards: a small square by the title, and a warm corner on the one that matters */
+.set>h2,.pay-how>h2{display:flex;align-items:center;gap:10px}
+.set>h2::before,:root main .panel>.ph>b::before{content:"";flex:none;width:6px;height:6px;border-radius:1px;background:var(--fire)}
+:root main .panel>.ph>b{display:inline-flex;align-items:center;gap:10px}
+:root :is(.panel.det,.panel.pay-how,.panel.pay,.panel.gate,[data-testid=wallet-page] .panel:first-of-type,.ck){background:radial-gradient(120% 90% at 100% 0%,var(--fire-soft),#0000 55%),#111112}
+:root .promo{border-color:#ff5f0140}
+:root .cd:not(.demo):hover,:root .cd.sel{border-color:#ff5f0180}
+
+/* steps and progress */
+.ch-intro li::before,.pay-how li::before,.ck-steps .on i{background:var(--fire);color:var(--fire-ink)}
+.dep-bal{color:#f4f4f5}
+.back:hover,.gate-link:hover{color:var(--fire)}
+.pg-info .faq-list summary::after{color:var(--fire)}
+.ml li{border:1px solid #ffffff0d}
+
+/* tabs of a section, under the header on every page that has them */
+.sn{display:flex;justify-content:center;padding:6px 12px 0}
+.sn>div{display:flex;gap:2px;max-width:100%;padding:3px;box-sizing:border-box;overflow-x:auto;scrollbar-width:none;border:1px solid #ffffff12;border-radius:12px;background:#111112}
+.sn>div::-webkit-scrollbar{display:none}
+.sn a{flex:none;display:flex;align-items:center;min-height:36px;padding:0 14px;border-radius:9px;color:#a6a8b1;font:600 13px Inter,sans-serif;white-space:nowrap}
+.sn a:hover{color:#f4f4f5}
+.sn a.on{background:#2a2c32;color:#f4f4f5}
+
+/* one page heading everywhere */
+:root main:not(.pg-landing) h1.pt{margin:0 0 10px;font-size:clamp(32px,4vw,44px);font-weight:400;line-height:1.05;letter-spacing:-1px}
+:root main:not(.pg-landing):not(.ci) h1.pt+p{margin:0 0 22px;max-width:680px;font-size:16px;line-height:1.5}
+.pg-narrow h1.pt,.pg-stats h1.pt{margin-bottom:22px}
+:root .ac-hd h1.pt{margin:0}
+
+/* windows keep one size whichever tab is open */
+.mkt-modal{height:min(780px,calc(100dvh - 48px));max-height:none}
+.mkt-modal .mkt-body{height:calc(100% - 60px);max-height:none;box-sizing:border-box}
+.mkt-modal .mkt-table{flex:1;min-height:0}
+:root .mkt-groups button{white-space:nowrap}
+:root .mkt-groups{max-width:100%;overflow-x:auto;scrollbar-width:none}
+.ck .checkout-fx-body{height:min(620px,calc(100dvh - 34px))}
+:root [data-testid=positions-panel]{display:flex;flex-direction:column}
+:root [data-testid=positions-panel] .tbl-scroll{flex:1;min-height:0;overflow:auto}
+@media(min-width:821px){:root main.pg-terminal:not(.is-desk) [data-testid=positions-panel]{height:220px;max-height:none}}
+@media(max-width:820px){
+  .sn{justify-content:flex-start}
+  .ck .checkout-fx-body{height:min(590px,calc(100dvh - 14px))}
+  :root main.pg-terminal:not(.is-desk) [data-testid=positions-panel]{height:300px}
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .cc{height:calc(clamp(220px,36svh,300px) + 216px)}
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .cc .cc-body{flex:1;min-height:0}
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .cc .bookp{flex:1;min-height:0;overflow-y:auto}
+}
+
+/* Social wears the site's colours */
+.so-dark{--so-bg:#000;--so-panel:#111112;--so-ink:#f4f4f5;--so-mute:#a6a8b1;--so-line:#ffffff14;--so-up:#3ce362;--so-down:#ff4953}
+.so-root{margin-top:10px}
+/* long lines in the API docs wrap instead of being cut on a phone */
+:root main.pg-sandbox.docs{grid-template-columns:minmax(0,1fr);max-width:980px}
+:root main.pg-sandbox.docs :is(p,code,li){overflow-wrap:anywhere}
+:root main.pg-sandbox.docs pre{max-width:100%;box-sizing:border-box}
+:root main:is(.pg-agents,.pg-competition){padding-top:24px}
+@media(max-width:820px){:root main:is(.pg-agents,.pg-competition,.pg-info){padding-top:14px}}

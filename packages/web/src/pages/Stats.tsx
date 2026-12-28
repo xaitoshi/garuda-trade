@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 
 export function Stats() {
@@ -23,7 +22,6 @@ export function Stats() {
             <div className="panel" style={{ padding: 16 }}><b>{row.fundedAccounts}</b><span className="mute">Funded accounts</span></div>
           </div>
           {row.payouts.count === 0 && row.fundedAccounts === 0 && <p className="empty-note" data-testid="stats-empty">Nothing has been paid and no funded account is open.</p>}
-          <p className="page-links"><Link to="/verify">Rules and payouts</Link><Link to="/leaderboard">Leaderboard</Link></p>
         </>
       )}
     </main>

@@ -333,6 +333,18 @@ export const TRADER_SORTS = {
 };
 export const sortTraders = (rows, key) => { const f = TRADER_SORTS[key] || TRADER_SORTS.active; return [...rows].sort((a, b) => f(b) - f(a) || (b.lastSeen || 0) - (a.lastSeen || 0)); };
 
+/** What a terminal shows beside a position: its take profit, stop loss, and the price at which the account fails if nothing else moves. */
+export function positionExtras(p, orders, bufferRemaining) {
+	const long = p.side === "long", exits = (orders || []).filter((o) => o.symbol === p.symbol && o.reduceOnly && (o.side === "sell") === long);
+	const stop = exits.find((o) => o.type === "stop"), take = exits.find((o) => o.type === "limit" && o.limitPrice && (long ? o.limitPrice > p.entryPrice : o.limitPrice < p.entryPrice));
+	const size = Math.abs(p.size);
+	const fail = bufferRemaining != null && size > 0 ? p.markPrice - (long ? 1 : -1) * (bufferRemaining / size) : null;
+	return { tp: take ? take.limitPrice : null, sl: stop ? stop.triggerPrice ?? null : null, failPrice: fail != null && fail > 0 ? fail : null, pnlPct: p.entryPrice * size > 0 ? p.unrealizedPnl / (p.entryPrice * size) : 0 };
+}
+
+/** Two columns in a fixed width, for Telegram's monospace blocks. */
+export const cols = (left, right, width = 30) => { const l = String(left), r = String(right); return l + " ".repeat(Math.max(1, width - l.length - r.length)) + r; };
+
 /** By id, by any part of the wallet, or by a knight's name. */
 export function findTraders(rows, text) {
 	const q = String(text || "").trim().toLowerCase();

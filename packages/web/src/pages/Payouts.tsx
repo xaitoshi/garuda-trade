@@ -70,7 +70,7 @@ function PayoutsView() {
     const challenge = list.data.find((c) => c.status === "active" && !c.demo);
     return (
       <main className="pg-narrow" data-testid="payouts">
-        <h1 className="pt">Payouts</h1>
+        <h1 className="pt">My payouts</h1>
         <section className="panel set pay-how">
           <h2>How you get paid</h2>
           <ol>
@@ -82,7 +82,6 @@ function PayoutsView() {
             ? <Link className="btn btn-fire" to={`/terminal/${challenge.id}`}>Continue your challenge</Link>
             : <Link className="btn btn-fire" to="/challenges">Choose a challenge</Link>}
         </section>
-        <p className="page-links"><Link to="/verify">Rules and all payouts</Link></p>
       </main>
     );
   }
@@ -91,8 +90,7 @@ function PayoutsView() {
     <main className="pg-payouts" data-testid="payouts">
       <div className="hdr">
         <div>
-          <div className="eyebrow">Funded</div>
-          <h1 className="pt" style={{ fontSize: 48 }}>Payouts</h1>
+          <h1 className="pt">My payouts</h1>
         </div>
       </div>
       <div className="tp7">
@@ -199,7 +197,6 @@ function PayoutsView() {
           </table>
         </div>
       </div>
-      <p className="page-links"><Link to="/verify">Rules and all payouts</Link><Link to="/stats">Stats</Link></p>
     </main>
   );
 }

@@ -22,9 +22,8 @@ export function Leaderboard() {
   const shown = useMemo(() => (rows ? filterLeaderboard(rows, filter) : []), [rows, filter]);
   return (
     <main className="pg-leaderboard" data-testid="leaderboard">
-      <div className="eyebrow">Leaderboard</div>
-      <h1 className="pt">Evaluation and funded knights.</h1>
-      <p className="mute lb-lead">Every paid account appears here by default, with live equity and return. Hide yours in Accounts if you want it off the board. Wallets stay private unless you turn that on.</p>
+      <h1 className="pt">Leaderboard</h1>
+      <p className="mute lb-lead">Every paid account, with live results. You can hide yours in Accounts. Wallets stay private.</p>
       <div className="filters" style={{ margin: "18px 0 16px" }}>
         <div className="seg2" role="tablist" aria-label="Leaderboard stage">
           {FILTERS.map((f) => (
@@ -79,7 +78,6 @@ export function Leaderboard() {
           </table>
         </div>
       )}
-      <p className="page-links"><Link to="/stats">Stats</Link><Link to="/calledit">Called It</Link></p>
     </main>
   );
 }

@@ -8,10 +8,10 @@ import { useSession } from "../lib/session";
 import { useUsdcBalance } from "../lib/wallet";
 import type { ChallengeState } from "../lib/types";
 
-/** Pages the phone's bottom bar has no room for. Hidden on wide screens, where the top nav has them. */
-const PHONE_LINKS = [["/social", "Social"], ["/sandbox", "Sandbox"], ["/competition", "Competition"]] as const;
+/** The one section the phone bar has no room for. Hidden on wide screens, where the top nav has it. */
+const PHONE_LINKS = [["/sandbox", "AI agents"]] as const;
 
-/** A short menu. On phones it leaves out what the bottom bar already has. Everything with controls lives on its own page: /settings, /invite, /barracks, /payouts. */
+/** A short menu. Sections of the site are in the nav, this has only what is about you. */
 export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { signOut, wallet } = useSession();
   const balance = useUsdcBalance(open ? wallet : null);
@@ -54,10 +54,6 @@ export function AccountMenu({ open, onClose }: { open: boolean; onClose: () => v
         ))}
         <Link className="btn btn-fire acct-capital" to="/challenges" onClick={onClose} data-testid="get-capital">{accounts.length ? "New challenge" : "Start a challenge"}</Link>
         <nav aria-label="Account">
-          <div className="acct-wide">
-            {item("/barracks", "My accounts", accounts.length ? String(accounts.length) : undefined)}
-            {item("/payouts", "Payouts")}
-          </div>
           {item("/wallet", "Wallet", balance.usd === undefined ? undefined : `${usd(balance.usd, 2)} USDC`)}
           {item("/invite", "Invite friends")}
           {item("/settings", "Settings")}

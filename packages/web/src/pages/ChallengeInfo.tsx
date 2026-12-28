@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { TokenIcon } from "../components/MarketPicker";
 import { useSession } from "../lib/session";
 import { pct, usd } from "../lib/format";
 import { COMMON_RULES, SCALING_RULES, TIER_ORDER, TIERS, bestDayMaxShareForTier } from "@garuda/rules";
@@ -8,17 +9,19 @@ import type { Rules, TierSpec } from "../lib/types";
 
 const ORDER = TIER_ORDER;
 const CLASS_LABEL: Record<string, string> = {
-  major_crypto: "BTC, ETH and SOL",
+  major_crypto: "Major crypto",
   other_crypto: "Other crypto",
-  equity: "Equities",
-  index_sp500_nasdaq: "SPY and QQQ",
-  index_other: "Other index and ETF",
-  commodity_major: "Gold, silver and WTI oil",
+  equity: "Stocks",
+  index_sp500_nasdaq: "S&P 500 and Nasdaq",
+  index_other: "Other funds",
+  commodity_major: "Gold, silver and oil",
   commodity_other: "Other commodities",
-  fx: "EURUSD, GBPUSD, USDJPY, USDKRW, USDCHF, USDCAD and AUDUSD",
-  compute: "H100, H200, B200 and B300 (evaluation only)",
-  pre_ipo: "OPENAI, ANT, DEEPSEEK, DATABRICKS, PERPLEXITY, COGNITION, CBRS and UNITREE (evaluation only)",
+  fx: "Currencies",
+  compute: "GPU prices",
+  pre_ipo: "Companies before IPO",
 };
+/** Tradable in a challenge, not on a funded account. */
+const CHALLENGE_ONLY = new Set(["compute", "pre_ipo"]);
 
 const FALLBACK_TIERS = TIERS;
 
@@ -34,8 +37,7 @@ function Shell({ title, kicker, lead, children }: { title: string; kicker: strin
   return (
     <main className="pg-info" data-testid={`page-${kicker.toLowerCase()}`}>
       <div className="info-hd">
-        <div className="eyebrow">{kicker}</div>
-        <h1>{title}</h1>
+        <h1 className="pt">{title}</h1>
         <p className="lead">{lead}</p>
       </div>
       {children}
@@ -105,8 +107,8 @@ export function ChallengeRules() {
   return (
     <Shell
       kicker="Rules"
-      title="Challenge rules."
-      lead="One step evaluation. Every tier is open to buy and the same percentages apply at every size. Meet the Path to Funded requirements without breaking either equity limit, claim your funded account, then level it up. Pixel Knight has no best-day rule."
+      title="Rules"
+      lead="One step evaluation. The same percentages apply at every size. Meet the Path to Funded requirements without breaking either equity limit, claim your funded account, then level it up. Pixel Knight has no best-day rule."
     >
       <h2>Tiers</h2>
       <div className="table-scroll">
@@ -121,7 +123,6 @@ export function ChallengeRules() {
             <th>Max drawdown</th>
             <th>Split</th>
             <th>Best day</th>
-            <th>Access</th>
           </tr>
         </thead>
         <tbody>
@@ -138,7 +139,6 @@ export function ChallengeRules() {
                 <td>{dd} static</td>
                 <td>{t.payouts ? split : "None"}</td>
                 <td>{bestDayMaxShareForTier(id) >= 1 ? "None" : best}</td>
-                <td>Open to all</td>
               </tr>
             );
           })}
@@ -218,36 +218,35 @@ export function ChallengeMarkets() {
   return (
     <Shell
       kicker="Markets"
-      title="Tradeable markets."
-      lead="Garuda lists Phoenix markets that pass the liquidity filter, plus Polymarket Compute and Pre-IPO perps for evaluation only. This list is the whitelist the app enforces, not a guess."
+      title="Markets"
+      lead="Crypto, stocks, currencies and commodities, all from one account. The number is the most leverage you can use."
     >
       {!rules && <p>Loading the live market list.</p>}
       {rules && markets.length === 0 && <p>No markets were returned by the rules endpoint.</p>}
-      <div className="mkt-groups">
+      <div className="ml">
         {classes.map((cls) => {
           const rows = groups.get(cls)!;
-          const cap = rows[0]?.maxLeverage;
           return (
-            <div className="mkt-group" key={cls}>
-              <h3>
-                {CLASS_LABEL[cls] ?? cls}
-                {cap ? ` · up to ${cap}x` : ""}
-              </h3>
-              <div className="mkt-syms">
-                {rows.map((r) => (
-                  <span key={r.symbol}>{r.symbol}</span>
-                ))}
+            <section key={cls}>
+              <div>
+                <h3>{CLASS_LABEL[cls] ?? cls}</h3>
+                <p>Up to {Math.max(...rows.map((r) => r.maxLeverage))}x{CHALLENGE_ONLY.has(cls) ? " · challenges only" : ""}</p>
               </div>
-            </div>
+              <ul>
+                {rows.map((r) => (
+                  <li key={r.symbol}><TokenIcon symbol={r.symbol} size={20} />{r.symbol}</li>
+                ))}
+              </ul>
+            </section>
           );
         })}
       </div>
-      <h2>How listing works</h2>
+      <h2>Good to know</h2>
       <ul>
-        <li>Only whitelisted markets can be opened. Reduce only stays available if you already hold a position.</li>
-        <li>Compute and Pre-IPO markets are evaluation only. Funded accounts stay on Phoenix.</li>
-        <li>Equity and commodity markets may be hold and reduce only while Phoenix marks them closed or after hours.</li>
-        <li>A live circuit breaker can pause new orders when the spread or book depth is too thin. Risk checks continue.</li>
+        <li>If a market is removed, you can still close a position you hold.</li>
+        <li>GPU prices and companies before IPO trade in challenges only, not on funded accounts.</li>
+        <li>Stocks and commodities follow market hours. While they are closed you may only be able to hold or reduce a position.</li>
+        <li>New orders can pause for a moment when there are too few buyers and sellers. Your limits still apply.</li>
       </ul>
     </Shell>
   );
@@ -255,7 +254,7 @@ export function ChallengeMarkets() {
 
 /** FAQ sentence for demo versus the paid ladder. Pixel Knight is the $10 entry, then Squire. */
 export function demoVersusPaidCopy(a: { demoSize: number; pixelFee: number; pixelSize: number; squireFee: number; squireSize: number; ascendedFee: number; ascendedSize: number }): string {
-  return `The demo is a free ${usd(a.demoSize)} practice account with the same risk rules. It does not open a knight and has no payouts. Paid tiers start at ${usd(a.pixelFee)} for a ${usd(a.pixelSize)} Pixel Knight account, then ${usd(a.squireFee)} for a ${usd(a.squireSize)} Squire account, and go up to ${usd(a.ascendedFee)} for a ${usd(a.ascendedSize)} Ascended account. Every tier is open to buy.`;
+  return `The demo is a free ${usd(a.demoSize)} practice account with the same risk rules. It does not open a knight and has no payouts. Paid tiers start at ${usd(a.pixelFee)} for a ${usd(a.pixelSize)} Pixel Knight account, then ${usd(a.squireFee)} for a ${usd(a.squireSize)} Squire account, and go up to ${usd(a.ascendedFee)} for a ${usd(a.ascendedSize)} Ascended account.`;
 }
 
 export function ChallengeFaq() {
@@ -267,10 +266,6 @@ export function ChallengeFaq() {
   const squire = tiers.squire;
   const ascended = tiers.ascended;
   const items: [string, string][] = [
-    [
-      "Can I use a bot or Claude?",
-      "Yes, for your own strategy. Third-party copy trading and latency arbitrage are not allowed. The sandbox at /sandbox backtests and paper-trades without touching a paid account. A connected API key trades a challenge you own. Funded accounts are not on the API. Every API order is logged with the key id.",
-    ],
     [
       "How do challenges work?",
       `You pick a tier, pay the fee in USDC, and trade a simulated account against the live Phoenix book. There is no time limit. Stay inside the ${pct(common.dailyLossPct, 0)} daily loss and ${pct(common.maxDrawdownPct, 0)} static drawdown, and pass by meeting the Path to Funded rules.`,
@@ -307,12 +302,16 @@ export function ChallengeFaq() {
       "How do I sign in?",
       "Sign in with a Solana wallet, or with email through Privy. Email creates an embedded Solana wallet for you. Signing in does not ask for identity documents, and neither does claiming a funded account. Payouts go to the wallet you are signed in with.",
     ],
+    [
+      "Can I use a bot or Claude?",
+      "Yes, for your own strategy. Third-party copy trading and latency arbitrage are not allowed. The sandbox at /sandbox backtests and paper-trades without touching a paid account. A connected API key trades a challenge you own. Funded accounts are not on the API. Every API order is logged with the key id.",
+    ],
   ];
   return (
-    <Shell kicker="FAQ" title="Questions." lead="Short answers from how the product actually works today.">
+    <Shell kicker="FAQ" title="FAQ" lead="Short answers from how the product actually works today.">
       <div className="faq-list">
-        {items.map(([q, a]) => (
-          <details key={q} open>
+        {items.map(([q, a], i) => (
+          <details key={q} open={i === 0}>
             <summary>{q}</summary>
             <p>{a}</p>
           </details>

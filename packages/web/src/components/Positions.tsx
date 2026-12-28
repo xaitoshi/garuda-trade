@@ -4,6 +4,7 @@ import { api, errorText } from "../lib/api";
 import { castClose } from "../lib/desk";
 import { useTerminalHost } from "../lib/terminalHost";
 import type { ChallengeState, Order } from "../lib/types";
+import { Activity } from "./Activity";
 import { TokenIcon } from "./MarketPicker";
 import { ClosePosition } from "./ClosePosition";
 import { ProtectPosition, protectionOf } from "./ProtectPosition";
@@ -12,7 +13,7 @@ import { clock, num, pctSigned, px, usd, usdSigned } from "../lib/format";
 import { canShareToSocial, socialAttachHref } from "../lib/social";
 import { reverseNotice } from "../lib/positionActions";
 
-type Tab = "positions" | "orders" | "history" | "balances";
+type Tab = "positions" | "orders" | "history" | "activity" | "balances";
 
 export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeState; onState: (s: ChallengeState) => void; reload: () => Promise<void>; onNotice?: (note: { ok: boolean; text: string }) => void }) {
   const [tab, setTab] = useState<Tab>("positions");
@@ -93,6 +94,9 @@ export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeS
         </button>
         <button className={tab === "history" ? "on" : ""} onClick={() => setTab("history")}>
           History
+        </button>
+        <button className={tab === "activity" ? "on" : ""} onClick={() => setTab("activity")} data-testid="tab-activity">
+          Activity
         </button>
         <button className={tab === "balances" ? "on" : ""} onClick={() => setTab("balances")}>
           Balances
@@ -267,6 +271,7 @@ export function PositionsPanel({ c, onState, reload, onNotice }: { c: ChallengeS
             </tbody>
           </table>
         )}
+        {tab === "activity" && <Activity c={c} />}
         {tab === "balances" && (
           <table>
             <tbody>
