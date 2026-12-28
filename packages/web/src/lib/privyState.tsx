@@ -25,6 +25,13 @@ export interface PrivyState {
   sendTransaction: (address: string, tx: Transaction, cluster: string) => Promise<string>;
   /** Sign only with the given Privy wallet (no send). Returns the signed transaction. */
   signTransaction: (address: string, tx: Transaction, cluster: string) => Promise<Transaction>;
+  /** Sign and send with Privy gas sponsorship (`sponsor: true`). Throws when sponsorship is not available. */
+  sendSponsoredTransaction: (address: string, tx: Transaction, cluster: string) => Promise<string>;
+  /**
+   * Buy USDC on Solana into `address` with a card (Privy onramp). Resolves when the provider flow finishes or the
+   * user submitted. Rejects on cancel. `amountUsd` is the fiat/USDC amount to request.
+   */
+  fundWithCard: (address: string, amountUsd: string) => Promise<{ status: "submitted" | "confirmed" }>;
 }
 
 export const INACTIVE_PRIVY: PrivyState = {
@@ -40,6 +47,12 @@ export const INACTIVE_PRIVY: PrivyState = {
     throw new Error("Privy is not configured");
   },
   signTransaction: async () => {
+    throw new Error("Privy is not configured");
+  },
+  sendSponsoredTransaction: async () => {
+    throw new Error("Privy is not configured");
+  },
+  fundWithCard: async () => {
     throw new Error("Privy is not configured");
   },
 };

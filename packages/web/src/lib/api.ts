@@ -137,6 +137,8 @@ export const api = {
   purchaseAllowance: (tier: TierId) => call<PurchaseAllowance>(`/purchases/allowance?tier=${encodeURIComponent(tier)}`),
   quoteRevive: (challengeId: string) => post<PaymentInstructions>("/purchases/revive", { challengeId }),
   confirm: (orderId: string, signature: string) => post<ConfirmOutcome>(`/purchases/${orderId}/confirm`, { signature }, undefined, [202]),
+  /** Cover the SOL fee on this open checkout payment. 404 when sponsorship is off. */
+  sponsorPayment: (orderId: string, transaction: string) => post<{ signature: string }>(`/purchases/${orderId}/sponsor`, { transaction }),
   order: (orderId: string) => call<PaymentOrder>(`/purchases/${orderId}`),
   /** Garuda Beta Access (/early). */
   earlyStatus: () => call<EarlyStatus>("/early/status", { auth: false }),

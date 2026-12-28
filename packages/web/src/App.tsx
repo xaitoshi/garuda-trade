@@ -55,7 +55,7 @@ function WalletRoot({ children }: { children: ReactNode }) {
 }
 
 export function App() {
-  // PrivyApp is a pass-through unless VITE_PRIVY_APP_ID is set. The browser-wallet provider stays mounted either way.
+  // PrivyApp is a pass-through unless a public Privy app id is known (build-time VITE_PRIVY_APP_ID or GET /health). The browser-wallet provider stays mounted either way.
   return (
     <PrivyApp>
       <WalletRoot>

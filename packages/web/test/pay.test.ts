@@ -1,8 +1,8 @@
 import { ComputeBudgetProgram, Keypair, SendTransactionError, Transaction, type Connection } from "@solana/web3.js";
 import bs58 from "bs58";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BALANCE_CHECK_TIMEOUT_MS, BROWSER_CONFIRM_TIMEOUT_MS, EXPIRED_MESSAGE, NOT_ENOUGH_SOL_MESSAGE, NOT_SENT_MESSAGE, WOULD_FAIL_MESSAGE, buildPaymentTx, confirmPayment, payQuote, replaceMainnetConnection, waitForSignature } from "../src/lib/pay";
-import { api } from "../src/lib/api";
+import { BALANCE_CHECK_TIMEOUT_MS, BROWSER_CONFIRM_TIMEOUT_MS, EXPIRED_MESSAGE, NOT_ENOUGH_SOL_MESSAGE, NOT_SENT_MESSAGE, UNCLEAR_PAYMENT_MESSAGE, WOULD_FAIL_MESSAGE, assertCanFinishCheckout, readUsdcBalance, buildPaymentTx, confirmPayment, payQuote, replaceMainnetConnection, waitForSignature } from "../src/lib/pay";
+import { api, ApiError } from "../src/lib/api";
 import { privyChain, wireTransaction } from "../src/lib/privyTx";
 import type { PaySigner } from "../src/lib/session";
 import type { PaymentInstructions } from "../src/lib/types";
@@ -66,6 +66,33 @@ describe("USDC checkout with an embedded (Privy) wallet signer", () => {
   it("needs a wallet that can send", async () => {
     await expect(payQuote(quote(), { signer: { publicKey: null }, connection: connection("0"), stub: false })).rejects.toThrow(/Connect a wallet/);
     await expect(payQuote(quote(), { signer: { publicKey: k() }, connection: connection("0"), stub: false })).rejects.toThrow(/Connect a wallet/);
+  });
+
+  it("keeps the buyer as fee payer when sponsorship is off, even for an embedded wallet", async () => {
+    const payer = k();
+    const send = vi.fn(async (tx: Transaction) => {
+      expect(tx.feePayer?.equals(payer)).toBe(true);
+      return "5".repeat(88);
+    });
+    const sendSponsored = vi.fn(async () => "6".repeat(88));
+    await payQuote(quote(), { signer: { publicKey: payer, send, sendSponsored, embedded: true }, connection: connection("30000000"), stub: false });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(sendSponsored).not.toHaveBeenCalled();
+  });
+
+  it("uses Privy sponsorship for an embedded wallet when the flag is on", async () => {
+    const payer = k();
+    const send = vi.fn(async () => "5".repeat(88));
+    const sendSponsored = vi.fn(async () => "6".repeat(88));
+    const sig = await payQuote(quote(), {
+      signer: { publicKey: payer, send, sendSponsored, embedded: true },
+      connection: connection("30000000"),
+      stub: false,
+      sponsor: { enabled: true, privy: true },
+    });
+    expect(sig).toBe("6".repeat(88));
+    expect(sendSponsored).toHaveBeenCalledTimes(1);
+    expect(send).not.toHaveBeenCalled();
   });
 });
 
@@ -356,6 +383,64 @@ describe("mainnet checkout stops before the wallet when funds are confirmed miss
     it("an unclear send still returns the signature so the server can check it", async () => {
       await expect(setup({ sendRawTransaction: vi.fn(async () => { throw new Error("Failed to fetch"); }) }).pay()).resolves.toBeTruthy();
       await expect(setup({ sendRawTransaction: preflight("Transaction simulation failed: This transaction has already been processed") }).pay()).resolves.toBeTruthy();
+    });
+  });
+
+  describe("an email buyer whose SOL fee is covered", () => {
+    const feePayer = Keypair.generate().publicKey;
+    const setup = () => {
+      const buyer = Keypair.generate();
+      const conn = mainnetConn({ getBalance: vi.fn(async () => 0), simulateTransaction: vi.fn(async () => ({ value: { err: null } })) });
+      ready(conn);
+      const send = vi.fn(async () => "5".repeat(88));
+      const sendSponsored = vi.fn(async () => "6".repeat(88));
+      const sign = vi.fn(async (tx: Transaction) => { tx.partialSign(buyer); return tx; });
+      const signer: PaySigner = { publicKey: buyer.publicKey, send, sendSponsored, sign, embedded: true };
+      const pay = (sponsor: { enabled: boolean; privy?: boolean; feePayer?: string }) => payQuote(mainnetQuote(), { signer, connection: conn, stub: false, sponsor });
+      return { buyer, conn, send, sendSponsored, sign, signer, pay };
+    };
+    const server = { enabled: true, privy: true, feePayer: feePayer.toBase58() };
+
+    it("pays with zero SOL through Garuda's fee payer, which is also named for the treasury account rent", async () => {
+      const r = setup();
+      const spy = vi.spyOn(api, "sponsorPayment").mockResolvedValue({ signature: "7".repeat(88) } as never);
+      await expect(r.pay(server)).resolves.toBe("7".repeat(88));
+      const tx = Transaction.from(Buffer.from(spy.mock.calls[0]![1], "base64"));
+      expect(tx.feePayer?.equals(feePayer)).toBe(true);
+      expect(tx.instructions[2]!.keys[0]!.pubkey.equals(feePayer)).toBe(true);
+      expect(r.sendSponsored).not.toHaveBeenCalled();
+    });
+
+    it("never tries a second route after an unclear failure", async () => {
+      const r = setup();
+      const spy = vi.spyOn(api, "sponsorPayment").mockRejectedValue(new ApiError(0, "timeout", "no answer"));
+      await expect(r.pay(server)).rejects.toThrow(UNCLEAR_PAYMENT_MESSAGE);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(r.sendSponsored).not.toHaveBeenCalled();
+      r.sendSponsored.mockRejectedValueOnce(new Error("Failed to fetch"));
+      await expect(r.pay({ enabled: true, privy: true })).rejects.toThrow(UNCLEAR_PAYMENT_MESSAGE);
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(r.send).not.toHaveBeenCalled();
+    });
+
+    it("shows the reason when the server refuses before sending", async () => {
+      const r = setup();
+      vi.spyOn(api, "sponsorPayment").mockRejectedValue(new ApiError(409, "sponsor_rejected", "nothing was charged"));
+      await expect(r.pay(server)).rejects.toThrow("nothing was charged");
+    });
+
+    it("does not let a wallet without SOL buy USDC by card unless the fee is covered", async () => {
+      const r = setup();
+      await expect(assertCanFinishCheckout(r.conn, { signer: r.signer })).rejects.toThrow(/card was not charged/);
+      await expect(assertCanFinishCheckout(r.conn, { signer: r.signer, sponsor: server })).resolves.toBeUndefined();
+      const down = mainnetConn({ getBalance: vi.fn(async () => { throw new Error("429"); }) });
+      await expect(assertCanFinishCheckout(down, { signer: r.signer })).rejects.toThrow(/card was not charged/);
+    });
+
+    it("reads a missing USDC account as zero, but not an RPC failure", async () => {
+      const failing = (m: string) => mainnetConn({ getTokenAccountBalance: vi.fn(async () => { throw new Error(m); }) });
+      await expect(readUsdcBalance(failing("Invalid param: could not find account"), k(), k())).resolves.toBe(0n);
+      await expect(readUsdcBalance(failing("429 Too Many Requests"), k(), k())).rejects.toThrow("429");
     });
   });
 });

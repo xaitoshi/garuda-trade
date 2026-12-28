@@ -272,6 +272,12 @@ export interface Health {
   miniappTrading?: boolean;
   /** "off", a devnet descriptor, or "stub" (the local stub server: payments are simulated). */
   chain?: "off" | "stub" | { cluster: string; collection: string; usdcMint: string; treasury: string; solFaucet?: string; usdcFaucet?: string | null };
+  /** True when Privy sign-in is configured on the API. */
+  privyAuth?: boolean;
+  /** Public Privy app id. Never the secret. The web app uses this when VITE_PRIVY_APP_ID was not baked in. */
+  privyAppId?: string;
+  /** Checkout SOL fee cover. Off unless CHECKOUT_FEE_SPONSOR=true. */
+  checkoutFeeSponsor?: { enabled: boolean; privy?: boolean; feePayer?: string };
 }
 
 export interface MarketView {

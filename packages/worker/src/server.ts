@@ -18,6 +18,9 @@ import {
   InMemoryPayoutStore,
   PayoutService,
   PurchaseService,
+  SolanaCheckoutFeeSponsor,
+  checkoutFeeSponsorEnabled,
+  loadFeePayerKeypair,
   buildApp,
   RpcProxy,
   type AuthStore,
@@ -432,6 +435,40 @@ const purchases = usdc
   : mainnetUsdc
     ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale, pixelKnight: pixelKnightSale }, onFulfilled, claimCodes, points, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
     : undefined;
+// Checkout SOL fee cover. OFF unless CHECKOUT_FEE_SPONSOR=true. Privy sponsor:true is preferred on the client.
+// The server fee payer is a dedicated key, never the treasury/platform/receiver. A bad key keeps the server path off.
+let checkoutFeeSponsor: { enabled: boolean; privy: boolean; sponsor?: SolanaCheckoutFeeSponsor } | undefined;
+if (checkoutFeeSponsorEnabled(env) && purchases) {
+  checkoutFeeSponsor = { enabled: true, privy: true };
+  try {
+    const feeKey = loadFeePayerKeypair(env);
+    if (feeKey) {
+      const forbidden = [usdc?.treasury, mainnetUsdc?.treasury, env.GARUDA_PAYMENT_RECEIVER?.trim()].filter((x): x is string => Boolean(x));
+      try {
+        const platform = loadKeypairFile(env.GARUDA_KEYPAIR_PATH ?? ".keys/platform.json");
+        forbidden.push(String(platform.publicKey));
+      } catch {
+        /* platform key may be absent on mainnet receive-only checkout */
+      }
+      const rpcUrl = mainnetUsdc
+        ? (env.CHECKOUT_RPC_URL?.trim() || "https://api.mainnet-beta.solana.com")
+        : (env.GARUDA_SOLANA_RPC_URL?.trim() || "https://api.devnet.solana.com");
+      checkoutFeeSponsor.sponsor = new SolanaCheckoutFeeSponsor({
+        keypair: feeKey,
+        rpcUrl,
+        cluster: purchases.cluster,
+        forbiddenPayers: forbidden,
+      });
+      console.log(`[garuda-checkout] fee sponsor on | server fee payer ${checkoutFeeSponsor.sponsor.feePayer} | cluster ${purchases.cluster}`);
+    } else {
+      console.log("[garuda-checkout] fee sponsor on | Privy sponsor:true only (no CHECKOUT_FEE_PAYER_KEYPAIR)");
+    }
+  } catch (e) {
+    console.error(`[garuda-checkout] server fee payer rejected, Privy sponsorship can still run: ${e instanceof Error ? e.message : e}`);
+  }
+} else if (checkoutFeeSponsorEnabled(env) && !purchases) {
+  console.error("[garuda-checkout] CHECKOUT_FEE_SPONSOR is true but checkout is off; fee sponsorship stays off");
+}
 // One shared Squire count: free claims take slots from the same cap as paid checkout, and close with it.
 squireSale.useClaims(claimCodes);
 claimCodes.useCapacity({ squireLeft: async () => (await squireSale.status()).left });
@@ -576,6 +613,8 @@ const app = buildApp({
   uploads: uploadStore,
   builderCodeConfigured: Boolean(env.PHOENIX_BUILDER_CODE),
   auth: authOff ? undefined : new AuthService({ store: authStore, domain: env.GARUDA_AUTH_DOMAIN ?? "garuda", allowedOrigins: env.GARUDA_CORS_ORIGIN === "*" ? "*" : (env.GARUDA_CORS_ORIGIN ?? "").split(",").map((o) => o.trim()).filter(Boolean), privy }),
+  privyAppId: privyAppId || undefined,
+  checkoutFeeSponsor,
   trustProxy: env.GARUDA_TRUST_PROXY === "1",
   corsOrigins: env.GARUDA_CORS_ORIGIN === "*" ? "*" : env.GARUDA_CORS_ORIGIN?.split(",").map((o) => o.trim()).filter(Boolean),
   health: () => ({

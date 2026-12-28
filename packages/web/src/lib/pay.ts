@@ -1,9 +1,10 @@
 import { ComputeBudgetProgram, Connection, PublicKey, SendTransactionError, Transaction, VersionedTransaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { EARLY_RPC, RPC_PROXY_URL } from "./config";
 import { createProxyFirstFetch } from "./rpcFetch";
 import { api, ApiError } from "./api";
+import { isFundingCancel } from "./cardFund";
 import type { PaySigner } from "./session";
 import type { ConfirmOutcome, PaymentInstructions } from "./types";
 
@@ -34,6 +35,18 @@ export function buildPaymentTx(q: PaymentInstructions, payer: PublicKey): Transa
 }
 
 export const isMainnet = (q: { cluster: string }) => q.cluster.startsWith("mainnet");
+
+/** Buyer USDC balance in base units. 0 only when the token account is confirmed missing: RPC trouble throws, it is not "no money". */
+export async function readUsdcBalance(conn: Connection, mint: PublicKey, owner: PublicKey): Promise<bigint> {
+  const from = getAssociatedTokenAddressSync(mint, owner);
+  try {
+    const bal = await conn.getTokenAccountBalance(from, "confirmed");
+    return BigInt(bal.value.amount);
+  } catch (e) {
+    if (isMissingTokenAccountError(e)) return 0n;
+    throw e;
+  }
+}
 let mainnetConn: Connection | undefined;
 /** Tests replace the cached mainnet connection so checkout never talks to a live RPC. */
 export function replaceMainnetConnection(conn: Connection | undefined): void {
@@ -72,6 +85,11 @@ export interface PayContext {
   connection: Connection;
   /** The stub server has no chain: it registers a simulated transfer instead of the wallet sending one. */
   stub: boolean;
+  /**
+   * When set, an embedded wallet may pay with Garuda covering the SOL fee. Browser wallets ignore this and keep
+   * today's path (buyer is fee payer). Off unless CHECKOUT_FEE_SPONSOR is on.
+   */
+  sponsor?: { enabled: boolean; privy?: boolean; feePayer?: string };
 }
 
 export type PayStep = "wallet" | "sending" | "confirming";
@@ -93,19 +111,89 @@ export async function payQuote(q: PaymentInstructions, ctx: PayContext, onStep?:
   const tx = buildPaymentTx(q, payer);
   const { blockhash } = main ? await api.blockhash() : await conn.getLatestBlockhash("confirmed");
   tx.recentBlockhash = blockhash;
+  const mode = sponsorMode(ctx);
   tx.feePayer = payer;
-  await assertSolForFee(conn, payer, tx);
-  if (main) await assertSimulates(conn, tx);
+  if (mode === "server") applySponsorFeePayer(tx, payer, new PublicKey(ctx.sponsor!.feePayer!));
+  if (!mode) await assertSolForFee(conn, payer, tx);
+  // With Privy sponsorship the real fee payer is not in the transaction yet, so simulating it would say nothing useful.
+  if (main && mode !== "privy") await assertSimulates(conn, tx);
   onStep?.("wallet");
-  // Phantom's guidance: the wallet only signs, we send through our own RPC with preflight. Wallets that cannot sign without
-  // sending keep the old path.
-  const signature = main && ctx.signer.sign ? await sendSigned(conn, await ctx.signer.sign(tx, q.cluster)) : await ctx.signer.send(tx, conn, q.cluster);
+  const signature = mode
+    ? await sendSponsoredPayment(q, ctx, tx, conn, mode)
+    // Phantom's guidance: the wallet only signs, we send through our own RPC with preflight. Wallets that cannot sign without
+    // sending keep the old path.
+    : main && ctx.signer.sign ? await sendSigned(conn, await ctx.signer.sign(tx, q.cluster)) : await ctx.signer.send(tx, conn, q.cluster);
   onStep?.("confirming");
   // Do not wait on the browser RPC to confirm: the server confirms (at finalized commitment on mainnet) in
   // confirmPayment. Poll the signature status over plain HTTP for a few seconds, then hand over either way.
   // Errors and timeouts here are not failures.
   await waitForSignature(conn, signature, BROWSER_CONFIRM_TIMEOUT_MS);
   return signature;
+}
+
+const bytesBase64 = (bytes: Uint8Array): string => {
+  let s = "";
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s);
+};
+
+export type SponsorMode = "server" | "privy";
+
+/** Who covers the SOL fee: Garuda's own fee payer, Privy, or (null) the buyer. Browser wallets always pay their own fee. */
+export function sponsorMode(ctx: { signer: PaySigner; sponsor?: PayContext["sponsor"] }): SponsorMode | null {
+  if (!ctx.sponsor?.enabled || !ctx.signer.embedded) return null;
+  if (ctx.sponsor.feePayer && ctx.signer.sign) return "server";
+  return ctx.sponsor.privy !== false && ctx.signer.sendSponsored ? "privy" : null;
+}
+
+/** The treasury account rent is named on the buyer: move it to the fee payer so a wallet that holds only USDC can pay. */
+function applySponsorFeePayer(tx: Transaction, buyer: PublicKey, feePayer: PublicKey): void {
+  tx.feePayer = feePayer;
+  for (const ix of tx.instructions) {
+    if (ix.keys[0]?.pubkey.equals(buyer) && ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)) ix.keys[0] = { ...ix.keys[0], pubkey: feePayer };
+  }
+}
+
+export const UNCLEAR_PAYMENT_MESSAGE = "We could not confirm whether the payment was sent. Do not pay again yet: refresh this page in a minute, or look in Barracks.";
+
+/**
+ * Send with the fee covered. Exactly one attempt through one route: trying the other route after an unclear failure could
+ * send the USDC twice, because each route produces its own signature.
+ */
+async function sendSponsoredPayment(q: PaymentInstructions, ctx: PayContext, tx: Transaction, conn: Connection, mode: SponsorMode): Promise<string> {
+  if (mode === "privy") {
+    try {
+      return await ctx.signer.sendSponsored!(tx, conn, q.cluster);
+    } catch (e) {
+      if (isFundingCancel(e)) throw e;
+      throw new Error(UNCLEAR_PAYMENT_MESSAGE);
+    }
+  }
+  const signed = await ctx.signer.sign!(tx, q.cluster);
+  const wire = bytesBase64(new Uint8Array(signed.serialize({ requireAllSignatures: false, verifySignatures: false })));
+  try {
+    return (await api.sponsorPayment(q.orderId, wire)).signature;
+  } catch (e) {
+    // 4xx is a refusal before anything was sent. Anything else may have reached Solana.
+    if (e instanceof ApiError && e.status >= 400 && e.status < 500) throw e;
+    throw new Error(UNCLEAR_PAYMENT_MESSAGE);
+  }
+}
+
+/** The most a self-paid checkout can cost in SOL: base fee plus priority fee, with some room. */
+export const MIN_SOL_FOR_CHECKOUT_LAMPORTS = 20_000;
+
+/** Before buying USDC with a card: the wallet must be able to finish the checkout, or the buyer is left holding USDC. */
+export async function assertCanFinishCheckout(conn: Connection, ctx: { signer: PaySigner; sponsor?: PayContext["sponsor"] }): Promise<void> {
+  if (sponsorMode(ctx)) return;
+  if (!ctx.signer.publicKey) throw new Error("Connect a wallet to pay");
+  let lamports: number;
+  try {
+    lamports = await withTimeout(conn.getBalance(ctx.signer.publicKey, "confirmed"), BALANCE_CHECK_TIMEOUT_MS);
+  } catch {
+    throw new Error("Could not check your wallet right now. Your card was not charged. Please try again.");
+  }
+  if (lamports < MIN_SOL_FOR_CHECKOUT_LAMPORTS) throw new Error("This wallet has no SOL for the network fee, so the card was not charged. Add a little SOL first, then pay with a card.");
 }
 
 /** How long to give the browser RPC to confirm before handing over to the server poll. */

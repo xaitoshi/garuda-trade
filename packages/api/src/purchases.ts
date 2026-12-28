@@ -570,6 +570,14 @@ export class PurchaseService {
     return o;
   }
 
+  /** Payment instructions for a still-open quote. Used by the checkout fee sponsor. */
+  async openPayment(id: string, wallet: string): Promise<PaymentInstructions> {
+    const o = await this.get(id, wallet);
+    if (o.status !== "pending") throw new ServiceError(409, "order_not_open", "This quote is no longer waiting for payment");
+    if (this.now() > o.expiresAt) throw new ServiceError(410, "order_expired", "This quote has expired: request a new one");
+    return this.instructions(o);
+  }
+
   list(wallet: string) {
     return this.store.list({ wallet });
   }

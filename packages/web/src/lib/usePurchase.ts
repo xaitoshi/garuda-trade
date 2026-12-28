@@ -39,7 +39,7 @@ export function usePurchase() {
       try {
         const q = await getQuote();
         setQuote(q);
-        const sig = await payQuote(q, { signer: paySigner, connection, stub: health?.chain === "stub" }, (s) => setStep(s));
+        const sig = await payQuote(q, { signer: paySigner, connection, stub: health?.chain === "stub", sponsor: health?.checkoutFeeSponsor }, (s) => setStep(s));
         setStep("confirming");
         // Mainnet is checked at finalized commitment (about 15 to 30 s): poll longer, about 2 minutes.
         const out = q.cluster.startsWith("mainnet") ? await confirmPayment(q.orderId, sig, 60, 2000) : await confirmPayment(q.orderId, sig);
@@ -56,7 +56,7 @@ export function usePurchase() {
         throw new Error(msg);
       }
     },
-    [paySigner, connection, health?.chain],
+    [paySigner, connection, health?.chain, health?.checkoutFeeSponsor],
   );
   const reset = useCallback(() => {
     setStep("idle");

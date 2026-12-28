@@ -174,12 +174,12 @@ export function TopBar({ landing }: { landing: boolean }) {
   );
 }
 
-/** One header control. Signed in, it is the wallet pill and it opens Account. Signed out, it is Connect wallet. */
+/** One header control. Signed in, it is the wallet pill and it opens Account. Signed out, it is Sign in (Privy) or Connect wallet. */
 function HeaderAccount() {
-  const { signedIn, wallet, via } = useSession();
+  const { signedIn, wallet, via, privyEnabled } = useSession();
   const privy = usePrivyState();
   const [open, setOpen] = useState(false);
-  if (!signedIn) return <WalletButton label="Connect wallet" />;
+  if (!signedIn) return <WalletButton label={privyEnabled ? "Sign in" : "Connect wallet"} />;
   const embedded = via === "privy" && privy.wallets.some((w) => w.address === wallet && w.embedded);
   const label = embedded && privy.email ? privy.email : shortAddr(wallet ?? "");
   return (
@@ -257,7 +257,7 @@ export function WalletButton({ label, ghost }: { label?: string; ghost?: boolean
               <button className="btn btn-fire btn-sm" onClick={() => { setOpen(false); privyLogin(); }} data-testid="privy-login-menu">
                 Email, Google, Discord or wallet
               </button>
-              <div className="mute" style={{ fontSize: 12 }}>No wallet yet? We create a Solana wallet for you. No identity checks.</div>
+              <div className="mute" style={{ fontSize: 12 }}>No wallet yet? We create a Solana wallet for you. No identity checks from Garuda.</div>
             </>
           )}
           <div className="lbl">{privyEnabled ? "Or sign a message with a browser wallet" : "Choose a wallet"}</div>
