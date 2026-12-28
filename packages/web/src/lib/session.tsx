@@ -65,7 +65,7 @@ export interface SessionValue {
   openSignIn: () => void;
   closeSignIn: () => void;
   /** Continue from the dialog with Privy. */
-  signInWith: (method: PrivyLoginMethod) => void;
+  signInWith: (method: PrivyLoginMethod) => Promise<void>;
   paySigner: PaySigner;
   health: Health | undefined;
   /** True when the API is unreachable. */
@@ -288,7 +288,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signInOpen,
       openSignIn,
       closeSignIn,
-      signInWith: (method) => { journeyStep("signin_window", method); closeSignIn(); privy.loginWith(method); },
+      signInWith: async (method) => { journeyStep("signin_window", method); await privy.loginWith(method); closeSignIn(); },
       paySigner,
       health: health.data,
       // A health check that only timed out means a slow API, not a missing one: keep the app up while polling retries.

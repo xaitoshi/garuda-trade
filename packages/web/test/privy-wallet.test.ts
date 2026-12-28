@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createWalletWithRetry, linkedSolanaAddresses } from "../src/lib/privyWallet";
+import { createWalletWithRetry, linkedSolanaAddresses, startsWithin } from "../src/lib/privyWallet";
 
 describe("wallet for a new Privy account", () => {
   it("counts only Solana wallets linked to the account", () => {
@@ -21,5 +21,10 @@ describe("wallet for a new Privy account", () => {
     const hang = vi.fn(() => new Promise(() => undefined));
     await expect(createWalletWithRetry({ create: hang, refresh: async () => false, tries: 2, waitMs: 1, timeoutMs: 5 })).resolves.toBe(false);
     expect(hang).toHaveBeenCalledTimes(2);
+  });
+  it("notices when the Google page never opens or refuses to", async () => {
+    await expect(startsWithin(Promise.resolve(), 20)).resolves.toBe(true);
+    await expect(startsWithin(Promise.reject(new Error("captcha")), 20)).resolves.toBe(false);
+    await expect(startsWithin(new Promise(() => undefined), 5)).resolves.toBe(false);
   });
 });

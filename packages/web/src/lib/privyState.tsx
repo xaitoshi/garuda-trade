@@ -24,7 +24,7 @@ export interface PrivyState {
   /** Opens the Privy modal: email, or connect Phantom/Solflare/Backpack. */
   login: () => void;
   /** Go straight to one way of signing in. "all" opens the full Privy window. */
-  loginWith: (method: PrivyLoginMethod) => void;
+  loginWith: (method: PrivyLoginMethod) => Promise<void>;
   logout: () => Promise<void>;
   /** Privy's own window with the embedded wallet's private key, so its owner can move it to Phantom. */
   exportWallet?: (address: string) => Promise<void>;
@@ -50,7 +50,7 @@ export const INACTIVE_PRIVY: PrivyState = {
   walletsReady: true,
   wallets: [],
   login: () => undefined,
-  loginWith: () => undefined,
+  loginWith: async () => undefined,
   logout: async () => undefined,
   getAccessToken: async () => null,
   sendTransaction: async () => {

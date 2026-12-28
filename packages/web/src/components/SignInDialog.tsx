@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { connectMenuModel, currentPageTarget, currentUserAgent, refreshInjectedWallets } from "../lib/injectedWallets";
@@ -20,6 +20,11 @@ export function SignInDialog() {
   const { signInOpen, closeSignIn, signInWith, signedIn, connected, privyEnabled } = useSession();
   const { wallets, select, connecting } = useWallet();
   const { ready } = usePrivyState();
+  const [opening, setOpening] = useState<PrivyLoginMethod | null>(null);
+  const go = (method: PrivyLoginMethod) => {
+    setOpening(method);
+    void signInWith(method).finally(() => setOpening(null));
+  };
 
   useEffect(() => {
     if (!signInOpen) return;
@@ -36,8 +41,8 @@ export function SignInDialog() {
   const page = currentPageTarget();
   const menu = connectMenuModel({ wallets, userAgent: currentUserAgent(), pageUrl: page.pageUrl, origin: page.origin });
   const social = (method: PrivyLoginMethod, label: string, icon: React.ReactNode) => (
-    <button className="si-opt" type="button" disabled={!ready} onClick={() => signInWith(method)} data-testid={`signin-${method}`}>
-      {icon}<span>{label}</span>
+    <button className="si-opt" type="button" disabled={!ready || opening !== null} onClick={() => go(method)} data-testid={`signin-${method}`}>
+      {icon}<span>{opening === method ? `Opening ${label}…` : label}</span>
     </button>
   );
   return createPortal(
@@ -63,7 +68,7 @@ export function SignInDialog() {
             {social("discord", "Discord", DISCORD)}
             {social("email", "Email", MAIL)}
             <p>We create a Solana wallet for you. No identity checks.</p>
-            <button className="si-more" type="button" disabled={!ready} onClick={() => signInWith("all")}>More options</button>
+            <button className="si-more" type="button" disabled={!ready || opening !== null} onClick={() => go("all")}>More options</button>
           </section>
         )}
       </div>

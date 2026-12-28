@@ -26,3 +26,14 @@ export async function createWalletWithRetry(o: { create: () => Promise<unknown>;
   }
   return false;
 }
+
+/** How long the Google or Discord page may take to open before the fallback. */
+export const OAUTH_START_MS = 5_000;
+
+/** True when the promise resolves in time. False when it fails or is still pending after `ms`. Never rejects. */
+export function startsWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
+  return new Promise((resolve) => {
+    const t = setTimeout(() => resolve(false), ms);
+    p.then(() => resolve(true), () => resolve(false)).finally(() => clearTimeout(t));
+  });
+}

@@ -7,7 +7,7 @@ import bs58 from "bs58";
 import { CARD_SANDBOX, EARLY_RPC, RPC_PROXY_URL, SOLANA_RPC } from "./config";
 import { createProxyFirstTransport } from "./rpcFetch";
 import { PrivyCtx, type PrivyLoginMethod, type PrivyState } from "./privyState";
-import { createWalletWithRetry, linkedSolanaAddresses } from "./privyWallet";
+import { OAUTH_START_MS, createWalletWithRetry, linkedSolanaAddresses, startsWithin } from "./privyWallet";
 import { privyChain, privySignOnly, wireTransaction } from "./privyTx";
 
 const wsUrl = (http: string) => http.replace(/^http/, "ws");
@@ -60,11 +60,13 @@ function Bridge({ children }: { children: ReactNode }) {
   const { exportWallet } = useExportWallet();
   const { initOAuth } = useLoginWithOAuth();
   const loginWith = useCallback(
-    (method: PrivyLoginMethod) => {
+    async (method: PrivyLoginMethod) => {
       if (method === "all") return login();
       if (method === "email") return login({ loginMethods: ["email"] });
-      // Straight to Google or Discord. If that cannot start, Privy's own window still can.
-      void initOAuth({ provider: method }).catch(() => login({ loginMethods: [method] }));
+      // Straight to Google or Discord, which leaves the page. Privy checks for bots first and may wait for good without
+      // showing anything: then open its own window, where the check can be passed by hand.
+      const left = await startsWithin(initOAuth({ provider: method }), OAUTH_START_MS);
+      if (!left) login({ loginMethods: [method] });
     },
     [login, initOAuth],
   );
