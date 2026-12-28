@@ -27,4 +27,6 @@ echo "web: deployed"
 # 2. API + worker: code only (.env and .keys stay), install, restart; migrations run at startup
 git archive --format=tar HEAD | gzip | "${SSH[@]}" 'set -e; cd /opt/garuda; tar xzf -
   COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm@10.34.6 install --frozen-lockfile >/dev/null
-  pm2 restart garuda-api >/dev/null; sleep 8; curl -fsS 127.0.0.1:4500/health >/dev/null && echo "api: healthy"'
+  pm2 restart garuda-api >/dev/null; sleep 8; curl -fsS 127.0.0.1:4500/health >/dev/null && echo "api: healthy"
+  # admin Telegram bot (packages/tgbot): restarted only once it is registered (first start: packages/tgbot/README.md)
+  if pm2 describe garuda-tgbot >/dev/null 2>&1; then pm2 restart garuda-tgbot >/dev/null && echo "tgbot: restarted"; fi'
