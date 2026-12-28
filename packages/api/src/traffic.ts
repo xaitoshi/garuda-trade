@@ -135,9 +135,10 @@ export class PgTrafficStore implements TrafficStore {
 
 // ------------------------------------------------------------------ request hygiene
 
-/** Obvious non-humans: crawlers, headless browsers, link-preview and chat fetchers, HTTP libraries, uptime monitors. */
+/** Obvious non-humans: crawlers, headless browsers, link-preview and chat fetchers, HTTP libraries, uptime monitors.
+ * TelegramBot, Discordbot and Slackbot match "bot". The Phantom and Telegram in-app browsers are real buyers and must pass. */
 const BOT_RE =
-  /bot|crawl|spider|slurp|headless|preview|fetch|facebookexternalhit|embedly|whatsapp|telegram|discord|slack|skype|lighthouse|pingdom|uptime|monitor|phantom|puppeteer|playwright|selenium|scrapy|curl|wget|python|httpclient|http-client|okhttp|java\/|go-http|libwww|axios|postman|insomnia/i;
+  /bot|crawl|spider|slurp|headless|preview|fetch|facebookexternalhit|embedly|whatsapp|skype|lighthouse|pingdom|uptime|monitor|phantomjs|puppeteer|playwright|selenium|scrapy|curl|wget|python|httpclient|http-client|okhttp|java\/|go-http|libwww|axios|postman|insomnia/i;
 
 export function isBotUserAgent(ua: string | undefined | null): boolean {
   const s = (ua ?? "").trim();

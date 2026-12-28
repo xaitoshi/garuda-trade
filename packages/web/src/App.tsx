@@ -39,6 +39,7 @@ import { Footer } from "./components/Footer";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
 import { PageviewTracker } from "./components/PageviewTracker";
+import { JourneyTracker } from "./components/JourneyTracker";
 import { EmailPrompt } from "./components/EmailPrompt";
 
 function WalletRoot({ children }: { children: ReactNode }) {
@@ -84,6 +85,7 @@ function Shell() {
   return (
     <>
       <PageviewTracker />
+      <JourneyTracker />
       <EmailPrompt />
       {!bare && !mini && <ReferralCapture />}
       {!bare && !mini && <TopBar landing={landing} />}

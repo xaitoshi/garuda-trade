@@ -21,6 +21,10 @@ import {
   InMemoryClaimStore,
   InMemorySlotStore,
   InMemoryWaitlistStore,
+  InMemoryTrafficStore,
+  InMemoryJourneyStore,
+  JourneyService,
+  TrafficService,
   MemoryReferralStore,
   MemoryTradingStore,
   MemoryAgentStore,
@@ -106,7 +110,10 @@ const feed = new PollingFeed({ provider: market, intervalMs: 1000 });
 const worker = new RiskWorker({ service, feed, onError: (e, ctx) => console.error(`[stub-worker] ${ctx}:`, e instanceof Error ? e.message : e) });
 await worker.start();
 
+const trafficStore = new InMemoryTrafficStore();
 const app = buildApp({
+  traffic: new TrafficService({ store: trafficStore }),
+  journeys: new JourneyService({ store: new InMemoryJourneyStore(), traffic: trafficStore }),
   service,
   purchases,
   payouts,

@@ -1,3 +1,4 @@
+import { journeyStep } from "../lib/journey";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, NavLink, useLocation } from "react-router-dom";
@@ -247,7 +248,7 @@ export function WalletButton({ label, ghost }: { label?: string; ghost?: boolean
   const menu = connectMenuModel({ wallets, userAgent: currentUserAgent(), pageUrl: page.pageUrl, origin: page.origin });
   return (
     <div className="wallet-wrap" ref={ref}>
-      <button className={`btn ${ghost ? "btn-ghost" : "btn-fire"} btn-sm`} onClick={() => { refreshInjectedWallets(); setOpen((o) => !o); }} disabled={connecting} data-testid="connect">
+      <button className={`btn ${ghost ? "btn-ghost" : "btn-fire"} btn-sm`} onClick={() => { refreshInjectedWallets(); if (!open) journeyStep("signin_open"); setOpen((o) => !o); }} disabled={connecting} data-testid="connect">
         {connecting ? "Connecting..." : (label ?? (privyEnabled ? "Sign in" : "Connect wallet"))}
       </button>
       {open && (

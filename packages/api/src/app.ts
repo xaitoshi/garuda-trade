@@ -23,6 +23,7 @@ import { ClaimError, claimServiceError, type ClaimCodeService } from "./claim-co
 import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
 import { WALLET_SORT_KEYS, listWallets } from "./admin-wallets.js";
 import { TRACK_LIMIT, TRAFFIC_RANGES, clientIp, type TrafficService } from "./traffic.js";
+import type { JourneyService } from "./journey.js";
 import { SGT_OFFSET_MS, buildAdminStats, dailySince } from "./admin-stats.js";
 import type { PointsService } from "./points.js";
 import type { FundedLivePort } from "./funded-live-port.js";
@@ -264,6 +265,8 @@ export interface AppOptions {
   referrals?: ReferralService;
   /** First-party visit tracking (docs/prd/admin-traffic.md). Absent: POST /track/pageview and GET /admin/traffic do not exist. */
   traffic?: TrafficService;
+  /** Visitor journeys (docs/prd/visitor-journeys.md). Absent: POST /track/journey and GET /admin/journeys do not exist. */
+  journeys?: JourneyService;
   /** Farcaster mini app. Handles default to memory. Origin defaults to https://garuda.markets. */
   traders?: FarcasterRouteOpts["traders"];
   /**
@@ -320,6 +323,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const sponsorIpLimiter = rl ? new RateLimiter({ limit: 20, windowMs: 60_000 }, now) : undefined;
   // /claim/confirm is polled while the user's knight mint lands: its own, looser limit.
   const claimConfirmLimiter = new RateLimiter({ limit: 40, windowMs: 60_000 }, now);
+  const journeyLimiter = new RateLimiter(rl ? TRACK_LIMIT : { limit: Number.MAX_SAFE_INTEGER, windowMs: 60_000 }, now);
   const trackLimiter = new RateLimiter(rl ? TRACK_LIMIT : { limit: Number.MAX_SAFE_INTEGER, windowMs: 60_000 }, now);
 
   const limit = (req: FastifyRequest, reply: { header(k: string, v: string | number): unknown }, l: RateLimiter | undefined, key: string, scope: string) => {
@@ -355,7 +359,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const path = req.url.split("?")[0]!;
     if (path === "/health" || req.method === "OPTIONS") return;
     // Visit beacons have their own per-IP limit (and never fail loudly): they must not eat a visitor's API budget.
-    if (path === "/track/pageview") return;
+    if (path === "/track/pageview" || path === "/track/journey") return;
     limit(req, reply, limiters?.ip, req.ip, "ip");
     if (path.startsWith("/auth/")) limit(req, reply, limiters?.auth, req.ip, "auth");
     if (path.startsWith("/admin/")) limit(req, reply, limiters?.auth, `admin:${req.ip}`, "admin");
@@ -1167,6 +1171,17 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       const sessions = auth ? await auth.store.walletActivity() : null;
       return traffic.report(range, sessions ? sessions.map((s) => s.firstSeen) : null);
     });
+  }
+
+  if (opts.journeys) {
+    const journeys = opts.journeys;
+    app.post("/track/journey", { bodyLimit: 32_768 }, async (req, reply) => {
+      const ua = req.headers["user-agent"];
+      if (journeyLimiter.check(clientIp(req.headers, req.ip)).allowed) await journeys.record(req.body, typeof ua === "string" ? ua : undefined);
+      return reply.status(204).send();
+    });
+    const journeyQuery = z.object({ range: z.enum(Object.keys(TRAFFIC_RANGES) as [keyof typeof TRAFFIC_RANGES, ...(keyof typeof TRAFFIC_RANGES)[]]).default("7d") });
+    app.get("/admin/journeys", async (req) => journeys.report(journeyQuery.parse(req.query ?? {}).range));
   }
 
   if (opts.referrals) {

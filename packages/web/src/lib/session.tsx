@@ -1,3 +1,4 @@
+import { journeyStep } from "./journey";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey, type Connection, type Transaction } from "@solana/web3.js";
@@ -277,7 +278,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signIn,
       signOut,
       privyEnabled: privy.enabled,
-      privyLogin: privy.login,
+      privyLogin: () => { journeyStep("signin_window"); privy.login(); },
       paySigner,
       health: health.data,
       // A health check that only timed out means a slow API, not a missing one: keep the app up while polling retries.

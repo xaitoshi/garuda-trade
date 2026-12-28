@@ -88,10 +88,20 @@ tr[data-id] { cursor: pointer; } tr[data-id]:active { background: var(--inset); 
 .funnel .bar { height: 26px; border-radius: 8px; background: linear-gradient(90deg, var(--fire), #ff5f0155); display: flex; align-items: center; padding: 0 10px; font: 13px var(--display); min-width: 46px; }
 .funnel .cap { display: flex; justify-content: space-between; font-size: 11px; color: var(--mute); margin-bottom: 3px; }
 .feed .li .s { white-space: normal; }
+.jr { border-bottom: 1px solid var(--edge); } .jr:last-child { border: 0; }
+.jr summary { list-style: none; cursor: pointer; display: flex; gap: 10px; align-items: center; padding: 10px 0; }
+.jr summary::-webkit-details-marker { display: none; }
+.jr ol { list-style: none; margin: 0 0 12px 15px; padding: 0 0 0 16px; border-left: 1px solid var(--edge2); }
+.jr ol li { display: flex; gap: 8px; padding: 3px 0; font-size: 12px; color: var(--mute); }
+.jr ol li time { width: 42px; flex: none; color: var(--dim); font-variant-numeric: tabular-nums; }
+.jr ol li span { min-width: 0; overflow-wrap: anywhere; }
+.jr ol li.page { color: var(--bone); font-weight: 600; margin-top: 5px; }
+.jr ol li.step { color: var(--fire2); } .jr ol li.ok { color: var(--pos); } .jr ol li.bad { color: var(--neg); }
+.wrap { white-space: normal !important; }
 .skel { border-radius: var(--r); background: linear-gradient(90deg, var(--panel), var(--inset), var(--panel)); background-size: 200% 100%; animation: sk 1.2s infinite; }
 @keyframes sk { to { background-position: -200% 0; } }
 nav.tabs { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 20; display: flex; gap: 2px; padding: 5px; background: #111112e6; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--edge2); border-radius: 18px; box-shadow: 0 12px 40px #000c; }
-nav.tabs button { border: 0; background: none; color: var(--mute); font: 600 10px Inter; padding: 7px 8px 6px; border-radius: 13px; display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 60px; cursor: pointer; transition: .2s var(--ease); }
+nav.tabs button { border: 0; background: none; color: var(--mute); font: 600 10px Inter; padding: 7px 8px 6px; border-radius: 13px; display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 52px; cursor: pointer; transition: .2s var(--ease); }
 nav.tabs button span { font-size: 17px; line-height: 1; filter: grayscale(1); opacity: .65; }
 nav.tabs button.on { background: var(--hover); color: var(--bone); }
 nav.tabs button.on span { filter: none; opacity: 1; }
@@ -159,6 +169,21 @@ nav.tabs button.on span { filter: none; opacity: 1; }
 		</div>
 		<div class="card feed"><h2>Event feed <span class="r">bot alerts</span></h2><div id="feedL"></div></div>
 	</section>
+
+	<section id="t-path" hidden>
+		<div class="seg" id="jrRange"><button data-v="7d" class="on">7D</button><button data-v="30d">30D</button></div>
+		<div class="kpis" id="jrK" style="margin-top:12px"></div>
+		<div class="card"><h2>Path to purchase <span class="r">visits</span></h2><div class="funnel" id="jrF"></div></div>
+		<div class="grid2">
+			<div class="card"><h2>Card payments</h2><div id="jrC"></div></div>
+			<div class="card"><h2>Why payments fail <span class="r">visits</span></h2><div id="jrX"></div></div>
+		</div>
+		<div class="card"><h2>Pages <span class="r">median per visit</span></h2><div class="scroll"><table id="jrP"></table></div></div>
+		<div class="card"><h2>Where they stop <span class="r">section on screen</span></h2><div id="jrS"></div></div>
+		<div class="card"><h2>What they click</h2><div id="jrB"></div></div>
+		<div class="card"><h2>Latest visits <span class="r">tap to open the path</span></h2><div id="jrL"></div></div>
+		<p class="muted" style="font-size:12px;padding:0 4px">Visits are anonymous: no wallet, email, IP or typed text. Time counts only while the tab is open and the person is active.</p>
+	</section>
 </main>
 
 <nav class="tabs" id="tabs">
@@ -167,6 +192,7 @@ nav.tabs button.on span { filter: none; opacity: 1; }
 	<button data-t="acc"><span>⚔️</span>Traders</button>
 	<button data-t="pay"><span>💸</span>Payouts</button>
 	<button data-t="traf"><span>📈</span>Growth</button>
+	<button data-t="path"><span>🧭</span>Paths</button>
 </nav>
 
 <script>
@@ -414,8 +440,39 @@ async function loadTraf() {
 	$("feedL").innerHTML = ((S && S.feed) || []).map((e) => `<div class="li"><div class="ic">${IC[e.kind] || "•"}</div><div class="grow"><div class="s" style="color:var(--bone)">${esc(e.text.replace(/^\S+\s/, ""))}</div><div class="s">${new Date(e.ts).toLocaleString("en-GB", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</div></div></div>`).join("") || '<div class="empty">Alerts the bot sends will appear here.</div>';
 }
 
+const STEP = { signin_open: "Opened sign-in", signin_window: "Opened the Privy window", signin_done: "Signed in", pay_usdc: "Pressed Pay with USDC", pay_card: "Pressed Pay with card", card_window: "Card window opened", usdc_arrived: "USDC arrived", wallet_prompt: "Wallet asked to approve", paid: "Paid", pay_failed: "Payment failed" };
+const dur = (s) => (s == null ? "—" : s < 60 ? s + "s" : s < 3600 ? Math.floor(s / 60) + "m " + String(s % 60).padStart(2, "0") + "s" : Math.floor(s / 3600) + "h " + Math.floor((s % 3600) / 60) + "m");
+const clock = (s) => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+function eventRow(e) {
+	const t = `<time>${clock(e.at)}</time>`;
+	if (e.kind === "page") return `<li class="page">${t}<span>${esc(e.path)}</span></li>`;
+	if (e.kind === "stop") return `<li>${t}<span>stopped at “${esc(e.target)}” · ${dur(e.seconds)}</span></li>`;
+	if (e.kind === "click") return `<li>${t}<span>clicked “${esc(e.target)}”</span></li>`;
+	if (e.kind === "leave") return `<li>${t}<span>left ${esc(e.path)} · ${dur(e.seconds)} active · scrolled to ${n0(e.depth)}%</span></li>`;
+	const detail = e.detail ? " · " + esc(e.target === "paid" || e.target.startsWith("pay_") ? TIER[e.detail] || e.detail : e.detail) : "";
+	return `<li class="step ${e.target === "paid" ? "ok" : e.target === "pay_failed" ? "bad" : ""}">${t}<span>${esc(STEP[e.target] || e.target)}${detail}</span></li>`;
+}
+const barRow = (l, sub, v, max, val) => `<div class="li" style="padding:7px 0"><div class="grow"><div class="wrap" style="overflow-wrap:anywhere">${l}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div><div class="meter" style="width:54px"><i style="width:${(v / Math.max(1, max)) * 100}%"></i></div><b style="min-width:46px;text-align:right">${val}</b></div>`;
+let jrRange = "7d", opened = new Set();
+async function loadPath() {
+	const j = await get("journeys?range=" + jrRange).catch((e) => { if (/404/.test(e.message)) return null; throw e; });
+	if (!j) { $("jrK").innerHTML = '<div class="empty">No path data yet. It starts after the site update that adds it.</div>'; return; }
+	const T = j.totals, none = '<div class="empty">Nothing in this range yet</div>';
+	$("jrK").innerHTML = [kpi("Visits", n0(T.sessions), null, null, "fire"), kpi("Median time", dur(T.medianSeconds)), kpi("Left at once", T.bouncePct + "%", null, null, T.bouncePct > 50 ? "neg" : ""), kpi("Visits that paid", n0(T.paid), null, null, "pos")].join("");
+	const top = Math.max(1, j.funnel[0].sessions);
+	$("jrF").innerHTML = j.funnel.map((s, i) => { const prev = i ? j.funnel[i - 1].sessions : 0, lost = prev - s.sessions; return `<div class="st"><div class="cap"><span>${esc(s.label)}</span><span>${i ? `${pct(s.sessions / top)}${lost > 0 ? ` · <span class="down">−${n0(lost)}</span>` : ""}` : ""}</span></div><div class="bar" style="width:${Math.max(12, (s.sessions / top) * 100)}%;opacity:${1 - i * 0.12}">${n0(s.sessions)}</div></div>`; }).join("");
+	$("jrC").innerHTML = j.cardFunnel[0].sessions ? j.cardFunnel.map((s) => barRow(esc(s.label), "", s.sessions, j.cardFunnel[0].sessions, n0(s.sessions))).join("") : '<div class="empty">Nobody pressed Pay with card yet</div>';
+	$("jrX").innerHTML = j.failures.length ? j.failures.map((f) => barRow(esc(f.reason), "", f.sessions, j.failures[0].sessions, n0(f.sessions))).join("") : '<div class="empty">No failed payments</div>';
+	$("jrP").innerHTML = `<tr><th>Page</th><th>Visits</th><th>Time</th><th>Scrolled</th><th>Left here</th></tr>` + (j.pages.map((p) => `<tr><td>${esc(p.path)}</td><td>${n0(p.sessions)}</td><td>${dur(p.medianSeconds)}</td><td>${p.medianDepth}%</td><td class="${p.exitPct >= 60 ? "down" : "muted"}">${p.exitPct}%</td></tr>`).join("") || '<tr><td colspan="5" class="empty">Nothing yet</td></tr>');
+	const sm = Math.max(1, ...j.stops.map((s) => s.medianSeconds)), cm = Math.max(1, ...j.clicks.map((c) => c.clicks));
+	$("jrS").innerHTML = j.stops.slice(0, 12).map((s) => barRow(esc(s.section), `${esc(s.path)} · ${n0(s.sessions)} visits`, s.medianSeconds, sm, dur(s.medianSeconds))).join("") || none;
+	$("jrB").innerHTML = j.clicks.slice(0, 15).map((c) => barRow(esc(c.label), `${esc(c.path)} · ${n0(c.sessions)} visits`, c.clicks, cm, n0(c.clicks))).join("") || none;
+	$("jrL").innerHTML = j.journeys.map((v) => `<details class="jr" data-k="${esc(v.id)}"${opened.has(v.id) ? " open" : ""}><summary><div class="ic">${v.device === "mobile" ? "📱" : v.device === "tablet" ? "📲" : "🖥"}</div><div class="grow"><div class="t">${esc(v.source)}${v.paid ? ' <span class="pill pos">paid</span>' : v.signedIn ? ' <span class="pill fire">signed in</span>' : ""}</div><div class="s">${ago(v.startedAt)} ago · last page ${esc(v.lastPath)}</div></div><div class="amt">${dur(v.seconds)}</div></summary><ol>${v.events.map(eventRow).join("")}</ol></details>`).join("") || none;
+}
+$("jrL").addEventListener("toggle", (e) => { const k = e.target.dataset && e.target.dataset.k; if (k) opened[e.target.open ? "add" : "delete"](k); }, true);
+
 // ---------------------------------------------------------------- wiring
-const loaders = { over: loadOver, rev: loadRev, acc: loadAcc, pay: loadPay, traf: loadTraf };
+const loaders = { over: loadOver, rev: loadRev, acc: loadAcc, pay: loadPay, traf: loadTraf, path: loadPath };
 let tab = "over";
 function seg(id, fn) { $(id).addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; haptic(); [...$(id).children].forEach((x) => x.classList.toggle("on", x === b)); fn(b.dataset.v); }); }
 function go(t) {
@@ -430,7 +487,8 @@ seg("span", (v) => { span = Number(v); loadRev().catch(showErr); });
 seg("accSort", (v) => { accSort = v; loadAccTable().catch(showErr); });
 seg("accScope", (v) => { accScope = v; loadAccTable().catch(showErr); });
 seg("trRange", (v) => { trRange = v; loadTraf().catch(showErr); });
-go(location.hash === "#payouts" ? "pay" : location.hash === "#revenue" ? "rev" : "over");
+seg("jrRange", (v) => { jrRange = v; loadPath().catch(showErr); });
+go(location.hash === "#payouts" ? "pay" : location.hash === "#revenue" ? "rev" : location.hash === "#paths" ? "path" : "over");
 setInterval(() => { if (!document.hidden) { S = null; loaders[tab]().catch(() => {}); } }, 60000);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (S && tab === "rev") renderRev(); if (S && tab === "over") renderOver(); }, 200); });
 </script>

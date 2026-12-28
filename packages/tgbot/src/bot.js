@@ -225,6 +225,20 @@ async function funnelText() {
 	return L.join("\n\n");
 }
 
+const dur = (s) => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
+async function pathsText(range) {
+	const j = await api.journeys(range);
+	const L = [`<b>🧭 VISITOR PATHS · ${range === "30d" ? "30" : "7"} DAYS</b>`];
+	if (!j || !j.totals.sessions) return L.concat("No visits recorded yet.").join("\n\n");
+	L.push(`Visits <b>${n0(j.totals.sessions)}</b> · median ${dur(j.totals.medianSeconds)} · left at once ${j.totals.bouncePct}%`);
+	const top = j.funnel[0].sessions;
+	L.push(j.funnel.map((s, i) => `${i + 1}. ${esc(s.label)}: <b>${n0(s.sessions)}</b>${i ? ` · ${pct(s.sessions / top)}` : ""}`).join("\n"));
+	if (j.failures.length) L.push("<b>Why payments fail</b>\n" + j.failures.slice(0, 6).map((f) => `• ${esc(f.reason)}: ${n0(f.sessions)}`).join("\n"));
+	if (j.stops.length) L.push("<b>Where they stop</b>\n" + j.stops.slice(0, 6).map((s) => `• ${esc(s.section)} (${esc(s.path)}): ${dur(s.medianSeconds)} · ${n0(s.sessions)} visits`).join("\n"));
+	if (j.clicks.length) L.push("<b>What they click</b>\n" + j.clicks.slice(0, 8).map((c) => `• ${esc(c.label)} (${esc(c.path)}): ${n0(c.clicks)}`).join("\n"));
+	return L.join("\n\n");
+}
+
 async function accountsText(kind) {
 	const q = kind === "risk" ? { scope: "live", sort: "drawdownUsedPct", dir: "desc", pageSize: "12" } : { scope: "live", sort: "pnlPct", dir: "desc", pageSize: "12" };
 	const r = await api.accounts(q);
@@ -286,6 +300,7 @@ const HELP = [
 	"/today /week /month /all — same, shortcut",
 	"/money — revenue by day and tier, codes, refunds owed",
 	"/funnel — 30-day funnel: traffic → wallet → challenge → funded → payout",
+	"/paths [week|month] — where visitors go, stop, click and drop off",
 	"/risk — live accounts closest to breach · /accounts — top PnL",
 	"/a &lt;id&gt; — one account",
 	"/payouts — open and recent payouts",
@@ -416,6 +431,7 @@ async function runCommand(chat, raw) {
 		case "/all": return sendTo(chat, await statsText("all"));
 		case "/money": return sendTo(chat, await moneyText(), dashKeyboard("💰 Revenue charts"));
 		case "/funnel": return sendTo(chat, await funnelText());
+		case "/paths": return sendTo(chat, await pathsText(args[0] === "month" ? "30d" : "7d"), dashKeyboard("🧭 Open visitor paths", "#paths"));
 		case "/risk": return sendTo(chat, await accountsText("risk"));
 		case "/accounts": case "/top": return sendTo(chat, await accountsText("top"));
 		case "/a": return sendTo(chat, await accountText(args[0]));
@@ -524,6 +540,7 @@ function dashServer() {
 				if (u.pathname === "/api/summary") return json(await summaryJSON(String(sp.get("period") || "day"), sp.get("days")));
 				if (u.pathname === "/api/payouts") return json(await payoutsJSON());
 				if (u.pathname === "/api/traffic") return json(await api.traffic(String(sp.get("range") || "7d")));
+				if (u.pathname === "/api/journeys") return json(await api.journeys(String(sp.get("range") || "7d")));
 				if (u.pathname === "/api/accounts") {
 					const q = { scope: sp.get("scope") === "all" ? "all" : "live", sort: String(sp.get("sort") || "drawdownUsedPct").replace(/[^a-zA-Z]/g, ""), dir: sp.get("dir") === "asc" ? "asc" : "desc", pageSize: "50", page: String(Math.max(1, Number(sp.get("page")) || 1)) };
 					for (const k of ["stage", "status", "tier"]) if (sp.get(k)) q[k] = String(sp.get(k)).replace(/[^a-z_]/g, "");

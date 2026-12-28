@@ -52,4 +52,5 @@ export * from "./farcaster/notifications.js";
 export * from "./social/index.js";
 export * from "./points.js";
 export * from "./traffic.js";
+export * from "./journey.js";
 export * from "./wallet-profile.js";

@@ -9,6 +9,7 @@ import { usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
 import { CARD_SANDBOX } from "../lib/config";
+import { journeyStep } from "../lib/journey";
 import { cardFundAmountUsd, cardFundNote, isFundingCancel, quoteExpired, waitForUsdc } from "../lib/cardFund";
 import { assertCanFinishCheckout, isMainnet, mainnetConnection, readUsdcBalance, sponsorMode } from "../lib/pay";
 import { usePrivyState } from "../lib/privyState";
@@ -141,6 +142,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   async function pay(fund?: FundStep) {
     if (!chosen || !elig) return;
     const knightName = name.trim().slice(0, 24) || undefined;
+    journeyStep(fund ? "pay_card" : "pay_usdc", chosen.id);
     try {
       const quoteBox: { current: PaymentInstructions | null } = { current: null };
       const getQuote = () => api.quoteChallenge(chosen.id, knightName, undefined, quantity, discountCode?.code, usePts && (pts.view?.balance ?? 0) > 0);
@@ -758,6 +760,7 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, onPayCard, bu
           await assertCanFinishCheckout(conn, { signer: paySigner, sponsor: health?.checkoutFeeSponsor });
           const card = cardFundAmountUsd(Number(need - have) / 10 ** q.decimals);
           setCardNote(cardFundNote(q.amountUsd, card.amountUsd, card.raisedToMinimum));
+          journeyStep("card_window");
           try {
             await privy.fundWithCard(address, card.amountUsd.toFixed(2));
           } catch (e) {
@@ -766,6 +769,7 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, onPayCard, bu
           }
           setCardNote("Waiting for USDC to arrive in your wallet...");
           await waitForUsdc(() => readUsdcBalance(conn, mint, owner), need, { signal: ac.signal });
+          journeyStep("usdc_arrived");
         }
         setCardNote(null);
         return quoteExpired(q.expiresAt) ? requote() : q;
