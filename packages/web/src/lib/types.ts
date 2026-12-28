@@ -259,7 +259,7 @@ export interface Rules {
   /** Funded scaling ladder and rule (absent on older servers). */
   scaling?: ScalingRules;
   /** The configured payout policy (absent on older servers). */
-  payouts?: { split: number; minUsd: number; autoApproveUpToUsd: number; enabled: boolean };
+  payouts?: { split: number; minUsd: number; autoApproveUpToUsd: number; enabled: boolean; cluster?: "devnet" | "mainnet-beta" };
 }
 
 export interface Health {

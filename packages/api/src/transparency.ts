@@ -13,21 +13,28 @@ export interface PublicPayout {
   explorerUrl?: string;
 }
 
+export type ExplorerCluster = "devnet" | "mainnet-beta";
+
 export interface ReserveView {
   address: string | null;
-  cluster: "devnet";
+  cluster: ExplorerCluster;
   mint: string | null;
   /** Null when unset, unconfigured, or the RPC read failed. Never a made-up number. */
   balanceUsd: number | null;
   reason?: "unset" | "mint_unset" | "unavailable";
 }
 
+const asExplorerCluster = (cluster: string): ExplorerCluster => (cluster === "mainnet-beta" || cluster === "mainnet" ? "mainnet-beta" : "devnet");
+
+/** Mainnet explorer URLs omit `?cluster=` (Explorer defaults to mainnet). Devnet keeps `?cluster=devnet`. */
 export function explorerTx(signature: string, cluster = "devnet"): string {
-  return `https://explorer.solana.com/tx/${signature}?cluster=${cluster}`;
+  const base = `https://explorer.solana.com/tx/${signature}`;
+  return asExplorerCluster(cluster) === "mainnet-beta" ? base : `${base}?cluster=devnet`;
 }
 
 export function explorerAddress(address: string, cluster = "devnet"): string {
-  return `https://explorer.solana.com/address/${address}?cluster=${cluster}`;
+  const base = `https://explorer.solana.com/address/${address}`;
+  return asExplorerCluster(cluster) === "mainnet-beta" ? base : `${base}?cluster=devnet`;
 }
 
 /** Public ledger row. No wallet, no email. */
@@ -201,7 +208,8 @@ export function publicAccount(c: Challenge, fills: { symbol: string; side?: stri
 
 export function verifyDocument(input: { payouts: Payout[]; reserve: ReserveView; fundedLiveRouting: string; cluster?: string }) {
   const rules = publishedRules();
-  const ledger = input.payouts.map((p) => publicPayout(p, input.cluster ?? "devnet"));
+  const cluster = input.cluster ?? input.reserve.cluster ?? "devnet";
+  const ledger = input.payouts.map((p) => publicPayout(p, cluster));
   return {
     entity: rules.entity,
     version: rules.version,
@@ -211,7 +219,7 @@ export function verifyDocument(input: { payouts: Payout[]; reserve: ReserveView;
     changelog: rules.changelog,
     payouts: ledger,
     payoutStats: payoutStats(input.payouts),
-    reserve: { ...input.reserve, explorerUrl: input.reserve.address ? explorerAddress(input.reserve.address, "devnet") : null },
+    reserve: { ...input.reserve, explorerUrl: input.reserve.address ? explorerAddress(input.reserve.address, cluster) : null },
     execution: {
       evaluations: "simulated",
       funded: input.fundedLiveRouting === "live" || input.fundedLiveRouting === "live:halted" ? "phoenix" : "simulated",
@@ -246,13 +254,14 @@ export async function readReserveBalance(args: {
   address?: string;
   mint?: string;
   rpcUrl?: string;
+  cluster?: ExplorerCluster | string;
   fetchImpl?: typeof fetch;
 }): Promise<ReserveView> {
-  const cluster = "devnet" as const;
+  const cluster = asExplorerCluster(args.cluster ?? "devnet");
   if (!args.address?.trim()) return { address: null, cluster, mint: args.mint ?? null, balanceUsd: null, reason: "unset" };
   const address = args.address.trim();
   if (!args.mint?.trim()) return { address, cluster, mint: null, balanceUsd: null, reason: "mint_unset" };
-  const rpc = args.rpcUrl ?? "https://api.devnet.solana.com";
+  const rpc = args.rpcUrl ?? (cluster === "mainnet-beta" ? "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com");
   try {
     const res = await (args.fetchImpl ?? fetch)(rpc, {
       method: "POST",

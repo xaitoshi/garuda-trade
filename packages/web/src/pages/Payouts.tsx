@@ -5,7 +5,7 @@ import { usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { knightView, artState } from "../lib/knight";
 import { pct, shortAddr, usd, usdSigned } from "../lib/format";
-import { explorerTxUrl, notEligibleText, openPayout, payoutStatusText, totalPaid } from "../lib/payout";
+import { explorerTxUrl, notEligibleText, openPayout, payoutRequestNote, payoutStatusText, totalPaid } from "../lib/payout";
 import { Gate } from "../components/Gate";
 import { KnightImg } from "../components/Art";
 import { Sk, SkRows } from "../components/Skeleton";
@@ -37,6 +37,8 @@ function PayoutsView() {
   const split = q?.split ?? rules?.payouts?.split ?? rules?.common.profitSplit ?? 0.8;
   const min = q?.minUsd ?? rules?.payouts?.minUsd ?? rules?.common.minPayoutUsd ?? 20;
   const payoutsOff = rules?.payouts ? !rules.payouts.enabled : false;
+  const autoMax = rules?.payouts?.autoApproveUpToUsd ?? 500;
+  const cluster = rules?.payouts?.cluster ?? "devnet";
   const keys = useRef(new Map<string, string>());
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string>();
@@ -142,7 +144,7 @@ function PayoutsView() {
               ? "Payouts are not enabled on this server."
               : live
                 ? "Requesting a payout takes your whole profit and resets the account balance to its starting size."
-                : reason || `Minimum payout ${usd(min)}.${q?.autoApprove === false ? " This one is above the auto-approve limit, so Garuda reviews it first." : ""} Requesting takes your whole profit and resets the balance to the starting size.`}
+                : payoutRequestNote({ minLabel: usd(min), autoApprove: q?.autoApprove, autoMaxUsd: autoMax, reason })}
           </div>
           {err && <div className="dn note" style={{ marginTop: 6 }} data-testid="payout-error">{err}</div>}
           {Boolean(quote.error) && funded && <div className="dn note" style={{ marginTop: 6 }}>{errorText(quote.error)}</div>}
@@ -172,7 +174,7 @@ function PayoutsView() {
                     <td className="mono">{when(p.createdAt)}</td>
                     <td className="mono">{usd(p.amountUsd, 2)}</td>
                     <td><span className={s.tone === "up" ? "up" : s.tone === "dn" ? "dn" : "dim"} title={p.rejectedReason ?? s.hint}>{s.label}</span></td>
-                    <td className="mono">{p.signature ? <a href={explorerTxUrl(p.signature)} target="_blank" rel="noreferrer">{p.signature.slice(0, 8)}...</a> : "-"}</td>
+                    <td className="mono">{p.signature ? <a href={explorerTxUrl(p.signature, cluster)} target="_blank" rel="noreferrer">{p.signature.slice(0, 8)}...</a> : "-"}</td>
                     <td className="r mono">#{p.challengeId.slice(-4).toUpperCase()}</td>
                   </tr>
                 );

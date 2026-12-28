@@ -94,7 +94,7 @@ describe("payout routes", () => {
   it("/rules and /health report the configured payout policy", async () => {
     const r = (await app.inject({ method: "GET", url: "/rules" })).json();
     expect(r.common).toMatchObject({ profitSplit: 0.8, minPayoutUsd: 20 });
-    expect(r.payouts).toEqual({ split: 0.8, minUsd: 20, autoApproveUpToUsd: 500, enabled: true });
+    expect(r.payouts).toEqual({ split: 0.8, minUsd: 20, autoApproveUpToUsd: 500, enabled: true, cluster: "devnet" });
     const h = (await app.inject({ method: "GET", url: "/health" })).json();
     expect(h.payouts).toMatchObject({ executor: "fake-treasury", autoMaxUsd: 500, open: 0 });
   });

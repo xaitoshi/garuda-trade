@@ -1,7 +1,22 @@
 import type { PayoutStatus, PayoutView } from "./types";
 
-/** Devnet explorer link for a transaction signature (payouts only ever run on devnet). */
-export const explorerTxUrl = (signature: string): string => `https://explorer.solana.com/tx/${signature}?cluster=devnet`;
+/** Explorer link for a payout signature. Mainnet omits `?cluster=`; devnet keeps `?cluster=devnet`. */
+export const explorerTxUrl = (signature: string, cluster = "devnet"): string => {
+  const base = `https://explorer.solana.com/tx/${signature}`;
+  return cluster === "mainnet-beta" || cluster === "mainnet" ? base : `${base}?cluster=devnet`;
+};
+
+/** Request-panel note under the payout button. `autoMaxUsd === 0` means every payout waits for review. */
+export function payoutRequestNote(opts: { minLabel: string; autoApprove?: boolean; autoMaxUsd: number; reason: string }): string {
+  if (opts.reason) return opts.reason;
+  const review =
+    opts.autoMaxUsd <= 0
+      ? " Garuda reviews every payout before it is sent."
+      : opts.autoApprove === false
+        ? " This one is above the auto-approve limit, so Garuda reviews it first."
+        : "";
+  return `Minimum payout ${opts.minLabel}.${review} Requesting takes your whole profit and resets the balance to the starting size.`;
+}
 
 /** Still moving: the trader cannot request another payout for this account. */
 export const isOpenPayout = (p: Pick<PayoutView, "status">): boolean => p.status !== "paid" && p.status !== "rejected";
@@ -15,7 +30,7 @@ export function payoutStatusText(p: Pick<PayoutView, "status" | "needsApproval" 
     case "rejected":
       return { label: "Rejected", tone: "dn", hint: "Not paid. The profit was returned to your account." };
     case "pending_approval":
-      return { label: "Awaiting approval", tone: "warn", hint: "Larger payouts are reviewed by Garuda before they are sent." };
+      return { label: "Awaiting approval", tone: "warn", hint: "Garuda reviews this payout before it is sent." };
     case "failed":
       return { label: "Needs attention", tone: "dn", hint: "The transfer could not be completed. Garuda has been alerted; your funds are held, not lost." };
     case "submitted":

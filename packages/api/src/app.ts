@@ -216,6 +216,8 @@ export interface AppOptions {
   devnetFaucet?: { mint: string; airdrop(wallet: string, amountBaseUnits: bigint): Promise<{ tokenAccount: string }> };
   /** USDC payouts (M8). Enables the /payouts routes. */
   payouts?: PayoutService;
+  /** Explorer cluster for payouts and /verify. Default `devnet`. Mainnet payouts set `mainnet-beta`. */
+  payoutCluster?: "devnet" | "mainnet-beta";
   /**
    * Bearer token for the /admin routes (approve, reject and retry payouts). Without one the admin routes do not exist
    * (404). At least 24 characters; generate with `openssl rand -hex 32`.
@@ -230,7 +232,7 @@ export interface AppOptions {
   /** Funded live routing. Absent means disabled. */
   fundedLive?: FundedLivePort;
   /** Public reserve address. Empty means the verify panel shows an empty state. */
-  reserve?: { address?: string; mint?: string; rpcUrl?: string };
+  reserve?: { address?: string; mint?: string; rpcUrl?: string; cluster?: "devnet" | "mainnet-beta"; fetchImpl?: typeof fetch };
   /** Where the knight metadata JSON and PNGs are served from (the /nft routes). baseUrl must match what was written onchain. */
   nft?: { baseUrl: string; artDir?: string };
   /** Served at GET /metrics (worker latency, feed health). */
@@ -489,7 +491,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.get("/rules", async () => ({
     // The configured payout split and minimum, not the rulebook constant, so the UI shows what will actually be paid.
     common: { ...COMMON_RULES, profitSplit: svc.payoutPolicy.split, minPayoutUsd: svc.payoutPolicy.minUsd },
-    payouts: { split: svc.payoutPolicy.split, minUsd: svc.payoutPolicy.minUsd, autoApproveUpToUsd: svc.payoutPolicy.autoMaxUsd, enabled: Boolean(opts.payouts) },
+    payouts: { split: svc.payoutPolicy.split, minUsd: svc.payoutPolicy.minUsd, autoApproveUpToUsd: svc.payoutPolicy.autoMaxUsd, enabled: Boolean(opts.payouts), cluster: opts.payoutCluster ?? "devnet" },
     tiers: TIERS,
     fees: PHOENIX_FEES,
     revive: REVIVE_RULES,
@@ -1320,11 +1322,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   function registerVerifiableRoutes(app: FastifyInstance) {
     const liveLabel = () => opts.fundedLive?.healthLabel() ?? "disabled";
     const payoutRows = async () => (opts.payouts ? opts.payouts.list({}) : []);
-    const reserve = async () => readReserveBalance({ address: opts.reserve?.address, mint: opts.reserve?.mint, rpcUrl: opts.reserve?.rpcUrl });
+    const payoutCluster = opts.reserve?.cluster ?? opts.payoutCluster ?? "devnet";
+    const reserve = async () => readReserveBalance({ address: opts.reserve?.address, mint: opts.reserve?.mint, rpcUrl: opts.reserve?.rpcUrl, cluster: payoutCluster, fetchImpl: opts.reserve?.fetchImpl });
 
-    app.get("/verify", async () => verifyDocument({ payouts: await payoutRows(), reserve: await reserve(), fundedLiveRouting: liveLabel() }));
+    app.get("/verify", async () => verifyDocument({ payouts: await payoutRows(), reserve: await reserve(), fundedLiveRouting: liveLabel(), cluster: payoutCluster }));
     app.get("/verify/payouts.csv", async (_req, reply) => {
-      const csv = payoutCsv((await payoutRows()).map((p) => publicPayout(p)));
+      const csv = payoutCsv((await payoutRows()).map((p) => publicPayout(p, payoutCluster)));
       return reply.header("content-type", "text/csv; charset=utf-8").header("content-disposition", "attachment; filename=garuda-payouts.csv").send(csv);
     });
     app.get("/stats", async () => {

@@ -77,6 +77,11 @@ export interface SolanaTreasuryPayoutOptions {
   treasury: Keypair;
   decimals?: number;
   configureUmi?: (umi: Umi) => void;
+  /**
+   * Mainnet payout path only (`GARUDA_PAYOUT_MAINNET=true`). Default false: a mainnet URL throws.
+   * GARUDA_CHAIN never sets this flag.
+   */
+  allowMainnet?: boolean;
 }
 
 type TokenBal = { accountIndex: number; mint: string; owner?: string; uiTokenAmount: { amount: string } };
@@ -98,7 +103,7 @@ export class SolanaTreasuryPayout implements PayoutExecutor {
   readonly source: string;
 
   constructor(private readonly o: SolanaTreasuryPayoutOptions) {
-    assertDevnetUrl(o.rpcUrl);
+    if (!o.allowMainnet) assertDevnetUrl(o.rpcUrl);
     this.mint = o.mint;
     this.decimals = o.decimals ?? USDC_DECIMALS;
     this.umi = createUmi(o.rpcUrl, { commitment: "confirmed" }).use(mplToolbox());

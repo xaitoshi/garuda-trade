@@ -83,7 +83,7 @@ import {
   type NotificationStore,
   miniappOrigin,
 } from "@garuda/api";
-import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, knightMintConfig, loadKeypairFile, resolveChainMode } from "@garuda/chain";
+import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MAINNET_PAYOUT_AUTO_MAX_USD, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, knightMintConfig, loadKeypairFile, mainnetPayoutConfig, resolveChainMode } from "@garuda/chain";
 import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, keypairFromSecret, verifyUsdcPayment, type EarlyCluster } from "@garuda/chain";
 import { MainnetUsdcReceiver, assertMainnetCluster, mainnetCheckoutConfig, saleConfigSafe } from "./launch-env.js";
 import { openDb } from "@garuda/db";
@@ -217,6 +217,44 @@ try {
 } catch (e) {
   console.error(`[garuda] ${e instanceof Error ? e.message : e}`);
   process.exit(1);
+}
+
+// Mainnet USDC payouts. Separate from GARUDA_CHAIN (that switch stays devnet-only). Off unless GARUDA_PAYOUT_MAINNET=true.
+// Every mainnet payout waits for an admin (autoMaxUsd = 0). A bad setting refuses to start.
+let payoutCluster: "devnet" | "mainnet-beta" = "devnet";
+let mainnetPayoutRpcUrl: string | undefined;
+let mainnetPayoutsOn = false;
+if (chainOn && (env.GARUDA_PAYOUT_MAINNET ?? "").trim() === "true") {
+  console.error("[garuda-payouts] GARUDA_PAYOUT_MAINNET=true cannot run while GARUDA_CHAIN=devnet");
+  process.exit(1);
+}
+if (!chainOn) {
+  let payoutCfg: ReturnType<typeof mainnetPayoutConfig>;
+  try {
+    payoutCfg = mainnetPayoutConfig(env);
+  } catch (e) {
+    console.error(`[garuda-payouts] refusing to start mainnet payouts: ${e instanceof Error ? e.message : e}`);
+    process.exit(1);
+  }
+  if (payoutCfg.on) {
+    try {
+      const executorKind = env.GARUDA_PAYOUT_EXECUTOR ?? "treasury-key";
+      if (executorKind === "squads") throw new Error("GARUDA_PAYOUT_EXECUTOR=squads is not implemented yet (use treasury-key)");
+      if (executorKind !== "treasury-key") throw new Error(`unknown GARUDA_PAYOUT_EXECUTOR "${executorKind}" (treasury-key)`);
+      const rpc = new HttpRpc(payoutCfg.rpcUrl, undefined, { allowMainnet: true });
+      await assertMainnetCluster(rpc);
+      const treasury = loadKeypairFile(payoutCfg.keypairPath);
+      payoutExecutor = new SolanaTreasuryPayout({ rpcUrl: payoutCfg.rpcUrl, rpc, mint: payoutCfg.mint, treasury, allowMainnet: true });
+      payoutPolicy = { ...payoutPolicy, autoMaxUsd: MAINNET_PAYOUT_AUTO_MAX_USD };
+      payoutCluster = "mainnet-beta";
+      mainnetPayoutRpcUrl = payoutCfg.rpcUrl;
+      mainnetPayoutsOn = true;
+      console.log(`[garuda-payouts] mainnet on, treasury ${payoutExecutor.treasury}, mint ${payoutCfg.mint}, manual approval only`);
+    } catch (e) {
+      console.error(`[garuda-payouts] refusing to start mainnet payouts: ${e instanceof Error ? e.message : e}`);
+      process.exit(1);
+    }
+  }
 }
 // Garuda Beta Access (/early, docs/early-mint.md). Waitlist only unless EARLY_MINT_ENABLED=true. When enabled it runs on
 // EARLY_CLUSTER (default mainnet-beta): buyers pay EARLY_PRICE_USD in USDC to EARLY_TREASURY and the mint authority
@@ -533,6 +571,19 @@ if (chainOn) {
     void service.reconcileKnights({ all: true }).catch((e) => console.error("[garuda-knights] startup sync failed:", e instanceof Error ? e.message : e));
   }
 }
+let payoutReconciler: ReturnType<typeof setInterval> | undefined;
+if (!chainOn && mainnetPayoutsOn && payouts) {
+  const runPayouts = async () => {
+    try {
+      const o = await payouts.reconcile();
+      if (o.paid || o.failed) console.log(`[garuda-payouts] reconcile ${JSON.stringify(o)}`);
+    } catch (e) {
+      console.error("[garuda-payouts] reconcile failed:", e instanceof Error ? e.message : e);
+    }
+  };
+  void payouts.reconcile().then((o) => console.log(`[garuda-payouts] startup payout reconcile ${JSON.stringify(o)}`), (e) => console.error("[garuda-payouts] startup payout reconcile failed:", e instanceof Error ? e.message : e));
+  payoutReconciler = setInterval(() => void runPayouts(), reconcileEveryMs);
+}
 
 // The worker reads Phoenix books straight from the WebSocket stream (no rate limit, so it can poll often) and falls
 // back to the shared cache only when the stream book is stale or rejected, and for Polymarket symbols.
@@ -599,15 +650,17 @@ const app = buildApp({
   rpcProxy,
   devnetFaucet,
   payouts,
+  payoutCluster,
   adminToken,
   adminWallets: (env.GARUDA_ADMIN_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   claimCodes,
   points,
   fundedLive: liveHolder.current,
   reserve: {
-    address: env.GARUDA_RESERVE_ADDRESS?.trim() || undefined,
-    mint: env.GARUDA_RESERVE_MINT?.trim() || undefined,
-    rpcUrl: env.GARUDA_RESERVE_RPC_URL?.trim() || undefined,
+    address: env.GARUDA_RESERVE_ADDRESS?.trim() || (mainnetPayoutsOn ? payoutExecutor?.treasury : undefined),
+    mint: env.GARUDA_RESERVE_MINT?.trim() || (mainnetPayoutsOn ? payoutExecutor?.mint : undefined),
+    rpcUrl: env.GARUDA_RESERVE_RPC_URL?.trim() || (mainnetPayoutsOn ? mainnetPayoutRpcUrl : undefined),
+    cluster: payoutCluster,
   },
   nft: knights || mainnetKnights ? { baseUrl: publicUrl, artDir: env.GARUDA_ART_DIR ?? DEFAULT_ART_DIR } : undefined,
   logger: true,
@@ -634,6 +687,7 @@ const app = buildApp({
 const shutdown = async () => {
   await recorder?.close();
   if (reconciler) clearInterval(reconciler);
+  if (payoutReconciler) clearInterval(payoutReconciler);
   if (fundedReconcile) clearInterval(fundedReconcile);
   await payouts?.idle();
   await router?.stop();
@@ -648,5 +702,5 @@ process.on("SIGTERM", () => void shutdown());
 // HOST=127.0.0.1 behind a local reverse proxy (our own server); the default suits containers (Railway)
 await app.listen({ port, host: env.HOST ?? "0.0.0.0" });
 console.log(
-  `[garuda] listening on :${port} | market ${market.name} | storage ${storage} | auth ${authOff ? "OFF (dev only)" : privy ? "Privy (email + wallets) and wallet signature" : "wallet signature"} | worker ${env.GARUDA_WORKER === "off" ? "off" : `polling every ${env.GARUDA_POLL_MS ?? 1000}ms`} | payouts ${payouts ? `${payoutExecutor!.name} split ${payoutPolicy.split} auto<=$${payoutPolicy.autoMaxUsd}${adminToken ? " admin on" : " admin OFF"}` : "off"} | chain ${chainOn ? "solana DEVNET (knights + USDC)" : "off"} | early ${earlyLabel} | routing ${router?.healthLabel() ?? "disabled"}${router?.modeReason && router.mode === "disabled" && router.config.enabled ? ` (${router.modeReason})` : ""} | SIMULATED accounts`,
+  `[garuda] listening on :${port} | market ${market.name} | storage ${storage} | auth ${authOff ? "OFF (dev only)" : privy ? "Privy (email + wallets) and wallet signature" : "wallet signature"} | worker ${env.GARUDA_WORKER === "off" ? "off" : `polling every ${env.GARUDA_POLL_MS ?? 1000}ms`} | payouts ${payouts ? `${payoutExecutor!.name} ${payoutCluster} split ${payoutPolicy.split} auto<=$${payoutPolicy.autoMaxUsd}${adminToken ? " admin on" : " admin OFF"}` : "off"} | chain ${chainOn ? "solana DEVNET (knights + USDC)" : "off"} | early ${earlyLabel} | routing ${router?.healthLabel() ?? "disabled"}${router?.modeReason && router.mode === "disabled" && router.config.enabled ? ` (${router.modeReason})` : ""} | SIMULATED accounts`,
 );

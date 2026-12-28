@@ -6,7 +6,7 @@ import { buildBreachSeries } from "../src/lib/breach";
 import { groupKnights, matches, summary } from "../src/lib/barracks";
 import { eligibilityFor } from "../src/lib/eligibility";
 import { pendingCelebration } from "../src/components/LevelUp";
-import { explorerTxUrl, isOpenPayout, notEligibleText, openPayout, payoutStatusText, totalPaid } from "../src/lib/payout";
+import { explorerTxUrl, isOpenPayout, notEligibleText, openPayout, payoutRequestNote, payoutStatusText, totalPaid } from "../src/lib/payout";
 import type { ChallengeState, MarketView, PayoutView, Position } from "../src/lib/types";
 
 const ch = (o: Record<string, unknown> = {}): ChallengeState =>
@@ -187,6 +187,16 @@ describe("payout helpers", () => {
 
   it("links devnet transactions on the explorer", () => {
     expect(explorerTxUrl("abc")).toBe("https://explorer.solana.com/tx/abc?cluster=devnet");
+  });
+
+  it("links mainnet transactions without a cluster query", () => {
+    expect(explorerTxUrl("abc", "mainnet-beta")).toBe("https://explorer.solana.com/tx/abc");
+  });
+
+  it("says every payout is reviewed when auto-approve is off", () => {
+    expect(payoutRequestNote({ minLabel: "$20", autoApprove: false, autoMaxUsd: 0, reason: "" })).toMatch(/reviews every payout/);
+    expect(payoutRequestNote({ minLabel: "$20", autoApprove: false, autoMaxUsd: 0, reason: "" })).not.toMatch(/auto-approve limit/);
+    expect(payoutRequestNote({ minLabel: "$20", autoApprove: false, autoMaxUsd: 500, reason: "" })).toMatch(/above the auto-approve limit/);
   });
 
   it("labels each status in plain words and tells delayed from sending", () => {
