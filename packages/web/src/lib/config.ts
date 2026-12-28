@@ -18,6 +18,12 @@ export const POLL = { stateMs: 2000, marketMs: 1500, chartMs: 30_000 } as const;
  */
 export const PRIVY_APP_ID: string = ((import.meta.env.VITE_PRIVY_APP_ID as string | undefined) ?? "").trim();
 
+/**
+ * Local testing only: card purchases use the provider's test environment (test cards, no money, no USDC arrives). It works
+ * only in the dev server, so a production build can never take a test card.
+ */
+export const CARD_SANDBOX: boolean = import.meta.env.DEV && import.meta.env.VITE_CARD_SANDBOX === "1";
+
 /** Screenshots only: render the Privy sign-in UI without an app id (the buttons are inert). Never set in a deployment. */
 export const PRIVY_PREVIEW: boolean = import.meta.env.VITE_PRIVY_PREVIEW === "1";
 

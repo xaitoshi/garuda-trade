@@ -1,14 +1,17 @@
 /** MoonPay card minimum is $20. Challenge prices can be $5 after a discount, so card buys at least this much. */
 export const ONRAMP_MIN_USD = 20;
 
+/** Privy does not say whether the provider takes its fee out of this amount, so buy 5% more than the order needs. */
+export const CARD_FEE_MARGIN = 0.05;
+
 export function cardFundAmountUsd(orderUsd: number, minUsd = ONRAMP_MIN_USD): { amountUsd: number; raisedToMinimum: boolean } {
-  const need = Math.max(0, orderUsd);
-  if (need + 1e-9 >= minUsd) return { amountUsd: Math.round(need * 100) / 100, raisedToMinimum: false };
+  const need = Math.ceil(Math.max(0, orderUsd) * (1 + CARD_FEE_MARGIN) * 100 - 1e-6) / 100;
+  if (need + 1e-9 >= minUsd) return { amountUsd: need, raisedToMinimum: false };
   return { amountUsd: minUsd, raisedToMinimum: true };
 }
 
 export function cardFundNote(orderUsd: number, fundUsd: number, raised: boolean): string {
-  if (!raised) return `Buy $${fundUsd.toFixed(2)} USDC on Solana with your card. The USDC lands in your wallet, then checkout continues.`;
+  if (!raised) return `Buy $${fundUsd.toFixed(2)} USDC on Solana with your card. The small extra covers the card provider's fee, and anything left stays in your wallet. Checkout continues when the USDC arrives.`;
   return `Card purchases start at $${fundUsd.toFixed(2)}. This order is $${orderUsd.toFixed(2)}, so the extra USDC stays in your wallet.`;
 }
 

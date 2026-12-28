@@ -4,7 +4,7 @@ import { toSolanaWalletConnectors, useSignAndSendTransaction, useSignTransaction
 import { createDefaultRpcTransport, createSolanaRpc, createSolanaRpcFromTransport, createSolanaRpcSubscriptions } from "@solana/kit";
 import type { Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
-import { EARLY_RPC, RPC_PROXY_URL, SOLANA_RPC } from "./config";
+import { CARD_SANDBOX, EARLY_RPC, RPC_PROXY_URL, SOLANA_RPC } from "./config";
 import { createProxyFirstTransport } from "./rpcFetch";
 import { PrivyCtx, type PrivyState } from "./privyState";
 import { privyChain, privySignOnly, wireTransaction } from "./privyTx";
@@ -83,7 +83,7 @@ function Bridge({ children }: { children: ReactNode }) {
     async (address: string, amountUsd: string) => {
       const result = await depositFunds({
         destination: { asset: "usdc", chain: "solana:mainnet", wallet: address },
-        fiat: { source: { assets: ["usd"], defaultAsset: "usd" }, environment: "production", defaultAmount: amountUsd },
+        fiat: { source: { assets: ["usd"], defaultAsset: "usd" }, environment: CARD_SANDBOX ? "sandbox" : "production", defaultAmount: amountUsd },
       });
       return { status: result.status === "confirmed" ? ("confirmed" as const) : ("submitted" as const) };
     },

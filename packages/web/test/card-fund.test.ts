@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import { ONRAMP_MIN_USD, cardFundAmountUsd, cardFundNote, isFundingCancel, quoteExpired } from "../src/lib/cardFund";
 
 describe("card checkout helpers", () => {
-  it("raises a $5 order to the $20 onramp floor and leaves a $39 order alone", () => {
+  it("raises a $5 order to the $20 onramp floor and adds a fee margin to a $39 order", () => {
     expect(cardFundAmountUsd(5)).toEqual({ amountUsd: ONRAMP_MIN_USD, raisedToMinimum: true });
-    expect(cardFundAmountUsd(39)).toEqual({ amountUsd: 39, raisedToMinimum: false });
+    expect(cardFundAmountUsd(39)).toEqual({ amountUsd: 40.95, raisedToMinimum: false });
     expect(cardFundNote(5, 20, true)).toMatch(/start at \$20\.00/);
     expect(cardFundNote(5, 20, true)).toMatch(/stays in your wallet/);
   });

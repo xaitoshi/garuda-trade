@@ -8,6 +8,7 @@ import { CLAIM_STEP_TEXT, claimWithKnight, type ClaimStep } from "../lib/claimMi
 import { usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
+import { CARD_SANDBOX } from "../lib/config";
 import { cardFundAmountUsd, cardFundNote, isFundingCancel, quoteExpired, waitForUsdc } from "../lib/cardFund";
 import { assertCanFinishCheckout, isMainnet, mainnetConnection, readUsdcBalance, sponsorMode } from "../lib/pay";
 import { usePrivyState } from "../lib/privyState";
@@ -136,13 +137,16 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     setSel(t);
   }
 
-  async function pay() {
+  /** One path for USDC and card. `fund` runs between the quote and the payment, so both end in the same receipt and account. */
+  async function pay(fund?: FundStep) {
     if (!chosen || !elig) return;
     const knightName = name.trim().slice(0, 24) || undefined;
     try {
       const quoteBox: { current: PaymentInstructions | null } = { current: null };
+      const getQuote = () => api.quoteChallenge(chosen.id, knightName, undefined, quantity, discountCode?.code, usePts && (pts.view?.balance ?? 0) > 0);
       const order = await buy.run(async () => {
-        const q = await api.quoteChallenge(chosen.id, knightName, undefined, quantity, discountCode?.code, usePts && (pts.view?.balance ?? 0) > 0);
+        const first = await getQuote();
+        const q = fund ? await fund(first, getQuote) : first;
         quoteBox.current = q;
         return q;
       });
@@ -363,6 +367,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
               agree={agree}
               setAgree={setAgree}
               onPay={() => void (codeApplied ? claimWithCode() : pay())}
+              onPayCard={(fund) => pay(fund)}
               code={{
                 show: codeBox,
                 applied: codeBox ? appliedCode : null,
@@ -684,8 +689,11 @@ function CodeBox({ applied, tier, quantity, onApply, onRemove, busy, error, sign
   );
 }
 
-function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName, quantity, maxQuantity: maxQty, setQuantity, code, points }: {
-  chosen: TierSpec | undefined; name: string; setName: (s: string) => void; agree: boolean; setAgree: (b: boolean) => void; onPay: () => void;
+/** Puts the USDC in the wallet for this quote. Returns the quote to pay: the same one, or a fresh one if it expired. */
+type FundStep = (quote: PaymentInstructions, requote: () => Promise<PaymentInstructions>) => Promise<PaymentInstructions>;
+
+function PayPanel({ chosen, name, setName, agree, setAgree, onPay, onPayCard, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName, quantity, maxQuantity: maxQty, setQuantity, code, points }: {
+  chosen: TierSpec | undefined; name: string; setName: (s: string) => void; agree: boolean; setAgree: (b: boolean) => void; onPay: () => void; onPayCard: (fund: FundStep) => Promise<void>;
   buy: ReturnType<typeof usePurchase>; done: boolean; walletName?: string; address?: string; signedIn: boolean; chain: unknown; mainnet?: boolean;
   paid: PaidCheckout | null; tierName?: string; knightName: string; quantity: number; maxQuantity: number; setQuantity: (n: number) => void;
   code: CodeProps;
@@ -714,60 +722,56 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
   const privy = usePrivyState();
   const { connection } = useConnection();
   const feeCovered = sponsorMode({ signer: paySigner, sponsor: health?.checkoutFeeSponsor }) !== null;
-  // The card buys real USDC on mainnet, so it is never offered on a devnet checkout.
-  const showCard = Boolean(chosen) && !codeApplied && signedIn && privy.enabled && (Boolean(mainnet) || health?.chain === "stub");
+  // The card buys real USDC on mainnet, so it is never offered on a devnet checkout. Privy runs it, so it needs a Privy sign-in.
+  const showCard = Boolean(chosen) && !codeApplied && signedIn && privy.authenticated && (Boolean(mainnet) || health?.chain === "stub");
   const [cardBusy, setCardBusy] = useState(false);
   const [cardNote, setCardNote] = useState<string | null>(null);
-  const [cardErr, setCardErr] = useState<string | null>(null);
   const cardAbort = useRef<AbortController | null>(null);
 
   async function payWithCard() {
-    if (!chosen || !address) return;
-    setCardErr(null);
+    if (!address) return;
     setCardBusy(true);
     const ac = new AbortController();
     cardAbort.current = ac;
     try {
-      await buy.run(async () => {
-        const knightName = name.trim().slice(0, 24) || undefined;
-        let q = await api.quoteChallenge(chosen.id, knightName, undefined, quantity, discount?.code, points.on && points.balance > 0);
-        const stub = health?.chain === "stub";
-        if (!stub) {
-          const mint = new PublicKey(q.mint);
-          const owner = new PublicKey(address);
-          const conn = isMainnet(q) ? mainnetConnection() : connection;
-          const need = BigInt(q.amountBaseUnits);
-          let have: bigint;
+      await onPayCard(async (q, requote) => {
+        if (health?.chain === "stub") {
+          // Local test: open the real card window in test mode, then finish with the stub's simulated payment.
+          if (CARD_SANDBOX) {
+            const card = cardFundAmountUsd(q.amountUsd);
+            setCardNote("Test mode: use a test card. No money moves.");
+            await privy.fundWithCard(address, card.amountUsd.toFixed(2));
+          }
+          return q;
+        }
+        const mint = new PublicKey(q.mint);
+        const owner = new PublicKey(address);
+        const conn = isMainnet(q) ? mainnetConnection() : connection;
+        const need = BigInt(q.amountBaseUnits);
+        let have: bigint;
+        try {
+          have = await readUsdcBalance(conn, mint, owner);
+        } catch {
+          throw new Error("Could not check your USDC balance right now. Your card was not charged. Please try again.");
+        }
+        if (have < need) {
+          await assertCanFinishCheckout(conn, { signer: paySigner, sponsor: health?.checkoutFeeSponsor });
+          const card = cardFundAmountUsd(Number(need - have) / 10 ** q.decimals);
+          setCardNote(cardFundNote(q.amountUsd, card.amountUsd, card.raisedToMinimum));
           try {
-            have = await readUsdcBalance(conn, mint, owner);
-          } catch {
-            throw new Error("Could not check your USDC balance right now. Your card was not charged. Please try again.");
+            await privy.fundWithCard(address, card.amountUsd.toFixed(2));
+          } catch (e) {
+            if (isFundingCancel(e) || ac.signal.aborted) throw new Error("Card payment cancelled.");
+            throw e instanceof Error ? e : new Error("Card payment could not start.");
           }
-          if (have < need) {
-            await assertCanFinishCheckout(conn, { signer: paySigner, sponsor: health?.checkoutFeeSponsor });
-            const fund = cardFundAmountUsd(Number(need - have) / 10 ** q.decimals);
-            setCardNote(cardFundNote(q.amountUsd, fund.amountUsd, fund.raisedToMinimum));
-            try {
-              await privy.fundWithCard(address, fund.amountUsd.toFixed(2));
-            } catch (e) {
-              if (isFundingCancel(e) || ac.signal.aborted) throw new Error("Card payment cancelled.");
-              throw e instanceof Error ? e : new Error("Card payment could not start.");
-            }
-            setCardNote("Waiting for USDC to arrive in your wallet...");
-            have = await waitForUsdc(() => readUsdcBalance(conn, mint, owner), need, { signal: ac.signal });
-          }
-          if (quoteExpired(q.expiresAt)) {
-            setCardNote("The quote expired while the card payment settled. Getting a new quote...");
-            q = await api.quoteChallenge(chosen.id, knightName, undefined, quantity, discount?.code, points.on && points.balance > 0);
-          }
+          setCardNote("Waiting for USDC to arrive in your wallet...");
+          await waitForUsdc(() => readUsdcBalance(conn, mint, owner), need, { signal: ac.signal });
         }
         setCardNote(null);
-        return q;
+        return quoteExpired(q.expiresAt) ? requote() : q;
       });
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : "Card checkout failed.";
-      setCardErr(msg);
     } finally {
+      setCardNote(null);
       setCardBusy(false);
       cardAbort.current = null;
     }
@@ -847,7 +851,6 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
           {!codeApplied && !(done && paid?.code) && <PayNotes chain={chain} mainnet={mainnet} />}
           {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in to {codeApplied ? "claim" : "pay"}.</div>}
           {buy.error && !codeApplied && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{buy.error}</div>}
-          {cardErr && !codeApplied && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-card-error">{cardErr}</div>}
         </>
       )}
     </CheckoutTransition>
