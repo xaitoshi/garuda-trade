@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { onlyLastBarMoved } from "../src/components/Chart";
+import { onlyLastBarMoved } from "../src/lib/chartData";
 
 const bar = (time: number, close: number) => ({ time, open: 1, high: 2, low: 0.5, close, volume: 3 });
 

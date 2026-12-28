@@ -1,7 +1,7 @@
 import { warm } from "./lib/hooks";
 import { api } from "./lib/api";
 import { useSession } from "./lib/session";
-import { useMemo, type ReactNode, useEffect } from "react";
+import { Suspense, lazy, useMemo, type ReactNode, useEffect } from "react";
 import { ReferralCapture } from "./lib/ref";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react";
@@ -34,7 +34,6 @@ import { Settings } from "./pages/Settings";
 import { Wallet } from "./pages/Wallet";
 import { Terms } from "./pages/Terms";
 import { Invite } from "./pages/Invite";
-import { CalledIt } from "./pages/CalledIt";
 import { Early } from "./pages/Early";
 import { Sandbox } from "./pages/Sandbox";
 import { SandboxDocs } from "./pages/SandboxDocs";
@@ -49,7 +48,11 @@ import { JourneyTracker } from "./components/JourneyTracker";
 import { EmailPrompt } from "./components/EmailPrompt";
 import { SignInDialog } from "./components/SignInDialog";
 import { BackLink } from "./components/BackLink";
+import { PageSkeleton } from "./components/Skeleton";
 import { SectionNav } from "./components/SectionNav";
+
+// Its own chart library, needed on this page only.
+const CalledIt = lazy(async () => ({ default: (await import("./pages/CalledIt")).CalledIt }));
 
 function WalletRoot({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
@@ -145,7 +148,7 @@ function Shell() {
         <Route path="/wallet" element={<Wallet />} />
         <Route path="/terms" element={<Terms />} />
         <Route path="/invite" element={<Invite />} />
-        <Route path="/calledit" element={<CalledIt />} />
+        <Route path="/calledit" element={<Suspense fallback={<PageSkeleton kind="cards" />}><CalledIt /></Suspense>} />
         <Route path="/competition" element={<Competition />} />
         <Route path="/early" element={<Early />} />
         <Route path="/sandbox" element={<Sandbox />} />

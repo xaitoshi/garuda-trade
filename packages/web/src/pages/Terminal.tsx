@@ -25,6 +25,8 @@ import { LevelUpCelebration } from "../components/LevelUp";
 import { PriceChart, type ChartGuide, type ChartOrder, type ChartPosition, type PriceMark } from "../components/Chart";
 import { protectionOf } from "../components/ProtectPosition";
 import { closeNotice, reverseNotice } from "../lib/positionActions";
+import { ChartMenu } from "../components/ChartTools";
+import { paneCount, useChartTools } from "../lib/chartTools";
 import { ChartLoader } from "../components/ChartLoader";
 import { OrderTicket } from "../components/OrderTicket";
 import { MarketButton, MarketPicker } from "../components/MarketPicker";
@@ -264,6 +266,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   const echoesCandles = echoBars.length >= live.length ? echoBars : live;
 
   const pos = c.positions.find((p) => p.symbol === symbol);
+  const chartTools = useChartTools();
   const marks = useMemo<PriceMark[]>(() => {
     const out: PriceMark[] = [];
     if (pos) {
@@ -531,7 +534,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         </div>
       )}
       <div className={`t-grid${bookCollapsed && !mobile ? " book-collapsed" : ""}`} data-book={sideBook ? "open" : "closed"}>
-        <div className="panel cc" data-view={view}>
+        <div className="panel cc" data-view={view} style={{ ["--panes" as string]: paneCount(chartTools.indicators) }}>
           <div className="cc-strip">
             <div className="ch-h">
               <MarketFavorites symbol={symbol} markets={(rules?.markets ?? []).map((x) => x.symbol)} onPick={setSymbol} />
@@ -564,6 +567,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                   <div className="tf">
                     {CANDLE_TF.map((t) => <button key={t} className={`chip ${t === tf ? "on" : ""}`} onClick={() => setTf(t)}>{t}</button>)}
                   </div>
+                  <ChartMenu />
                   <div className="ohlc">
                     {last && <><span>O <b>{px(last.open, symbol)}</b></span><span>H <b>{px(last.high, symbol)}</b></span><span>L <b>{px(last.low, symbol)}</b></span><span>C <b>{px(last.close, symbol)}</b></span></>}
                   </div>

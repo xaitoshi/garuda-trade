@@ -123,3 +123,44 @@
 :root:root:root .ci-side-toggle button{position:relative}
 :root:root:root .ci-side-toggle button.on{background:none;box-shadow:none;color:#f4f4f5}
 :root:root:root .ci-side-toggle button.on::after{content:"";position:absolute;left:50%;bottom:5px;width:2px;height:2px;margin-left:-1px;border-radius:50%;background:var(--fire);box-shadow:-4px 0 var(--fire),4px 0 var(--fire)}
+
+/* chart tools */
+:root main .chart-shell{display:flex;flex:1;width:100%;height:100%;min-width:0;min-height:0}
+:root main .chart-shell .chart-wrap{flex:1;min-width:0;height:100%}
+:root main .chart-orders{bottom:auto}
+.ch-rail{flex:none;display:flex;flex-direction:column;gap:2px;width:38px;padding:4px 3px;box-sizing:border-box;border-right:1px solid #ffffff0d;overflow-y:auto;scrollbar-width:none}
+.ch-rail button,.ch-menu>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0;border:0;border-radius:6px;background:none;color:#a6a8b1;font:500 12px Inter,sans-serif;cursor:pointer}
+.ch-rail button{flex:none;width:32px}
+.ch-rail button:hover,.ch-menu>button:hover{color:#f4f4f5;background:#ffffff0f}
+.ch-rail button.on,.ch-menu>button.on{color:var(--fire)}
+.ch-rail button:disabled{opacity:.3;cursor:default;background:none}
+.ch-rail-del{margin-top:auto}
+.tool-on .chart-host{cursor:crosshair}
+.ch-menu{position:relative;flex:none;display:flex;gap:2px;padding-left:10px;border-left:1px solid #ffffff12}
+.ch-menu>button{height:28px;padding:0 6px}
+.ch-menu .ch-draw{display:none}
+.ch-pop{position:absolute;z-index:20;top:32px;left:0;width:220px;padding:6px;border:1px solid #ffffff17;border-radius:8px;background:#18191b;box-shadow:0 12px 32px #000a}
+.ch-pop label{display:flex;align-items:center;gap:10px;min-height:34px;padding:0 8px;border-radius:5px;color:#e4e5ea;font-size:13px;cursor:pointer}
+.ch-pop label:hover{background:#ffffff0d}
+.ch-pop input{width:16px;height:16px;margin:0;accent-color:var(--fire)}
+:root:root main.pg-terminal .ch-bar{overflow:visible;position:relative;z-index:6}
+@media(max-width:820px){
+  .ch-rail{display:none}
+  .chart-shell.drawing .ch-rail{display:flex}
+  .ch-menu{padding-left:4px;gap:0}
+  .ch-menu>button{width:32px;height:32px}
+  .ch-menu>button span{display:none}
+  .ch-menu .ch-draw{display:inline-flex}
+  .ch-pop{left:auto;right:-40px}
+  :root main .chart-host{touch-action:pan-y!important}
+  :root main .chart-host *{touch-action:pan-y!important}
+  :root main .tool-on .chart-host,:root main .tool-on .chart-host *{touch-action:none!important}
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .cc{height:calc(clamp(220px,36svh,300px) + 126px + var(--panes,0) * 76px)}
+}
+/* the library stops the page from scrolling on once a finger leaves the chart */
+:root main .chart-host,:root main .chart-host *{overscroll-behavior:auto!important}
+@media(max-width:820px){.ch-pop{max-height:216px;overflow-y:auto;overscroll-behavior:contain}}
+/* a notice lies over the chart and does not push it down */
+:root main.pg-terminal .cc-body{position:relative}
+:root main.pg-terminal :is(.chart-toast,.chart-err){position:absolute;z-index:8;top:38px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);margin:0;box-sizing:border-box;background:#1b1c1f;border:1px solid #ffffff1c;box-shadow:0 8px 24px #0009}
+@media(max-width:820px){:root main.pg-terminal :is(.chart-toast,.chart-err){top:78px}}

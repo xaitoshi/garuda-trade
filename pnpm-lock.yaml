@@ -234,6 +234,9 @@ importers:
       buffer:
         specifier: ^6.0.3
         version: 6.0.3
+      klinecharts:
+        specifier: 10.1.2
+        version: 10.1.2
       lightweight-charts:
         specifier: ^5.2.1
         version: 5.2.1
@@ -4502,6 +4505,9 @@ packages:
 
   keyvaluestorage-interface@1.0.0:
     resolution: {integrity: sha512-8t6Q3TclQ4uZynJY9IGr2+SsIGwK9JHcO6ootkHCGA0CrQCRy+VkouYNO2xicET6b9al7QKzpebNow+gkpCL8g==}
+
+  klinecharts@10.1.2:
+    resolution: {integrity: sha512-E2NqGzH9ncwPwspqEE/91hQLxO7q3O6P89wuZdgoAbAPyU2YjFkyaESG+yYBXUQqaIeYGs7Hjlzv6oS9B80/Mw==}
 
   ky@1.14.3:
     resolution: {integrity: sha512-9zy9lkjac+TR1c2tG+mkNSVlyOpInnWdSMiue4F+kq8TwJSgv6o8jhLRg8Ho6SnZ9wOYUq/yozts9qQCfk7bIw==}
@@ -12670,6 +12676,8 @@ snapshots:
       readable-stream: 3.6.2
 
   keyvaluestorage-interface@1.0.0: {}
+
+  klinecharts@10.1.2: {}
 
   ky@1.14.3: {}
 
