@@ -25,6 +25,10 @@ export function buildPaymentTx(q: PaymentInstructions, payer: PublicKey): Transa
 
 export const isMainnet = (q: { cluster: string }) => q.cluster.startsWith("mainnet");
 let mainnetConn: Connection | undefined;
+/** Tests replace the cached mainnet connection so checkout never talks to a live RPC. */
+export function replaceMainnetConnection(conn: Connection | undefined): void {
+  mainnetConn = conn;
+}
 /**
  * Browser connection for mainnet checkout. It goes through Garuda's own RPC proxy (POST /api/rpc); the public RPC
  * (EARLY_RPC) is only the fallback when the proxy fails. HTTP only: nothing here needs a websocket.
@@ -34,6 +38,23 @@ export const mainnetConnection = () =>
     commitment: "confirmed",
     fetch: createProxyFirstFetch({ proxyUrl: RPC_PROXY_URL, publicUrl: EARLY_RPC }),
   }));
+
+/** Solana charges 5,000 lamports per signature. Checkout has one signer: the buyer. */
+export const BASE_TX_FEE_LAMPORTS = 5000;
+
+export const notEnoughUsdcMessage = (amountUsd: number) => `Not enough USDC: this needs $${amountUsd.toFixed(2)} on Solana`;
+export const NOT_ENOUGH_SOL_MESSAGE = "Not enough SOL: this wallet needs a little SOL to pay the network fee.";
+
+const noUsdcAccountMessage = (payer: PublicKey, mint: string) =>
+  `Your wallet ${payer.toBase58()} has no Solana USDC yet. Send USDC (mint ${mint.slice(0, 6)}...) and a little SOL for fees to that address, then pay again.`;
+
+const isFundsError = (e: unknown) => e instanceof Error && (e.message.startsWith("Not enough") || e.message.startsWith("Your wallet"));
+
+/** JSON-RPC answered that the token account is not on chain. Timeouts and transport errors do not match. */
+export function isMissingTokenAccountError(e: unknown): boolean {
+  const msg = e instanceof Error ? e.message : String(e);
+  return /could not find account/i.test(msg);
+}
 
 export interface PayContext {
   /** The signed-in wallet: a Privy embedded wallet or a browser wallet. Both pay the same transferChecked. */
@@ -58,23 +79,12 @@ export async function payQuote(q: PaymentInstructions, ctx: PayContext, onStep?:
   const need = BigInt(q.amountBaseUnits);
   const main = isMainnet(q);
   const conn = main ? mainnetConnection() : ctx.connection;
-  try {
-    const bal = await withTimeout(conn.getTokenAccountBalance(from, "confirmed"), BALANCE_CHECK_TIMEOUT_MS);
-    if (BigInt(bal.value.amount) < need) throw new Error(`Not enough USDC: this needs $${q.amountUsd.toFixed(2)} on Solana`);
-  } catch (e) {
-    if (e instanceof Error && e.message.startsWith("Not enough")) throw e;
-    // A hung RPC must not block a buyer who may have the USDC. The wallet and the server still check.
-    if (e instanceof RpcTimeoutError) {
-      /* skipped, not fatal */
-    } else if (!main) {
-      // Mainnet: a busy RPC must not block a buyer who has the USDC. The wallet and the server still check.
-      throw new Error(`Your wallet ${payer.toBase58()} has no Solana USDC yet. Send USDC (mint ${q.mint.slice(0, 6)}...) and a little SOL for fees to that address, then pay again.`);
-    }
-  }
+  await assertUsdcForCheckout({ conn, from, need, q, payer, main });
   const tx = buildPaymentTx(q, payer);
   const { blockhash } = main ? await api.blockhash() : await conn.getLatestBlockhash("confirmed");
   tx.recentBlockhash = blockhash;
   tx.feePayer = payer;
+  await assertSolForFee(conn, payer, tx);
   onStep?.("wallet");
   const signature = await ctx.signer.send(tx, conn, q.cluster);
   onStep?.("confirming");
@@ -90,6 +100,64 @@ export const BROWSER_CONFIRM_TIMEOUT_MS = 5000;
 
 /** How long the pre-sign USDC balance check may take before it is skipped (non-fatal). */
 export const BALANCE_CHECK_TIMEOUT_MS = 8000;
+
+/**
+ * Stop before the wallet when USDC is confirmed missing or short. RPC trouble is not fatal on mainnet:
+ * a timeout, rate limit, or network error must not block a buyer who may have funds.
+ */
+async function assertUsdcForCheckout(o: {
+  conn: Connection;
+  from: PublicKey;
+  need: bigint;
+  q: PaymentInstructions;
+  payer: PublicKey;
+  main: boolean;
+}): Promise<void> {
+  const missing = () => (o.main ? new Error(notEnoughUsdcMessage(o.q.amountUsd)) : new Error(noUsdcAccountMessage(o.payer, o.q.mint)));
+  let accountConfirmedPresent = false;
+  if (o.main) {
+    try {
+      const info = await withTimeout(o.conn.getAccountInfo(o.from, "confirmed"), BALANCE_CHECK_TIMEOUT_MS);
+      if (info === null) throw missing();
+      accountConfirmedPresent = true;
+    } catch (e) {
+      if (isFundsError(e)) throw e;
+      // Could not confirm presence or absence. Fall through to the balance read.
+    }
+  }
+  try {
+    const bal = await withTimeout(o.conn.getTokenAccountBalance(o.from, "confirmed"), BALANCE_CHECK_TIMEOUT_MS);
+    if (BigInt(bal.value.amount) < o.need) throw new Error(notEnoughUsdcMessage(o.q.amountUsd));
+  } catch (e) {
+    if (isFundsError(e)) throw e;
+    // A hung RPC must not block a buyer who may have the USDC. The wallet and the server still check.
+    if (e instanceof RpcTimeoutError) return;
+    if (!o.main) throw missing();
+    // Mainnet: only a confirmed missing account stops checkout. A busy RPC still proceeds.
+    if (!accountConfirmedPresent && isMissingTokenAccountError(e)) throw missing();
+  }
+}
+
+/**
+ * Stop before the wallet when SOL is confirmed too low for the network fee. A failed balance or fee read is not fatal.
+ */
+async function assertSolForFee(conn: Connection, payer: PublicKey, tx: Transaction): Promise<void> {
+  let lamports: number;
+  try {
+    lamports = await withTimeout(conn.getBalance(payer, "confirmed"), BALANCE_CHECK_TIMEOUT_MS);
+  } catch (e) {
+    if (isFundsError(e)) throw e;
+    return;
+  }
+  let fee = BASE_TX_FEE_LAMPORTS;
+  try {
+    const quoted = await withTimeout(conn.getFeeForMessage(tx.compileMessage(), "confirmed"), BALANCE_CHECK_TIMEOUT_MS);
+    if (typeof quoted.value === "number") fee = quoted.value;
+  } catch {
+    /* base fee is enough to decide a confirmed shortfall */
+  }
+  if (lamports < fee) throw new Error(NOT_ENOUGH_SOL_MESSAGE);
+}
 
 export class RpcTimeoutError extends Error {
   constructor() {

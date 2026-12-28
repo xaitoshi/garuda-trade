@@ -1,6 +1,6 @@
 import { Keypair, Transaction, type Connection } from "@solana/web3.js";
-import { describe, expect, it, vi } from "vitest";
-import { BALANCE_CHECK_TIMEOUT_MS, BROWSER_CONFIRM_TIMEOUT_MS, buildPaymentTx, confirmPayment, payQuote, waitForSignature } from "../src/lib/pay";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { BALANCE_CHECK_TIMEOUT_MS, BROWSER_CONFIRM_TIMEOUT_MS, NOT_ENOUGH_SOL_MESSAGE, buildPaymentTx, confirmPayment, payQuote, replaceMainnetConnection, waitForSignature } from "../src/lib/pay";
 import { api } from "../src/lib/api";
 import { privyChain, wireTransaction } from "../src/lib/privyTx";
 import type { PaySigner } from "../src/lib/session";
@@ -196,6 +196,118 @@ describe("pre-sign balance check and signature polling", () => {
       const p = waitForSignature(conn, "sig", 5000, 1000);
       await vi.advanceTimersByTimeAsync(5010);
       await expect(p).resolves.toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("mainnet checkout stops before the wallet when funds are confirmed missing", () => {
+  const BH = "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k";
+  const mainnetQuote = (): PaymentInstructions => ({ ...quote(), cluster: "mainnet-beta" });
+  const presentAccount = { lamports: 2_039_280, owner: k(), data: Buffer.alloc(165), executable: false, rentEpoch: 0 };
+
+  const mainnetConn = (over: Record<string, unknown> = {}) =>
+    ({
+      getAccountInfo: vi.fn(async () => presentAccount),
+      getTokenAccountBalance: vi.fn(async () => ({ value: { amount: "30000000" } })),
+      getBalance: vi.fn(async () => 1_000_000),
+      getFeeForMessage: vi.fn(async () => ({ value: 5000 })),
+      getSignatureStatuses: vi.fn(async () => ({ value: [{ confirmationStatus: "confirmed", err: null }] })),
+      ...over,
+    }) as unknown as Connection;
+
+  afterEach(() => {
+    replaceMainnetConnection(undefined);
+    vi.restoreAllMocks();
+  });
+
+  const ready = (conn: Connection) => {
+    replaceMainnetConnection(conn);
+    vi.spyOn(api, "blockhash").mockResolvedValue({ blockhash: BH, lastValidBlockHeight: 100 });
+  };
+
+  it("pays when the USDC account holds enough and the wallet has SOL for the fee", async () => {
+    const conn = mainnetConn();
+    ready(conn);
+    const send = vi.fn(async () => "5".repeat(88));
+    const signer: PaySigner = { publicKey: k(), send };
+    await expect(payQuote(mainnetQuote(), { signer, connection: conn, stub: false })).resolves.toBe("5".repeat(88));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(conn.getAccountInfo).toHaveBeenCalled();
+    expect(conn.getBalance).toHaveBeenCalled();
+  });
+
+  it("stops with Not enough USDC when getAccountInfo confirms the USDC account is missing", async () => {
+    const conn = mainnetConn({ getAccountInfo: vi.fn(async () => null) });
+    ready(conn);
+    const send = vi.fn();
+    const signer: PaySigner = { publicKey: k(), send };
+    await expect(payQuote(mainnetQuote(), { signer, connection: conn, stub: false })).rejects.toThrow(/Not enough USDC: this needs \$25\.00 on Solana/);
+    expect(send).not.toHaveBeenCalled();
+    expect(conn.getTokenAccountBalance).not.toHaveBeenCalled();
+  });
+
+  it("stops with Not enough USDC when getTokenAccountBalance confirms the account is missing", async () => {
+    const conn = mainnetConn({
+      getAccountInfo: vi.fn(async () => {
+        throw new Error("failed to get info about account: 429 Too Many Requests");
+      }),
+      getTokenAccountBalance: vi.fn(async () => {
+        throw new Error("failed to get token account balance: Invalid param: could not find account");
+      }),
+    });
+    ready(conn);
+    const send = vi.fn();
+    const signer: PaySigner = { publicKey: k(), send };
+    await expect(payQuote(mainnetQuote(), { signer, connection: conn, stub: false })).rejects.toThrow(/Not enough USDC: this needs \$25\.00 on Solana/);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("stops with Not enough SOL when the confirmed balance cannot pay the network fee", async () => {
+    const conn = mainnetConn({ getBalance: vi.fn(async () => 1000) });
+    ready(conn);
+    const send = vi.fn();
+    const signer: PaySigner = { publicKey: k(), send };
+    await expect(payQuote(mainnetQuote(), { signer, connection: conn, stub: false })).rejects.toThrow(NOT_ENOUGH_SOL_MESSAGE);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("still opens the wallet when the USDC and SOL reads fail with RPC trouble", async () => {
+    const rpcDown = async () => {
+      throw new Error("failed to fetch: 429 Too Many Requests");
+    };
+    const conn = mainnetConn({
+      getAccountInfo: vi.fn(rpcDown),
+      getTokenAccountBalance: vi.fn(rpcDown),
+      getBalance: vi.fn(rpcDown),
+      getFeeForMessage: vi.fn(rpcDown),
+    });
+    ready(conn);
+    const send = vi.fn(async () => "5".repeat(88));
+    const signer: PaySigner = { publicKey: k(), send };
+    await expect(payQuote(mainnetQuote(), { signer, connection: conn, stub: false })).resolves.toBe("5".repeat(88));
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("still opens the wallet when the USDC account read times out", async () => {
+    vi.useFakeTimers();
+    try {
+      const conn = mainnetConn({
+        getAccountInfo: vi.fn(() => new Promise(() => undefined)),
+        getTokenAccountBalance: vi.fn(() => new Promise(() => undefined)),
+        getBalance: vi.fn(() => new Promise(() => undefined)),
+      });
+      ready(conn);
+      const send = vi.fn(async () => "5".repeat(88));
+      const signer: PaySigner = { publicKey: k(), send };
+      const p = payQuote(mainnetQuote(), { signer, connection: conn, stub: false });
+      await vi.advanceTimersByTimeAsync(BALANCE_CHECK_TIMEOUT_MS + 10);
+      await vi.advanceTimersByTimeAsync(BALANCE_CHECK_TIMEOUT_MS + 10);
+      await vi.advanceTimersByTimeAsync(BALANCE_CHECK_TIMEOUT_MS + 10);
+      await vi.advanceTimersByTimeAsync(BROWSER_CONFIRM_TIMEOUT_MS + 10);
+      await expect(p).resolves.toBe("5".repeat(88));
+      expect(send).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();
     }
