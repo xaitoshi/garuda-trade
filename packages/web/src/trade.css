@@ -1,0 +1,85 @@
+/*
+ * The trading page as a dense desk: edge to edge, 4px between blocks, everything about the market in one line, and the
+ * rest of the height for the chart. Loaded last: it decides sizes, the older files keep colours and behaviour.
+ */
+:root main.pg-terminal:not(.is-desk){max-width:none;padding:0 6px 6px;--book-col-w:232px;--trade-col-w:300px}
+:root main.pg-terminal:not(.is-desk) :is(.t-grid,.btm){gap:4px}
+:root main.pg-terminal:not(.is-desk) .btm{margin-top:4px}
+:root main.pg-terminal:not(.is-desk) :is(.panel,.term-hud){border-radius:6px}
+:root main.pg-terminal:not(.is-desk) .term-hud{margin-bottom:4px}
+@media(min-width:821px){:root main.pg-terminal:not(.is-desk) .term-hud{min-height:36px;height:36px}}
+
+/* market line */
+:root main.pg-terminal .ch-h{display:flex;align-items:center;gap:12px;height:44px;padding:0 8px;min-width:0}
+:root main.pg-terminal .ch-h .mkt-favs{order:0;flex:none;height:auto;padding:0;border:0;gap:8px}
+:root main.pg-terminal .ch-h .mkt-fav-star{font-size:17px}
+:root main.pg-terminal .ch-h .mkt-fav-list{gap:10px}
+:root main.pg-terminal .ch-h .mkt-btn{flex:none;height:36px;padding:0 6px 0 2px;gap:8px;border-radius:6px}
+:root main.pg-terminal .ch-h .mkt-btn .tok{width:24px!important;height:24px!important}
+:root main.pg-terminal .ch-h .mkt-btn .tok img{width:24px;height:24px}
+:root main.pg-terminal .ch-h .mkt-name{flex-direction:row;align-items:center;gap:6px;white-space:nowrap}
+:root main.pg-terminal .ch-h .px{flex:none;display:flex;flex-direction:row;align-items:baseline;gap:8px}
+:root main.pg-terminal .ch-h .px b{font:600 18px/1 Inter,sans-serif!important;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+:root main.pg-terminal .ch-h .mkt-stats{display:flex;flex:1 1 0;gap:18px;min-width:0;margin:0;padding:0 12px 0 14px;overflow:hidden;border-left:1px solid #ffffff12}
+:root main.pg-terminal .ch-h .mkt-stats dt{margin:0 0 3px;font-size:10px;line-height:1}
+:root main.pg-terminal .ch-h .mkt-stats dd{font-size:12px;line-height:1}
+:root main.pg-terminal .ch-ic{flex:none;display:flex;gap:4px;margin-left:auto}
+:root main.pg-terminal .ch-ic button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:6px;background:none;color:#8b8e98;cursor:pointer}
+:root main.pg-terminal .ch-ic button:hover{background:#ffffff0f}
+:root main.pg-terminal .ch-ic button.on{background:#ffffff12}
+:root main.pg-terminal .ch-ic button.on .ic-l{color:var(--fire)}
+
+/* time frames and the bar under the cursor share the next line */
+:root main.pg-terminal .ch-bar{flex:none;display:flex;align-items:center;gap:14px;height:32px;padding:0 8px;border-bottom:1px solid #ffffff09;min-width:0}
+:root main.pg-terminal .ch-bar .tf{display:flex;flex:none;gap:2px;margin:0;padding:0}
+:root main.pg-terminal .ch-bar .tf .chip{height:28px;padding:0 9px 3px;font-size:12px}
+:root main.pg-terminal .ch-bar .ohlc{display:flex;flex-wrap:nowrap;gap:12px;min-width:0;min-height:0;padding:0;overflow:hidden;white-space:nowrap;font-size:11px;font-variant-numeric:tabular-nums}
+.ohlc b{font-weight:500;color:#c9cbd2}
+:root main.pg-terminal:not(.is-desk) .cc .chart{padding:0 2px 2px}
+
+/* Echoes covers the chart it belongs to and moves nothing */
+:root main.pg-terminal .cc{position:relative}
+.echoes{border:0}
+.echoes-hd{padding:8px 10px 6px}
+
+@media(min-width:821px){
+  /* what is left after the market lines goes to the chart; the positions stay in view under it */
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .t-grid{height:calc(100dvh - 270px);min-height:526px}
+  :root main.pg-terminal:not(.is-desk) .top{min-height:48px}
+  :root main.pg-terminal .tb{gap:18px;padding:0 12px}
+  :root main.pg-terminal .tb button{padding:9px 0 10px;font-size:13px}
+  :root main.pg-terminal:not(.is-desk) [data-testid=positions-panel] :is(th,td){padding:7px 12px;font-size:12.5px}
+  /* order form */
+  :root main.pg-terminal .tk .tk-b{padding:8px 10px;gap:8px}
+  :root main.pg-terminal .tk .tabs2 button{padding:4px 0 9px}
+  :root main.pg-terminal .tk .inp{min-height:40px;height:40px}
+  :root main.pg-terminal .tk .tk-submit{min-height:42px}
+  :root main.pg-terminal .tk :is(.tk-row,.est>div){font-size:12.5px;padding-top:3px;padding-bottom:3px}
+  /* order book */
+  :root main.pg-terminal .bookp .bk-tabs{padding:0 10px;gap:16px}
+  :root main.pg-terminal .bookp .bk-tabs button:not(.bk-hide){padding:9px 0 10px;font-size:12.5px;white-space:nowrap}
+  :root main.pg-terminal .bookp .bk-hide{display:none} /* the icon above the chart does this */
+  :root main.pg-terminal .bookp .bk-row{height:21px;min-height:0;padding-top:0;padding-bottom:0;align-items:center}
+  :root main.pg-terminal .bookp .bk-mid{padding-top:6px;padding-bottom:6px}
+  :root main.pg-terminal .tk .tk-head{gap:2px}
+  .echoes-window{height:76px}.echoes-plot{min-height:96px}.echoes-scrub{flex:none;height:30px}.echoes-leaders{flex:none}
+  .echoes-leader-track{height:22px}.echoes-body{gap:6px;padding:6px 10px 8px;overflow-y:auto}.echoes-headline{font-size:18px}
+  :root main.pg-terminal .bookp :is(.bk-hd,.bk-row,.bk-tr){padding-left:10px;padding-right:10px}
+}
+@media(max-width:820px){
+  :root main.pg-terminal:not(.is-desk){padding:0 6px 6px}
+  :root main.pg-terminal:not(.is-desk):not(.echoes-open) .cc{height:calc(clamp(220px,36svh,300px) + 126px)}
+  :root main.pg-terminal .ch-h{gap:8px;padding:0 6px}
+  :root main.pg-terminal .ch-h .mkt-fav-list{display:none}
+  :root main.pg-terminal .ch-h .mkt-stats{gap:12px;padding:0 0 0 10px;overflow-x:auto}
+  :root main.pg-terminal .ch-h .mkt-stats>div:nth-child(1){display:none}
+  :root main.pg-terminal .ch-h .mkt-btn svg{display:none}
+  :root main.pg-terminal .ch-ic button{width:40px;height:40px}
+  :root main.pg-terminal .cc-tabs button{padding:9px 0 11px}
+  :root main.pg-terminal .ch-bar{gap:8px;padding:0 6px}
+  :root main.pg-terminal .ch-bar .tf .chip{padding:0 8px 3px}
+  :root main.pg-terminal .ch-bar .ohlc{gap:7px;font-size:10px}
+  .echoes{position:fixed;inset:0;z-index:640;border-radius:0}
+}
+/* no room beside the price on a phone: bid and ask are in the order book there */
+@media(max-width:480px){:root main.pg-terminal:not(.is-desk) .ch-h .mkt-stats{display:none}}

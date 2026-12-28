@@ -4,6 +4,7 @@ import { api, ApiError, errorText, isTransient } from "../lib/api";
 import { fundedTerminalUrl } from "../lib/desk";
 import { useTerminalHost } from "../lib/terminalHost";
 import { POLL } from "../lib/config";
+import { Icon } from "../components/Icon";
 import { useMedia, useNow, usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { chartBracket } from "../lib/bracketPnl";
@@ -491,7 +492,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   }, [k.name]);
 
   return (
-    <main className={`${desk ? "pg-terminal is-desk" : "pg-terminal"}${echoesOpen ? " echoes-open" : ""}${!desk && !phone && statsExpanded ? " stats-open" : ""}`} data-testid={desk ? "desk" : "terminal"}>
+    <main className={`${desk ? "pg-terminal is-desk" : "pg-terminal"}${!desk && !phone && statsExpanded ? " stats-open" : ""}`} data-testid={desk ? "desk" : "terminal"}>
       {c.lifecycle !== "active" && (
         <div className="banner" data-testid="dormant-banner">
           <span>
@@ -532,45 +533,18 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
       <div className={`t-grid${bookCollapsed && !mobile ? " book-collapsed" : ""}`} data-book={sideBook ? "open" : "closed"}>
         <div className="panel cc" data-view={view}>
           <div className="cc-strip">
-            <MarketFavorites symbol={symbol} markets={(rules?.markets ?? []).map((x) => x.symbol)} onPick={setSymbol} />
-            <div className="ph">
-              <div className="ph-l">
-                <MarketButton symbol={symbol} maxLeverage={m?.maxLeverage ?? rules?.markets.find((x) => x.symbol === symbol)?.maxLeverage} onOpen={() => setPicking(true)} />
-                {picking && <MarketPicker markets={rules?.markets ?? []} current={symbol} onPick={setSymbol} onClose={() => setPicking(false)} />}
-                <div className="px">
-                  <b data-testid="mark">{m ? px(m.mark, symbol) : "..."}</b>
-                  {chg !== undefined && <span className={`${chg >= 0 ? "up" : "dn"} mono`} style={{ fontSize: 12 }} title="Change over the bars on the chart">{pctSigned(chg, 2)}</span>}
-                </div>
-                <MarketStats m={m} />
+            <div className="ch-h">
+              <MarketFavorites symbol={symbol} markets={(rules?.markets ?? []).map((x) => x.symbol)} onPick={setSymbol} />
+              <MarketButton symbol={symbol} maxLeverage={m?.maxLeverage ?? rules?.markets.find((x) => x.symbol === symbol)?.maxLeverage} onOpen={() => setPicking(true)} />
+              {picking && <MarketPicker markets={rules?.markets ?? []} current={symbol} onPick={setSymbol} onClose={() => setPicking(false)} />}
+              <div className="px">
+                <b data-testid="mark">{m ? px(m.mark, symbol) : "..."}</b>
+                {chg !== undefined && <span className={`${chg >= 0 ? "up" : "dn"} mono`} style={{ fontSize: 12 }} title="Change over the bars on the chart">{pctSigned(chg, 2)}</span>}
               </div>
-              <div className="tf tf-d">
-                {CANDLE_TF.map((t) => (
-                  <button key={t} className={`chip ${t === tf ? "on" : ""}`} onClick={() => setTf(t)}>
-                    {t}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className={`echoes-tog${echoesOpen ? " on" : ""}`}
-                  aria-pressed={echoesOpen}
-                  data-testid="echoes-toggle"
-                  onClick={() => setEchoesOpen((v) => !v)}
-                >
-                  Echoes
-                </button>
-                {!mobile && bookCollapsed && (
-                  <button
-                    type="button"
-                    className="book-tog"
-                    aria-pressed={false}
-                    aria-label="Expand order book"
-                    title="Expand order book"
-                    data-testid="book-expand"
-                    onClick={() => setBookHidden(false)}
-                  >
-                    Book
-                  </button>
-                )}
+              <MarketStats m={m} />
+              <div className="ch-ic">
+                <button type="button" className={echoesOpen ? "on" : ""} aria-pressed={echoesOpen} aria-label="Echoes" title="Echoes: find similar moments in the past" data-testid="echoes-toggle" onClick={() => setEchoesOpen((v) => !v)}><Icon name="echoes" /></button>
+                {!mobile && <button type="button" className={bookCollapsed ? "" : "on"} aria-pressed={!bookCollapsed} aria-label="Order book" title={bookCollapsed ? "Show the order book" : "Hide the order book"} data-testid={bookCollapsed ? "book-expand" : "book-toggle"} onClick={() => setBookHidden(!bookCollapsed)}><Icon name="book" /></button>}
               </div>
             </div>
           </div>
@@ -586,31 +560,13 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
               <BookPanel m={m} symbol={symbol} view={bookView} onView={setBookView} onPrice={pickPrice} />
             ) : (
               <>
-                <div className="tf tf-m">
-                {CANDLE_TF.map((t) => (
-                  <button key={t} className={`chip ${t === tf ? "on" : ""}`} onClick={() => setTf(t)}>
-                    {t}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  className={`echoes-tog${echoesOpen ? " on" : ""}`}
-                  aria-pressed={echoesOpen}
-                  data-testid="echoes-toggle-m"
-                  onClick={() => setEchoesOpen((v) => !v)}
-                >
-                  Echoes
-                </button>
-              </div>
-                <div className="ohlc">
-                  {last && (
-                    <>
-                      <span>O {px(last.open, symbol)}</span>
-                      <span>H {px(last.high, symbol)}</span>
-                      <span>L {px(last.low, symbol)}</span>
-                      <span>C {px(last.close, symbol)}</span>
-                    </>
-                  )}
+                <div className="ch-bar">
+                  <div className="tf">
+                    {CANDLE_TF.map((t) => <button key={t} className={`chip ${t === tf ? "on" : ""}`} onClick={() => setTf(t)}>{t}</button>)}
+                  </div>
+                  <div className="ohlc">
+                    {last && <><span>O <b>{px(last.open, symbol)}</b></span><span>H <b>{px(last.high, symbol)}</b></span><span>L <b>{px(last.low, symbol)}</b></span><span>C <b>{px(last.close, symbol)}</b></span></>}
+                  </div>
                 </div>
                 {toast && <div className={`chart-toast${toast.ok ? " ok" : ""}`} role="status" data-testid="chart-toast">{toast.text}</div>}
                 {orderErr && !toast && <div className="chart-err" role="alert">{orderErr}</div>}

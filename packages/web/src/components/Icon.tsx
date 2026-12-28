@@ -24,6 +24,8 @@ const PATH = {
   sun: "M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4",
   shield: "M12 3 5 6v6c0 4.4 3 7.7 7 9 4-1.3 7-4.6 7-9V6ZM12 8.5v4M12 15.5h.01",
   split: "M12 3.5v8.5h8.5A8.5 8.5 0 1 1 12 3.5ZM15.5 4.2a8.5 8.5 0 0 1 4.3 4.3h-4.3Z",
+  echoes: "M4 12h2.5M9 7.5v9M12.5 4.5v15M16 8.5v7M19.5 11v2",
+  book: "M4 6h9M4 10h6M4 14h12M4 18h8M19 5v14",
   clock: "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17ZM12 7.5V12l3 2",
 } as const;
 export type IconName = keyof typeof PATH;

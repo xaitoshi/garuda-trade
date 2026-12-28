@@ -66,10 +66,19 @@ function PayoutsView() {
   const canRequest = Boolean(funded && q?.eligible && !live && !busy && !payoutsOff);
   const st = live ? payoutStatusText(live) : undefined;
 
-  if (!pending && !histPending && list.data && !funded && all.length === 0) {
+  // Until it is known which of the two pages this is, only the heading and an empty card in their final place.
+  if (pending || histPending) {
+    return (
+      <main className="pg-payouts" data-testid="payouts-loading" aria-busy="true">
+        <h1 className="pt">My payouts</h1>
+        <section className="panel set pay-how pay-wait" />
+      </main>
+    );
+  }
+  if (list.data && !funded && all.length === 0) {
     const challenge = list.data.find((c) => c.status === "active" && !c.demo);
     return (
-      <main className="pg-narrow" data-testid="payouts">
+      <main className="pg-payouts" data-testid="payouts">
         <h1 className="pt">My payouts</h1>
         <section className="panel set pay-how">
           <h2>How you get paid</h2>

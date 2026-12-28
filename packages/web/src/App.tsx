@@ -1,4 +1,7 @@
-import { useMemo, type ReactNode } from "react";
+import { warm } from "./lib/hooks";
+import { api } from "./lib/api";
+import { useSession } from "./lib/session";
+import { useMemo, type ReactNode, useEffect } from "react";
 import { ReferralCapture } from "./lib/ref";
 import { Navigate, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { ConnectionProvider, WalletProvider } from "@solana/wallet-adapter-react";
@@ -88,6 +91,22 @@ function Shell() {
   // Garuda Social has its own bottom bar, so the app's mobile nav and footer stay off there.
   const socialPage = pathname === "/social" || pathname.startsWith("/social/");
   useRevealAll();
+  // The pages people open next, loaded quietly: their own accounts right after sign-in, the public ones when idle.
+  const { signedIn, wallet } = useSession();
+  useEffect(() => {
+    if (!signedIn || mini) return;
+    warm("challenges", () => api.challenges());
+    warm("payouts", () => api.payouts());
+  }, [signedIn, wallet, mini]);
+  useEffect(() => {
+    if (landing || mini || bare) return;
+    const t = window.setTimeout(() => {
+      warm("verify", () => api.transparency());
+      warm("stats", () => api.stats());
+      warm("leaderboard", async () => (await api.leaderboard()).rows);
+    }, 1500);
+    return () => window.clearTimeout(t);
+  }, [landing, mini, bare, wallet]);
   return (
     <>
       <PageviewTracker />

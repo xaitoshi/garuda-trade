@@ -13,7 +13,17 @@ const FIRST_RETRY_MS = 5_000;
 
 /** Last answers by name, so a page opened again shows them at once instead of a placeholder. Belongs to one signed-in wallet. */
 const memory = new Map<string, unknown>();
-export const forgetPolls = () => memory.clear();
+let owner = 0;
+export const forgetPolls = () => {
+  owner++;
+  memory.clear();
+};
+/** Loads an answer before its page is opened, so the page draws once. A failure is silent: the page asks again itself. */
+export function warm(name: string, fn: () => Promise<unknown>): void {
+  if (memory.has(name)) return;
+  const mine = owner;
+  void fn().then((v) => { if (mine === owner && !memory.has(name)) memory.set(name, v); }, () => undefined);
+}
 
 /** Run `fn` now and every `ms`; pauses while the tab is hidden. `key` restarts it. `remember` names the answer in `memory`. */
 export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabled = true, remember?: string): Polled<T> {

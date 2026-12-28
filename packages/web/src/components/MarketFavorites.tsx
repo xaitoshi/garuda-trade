@@ -19,12 +19,11 @@ export function MarketFavorites({ symbol, markets, onPick }: { symbol: string; m
   const list = favs.filter((f) => markets.length === 0 || markets.includes(f));
   return (
     <div className="mkt-favs">
-      <button type="button" className="mkt-fav-star" aria-pressed={on} aria-label={on ? "Remove from favorites" : "Add to favorites"} onClick={toggle}>{on ? "★" : "☆"}</button>
+      <button type="button" className="mkt-fav-star" aria-pressed={on} title={on ? "Remove from favorites" : "Pin this market"} aria-label={on ? "Remove from favorites" : "Add to favorites"} onClick={toggle}>{on ? "★" : "☆"}</button>
       <div className="mkt-fav-list">
-        {list.map((f) => (
-          <button type="button" key={f} aria-pressed={f === symbol} onClick={() => onPick(f)}>{f}<span>-PERP</span></button>
+        {list.filter((f) => f !== symbol).slice(0, 4).map((f) => (
+          <button type="button" key={f} aria-pressed={f === symbol} onClick={() => onPick(f)}>{f}</button>
         ))}
-        {!list.length && <span className="mkt-fav-hint">Star a market to pin it here</span>}
       </div>
     </div>
   );
