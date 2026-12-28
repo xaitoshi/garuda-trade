@@ -1,6 +1,7 @@
 // Data layer of the Garuda admin bot: config, the admin API (aggregates the API already computes) and read-only SQL
 // (revenue, outcomes, payouts and the event streams behind the alerts). Every reader returns null on failure so one
 // missing table or a down API blanks one block instead of killing a report.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import pg from "pg";
 
@@ -123,6 +124,20 @@ export async function readActiveTraders(db, sinceMs) {
 		[sinceMs],
 	);
 	return rows && rows.map((r) => ({ tier: r.tier, stage: r.stage, accounts: num(r.n), volumeUsd: num(r.vol), feesUsd: num(r.fees) }));
+}
+
+/** Every fill ever, summed per account. */
+export async function readFillStats(db) {
+	const rows = await db.q("SELECT challenge_id, COUNT(*) AS n, SUM(notional) AS vol, SUM(fee) AS fees, SUM(realized_pnl) AS pnl, COUNT(*) FILTER (WHERE closed_size > 0) AS closes, COUNT(*) FILTER (WHERE closed_size > 0 AND realized_pnl > 0) AS wins, MAX(ts) AS last FROM fills GROUP BY challenge_id");
+	return rows && rows.map((r) => ({ challengeId: r.challenge_id, fills: num(r.n), volumeUsd: num(r.vol), feesUsd: num(r.fees), realizedUsd: num(r.pnl), closes: num(r.closes), wins: num(r.wins), lastAt: num(r.last) }));
+}
+
+/** Newest first. `sinceMs` is for the watcher, 0 for a trader's history. */
+export async function readFills(db, challengeIds, sinceMs, limit) {
+	if (!challengeIds.length) return [];
+	const rows = await db.q("SELECT challenge_id, seq, symbol, side, price, size, notional, fee, realized_pnl, closed_size, closed_direction, position_after, forced, ts FROM fills WHERE challenge_id = ANY($1) AND ts >= $2 ORDER BY ts DESC, seq DESC LIMIT $3", [challengeIds, sinceMs, limit]);
+	return rows && rows.map((r) => ({ challengeId: r.challenge_id, seq: r.seq, symbol: r.symbol, side: r.side, price: num(r.price), size: num(r.size), notional: num(r.notional), fee: num(r.fee),
+		realizedPnl: num(r.realized_pnl), closedSize: num(r.closed_size), closedDirection: r.closed_direction, positionAfter: num(r.position_after), forced: r.forced, ts: num(r.ts) }));
 }
 
 // ------------------------------------------------------------------ pure aggregation (tested in test/summary.test.js)
@@ -279,6 +294,51 @@ export function breakdowns({ orders, challenges, risk }, { tz }) {
 	}
 	for (const e of risk || []) { const c = byId.get(e.challengeId); if (e.type === "daily_lock" && c && out.tiers[c.tier]) out.tiers[c.tier].locks++; }
 	return out;
+}
+
+/** A trader is a wallet. This short id is what commands and dashboard links carry, so a wallet never has to be pasted. */
+export const traderId = (wallet) => crypto.createHash("sha256").update(String(wallet)).digest("hex").slice(0, 8);
+
+/** One row per wallet that has signed in, bought or opened an account. Demo trading is counted apart: it is not money. */
+export function buildTraders({ challenges, orders, payouts, wallets }, fillStats) {
+	const by = new Map();
+	const at = (wallet) => {
+		if (!wallet) return null;
+		if (!by.has(wallet)) by.set(wallet, { id: traderId(wallet), wallet, names: [], accounts: 0, live: 0, funded: 0, failed: 0, passed: 0, demos: 0, orders: 0, spentUsd: 0, paidOutUsd: 0, trades: 0, closes: 0, wins: 0, volumeUsd: 0, realizedUsd: 0, demoTrades: 0, lastTradeAt: null, firstSeen: null, lastSeen: null });
+		return by.get(wallet);
+	};
+	const fills = new Map((fillStats || []).map((f) => [f.challengeId, f]));
+	for (const w of wallets || []) { const t = at(w.wallet); if (t) { t.firstSeen = w.firstSeen; t.lastSeen = w.lastSeen; } }
+	for (const c of challenges || []) {
+		const t = at(c.wallet);
+		if (!t) continue;
+		const demo = c.tier === "demo", f = fills.get(c.id);
+		if (f && f.lastAt > (t.lastTradeAt || 0)) t.lastTradeAt = f.lastAt;
+		if (demo) { t.demos++; if (f) t.demoTrades += f.fills; continue; }
+		t.accounts++;
+		if (c.knight && !t.names.includes(c.knight)) t.names.push(c.knight);
+		if (c.status === "active" && c.lifecycle === "active") t.live++;
+		if (c.stage === "funded") t.funded++;
+		if (c.status === "wounded") t.failed++;
+		if (c.status === "passed" && c.stage === "evaluation") t.passed++;
+		if (f) { t.trades += f.fills; t.closes += f.closes; t.wins += f.wins; t.volumeUsd += f.volumeUsd; t.realizedUsd += f.realizedUsd; }
+	}
+	for (const o of orders || []) { const t = REVENUE_STATUSES.has(o.status) && at(o.wallet); if (t) { t.orders++; t.spentUsd += o.amountUsd; } }
+	for (const p of payouts || []) { const t = p.status === "paid" && at(p.wallet); if (t) t.paidOutUsd += p.amountUsd; }
+	return [...by.values()].map((t) => ({ ...t, winRate: t.closes ? t.wins / t.closes : null }));
+}
+
+export const TRADER_SORTS = {
+	active: (t) => t.lastTradeAt || 0, volume: (t) => t.volumeUsd, pnl: (t) => t.realizedUsd, spent: (t) => t.spentUsd, newest: (t) => t.firstSeen || 0,
+};
+export const sortTraders = (rows, key) => { const f = TRADER_SORTS[key] || TRADER_SORTS.active; return [...rows].sort((a, b) => f(b) - f(a) || (b.lastSeen || 0) - (a.lastSeen || 0)); };
+
+/** By id, by any part of the wallet, or by a knight's name. */
+export function findTraders(rows, text) {
+	const q = String(text || "").trim().toLowerCase();
+	if (!q) return [];
+	const exact = rows.filter((t) => t.id === q);
+	return exact.length ? exact : rows.filter((t) => t.wallet.toLowerCase().includes(q) || t.names.some((n) => n.toLowerCase().includes(q)));
 }
 
 export const shortWallet = (w) => (!w ? "—" : w.length < 10 ? "••••" : `${w.slice(0, 4)}…${w.slice(-4)}`);

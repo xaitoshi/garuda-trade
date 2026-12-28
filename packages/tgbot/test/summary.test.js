@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { windowStats, liveStats, dailySeries, originOf, shortWallet } from "../src/data.js";
+import { windowStats, liveStats, dailySeries, originOf, shortWallet, buildTraders, sortTraders, findTraders, traderId } from "../src/data.js";
 
 process.argv[1] = "vitest"; // bot.js runs its main block only when it is the entry script
 const { verifyInitData } = await import("../src/bot.js");
@@ -94,5 +94,36 @@ describe("verifyInitData", () => {
 		expect(verifyInitData(good, "999:OTHER", nowSec)).toBeNull();
 		expect(verifyInitData(sign({ auth_date: String(nowSec - 90_000), user: "{}" }), token, nowSec)).toBeNull();
 		expect(verifyInitData("", token, nowSec)).toBeNull();
+	});
+});
+
+describe("traders", () => {
+	const challenges = [
+		{ ...ch("a", "knight"), wallet: "WalletOne11", knight: "Sir Lag" },
+		{ ...ch("b", "squire", { status: "wounded" }), wallet: "WalletOne11", knight: "Sir Lag" },
+		{ ...ch("c", "demo"), wallet: "WalletTwo22" },
+	];
+	const orders = [{ status: "fulfilled", wallet: "WalletOne11", amountUsd: 79 }, { status: "expired", wallet: "WalletOne11", amountUsd: 39 }];
+	const payouts = [{ status: "paid", wallet: "WalletOne11", amountUsd: 40 }, { status: "failed", wallet: "WalletOne11", amountUsd: 90 }];
+	const stats = [
+		{ challengeId: "a", fills: 4, volumeUsd: 1000, realizedUsd: 30, closes: 2, wins: 1, lastAt: 50 },
+		{ challengeId: "b", fills: 2, volumeUsd: 500, realizedUsd: -80, closes: 2, wins: 1, lastAt: 40 },
+		{ challengeId: "c", fills: 9, volumeUsd: 9000, realizedUsd: 700, closes: 5, wins: 5, lastAt: 90 },
+	];
+	const rows = buildTraders({ challenges, orders, payouts, wallets: [{ wallet: "WalletThree", firstSeen: 1, lastSeen: 2 }] }, stats);
+	it("adds up one wallet's accounts, and counts only money that moved", () => {
+		const t = rows.find((r) => r.wallet === "WalletOne11");
+		expect(t).toMatchObject({ accounts: 2, live: 1, failed: 1, trades: 6, volumeUsd: 1500, realizedUsd: -50, winRate: 0.5, spentUsd: 79, paidOutUsd: 40, lastTradeAt: 50, names: ["Sir Lag"] });
+	});
+	it("keeps demo trading out of volume and PnL", () => {
+		expect(rows.find((r) => r.wallet === "WalletTwo22")).toMatchObject({ accounts: 0, demos: 1, trades: 0, volumeUsd: 0, realizedUsd: 0, demoTrades: 9, winRate: null });
+	});
+	it("lists a wallet that only signed in, and finds people by name, wallet part or id", () => {
+		expect(rows).toHaveLength(3);
+		expect(findTraders(rows, "sir l").map((r) => r.wallet)).toEqual(["WalletOne11"]);
+		expect(findTraders(rows, "two2").map((r) => r.wallet)).toEqual(["WalletTwo22"]);
+		expect(findTraders(rows, traderId("WalletThree")).map((r) => r.wallet)).toEqual(["WalletThree"]);
+		expect(findTraders(rows, "")).toEqual([]);
+		expect(sortTraders(rows, "active")[0].wallet).toBe("WalletTwo22");
 	});
 });

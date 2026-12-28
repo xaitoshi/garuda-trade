@@ -52,3 +52,11 @@ node src/bot.js --now stats week     # друкує замість відпра�
 node src/bot.js --json day           # JSON для дашборда
 pnpm vitest run packages/tgbot       # тести агрегацій і перевірки initData
 ```
+
+## Traders
+
+A trader is a wallet. `/traders` lists everyone, `/t <name or part of the wallet>` shows one person (live accounts,
+positions, open orders, last trades, money), `/positions` shows every open position on paid accounts, and `/watch_<id>`
+sends a message on each trade of that person (`/unwatch_<id>` stops it). The dashboard has the same under Traders, with up
+to 300 trades per person. Telegram messages carry a shortened wallet; the full address is only on the trader's page in the
+dashboard, behind the Telegram sign-in. Demo trading is counted apart from paid volume and PnL.

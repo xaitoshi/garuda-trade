@@ -4,6 +4,7 @@
 //           (awaiting approval / paid / failed), wallet milestones, waitlist joins, API down, market feed stale
 //   commands: /stats [day|week|month|all] /today /week /month /all /money /funnel /accounts /risk /payouts /health
 //             /refs /a <account id> /dash /mute /unmute /help
+//             /traders /t <id, wallet or name> /positions, and /watch_<id> for a message on every trade of one person
 // Config (env or packages/tgbot/.env, then the repo .env for DATABASE_URL / GARUDA_ADMIN_TOKEN / PORT):
 //   TG_BOT_TOKEN, START_CODE (subscribe with /start <code>), ALLOW (chat ids that may /start without the code),
 //   API_URL (default http://127.0.0.1:$PORT), DASH_PORT (8798), DASH_URL (https://garuda.markets/tgdash/), TZ_NAME (Europe/Kyiv),
@@ -16,7 +17,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
 	DAY, PERIODS, PERIOD_LABEL, loadEnvFiles, makeApi, makeDb, readOrders, readChallenges, readRiskEvents, readPayouts, readWallets, readClaims,
-	readWaitlist, readActiveTraders, windowStats, liveStats, dailySeries, breakdowns, originOf, shortWallet, OPEN_PAYOUTS, REVENUE_STATUSES,
+	readWaitlist, readActiveTraders, readFillStats, readFills, buildTraders, sortTraders, findTraders, traderId, windowStats, liveStats, dailySeries, breakdowns, originOf, shortWallet, OPEN_PAYOUTS, REVENUE_STATUSES,
 } from "./data.js";
 
 const DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -38,7 +39,7 @@ const MILES = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000,
 
 // ------------------------------------------------------------------ state
 const stateFile = path.join(DIR, "state.json");
-let state = { subs: [], muted: [], offset: 0, cursor: 0, seen: {}, feed: [], walletMile: 0, health: { down: 0, alerted: false, stale: {} }, lastDigest: "" };
+let state = { subs: [], muted: [], offset: 0, cursor: 0, seen: {}, watch: {}, fillCursor: 0, feed: [], walletMile: 0, health: { down: 0, alerted: false, stale: {} }, lastDigest: "" };
 try { state = Object.assign(state, JSON.parse(fs.readFileSync(stateFile, "utf8"))); } catch {}
 const save = () => { if (DRY) return; fs.writeFileSync(stateFile + ".tmp", JSON.stringify(state)); fs.renameSync(stateFile + ".tmp", stateFile); };
 
@@ -74,6 +75,8 @@ async function broadcast(text, extra) {
 	for (const chat of state.subs) if (!state.muted.includes(chat)) await sendTo(chat, text, extra);
 }
 const dashKeyboard = (label = "📊 Open dashboard", hash = "") => ({ reply_markup: { inline_keyboard: [[{ text: label, web_app: { url: DASH_URL + hash } }]] } });
+
+const traderKeyboard = (id) => ({ reply_markup: { inline_keyboard: [[{ text: "⚔️ Full page", web_app: { url: `${DASH_URL}#trader-${id}` } }]] } });
 
 // ------------------------------------------------------------------ formatting
 const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -267,6 +270,122 @@ async function accountText(id) {
 	return lines.join("\n");
 }
 
+// ------------------------------------------------------------------ one trader, in full
+let traderCache = null;
+async function traders() {
+	if (traderCache && Date.now() - traderCache.at < 15_000) return traderCache.v;
+	if (!db) return [];
+	const [snap, stats] = await Promise.all([snapshot(), readFillStats(db)]);
+	const v = buildTraders(snap, stats);
+	traderCache = { at: Date.now(), v };
+	return v;
+}
+async function inChunks(list, size, fn) { const out = []; for (let i = 0; i < list.length; i += size) out.push(...await Promise.all(list.slice(i, i + size).map(fn))); return out; }
+const isLive = (c) => c.status === "active" && c.lifecycle === "active";
+
+/** Everything known about one trader: live accounts with positions and orders, ended accounts, trades, money, events. */
+async function traderDetail(id) {
+	const t = (await traders()).find((x) => x.id === id);
+	if (!t) return null;
+	const snap = await snapshot();
+	const mine = (snap.challenges || []).filter((c) => c.wallet === t.wallet).sort((a, b) => b.createdAt - a.createdAt);
+	const live = mine.filter(isLive).slice(0, 24);
+	const ids = new Set(mine.map((c) => c.id));
+	const [details, fills] = await Promise.all([inChunks(live, 6, (c) => api.account(c.id)), readFills(db, [...ids], 0, 300)]);
+	const label = new Map(mine.map((c) => [c.id, { tier: c.tier, stage: c.stage, knight: c.knight }]));
+	return {
+		trader: t,
+		liveAccounts: live.map((c, i) => ({ id: c.id, tier: c.tier, stage: c.stage, knight: c.knight, createdAt: c.createdAt, detail: details[i] })),
+		ended: mine.filter((c) => !isLive(c)).map((c) => ({ id: c.id, tier: c.tier, stage: c.stage, status: c.status, lifecycle: c.lifecycle, knight: c.knight, createdAt: c.createdAt, startingBalance: c.startingBalance, balance: c.balance })),
+		fills: (fills || []).map((f) => ({ ...f, ...label.get(f.challengeId) })),
+		events: (snap.risk || []).filter((r) => ids.has(r.challengeId)).sort((a, b) => b.ts - a.ts).slice(0, 40).map((r) => ({ type: r.type, ts: r.ts, rule: r.data.rule || null, ...label.get(r.challengeId) })),
+		orders: (snap.orders || []).filter((o) => o.wallet === t.wallet).sort((a, b) => b.createdAt - a.createdAt).slice(0, 40).map((o) => ({ id: o.id, tier: o.tier, status: o.status, amountUsd: o.amountUsd, quantity: o.quantity, discountCode: o.discountCode, createdAt: o.createdAt })),
+		payouts: (snap.payouts || []).filter((p) => p.wallet === t.wallet).sort((a, b) => b.createdAt - a.createdAt).map((p) => ({ id: p.id, status: p.status, amountUsd: p.amountUsd, createdAt: p.createdAt })),
+	};
+}
+
+/** All positions open right now on paid accounts, the largest first. */
+let posCache = null;
+async function openPositions() {
+	if (posCache && Date.now() - posCache.at < 10_000) return posCache.v;
+	const r = await api.accounts({ scope: "live", sort: "openPositions", dir: "desc", pageSize: "100" });
+	if (!r) return null;
+	const snap = await snapshot(), owner = new Map((snap.challenges || []).map((c) => [c.id, c]));
+	const open = r.accounts.filter((a) => a.openPositions > 0);
+	const details = await inChunks(open.slice(0, 60), 6, (a) => api.account(a.id));
+	const rows = details.flatMap((d, i) => {
+		const c = owner.get(open[i].id) || {};
+		return ((d && d.positions) || []).map((p) => ({ traderId: c.wallet ? traderId(c.wallet) : null, wallet: open[i].wallet, accountId: open[i].id, knight: c.knight, tier: open[i].tier, stage: open[i].stage, equity: open[i].equity, drawdownUsedPct: open[i].drawdownUsedPct, dailyUsedPct: open[i].dailyUsedPct,
+			symbol: p.symbol, side: p.side, size: p.size, entryPrice: p.entryPrice, markPrice: p.markPrice, notional: p.notional, unrealizedPnl: p.unrealizedPnl, leverage: p.leverage }));
+	}).sort((a, b) => Math.abs(b.notional) - Math.abs(a.notional));
+	const v = { rows, accounts: open.length, shownAccounts: Math.min(60, open.length), missing: details.filter((d) => !d).length };
+	posCache = { at: Date.now(), v };
+	return v;
+}
+
+const signed = (v) => `${v >= 0 ? "+" : "-"}${usd(Math.abs(v))}`;
+const agoText = (ts) => { if (!ts) return "never"; const s = (Date.now() - ts) / 1000; return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)}m ago` : s < 129600 ? `${Math.round(s / 3600)}h ago` : `${Math.round(s / 86400)}d ago`; };
+const price = (v) => Number(Number(v).toPrecision(6)).toLocaleString("en-US", { maximumFractionDigits: 8 });
+const traderName = (t) => esc(t.names[0] || shortWallet(t.wallet));
+const posLine = (p) => `${p.side === "long" ? "🟢" : "🔴"} ${esc(p.symbol)} ${esc(p.side)} ${usd(Math.abs(p.notional))} · ${price(p.entryPrice)} → ${price(p.markPrice)} · ${Number(p.leverage || 0).toFixed(1)}x · <b>${signed(p.unrealizedPnl)}</b>`;
+const fillLine = (f) => `${f.side === "buy" ? "🟢" : "🔴"} ${esc(f.side)} ${esc(f.symbol)} ${usd(f.notional)} @ ${price(f.price)}${f.closedSize > 0 ? ` · closed ${signed(f.realizedPnl)}` : ""}${f.forced ? " · forced" : ""}`;
+
+async function tradersText() {
+	const rows = sortTraders((await traders()).filter((t) => t.accounts || t.demos), "active").slice(0, 15);
+	if (!rows.length) return "No traders yet.";
+	return `<b>⚔️ TRADERS</b> (last to trade first)\n${rows.map((t) => `• <b>${traderName(t)}</b> · ${t.live} live${t.funded ? " 🏆" : ""}${!t.accounts ? " · demo only" : ` · ${n0(t.trades)} trades · ${signed(t.realizedUsd)}`} · ${agoText(t.lastTradeAt)} /t_${t.id}`).join("\n")}\n\nFind anyone: /t &lt;name or part of the wallet&gt;`;
+}
+async function traderText(text) {
+	if (!text) return "Usage: /t &lt;name, part of the wallet, or id&gt;. List: /traders";
+	const found = findTraders(await traders(), text);
+	if (!found.length) return "No such trader.";
+	if (found.length > 1) return `${found.length} match:\n${sortTraders(found, "active").slice(0, 15).map((t) => `• ${traderName(t)} · ${esc(shortWallet(t.wallet))} /t_${t.id}`).join("\n")}`;
+	const d = await traderDetail(found[0].id), t = d.trader;
+	const out = [`<b>⚔️ ${traderName(t)}</b> · ${esc(shortWallet(t.wallet))}\nSpent ${usd(t.spentUsd)} · paid out ${usd(t.paidOutUsd)}\nAccounts ${t.accounts} (${t.live} live, ${t.passed} passed, ${t.failed} failed)${t.demos ? ` · demos ${t.demos}` : ""}\nTrades ${n0(t.trades)} · win rate ${pct(t.winRate)} · realized ${signed(t.realizedUsd)} · volume ${big(t.volumeUsd)}\nLast trade ${agoText(t.lastTradeAt)}`];
+	for (const a of d.liveAccounts.slice(0, 6)) {
+		const x = a.detail;
+		if (!x) { out.push(`<b>${esc(tierName(a.tier))}</b> · data unavailable`); continue; }
+		const s = x.account;
+		out.push(`<b>${esc(tierName(a.tier))}${a.stage === "funded" ? " funded" : ""}</b> · ${usd(s.equity)} (${signed(s.equity - s.startBalance)})\nDay limit used ${pct(s.dailyUsedPct)} · total ${pct(s.drawdownUsedPct)} · ${usd(x.risk.bufferRemaining)} before it fails${s.targetProgressPct != null ? ` · target ${pct(s.targetProgressPct)}` : ""}\n${x.positions.map(posLine).join("\n") || "No open positions"}${x.openOrders.length ? `\nOrders: ${x.openOrders.slice(0, 6).map((o) => `${esc(o.side)} ${esc(o.symbol)} ${esc(o.type)}${o.limitPrice ? ` @ ${price(o.limitPrice)}` : ""}`).join(" · ")}` : ""}`);
+	}
+	if (d.fills.length) out.push(`<b>Last trades</b>\n${d.fills.slice(0, 8).map((f) => `${agoText(f.ts)} · ${fillLine(f)}`).join("\n")}`);
+	out.push(`Follow every trade: /watch_${t.id}`);
+	return out.join("\n\n");
+}
+async function positionsText() {
+	const r = await openPositions();
+	if (!r) return "Admin API unavailable (needs GARUDA_ADMIN_TOKEN).";
+	const pnl = r.rows.reduce((a, p) => a + p.unrealizedPnl, 0);
+	return `<b>📌 OPEN NOW</b> · ${r.rows.length} positions · ${signed(pnl)}\n\n${r.rows.slice(0, 15).map((p) => `${posLine(p)}\n${esc(p.knight || p.wallet || "")} · ${esc(tierName(p.tier))}${p.stage === "funded" ? " 🏆" : ""}${p.traderId ? ` /t_${p.traderId}` : ""}`).join("\n\n") || "Nobody holds a position."}${r.rows.length > 15 ? `\n\n${r.rows.length - 15} more in the dashboard.` : ""}${r.missing ? `\n\n${r.missing} accounts did not answer.` : ""}`;
+}
+async function watchText(chat, id, on) {
+	const t = (await traders()).find((x) => x.id === id);
+	if (!t) return "No such trader. List: /traders";
+	const chats = new Set(state.watch[id] || []);
+	if (on) chats.add(chat); else chats.delete(chat);
+	if (chats.size) state.watch[id] = [...chats]; else delete state.watch[id];
+	if (!state.fillCursor) state.fillCursor = Date.now();
+	save();
+	return on ? `👁 Watching ${traderName(t)}. Every trade comes here. Stop: /unwatch_${id}` : `Stopped watching ${traderName(t)}.`;
+}
+/** Tells whoever watches a trader about each new fill. */
+async function scanWatched() {
+	const ids = Object.keys(state.watch);
+	if (!db || !ids.length) { state.fillCursor = Date.now(); return; }
+	const from = state.fillCursor || Date.now(), snap = await snapshot(), of = new Map();
+	for (const c of snap.challenges || []) if (c.wallet) { const id = traderId(c.wallet); if (state.watch[id]) of.set(c.id, { id, c }); }
+	const next = Date.now();
+	const fills = await readFills(db, [...of.keys()], from - 60_000, 200);
+	if (!fills) return; // the database did not answer: the same window is read again next time
+	for (const f of fills.reverse()) {
+		if (f.ts < state.fillCursor - 60_000 || seen(`f:${f.challengeId}:${f.seq}`, f.ts)) continue;
+		const { id, c } = of.get(f.challengeId);
+		for (const chat of state.watch[id]) if (!state.muted.includes(chat)) await sendTo(chat, `👁 <b>${esc(c.knight || shortWallet(c.wallet))}</b> · ${esc(tierName(c.tier))}${c.stage === "funded" ? " funded" : ""}\n${fillLine(f)}\n/t_${id}`);
+	}
+	state.fillCursor = next;
+	save();
+}
+
 async function payoutsText() {
 	const snap = await snapshot();
 	const open = (snap.payouts || []).filter((p) => OPEN_PAYOUTS.has(p.status)).sort((a, b) => a.createdAt - b.createdAt);
@@ -302,6 +421,9 @@ const HELP = [
 	"/funnel — 30-day funnel: traffic → wallet → challenge → funded → payout",
 	"/paths [week|month] — where visitors go, stop, click and drop off",
 	"/risk — live accounts closest to breach · /accounts — top PnL",
+	"/traders — everyone, last to trade first · /positions — all open positions",
+	"/t &lt;name or wallet&gt; — one trader: accounts, positions, orders, trades",
+	"/watch_id · /unwatch_id — a message on every trade of one person",
 	"/a &lt;id&gt; — one account",
 	"/payouts — open and recent payouts",
 	"/refs — referrals · /health — API, feed and routing status",
@@ -417,13 +539,22 @@ async function digest() {
 // ------------------------------------------------------------------ commands (long polling)
 const CMDS = [
 	["stats", "Summary: /stats day|week|month|all"], ["today", "Last 24 hours"], ["week", "Last 7 days"], ["month", "Last 30 days"],
-	["money", "Revenue, codes and refunds"], ["funnel", "30-day funnel"], ["risk", "Accounts closest to breach"], ["accounts", "Top PnL"], ["payouts", "Payouts"],
+	["money", "Revenue, codes and refunds"], ["funnel", "30-day funnel"], ["risk", "Accounts closest to breach"], ["traders", "All traders"], ["positions", "Open positions now"], ["accounts", "Top PnL"], ["payouts", "Payouts"],
 	["health", "API and feed status"], ["refs", "Referrals"], ["dash", "Open the dashboard"], ["mute", "Mute alerts"], ["unmute", "Unmute alerts"], ["help", "Help"],
 ];
 async function runCommand(chat, raw) {
 	const [cmd0, ...args] = raw.trim().split(/\s+/);
 	const cmd = cmd0.split("@")[0].toLowerCase();
+	// /t_<id>, /watch_<id> and /unwatch_<id> are written with an underscore so Telegram makes them tappable
+	const link = /^\/(t|watch|unwatch)_([0-9a-f]{8})$/.exec(cmd);
+	if (link) return link[1] === "t" ? sendTo(chat, await traderText(link[2]), traderKeyboard(link[2])) : sendTo(chat, await watchText(chat, link[2], link[1] === "watch"));
 	switch (cmd) {
+		case "/traders": return sendTo(chat, await tradersText(), dashKeyboard("⚔️ Traders in the dashboard", "#traders"));
+		case "/positions": case "/pos": return sendTo(chat, await positionsText(), dashKeyboard("📌 Open in the dashboard", "#traders"));
+		case "/t": case "/trader": {
+			const hit = findTraders(await traders(), args.join(" "));
+			return sendTo(chat, await traderText(args.join(" ")), hit.length === 1 ? traderKeyboard(hit[0].id) : undefined);
+		}
 		case "/stats": return sendTo(chat, await statsText(args[0] || "day"), dashKeyboard());
 		case "/today": case "/day": return sendTo(chat, await statsText("day"));
 		case "/week": return sendTo(chat, await statsText("week"));
@@ -546,6 +677,13 @@ function dashServer() {
 					for (const k of ["stage", "status", "tier"]) if (sp.get(k)) q[k] = String(sp.get(k)).replace(/[^a-z_]/g, "");
 					return json(await api.accounts(q));
 				}
+				if (u.pathname === "/api/traders") {
+					const found = sp.get("q") ? findTraders(await traders(), sp.get("q")) : await traders();
+					const rows = sortTraders(found, String(sp.get("sort") || "active"));
+					return json({ total: rows.length, rows: rows.slice(0, 100).map((t) => ({ ...t, wallet: shortWallet(t.wallet), watching: (state.watch[t.id] || []).includes(user.id) })) });
+				}
+				if (u.pathname === "/api/trader") { const id = String(sp.get("id") || ""); const d = /^[0-9a-f]{8}$/.test(id) ? await traderDetail(id) : null; return json(d && { ...d, watching: (state.watch[id] || []).includes(user.id) }); }
+				if (u.pathname === "/api/positions") return json(await openPositions());
 				if (u.pathname === "/api/account") { const id = String(sp.get("id") || ""); return json(/^[\w:-]{3,80}$/.test(id) ? await api.account(id) : null); }
 				return json(null);
 			}
@@ -580,6 +718,7 @@ if (isMain) {
 	dashServer();
 	const safe = (name, fn) => () => fn().catch((e) => console.log(name, e && e.message));
 	setInterval(safe("alerts", scanAlerts), 30_000); safe("alerts", scanAlerts)();
+	setInterval(safe("watch", scanWatched), 15_000);
 	setInterval(safe("health", watchHealth), 60_000); safe("health", watchHealth)();
 	setInterval(() => {
 		const hour = Number(new Date().toLocaleString("en-GB", { timeZone: TZ, hour: "2-digit", hour12: false }));
