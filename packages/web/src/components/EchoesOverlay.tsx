@@ -27,6 +27,7 @@ import {
   type AsciiGrid,
 } from "../lib/echoesAscii";
 import {
+  axisLabelGutter,
   echoEase,
   echoOverlaySeries,
   echoSeriesDomain,
@@ -114,6 +115,7 @@ function paintStippleBand(
   color: string,
   density: number,
   fade = false,
+  alpha = fade ? 0.34 : 0.86,
 ) {
   const left = Math.floor(Math.min(x0, x1));
   const right = Math.ceil(Math.max(x0, x1));
@@ -126,7 +128,7 @@ function paintStippleBand(
     for (let y = y0; y <= y1; y += 2) {
       const fadeT = fade ? 1 - (y - y0) / span : 1;
       if (stippleHash(x, y) > density * (0.35 + 0.65 * fadeT)) continue;
-      ctx.globalAlpha = fade ? 0.18 + 0.55 * fadeT : 0.72;
+      ctx.globalAlpha = fade ? alpha * (0.45 + 0.55 * fadeT) : alpha;
       ctx.fillRect(x, y, 1.15, 1.15);
     }
   }
@@ -334,7 +336,13 @@ export function EchoesOverlay({
       const reference = search.reference;
       const echo = echoOverlaySeries(matched, forward);
       const domain = overlayDomainValues(reference, matched, forward);
-      const padL = w < 420 ? 34 : 42;
+      const { lo, hi } = echoSeriesDomain(domain);
+      const digits = hi - lo < 8 ? 1 : 0;
+      const tickValues = [hi, 0, lo].filter((v, i, arr) => arr.findIndex((x) => Math.abs(x - v) < 0.05) === i);
+      const tickLabels = tickValues.map((v) => `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`);
+      ctx.font = `10px Inter, sans-serif`;
+      const labelW = Math.max(0, ...tickLabels.map((label) => ctx.measureText(label).width));
+      const padL = axisLabelGutter(labelW, w < 420 ? 40 : 46);
       const padR = 12;
       const padT = 18;
       const padB = 14;
@@ -357,19 +365,14 @@ export function EchoesOverlay({
         ctx.stroke();
       }
 
-      const { lo, hi } = echoSeriesDomain(domain);
-      ctx.font = `10px Inter, sans-serif`;
       ctx.fillStyle = MUTED;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
-      const ticks = [hi, 0, lo].filter((v, i, arr) => arr.findIndex((x) => Math.abs(x - v) < 0.05) === i);
-      const digits = hi - lo < 8 ? 1 : 0;
       let lastTickY = -Infinity;
-      for (const v of ticks) {
-        const y = yOf(v);
+      for (let i = 0; i < tickValues.length; i++) {
+        const y = Math.max(8, Math.min(h - 8, yOf(tickValues[i]!)));
         if (Math.abs(y - lastTickY) < 14) continue;
-        const label = `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`;
-        ctx.fillText(label, padL - 6, y);
+        ctx.fillText(tickLabels[i]!, padL - 8, y);
         lastTickY = y;
       }
 
@@ -382,9 +385,10 @@ export function EchoesOverlay({
             const t = ((x - padL) / plotW) * (total - 1);
             return { top: yOf(sampleSeriesAt(reference, t)), bot: padT + plotH };
           },
-          "#ff5a1f",
-          0.42,
+          "#b7b3aa",
+          0.34,
           true,
+          0.28,
         );
       }
 
@@ -398,7 +402,9 @@ export function EchoesOverlay({
             return { top: yOf(sampleSeriesAt(reference, t)), bot: yOf(sampleSeriesAt(matched, t)) };
           },
           RED,
-          0.78,
+          0.88,
+          false,
+          0.92,
         );
       }
 
@@ -590,7 +596,12 @@ export function EchoesOverlay({
         <div>
           <h2>Echoes</h2>
           <p>
-            {symbol} · {timeframe} · {historySpan || formatEchoSpan(n, candles[0]?.time)} · drag the window ({ECHO_MIN_BARS}–{ECHO_MAX_BARS} bars)
+            <span className="echoes-sub-wide">
+              {symbol} · {timeframe} · {historySpan || formatEchoSpan(n, candles[0]?.time)} · drag the window ({ECHO_MIN_BARS}–{ECHO_MAX_BARS} bars)
+            </span>
+            <span className="echoes-sub-narrow">
+              {symbol} · {timeframe} · drag window
+            </span>
           </p>
         </div>
         <div className="echoes-actions">

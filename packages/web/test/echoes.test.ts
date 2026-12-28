@@ -20,7 +20,7 @@ import {
   type EchoBar,
   type EchoMatch,
 } from "../src/lib/echoes";
-import { echoOverlaySeries, echoSeriesDomain, echoYScale, lerpSeries, overlayDomainValues, sampleSeriesAt, scrubberBarHeight, stippleHash } from "../src/lib/echoesChart";
+import { axisLabelGutter, echoOverlaySeries, echoSeriesDomain, echoYScale, lerpSeries, overlayDomainValues, sampleSeriesAt, scrubberBarHeight, stippleHash } from "../src/lib/echoesChart";
 import {
   ASCII_ORANGE,
   ASCII_BONE,
@@ -215,6 +215,8 @@ describe("echoes v2 compare helpers", () => {
     expect(stippleHash(3, 7)).toBeLessThan(1);
     expect(stippleHash(3, 7)).toBe(stippleHash(3, 7));
     expect(scrubberBarHeight(0.9, 0.7, 0.9)).toBeGreaterThan(scrubberBarHeight(0.7, 0.7, 0.9));
+    expect(scrubberBarHeight(0.9, 0.7, 0.9) - scrubberBarHeight(0.8, 0.7, 0.9)).toBeGreaterThan(0.12);
+    expect(axisLabelGutter(28)).toBeGreaterThanOrEqual(38);
   });
 });
 

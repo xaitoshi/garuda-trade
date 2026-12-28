@@ -95,10 +95,15 @@ export function echoEase(t: number): number {
   return 1 - (1 - u) ** 3;
 }
 
-/** Scrubber bar height in 0–1. Encodes similarity, with a floor so every match stays hittable. */
+/** Scrubber bar height in 0–1. Spreads similarity so close scores still read as different heights. */
 export function scrubberBarHeight(similarity: number, minSim: number, maxSim: number): number {
   const s = Number.isFinite(similarity) ? similarity : 0;
-  if (!(maxSim > minSim)) return 0.72;
-  const t = (s - minSim) / (maxSim - minSim);
-  return 0.28 + 0.72 * Math.max(0, Math.min(1, t));
+  if (!(maxSim > minSim)) return 0.78;
+  const t = Math.max(0, Math.min(1, (s - minSim) / (maxSim - minSim)));
+  return 0.12 + 0.88 * t ** 0.55;
+}
+
+/** Left gutter wide enough for a right-aligned axis label such as "+5.3%". */
+export function axisLabelGutter(labelWidth: number, minPad = 36): number {
+  return Math.max(minPad, Math.ceil(labelWidth) + 10);
 }

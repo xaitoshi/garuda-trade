@@ -13,6 +13,7 @@
 .echoes-hd>div:first-child{min-width:0;flex:1}
 .echoes-hd h2{margin:0;font-family:"Geist Pixel Circle",ui-monospace,monospace;font-weight:400;font-size:20px;letter-spacing:-.4px;color:#f4f1ea}
 .echoes-hd p{margin:3px 0 0;font-size:11px;color:#9a9ca6;font-family:Inter,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.echoes-sub-narrow{display:none}
 .echoes-actions{display:flex;align-items:center;gap:8px;flex:none}
 .echoes-actions button{height:30px;padding:0 12px;border-radius:8px;border:1px solid #ffffff22;background:#ffffff08;color:#f4f1ea;font-size:12px;font-family:Inter,sans-serif;cursor:pointer}
 .echoes-actions button:hover{filter:brightness(1.08)}
@@ -36,8 +37,9 @@
 .echoes-legend i.stipple{height:8px;background-image:radial-gradient(#ff4953 0.7px,transparent 0.8px);background-size:3px 3px;background-color:transparent}
 .echoes-scrub{display:flex;align-items:flex-end;gap:2px;height:52px;padding:4px 2px 0;min-width:0;touch-action:none;cursor:ew-resize}
 .echoes-scrub-bar{flex:1 1 0;min-width:0;padding:0;border:0;border-radius:2px 2px 0 0;background:#ffffff22;cursor:pointer}
-.echoes-scrub-bar.best{background:#ff5a1f88}
-.echoes-scrub-bar.on{background:#ff5a1f}
+.echoes-scrub-bar.best{background:#ff5a1f}
+.echoes-scrub-bar.on{background:#f4f1ea}
+.echoes-scrub-bar.best.on{background:#ff5a1f;box-shadow:inset 0 0 0 1px #f4f1ea}
 .echoes-scrub-bar:hover{filter:brightness(1.15)}
 .echoes-scrub-meta{display:flex;justify-content:space-between;gap:8px;font-family:Inter,sans-serif;font-size:10px;color:#9a9ca6;min-width:0}
 .echoes-scrub-meta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -56,6 +58,8 @@
   :root main.pg-terminal.echoes-open .cc{min-height:520px;max-height:calc(100dvh - 214px)}
   .echoes-hd{padding:8px 10px 6px}
   .echoes-hd h2{font-size:18px}
+  .echoes-sub-wide{display:none}
+  .echoes-sub-narrow{display:inline}
   .echoes-headline{font-size:18px}
   .echoes-metric b{font-size:16px}
   .echoes-body{padding:6px 8px 8px;gap:5px}
