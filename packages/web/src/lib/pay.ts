@@ -1,10 +1,15 @@
-import { Connection, PublicKey, Transaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, PublicKey, SendTransactionError, Transaction, VersionedTransaction } from "@solana/web3.js";
+import bs58 from "bs58";
 import { createAssociatedTokenAccountIdempotentInstruction, createTransferCheckedInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { EARLY_RPC, RPC_PROXY_URL } from "./config";
 import { createProxyFirstFetch } from "./rpcFetch";
 import { api, ApiError } from "./api";
 import type { PaySigner } from "./session";
 import type { ConfirmOutcome, PaymentInstructions } from "./types";
+
+/** 200k units at 50,000 microlamports is a 0.00001 SOL priority fee on top of the 0.000005 SOL base fee. */
+const PAY_COMPUTE_UNIT_LIMIT = 200_000;
+const PAY_COMPUTE_UNIT_PRICE = 50_000;
 
 /**
  * Build the USDC payment the API verifies: one `transferChecked` from the buyer to the treasury, with the order's
@@ -18,6 +23,11 @@ export function buildPaymentTx(q: PaymentInstructions, payer: PublicKey): Transa
   const ix = createTransferCheckedInstruction(from, mint, to, payer, BigInt(q.amountBaseUnits), q.decimals);
   ix.keys.push({ pubkey: new PublicKey(q.reference), isSigner: false, isWritable: false });
   const tx = new Transaction();
+  // Mainnet: explicit compute limits, as Phantom asks, so it can predict the outcome. The limit leaves room for the
+  // Lighthouse assertions Phantom adds when it signs.
+  if (isMainnet(q)) {
+    tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: PAY_COMPUTE_UNIT_LIMIT }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: PAY_COMPUTE_UNIT_PRICE }));
+  }
   // Mainnet: make sure the receiver's USDC account exists (a no-op when it already does), so the transfer cannot fail on it.
   if (isMainnet(q)) tx.add(createAssociatedTokenAccountIdempotentInstruction(payer, to, treasury, mint));
   return tx.add(ix);
@@ -85,8 +95,11 @@ export async function payQuote(q: PaymentInstructions, ctx: PayContext, onStep?:
   tx.recentBlockhash = blockhash;
   tx.feePayer = payer;
   await assertSolForFee(conn, payer, tx);
+  if (main) await assertSimulates(conn, tx);
   onStep?.("wallet");
-  const signature = await ctx.signer.send(tx, conn, q.cluster);
+  // Phantom's guidance: the wallet only signs, we send through our own RPC with preflight. Wallets that cannot sign without
+  // sending keep the old path.
+  const signature = main && ctx.signer.sign ? await sendSigned(conn, await ctx.signer.sign(tx, q.cluster)) : await ctx.signer.send(tx, conn, q.cluster);
   onStep?.("confirming");
   // Do not wait on the browser RPC to confirm: the server confirms (at finalized commitment on mainnet) in
   // confirmPayment. Poll the signature status over plain HTTP for a few seconds, then hand over either way.
@@ -157,6 +170,43 @@ async function assertSolForFee(conn: Connection, payer: PublicKey, tx: Transacti
     /* base fee is enough to decide a confirmed shortfall */
   }
   if (lamports < fee) throw new Error(NOT_ENOUGH_SOL_MESSAGE);
+}
+
+export const WOULD_FAIL_MESSAGE = "This payment would fail on Solana, so nothing was sent. Check the USDC and SOL in your wallet and try again.";
+export const NOT_SENT_MESSAGE = "Solana rejected the payment before it was sent, so nothing was charged. Please try again.";
+export const EXPIRED_MESSAGE = "That took a little long, so nothing was sent. Pay again and approve it in your wallet.";
+
+/**
+ * Simulate before the wallet opens: a transaction that fails is what makes Phantom show "This dApp could be malicious".
+ * Only a definite instruction failure stops checkout. RPC trouble, or a blockhash the node has not seen yet, does not.
+ */
+async function assertSimulates(conn: Connection, tx: Transaction): Promise<void> {
+  let err: unknown;
+  try {
+    const sim = await withTimeout(conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" }), BALANCE_CHECK_TIMEOUT_MS);
+    err = sim.value.err;
+  } catch {
+    return;
+  }
+  if (err && typeof err === "object" && "InstructionError" in err) throw new Error(WOULD_FAIL_MESSAGE);
+}
+
+/**
+ * Send a wallet-signed payment with preflight. The signature is known before sending, so when the answer is unclear (timeout,
+ * dropped connection) it is still returned and the server decides: the buyer must never be told to pay twice.
+ */
+async function sendSigned(conn: Connection, signed: Transaction): Promise<string> {
+  if (!signed.signature) throw new Error("The wallet did not sign the payment.");
+  const signature = bs58.encode(signed.signature);
+  try {
+    await withTimeout(conn.sendRawTransaction(signed.serialize(), { preflightCommitment: "confirmed", maxRetries: 5 }), BALANCE_CHECK_TIMEOUT_MS);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (e instanceof SendTransactionError && /simulation failed/i.test(msg) && !/already been processed/i.test(msg)) {
+      throw new Error(/blockhash not found/i.test(msg) ? EXPIRED_MESSAGE : NOT_SENT_MESSAGE);
+    }
+  }
+  return signature;
 }
 
 export class RpcTimeoutError extends Error {

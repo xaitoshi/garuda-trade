@@ -765,7 +765,7 @@ function PayPanel({ chosen, name, setName, agree, setAgree, onPay, buy, done, wa
             {confirming ? (<><ConfirmDots />{CONFIRMING_LABEL}</>) : code.busy ? code.busyText ?? "Claiming..." : buy.busy ? STEP_TEXT[buy.step] : done ? (paid?.code ? "Claimed" : "Paid") : codeApplied ? "Claim free Squire" : chosen ? `Pay ${usd(fee, fee % 1 ? 2 : 0)} USDC` : "Choose a trial"}
           </button>
           {!codeApplied && !(done && paid?.code) && <PayNotes chain={chain} mainnet={mainnet} />}
-          {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in (email or wallet) to {codeApplied ? "claim" : "pay"}.</div>}
+          {!signedIn && <div className="mute note" style={{ marginTop: 10 }}>Sign in to {codeApplied ? "claim" : "pay"}.</div>}
           {buy.error && !codeApplied && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{buy.error}</div>}
         </>
       )}

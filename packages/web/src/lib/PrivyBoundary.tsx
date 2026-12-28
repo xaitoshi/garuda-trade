@@ -1,5 +1,5 @@
 import { useCallback, useMemo, type ReactNode } from "react";
-import { PrivyProvider, usePrivy } from "@privy-io/react-auth";
+import { PrivyProvider, usePrivy, type PrivyClientConfig } from "@privy-io/react-auth";
 import { toSolanaWalletConnectors, useSignAndSendTransaction, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
 import { createDefaultRpcTransport, createSolanaRpc, createSolanaRpcFromTransport, createSolanaRpcSubscriptions } from "@solana/kit";
 import type { Transaction } from "@solana/web3.js";
@@ -22,8 +22,13 @@ function mainnetRpc() {
 export default function PrivyBoundary({ children }: { children: ReactNode }) {
   const config = useMemo(
     () => ({
-      loginMethods: ["email" as const, "wallet" as const],
-      appearance: { walletChainType: "solana-only" as const, theme: "dark" as const, accentColor: "#ff5f01" as const },
+      // Each one must also be switched on in the Privy dashboard. loginMethodsAndOrder decides what the first screen shows.
+      loginMethods: ["email", "google", "discord", "wallet", "twitter", "github", "twitch", "farcaster", "passkey"] satisfies PrivyClientConfig["loginMethods"],
+      loginMethodsAndOrder: {
+        primary: ["email", "google", "discord", "phantom"],
+        overflow: ["detected_solana_wallets", "solflare", "backpack", "twitter", "github", "twitch", "farcaster"],
+      } satisfies PrivyClientConfig["loginMethodsAndOrder"],
+      appearance: { walletChainType: "solana-only" as const, logo: "/logo-white.svg", theme: "dark" as const, accentColor: "#ff5f01" as const },
       // Email users get an embedded Solana wallet on first login. Users who connect an external wallet do not get a second one.
       embeddedWallets: { solana: { createOnLogin: "users-without-wallets" as const } },
       externalWallets: { solana: { connectors: toSolanaWalletConnectors() } },

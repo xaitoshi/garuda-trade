@@ -1,6 +1,7 @@
-import { Keypair, Transaction, type Connection } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, SendTransactionError, Transaction, type Connection } from "@solana/web3.js";
+import bs58 from "bs58";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BALANCE_CHECK_TIMEOUT_MS, BROWSER_CONFIRM_TIMEOUT_MS, NOT_ENOUGH_SOL_MESSAGE, buildPaymentTx, confirmPayment, payQuote, replaceMainnetConnection, waitForSignature } from "../src/lib/pay";
+import { BALANCE_CHECK_TIMEOUT_MS, BROWSER_CONFIRM_TIMEOUT_MS, EXPIRED_MESSAGE, NOT_ENOUGH_SOL_MESSAGE, NOT_SENT_MESSAGE, WOULD_FAIL_MESSAGE, buildPaymentTx, confirmPayment, payQuote, replaceMainnetConnection, waitForSignature } from "../src/lib/pay";
 import { api } from "../src/lib/api";
 import { privyChain, wireTransaction } from "../src/lib/privyTx";
 import type { PaySigner } from "../src/lib/session";
@@ -311,5 +312,50 @@ describe("mainnet checkout stops before the wallet when funds are confirmed miss
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("wallet signs, Garuda sends (Phantom's guidance)", () => {
+    const setup = (over: Record<string, unknown> = {}) => {
+      const buyer = Keypair.generate();
+      const conn = mainnetConn({ simulateTransaction: vi.fn(async () => ({ value: { err: null } })), sendRawTransaction: vi.fn(async () => "ignored"), ...over });
+      ready(conn);
+      const send = vi.fn(async () => "5".repeat(88));
+      const sign = vi.fn(async (tx: Transaction) => { tx.partialSign(buyer); return tx; });
+      const signer: PaySigner = { publicKey: buyer.publicKey, send, sign };
+      return { conn, send, sign, pay: () => payQuote(mainnetQuote(), { signer, connection: conn, stub: false }) };
+    };
+    const preflight = (message: string) => vi.fn(async () => { throw new SendTransactionError({ action: "simulate", signature: "", transactionMessage: message, logs: [] }); });
+
+    it("signs only, sends the signed bytes itself, and returns that signature", async () => {
+      const r = setup();
+      const sig = await r.pay();
+      const signed = await r.sign.mock.results[0]!.value as Transaction;
+      expect(sig).toBe(bs58.encode(signed.signature!));
+      expect(r.send).not.toHaveBeenCalled();
+      expect(r.conn.sendRawTransaction).toHaveBeenCalledTimes(1);
+      expect(signed.instructions.filter((ix) => ix.programId.equals(ComputeBudgetProgram.programId))).toHaveLength(2);
+      expect(signed.signatures).toHaveLength(1);
+    });
+
+    it("does not open the wallet when simulation says the payment fails", async () => {
+      const r = setup({ simulateTransaction: vi.fn(async () => ({ value: { err: { InstructionError: [3, { Custom: 1 }] } } })) });
+      await expect(r.pay()).rejects.toThrow(WOULD_FAIL_MESSAGE);
+      expect(r.sign).not.toHaveBeenCalled();
+    });
+
+    it("a simulation outage does not block the buyer", async () => {
+      const r = setup({ simulateTransaction: vi.fn(async () => { throw new Error("429"); }) });
+      await expect(r.pay()).resolves.toBeTruthy();
+    });
+
+    it("a preflight rejection says nothing was charged; an expired blockhash asks to pay again", async () => {
+      await expect(setup({ sendRawTransaction: preflight("Transaction simulation failed: custom program error: 0x1") }).pay()).rejects.toThrow(NOT_SENT_MESSAGE);
+      await expect(setup({ sendRawTransaction: preflight("Transaction simulation failed: Blockhash not found") }).pay()).rejects.toThrow(EXPIRED_MESSAGE);
+    });
+
+    it("an unclear send still returns the signature so the server can check it", async () => {
+      await expect(setup({ sendRawTransaction: vi.fn(async () => { throw new Error("Failed to fetch"); }) }).pay()).resolves.toBeTruthy();
+      await expect(setup({ sendRawTransaction: preflight("Transaction simulation failed: This transaction has already been processed") }).pay()).resolves.toBeTruthy();
+    });
   });
 });

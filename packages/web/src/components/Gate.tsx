@@ -22,7 +22,7 @@ export function Gate({ children, title, note }: { children: ReactNode; title?: s
         {privyEnabled ? (
           <div className="gate-actions">
             <button className="btn btn-fire" onClick={privyLogin} disabled={signingIn} data-testid="privy-login">
-              {signingIn ? "Signing you in..." : "Sign in with email or wallet"}
+              {signingIn ? "Signing you in..." : "Sign in with email, Google, Discord or wallet"}
             </button>
             {browserWallet ? (
               <button className="btn btn-ghost btn-sm" onClick={() => void signIn()} disabled={signingIn} data-testid="wallet-signature">

@@ -255,9 +255,9 @@ export function WalletButton({ label, ghost }: { label?: string; ghost?: boolean
           {privyEnabled && (
             <>
               <button className="btn btn-fire btn-sm" onClick={() => { setOpen(false); privyLogin(); }} data-testid="privy-login-menu">
-                Email or wallet
+                Email, Google, Discord or wallet
               </button>
-              <div className="mute" style={{ fontSize: 12 }}>Email creates a Solana wallet for you. No identity checks.</div>
+              <div className="mute" style={{ fontSize: 12 }}>No wallet yet? We create a Solana wallet for you. No identity checks.</div>
             </>
           )}
           <div className="lbl">{privyEnabled ? "Or sign a message with a browser wallet" : "Choose a wallet"}</div>
