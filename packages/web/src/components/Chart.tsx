@@ -16,7 +16,6 @@ const PANE = "candle_pane";
 const VOL_AXIS = "vol";
 const DRAW_GROUP = "draw";
 const MARK_GROUP = "mark";
-const AXIS_W = 64;
 /** How much of the plot the volume bars may take. */
 const VOL_SHARE = 0.18;
 const NO_LEGEND = () => ({ name: "", calcParamsText: "", features: [], legends: [] });
@@ -144,6 +143,8 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   const [tool, setTool] = useState<DrawTool | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [drawings, setDrawings] = useState(0);
+  /** The price scale was stretched by hand and no longer follows the bars. */
+  const [stretched, setStretched] = useState(false);
   const toolRef = useRef(tool);
   toolRef.current = tool;
   const symbolRef = useRef(symbol ?? "");
@@ -180,8 +181,12 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     const loop = () => {
       const s = priceAxis();
       if (s) {
-        const plot = chart.current?.getSize(PANE, "main")?.height;
-        if (ordersBox.current && plot) ordersBox.current.style.height = `${plot}px`;
+        const plot = chart.current?.getSize(PANE, "main");
+        if (ordersBox.current && plot) {
+          ordersBox.current.style.height = `${plot.height}px`;
+          ordersBox.current.style.width = `${plot.width}px`;
+        }
+        setStretched(!autoScaled(s)); // no re-render while it stays the same
         const place = (id: string, price: number) => {
           const el = tags.current.get(id);
           if (!el) return;
@@ -263,6 +268,8 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     if (mode === "dotted") paintDotted(input);
     else paintAscii(input);
   };
+  /** Fits the price scale to the bars again. */
+  const resetScale = () => chart.current?.overrideYAxis({ id: priceAxis()?.id, paneId: PANE });
   const pointerPrice = (clientY: number) => {
     const r = host.current?.getBoundingClientRect();
     const s = priceAxis();
@@ -355,7 +362,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
             tooltip: { offsetLeft: 6, offsetTop: 4, title: { ...text, color: "#8b8e98" }, legend: { ...text, color: "#8b8e98" } },
           },
           xAxis: { size: 26, axisLine: { show: false }, tickLine: { show: false }, tickText: { ...text, color: "#8b8e98" } },
-          yAxis: { size: AXIS_W, axisLine: { show: false }, tickLine: { show: false }, tickText: { ...text, color: "#8b8e98" } },
+          yAxis: { size: "auto", axisLine: { show: false }, tickLine: { show: false }, tickText: { ...text, color: "#8b8e98" } },
           separator: { color: "#ffffff12", activeBackgroundColor: "#ffffff14" },
           crosshair: { horizontal: { line: { color: "#ffffff40" }, text: tag }, vertical: { line: { color: "#ffffff40" }, text: tag } },
           overlay: {
@@ -369,7 +376,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       });
       if (!c) return;
       chart.current = c;
-      c.createYAxis({ id: VOL_AXIS, paneId: PANE, needWidget: false, gap: { top: 0, bottom: 0 }, createRange: () => {
+      c.createYAxis({ id: VOL_AXIS, paneId: PANE, needWidget: false, scrollZoomEnabled: false, gap: { top: 0, bottom: 0 }, createRange: () => {
         const to = Math.max(1, ...c.getDataList().slice(c.getVisibleRange().realFrom, c.getVisibleRange().realTo).map((k) => k.volume ?? 0)) / VOL_SHARE;
         return { from: 0, to, range: to, realFrom: 0, realTo: to, realRange: to, displayFrom: 0, displayTo: to, displayRange: to };
       } });
@@ -407,6 +414,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
         hoverRef.current = next;
         setAsciiHover(next);
       });
+      c.getDom(PANE, "yAxis")?.classList.add("ch-axis");
       setChartEpoch((n) => n + 1);
     };
     // A chart tab can paint at 0×0. Hold the library until the box has a real size, then follow it.
@@ -444,6 +452,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       c.setBarSpace(Math.min(24, Math.max(2, plot / (Math.min(n, OPEN_BARS) + 4))));
       c.setOffsetRightDistance(Math.min(40, plot * 0.04));
       wantOlder.current = null;
+      resetScale();
       c.setPeriod(periodOf(candles));
       c.setSymbol({ ticker: symbolRef.current || "PRICE", pricePrecision: precision ?? autoPrecision(candles[n - 1]!.close), volumePrecision: 0 });
       c.setDataLoader({
@@ -499,7 +508,8 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   // An order moved or appeared: the price scale makes room for it.
   const orderPrices = orders.map((o) => o.price).join();
   useEffect(() => {
-    chart.current?.overrideYAxis({ id: priceAxis()?.id, paneId: PANE });
+    const axis = priceAxis();
+    if (axis && autoScaled(axis)) resetScale();
   }, [orderPrices, chartEpoch]);
 
   // Entry and breach levels
@@ -589,17 +599,21 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   });
 
   // A finger moving up or down scrolls the page, sideways it moves the chart. Otherwise a phone gets stuck on the chart.
+  // On the price scale it stretches the chart, and a stretched chart moves every way until "Auto" is pressed.
   useEffect(() => {
     const el = host.current;
     if (!el) return;
     let at: { x: number; y: number } | null = null;
     let vertical: boolean | null = null;
+    let free = false;
     const start = (e: TouchEvent) => {
       at = e.touches.length === 1 ? { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY } : null;
       vertical = null;
+      const axis = priceAxis();
+      free = Boolean(at && ((e.target as HTMLElement).closest?.(".ch-axis") || (axis && !autoScaled(axis))));
     };
     const move = (e: TouchEvent) => {
-      if (!at || toolRef.current || e.touches.length !== 1) return;
+      if (!at || free || toolRef.current || e.touches.length !== 1) return;
       const dx = Math.abs(e.touches[0]!.clientX - at.x), dy = Math.abs(e.touches[0]!.clientY - at.y);
       if (vertical === null && Math.max(dx, dy) > 3) vertical = dy > dx;
       if (vertical !== false) e.stopPropagation();
@@ -647,10 +661,11 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   const header = theme === "ascii" && symbol && mark && mark > 0 ? asciiHeaderParts(symbol, mark, change, fmt) : null;
 
   return (
-    <div className={`chart-shell${drawing ? " drawing" : ""}${tool ? " tool-on" : ""}`}>
+    <div className={`chart-shell${drawing ? " drawing" : ""}${tool ? " tool-on" : ""}${stretched ? " stretched" : ""}`}>
     {theme === "default" && <ChartRail tool={tool} onTool={pickTool} selected={selected !== null} any={drawings > 0} onDelete={removeSelected} onClear={clearDrawings} />}
     <div className="chart-wrap" style={{ position: "relative" }} data-chart-theme={theme}>
       <div ref={host} className="chart-host" data-testid="price-chart" />
+      {stretched && <button type="button" className="ch-auto" title="Fit the prices to the screen again" data-testid="chart-auto" onClick={resetScale}>Auto</button>}
       <canvas ref={layer} className="chart-theme-layer" data-testid="chart-theme-layer" aria-hidden />
       {header && (
         <div className="chart-ascii-head" data-testid="chart-ascii-head">
@@ -777,6 +792,9 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     </div>
   );
 }
+
+/** False once the scale was dragged by hand. The library has no public name for it. */
+const autoScaled = (axis: YAxis): boolean => (axis as unknown as { getAutoCalcTickFlag?: () => boolean }).getAutoCalcTickFlag?.() ?? true;
 
 const yAt = (axis: YAxis, value: number): number | null => {
   const y = axis.convertToPixel(value);

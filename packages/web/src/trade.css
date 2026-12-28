@@ -139,7 +139,7 @@
 /* chart tools */
 :root main .chart-shell{display:flex;flex:1;width:100%;height:100%;min-width:0;min-height:0}
 :root main .chart-shell .chart-wrap{flex:1;min-width:0;height:100%}
-:root main .chart-orders{bottom:auto}
+:root main .chart-orders{bottom:auto;right:auto}
 .ch-rail{flex:none;display:flex;flex-direction:column;gap:2px;width:38px;padding:4px 3px;box-sizing:border-box;border-right:1px solid #ffffff0d;overflow-y:auto;scrollbar-width:none}
 .ch-rail button,.ch-menu>button{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0;border:0;border-radius:6px;background:none;color:#a6a8b1;font:500 12px Inter,sans-serif;cursor:pointer}
 .ch-rail button{flex:none;width:32px}
@@ -176,3 +176,9 @@
 :root main.pg-terminal .cc-body{position:relative}
 :root main.pg-terminal :is(.chart-toast,.chart-err){position:absolute;z-index:8;top:38px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);margin:0;box-sizing:border-box;background:#1b1c1f;border:1px solid #ffffff1c;box-shadow:0 8px 24px #0009}
 @media(max-width:820px){:root main.pg-terminal :is(.chart-toast,.chart-err){top:78px}}
+/* price scale: drag it up or down to stretch the chart */
+.ch-auto{position:absolute;z-index:7;right:4px;bottom:30px;height:26px;padding:0 9px;border:1px solid #ffffff26;border-radius:6px;background:#1b1c1f;color:#f4f4f5;font:600 11px Inter,sans-serif;cursor:pointer}
+@media(max-width:820px){
+  :root:root main .chart-host .ch-axis,:root:root main .chart-host .ch-axis *,:root:root main .stretched .chart-host,:root:root main .stretched .chart-host *{touch-action:none!important}
+  .ch-auto{height:32px;padding:0 12px}
+}
