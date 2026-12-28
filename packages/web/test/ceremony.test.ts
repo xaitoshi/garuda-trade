@@ -22,7 +22,7 @@ describe("ceremony", () => {
     expect(ceremonyArtSrc("pixel_knight", "victory")).toBe("/art/knights/pixel-victory.png");
     expect(ceremonyArtSrc("pixel_knight", "active")).toBe("/art/knights/pixel-active.png");
     expect(publicTierLabel("pixel_knight", 1)).toBe("Pixel Knight");
-    expect(publicTierLabel("squire", 1)).toBe("squire Lv.1");
+    expect(publicTierLabel("squire", 1)).toBe("Squire Lv.1");
   });
 
   it("shows a ceremony once", () => {
