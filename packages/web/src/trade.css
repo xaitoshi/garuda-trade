@@ -94,7 +94,8 @@
   :root main.pg-terminal .bookp .bk-tabs button:not(.bk-hide){font-size:11.5px}
 }
 @media(min-width:821px) and (max-width:1000px){
-  :root main.pg-terminal .ch-h{gap:8px}
+  :root main.pg-terminal .ch-h{gap:6px;padding:0 6px}
+  :root main.pg-terminal .ch-h .mkt-btn>svg{display:none}
   :root main.pg-terminal:not(.is-desk) .ch-h .mkt-stats{display:none} /* bid and ask are in the book beside it */
   :root main.pg-terminal .ch-bar .ohlc{display:none}
 }
