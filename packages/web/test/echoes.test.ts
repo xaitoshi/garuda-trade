@@ -1,21 +1,26 @@
 import { describe, expect, it } from "vitest";
 import {
   ECHOES_UI_CLOSED,
+  chronologicalMatchOrder,
+  clampEchoIndex,
   clampWindow,
   defaultWindow,
+  echoHeadline,
   echoesCandleLimit,
   echoesUi,
   findEchoes,
   formatEchoSpan,
+  formatMatchScore,
   median,
   normalizedReturns,
   pearson,
   summarizeEchoes,
+  topEchoes,
   zScore,
   type EchoBar,
   type EchoMatch,
 } from "../src/lib/echoes";
-import { echoSeriesDomain, echoYScale } from "../src/lib/echoesChart";
+import { echoOverlaySeries, echoSeriesDomain, echoYScale, lerpSeries, overlayDomainValues, sampleSeriesAt, scrubberBarHeight, stippleHash } from "../src/lib/echoesChart";
 import {
   ASCII_ORANGE,
   ASCII_BONE,
@@ -167,25 +172,49 @@ describe("echoes engine", () => {
 });
 
 describe("echoes UI state", () => {
-  it("walks Select -> Grid -> Mirror -> Back", () => {
+  it("opens a single compare screen and can pick an echo", () => {
     let s = echoesUi(ECHOES_UI_CLOSED, { type: "open" });
-    expect(s).toMatchObject({ open: true, phase: "select" });
-    s = echoesUi(s, { type: "find" });
-    expect(s.phase).toBe("fly");
-    s = echoesUi(s, { type: "flyDone" });
-    expect(s.phase).toBe("grid");
+    expect(s).toMatchObject({ open: true, phase: "compare", echoIndex: 0 });
     s = echoesUi(s, { type: "pick", index: 2 });
-    expect(s).toMatchObject({ phase: "mirror", echoIndex: 2 });
-    s = echoesUi(s, { type: "all" });
-    expect(s).toMatchObject({ phase: "grid", echoIndex: null });
+    expect(s).toMatchObject({ open: true, phase: "compare", echoIndex: 2 });
     s = echoesUi(s, { type: "back" });
-    expect(s.phase).toBe("select");
-    s = echoesUi(s, { type: "find" });
-    s = echoesUi(s, { type: "flyDone" });
-    s = echoesUi(s, { type: "back" });
-    expect(s.phase).toBe("select");
+    expect(s.open).toBe(false);
+    s = echoesUi(ECHOES_UI_CLOSED, { type: "open" });
     s = echoesUi(s, { type: "close" });
     expect(s.open).toBe(false);
+  });
+});
+
+describe("echoes v2 compare helpers", () => {
+  it("states the rose-after headline from the live summary", () => {
+    expect(echoHeadline({ roseAfter: 60, of: 112, median: 0.4, rangeMin: -21, rangeMax: 15 })).toBe("60 of 112 echoes rose after");
+    expect(echoHeadline({ roseAfter: 0, of: 0, median: 0, rangeMin: 0, rangeMax: 0 })).toBe("No echoes found");
+    expect(formatMatchScore(0.891)).toBe("0.89");
+  });
+
+  it("orders matches by time for the scrubber and keeps the similarity leaders", () => {
+    const matches = [
+      { startIdx: 80, similarity: 0.91, forwardReturn: 2 },
+      { startIdx: 20, similarity: 0.8, forwardReturn: -1 },
+      { startIdx: 50, similarity: 0.74, forwardReturn: 4 },
+    ] as EchoMatch[];
+    expect(chronologicalMatchOrder(matches)).toEqual([1, 2, 0]);
+    expect(topEchoes(matches, 2).map((x) => x.index)).toEqual([0, 1]);
+    expect(clampEchoIndex(9, 3)).toBe(2);
+    expect(clampEchoIndex(-1, 3)).toBe(0);
+  });
+
+  it("aligns overlay series on a shared percent-from-start domain and lerps between echoes", () => {
+    const matched = [0, 1.2, 0.4, 2];
+    const forward = [2.4, 3.1];
+    expect(echoOverlaySeries(matched, forward)).toEqual([0, 1.2, 0.4, 2, 2.4, 3.1]);
+    expect(overlayDomainValues([0, 1], matched, forward)).toContain(0);
+    expect(sampleSeriesAt([0, 10], 0.5)).toBeCloseTo(5, 8);
+    expect(lerpSeries([0, 10], [10, 0], 0.5)).toEqual([5, 5]);
+    expect(stippleHash(3, 7)).toBeGreaterThanOrEqual(0);
+    expect(stippleHash(3, 7)).toBeLessThan(1);
+    expect(stippleHash(3, 7)).toBe(stippleHash(3, 7));
+    expect(scrubberBarHeight(0.9, 0.7, 0.9)).toBeGreaterThan(scrubberBarHeight(0.7, 0.7, 0.9));
   });
 });
 

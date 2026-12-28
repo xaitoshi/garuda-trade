@@ -2,46 +2,59 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ECHO_MAX_BARS,
   ECHO_MIN_BARS,
-  ECHOES_UI_CLOSED,
+  chronologicalMatchOrder,
+  clampEchoIndex,
   clampWindow,
   defaultWindow,
-  echoesUi,
+  echoHeadline,
   findEchoes,
   formatEchoSpan,
+  formatMatchScore,
   formatSignedPct,
+  topEchoes,
   type EchoBar,
   type EchoMatch,
-  type EchoesUiState,
 } from "../lib/echoes";
 import {
+  ASCII_BONE,
+  ASCII_FONT,
   ASCII_ORANGE,
   ASCII_ORANGE_BRIGHT,
-  ASCII_BONE,
-  ASCII_EMBER,
-  ASCII_FONT,
-  ASCII_GREEN,
-  BOX,
-  fitAsciiGrid,
-  mirrorGrid,
   plotBrailleXY,
   plotGrid,
   selectFrameGrid,
   selectFrameMetrics,
-  sparkGrid,
   type AsciiGrid,
 } from "../lib/echoesAscii";
-import { echoYScale } from "../lib/echoesChart";
+import {
+  echoEase,
+  echoOverlaySeries,
+  echoSeriesDomain,
+  echoYScale,
+  lerpSeries,
+  overlayDomainValues,
+  sampleSeriesAt,
+  scrubberBarHeight,
+  stippleHash,
+} from "../lib/echoesChart";
 
 const ORANGE = ASCII_ORANGE;
-const GREEN = ASCII_GREEN;
-const EMBER = ASCII_EMBER;
+const GREEN = "#3ce362";
+const RED = "#ff4953";
 const BONE = ASCII_BONE;
+const MUTED = "#9a9ca6";
+const TOP_N = 8;
+const TRANSITION_MS = 280;
 
 type DragKind = "move" | "left" | "right";
 
 function edgeHitSlop() {
   if (typeof window === "undefined") return 8;
   return window.matchMedia("(pointer: coarse)").matches || window.innerWidth <= 820 ? 24 : 8;
+}
+
+function prefersReducedMotion() {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 function measureAscii(ctx: CanvasRenderingContext2D, size: number) {
@@ -79,22 +92,54 @@ function drawLine(ctx: CanvasRenderingContext2D, xs: number[], ys: number[], col
   ctx.stroke();
 }
 
-function paintSpark(canvas: HTMLCanvasElement, series: number[], color: string, splitAt?: number, fwdColor?: string) {
-  const dpr = window.devicePixelRatio || 1;
-  const w = canvas.clientWidth || 240;
-  const h = canvas.clientHeight || 90;
-  canvas.width = Math.max(1, Math.floor(w * dpr));
-  canvas.height = Math.max(1, Math.floor(h * dpr));
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
-  if (series.length < 2 || w < 8 || h < 8) return;
-  const size = w < 220 ? 9 : 11;
-  const { cellW, cellH } = measureAscii(ctx, size);
-  const { cols, rows } = fitAsciiGrid(w - 4, h - 2, cellW, cellH);
-  const grid = sparkGrid(series, cols, rows, { color, splitAt, fwdColor });
-  drawAsciiGrid(ctx, grid, 2, 1, cellW, cellH);
+function shortDate(label: string) {
+  return label.replace(/, \d{4}$/, "");
+}
+
+function seriesPoints(series: readonly number[], xOf: (i: number) => number, yOf: (v: number) => number) {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (let i = 0; i < series.length; i++) {
+    xs.push(xOf(i));
+    ys.push(yOf(series[i]!));
+  }
+  return { xs, ys };
+}
+
+function paintStippleBand(
+  ctx: CanvasRenderingContext2D,
+  x0: number,
+  x1: number,
+  yAt: (x: number) => { top: number; bot: number },
+  color: string,
+  density: number,
+  fade = false,
+) {
+  const left = Math.floor(Math.min(x0, x1));
+  const right = Math.ceil(Math.max(x0, x1));
+  ctx.fillStyle = color;
+  for (let x = left; x <= right; x += 2) {
+    const { top, bot } = yAt(x);
+    const y0 = Math.floor(Math.min(top, bot));
+    const y1 = Math.ceil(Math.max(top, bot));
+    const span = Math.max(1, y1 - y0);
+    for (let y = y0; y <= y1; y += 2) {
+      const fadeT = fade ? 1 - (y - y0) / span : 1;
+      if (stippleHash(x, y) > density * (0.35 + 0.65 * fadeT)) continue;
+      ctx.globalAlpha = fade ? 0.18 + 0.55 * fadeT : 0.72;
+      ctx.fillRect(x, y, 1.15, 1.15);
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+
+function paintDots(ctx: CanvasRenderingContext2D, xs: number[], ys: number[], color: string, radius: number) {
+  ctx.fillStyle = color;
+  for (let i = 0; i < xs.length; i++) {
+    ctx.beginPath();
+    ctx.arc(xs[i]!, ys[i]!, radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
 }
 
 export function EchoesOverlay({
@@ -112,52 +157,65 @@ export function EchoesOverlay({
   onClose: () => void;
   instant?: boolean;
 }) {
-  const [ui, setUi] = useState<EchoesUiState>(() => echoesUi(ECHOES_UI_CLOSED, { type: "open" }));
   const n = candles.length;
   const [win, setWin] = useState(() => defaultWindow(n));
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const flyRef = useRef<HTMLCanvasElement>(null);
-  const stageRef = useRef<HTMLDivElement>(null);
+  const [echoIndex, setEchoIndex] = useState(0);
+  const windowRef = useRef<HTMLCanvasElement>(null);
+  const overlayRef = useRef<HTMLCanvasElement>(null);
+  const windowStageRef = useRef<HTMLDivElement>(null);
+  const overlayStageRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ kind: DragKind; startX: number; start: number; end: number } | null>(null);
-  const hoverEcho = useRef<number | null>(null);
-  const [hover, setHover] = useState<number | null>(null);
+  const shown = useRef<{ matched: number[]; forward: number[] }>({ matched: [], forward: [] });
+  const anim = useRef<number | null>(null);
 
   useEffect(() => {
     setWin(defaultWindow(candles.length));
-    setUi(echoesUi(ECHOES_UI_CLOSED, { type: "open" }));
+    setEchoIndex(0);
   }, [symbol, timeframe, candles.length]);
 
   const search = useMemo(() => findEchoes(candles, win.startIdx, win.endIdx), [candles, win.startIdx, win.endIdx]);
+  const selected = search.matches[clampEchoIndex(echoIndex, search.matches.length)];
+  const chrono = useMemo(() => chronologicalMatchOrder(search.matches), [search.matches]);
+  const leaders = useMemo(() => topEchoes(search.matches, TOP_N), [search.matches]);
+
+  useEffect(() => {
+    setEchoIndex((i) => clampEchoIndex(i, search.matches.length));
+  }, [search.matches.length, win.startIdx, win.endIdx]);
 
   const close = useCallback(() => {
-    setUi(ECHOES_UI_CLOSED);
     onClose();
   }, [onClose]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.preventDefault();
-      setUi((s) => {
-        const next = echoesUi(s, { type: "back" });
-        if (!next.open) onClose();
-        return next;
-      });
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+        return;
+      }
+      if (!search.matches.length) return;
+      if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        const order = chrono;
+        const pos = Math.max(0, order.indexOf(echoIndex));
+        const next = e.key === "ArrowRight" ? Math.min(order.length - 1, pos + 1) : Math.max(0, pos - 1);
+        setEchoIndex(order[next] ?? 0);
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [chrono, close, echoIndex, search.matches.length]);
 
-  const layout = useCallback(() => {
-    const canvas = canvasRef.current;
-    const stage = stageRef.current;
+  const windowLayout = useCallback(() => {
+    const canvas = windowRef.current;
+    const stage = windowStageRef.current;
     if (!canvas || !stage || n < 2) return null;
     const w = stage.clientWidth;
     const h = stage.clientHeight;
     const padL = 10;
     const padR = 10;
-    const padT = 52;
-    const padB = 16;
+    const padT = 10;
+    const padB = 8;
     const plotW = Math.max(1, w - padL - padR);
     const len = Math.max(1, win.endIdx - win.startIdx + 1);
     const padBars = Math.max(36, len);
@@ -167,7 +225,7 @@ export function EchoesOverlay({
     const visN = Math.max(2, visEnd - visStart + 1);
     const xOf = (i: number) => padL + ((i - visStart) / (visN - 1)) * plotW;
     const closes = candles.slice(visStart, visEnd + 1).map((c) => c.close);
-    const yOf = echoYScale(closes, h - padT - padB, 8);
+    const yOf = echoYScale(closes, h - padT - padB, 6);
     return {
       w,
       h,
@@ -178,13 +236,12 @@ export function EchoesOverlay({
       visEnd,
       xOf,
       yOf: (i: number) => padT + yOf(candles[i]!.close),
-      closes,
     };
   }, [candles, n, win.endIdx, win.startIdx]);
 
-  const paintSelect = useCallback(() => {
-    const canvas = canvasRef.current;
-    const L = layout();
+  const paintWindow = useCallback(() => {
+    const canvas = windowRef.current;
+    const L = windowLayout();
     if (!canvas || !L) return;
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.max(1, Math.floor(L.w * dpr));
@@ -194,8 +251,9 @@ export function EchoesOverlay({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#0a0b0d";
+    ctx.fillStyle = "#07080a";
     ctx.fillRect(0, 0, L.w, L.h);
+
     const leftXs: number[] = [];
     const leftYs: number[] = [];
     for (let i = L.visStart; i <= win.startIdx; i++) {
@@ -208,56 +266,16 @@ export function EchoesOverlay({
       rightXs.push(L.xOf(i));
       rightYs.push(L.yOf(i));
     }
-    drawLine(ctx, leftXs, leftYs, "#ffffff55", 1.2);
-    drawLine(ctx, rightXs, rightYs, "#ffffff55", 1.2);
-
-    // Full-history strip so match clusters stay visible at their historical dates.
-    const stripTop = 8;
-    const stripH = 28;
-    const stripPad = 10;
-    const stripW = L.w - stripPad * 2;
-    const allCloses = candles.map((c) => c.close);
-    const stripY = echoYScale(allCloses, stripH, 3);
-    ctx.fillStyle = "#00000066";
-    ctx.fillRect(stripPad, stripTop, stripW, stripH);
-    const sx = (i: number) => stripPad + (i / Math.max(1, n - 1)) * stripW;
-    drawLine(
-      ctx,
-      candles.map((_, i) => sx(i)),
-      candles.map((c) => stripTop + stripY(c.close)),
-      "#ffffff44",
-      1,
-    );
-    const sel0 = sx(win.startIdx);
-    const sel1 = sx(win.endIdx);
-    ctx.font = `10px ${ASCII_FONT}`;
-    ctx.fillStyle = ORANGE;
-    ctx.textBaseline = "middle";
-    ctx.fillText(BOX.ltee, sel0 - 6, stripTop + stripH / 2);
-    ctx.fillText(BOX.rtee, sel1 + 1, stripTop + stripH / 2);
-    ctx.strokeStyle = ORANGE;
-    ctx.setLineDash([2, 3]);
-    ctx.strokeRect(sel0, stripTop, Math.max(2, sel1 - sel0), stripH);
-    ctx.setLineDash([]);
-    const many = search.matches.length > 18;
-    search.matches.forEach((m) => {
-      const mid = Math.floor((m.startIdx + m.endIdx) / 2);
-      ctx.beginPath();
-      ctx.fillStyle = GREEN;
-      ctx.shadowColor = GREEN;
-      ctx.shadowBlur = many ? 0 : 8;
-      ctx.arc(sx(mid), stripTop + stripH / 2, many ? 2.1 : 3, 0, Math.PI * 2);
-      ctx.fill();
-    });
-    ctx.shadowBlur = 0;
+    drawLine(ctx, leftXs, leftYs, "#ffffff44", 1.1);
+    drawLine(ctx, rightXs, rightYs, "#ffffff44", 1.1);
 
     const x0 = L.xOf(win.startIdx);
     const x1 = L.xOf(win.endIdx);
-    const frameTop = L.padT - 8;
-    const frameBot = L.h - L.padB + 4;
+    const frameTop = 6;
+    const frameBot = L.h - 6;
     ctx.fillStyle = "#ff5a1f18";
     ctx.fillRect(x0, frameTop, Math.max(2, x1 - x0), frameBot - frameTop);
-    const size = L.w < 420 ? 9 : 11;
+    const size = L.w < 420 ? 8 : 10;
     const { cellW, cellH } = measureAscii(ctx, size);
     const metrics = selectFrameMetrics(x0, x1, frameTop, frameBot, cellW, cellH);
     const bars = win.endIdx - win.startIdx + 1;
@@ -279,47 +297,213 @@ export function EchoesOverlay({
     drawAsciiGrid(ctx, lineGrid, x0, frameTop, winW / lineCols, winH / lineRows);
     ctx.restore();
 
-    search.matches.forEach((m, idx) => {
-      const active = hoverEcho.current === idx;
+    const many = search.matches.length > 18;
+    search.matches.forEach((m) => {
       if (m.endIdx < L.visStart || m.startIdx > L.visEnd) return;
       const a = Math.max(m.startIdx, L.visStart);
       const b = Math.min(m.endIdx, L.visEnd);
-      if (!many) {
-        ctx.fillStyle = active ? "#22c55e33" : "#22c55e18";
-        ctx.fillRect(L.xOf(a), L.padT - 8, Math.max(2, L.xOf(b) - L.xOf(a)), L.h - L.padT - L.padB + 12);
-      }
       const step = many ? Math.max(2, Math.floor((b - a) / 4)) : Math.max(1, Math.floor((b - a) / 8));
       for (let i = a; i <= b; i += step) {
-        const x = L.xOf(i);
-        const y = L.yOf(i);
         ctx.beginPath();
-        ctx.fillStyle = active ? GREEN : "#22c55eaa";
-        ctx.shadowColor = GREEN;
-        ctx.shadowBlur = many ? 0 : active ? 12 : 7;
-        ctx.arc(x, y, active ? 3.2 : many ? 1.8 : 2.4, 0, Math.PI * 2);
+        ctx.fillStyle = "#3ce362aa";
+        ctx.arc(L.xOf(i), L.yOf(i), many ? 1.6 : 2.1, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.shadowBlur = 0;
     });
-  }, [candles, layout, search.matches, win.endIdx, win.startIdx]);
+  }, [search.matches, win.endIdx, win.startIdx, windowLayout]);
+
+  const paintOverlay = useCallback(
+    (matched: readonly number[], forward: readonly number[]) => {
+      const canvas = overlayRef.current;
+      const stage = overlayStageRef.current;
+      if (!canvas || !stage) return;
+      const w = stage.clientWidth;
+      const h = stage.clientHeight;
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = Math.max(1, Math.floor(w * dpr));
+      canvas.height = Math.max(1, Math.floor(h * dpr));
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.fillStyle = "#050506";
+      ctx.fillRect(0, 0, w, h);
+      if (w < 24 || h < 24) return;
+
+      const reference = search.reference;
+      const echo = echoOverlaySeries(matched, forward);
+      const domain = overlayDomainValues(reference, matched, forward);
+      const padL = w < 420 ? 34 : 42;
+      const padR = 12;
+      const padT = 18;
+      const padB = 14;
+      const plotW = Math.max(1, w - padL - padR);
+      const plotH = Math.max(1, h - padT - padB);
+      const total = Math.max(2, Math.max(reference.length, echo.length, 2));
+      const xOf = (i: number) => padL + (i / (total - 1)) * plotW;
+      const yScale = echoYScale(domain, plotH, 6);
+      const yOf = (v: number) => padT + yScale(v);
+      const nowIdx = Math.max(0, reference.length - 1);
+      const nowX = xOf(nowIdx);
+
+      ctx.strokeStyle = "#ffffff10";
+      ctx.lineWidth = 1;
+      for (let g = 0; g < 4; g++) {
+        const y = padT + (g / 3) * plotH;
+        ctx.beginPath();
+        ctx.moveTo(padL, y);
+        ctx.lineTo(w - padR, y);
+        ctx.stroke();
+      }
+
+      const { lo, hi } = echoSeriesDomain(domain);
+      ctx.font = `10px Inter, sans-serif`;
+      ctx.fillStyle = MUTED;
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      const ticks = [hi, 0, lo].filter((v, i, arr) => arr.findIndex((x) => Math.abs(x - v) < 0.05) === i);
+      const digits = hi - lo < 8 ? 1 : 0;
+      let lastTickY = -Infinity;
+      for (const v of ticks) {
+        const y = yOf(v);
+        if (Math.abs(y - lastTickY) < 14) continue;
+        const label = `${v > 0 ? "+" : ""}${v.toFixed(digits)}%`;
+        ctx.fillText(label, padL - 6, y);
+        lastTickY = y;
+      }
+
+      if (reference.length >= 2) {
+        paintStippleBand(
+          ctx,
+          xOf(0),
+          nowX,
+          (x) => {
+            const t = ((x - padL) / plotW) * (total - 1);
+            return { top: yOf(sampleSeriesAt(reference, t)), bot: padT + plotH };
+          },
+          "#ff5a1f",
+          0.42,
+          true,
+        );
+      }
+
+      if (reference.length >= 2 && matched.length >= 2) {
+        paintStippleBand(
+          ctx,
+          xOf(0),
+          nowX,
+          (x) => {
+            const t = ((x - padL) / plotW) * (total - 1);
+            return { top: yOf(sampleSeriesAt(reference, t)), bot: yOf(sampleSeriesAt(matched, t)) };
+          },
+          RED,
+          0.78,
+        );
+      }
+
+      const cur = seriesPoints(reference, xOf, yOf);
+      drawLine(ctx, cur.xs, cur.ys, ORANGE, 1.7);
+      paintDots(ctx, cur.xs, cur.ys, ORANGE, w < 420 ? 1.15 : 1.35);
+
+      if (matched.length >= 2) {
+        const echoPts = seriesPoints(matched, xOf, yOf);
+        drawLine(ctx, echoPts.xs, echoPts.ys, BONE, 1.55);
+        paintDots(ctx, echoPts.xs, echoPts.ys, BONE, w < 420 ? 1.05 : 1.25);
+      }
+
+      if (forward.length && matched.length) {
+        const fwd = [matched[matched.length - 1]!, ...forward];
+        const xs: number[] = [];
+        const ys: number[] = [];
+        for (let i = 0; i < fwd.length; i++) {
+          xs.push(xOf(nowIdx + i));
+          ys.push(yOf(fwd[i]!));
+        }
+        const up = (selected?.forwardReturn ?? 0) >= 0;
+        const color = up ? GREEN : RED;
+        ctx.setLineDash([4, 3]);
+        drawLine(ctx, xs, ys, color, 1.7);
+        ctx.setLineDash([]);
+        paintDots(ctx, xs, ys, color, w < 420 ? 1.15 : 1.35);
+      }
+
+      ctx.strokeStyle = "#ffffff55";
+      ctx.setLineDash([3, 4]);
+      ctx.beginPath();
+      ctx.moveTo(nowX, padT);
+      ctx.lineTo(nowX, padT + plotH);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = `10px Inter, sans-serif`;
+      ctx.fillStyle = BONE;
+      ctx.textAlign = nowX > w - 48 ? "right" : "left";
+      ctx.textBaseline = "top";
+      ctx.fillText("Now", nowX + (nowX > w - 48 ? -6 : 6), padT + 2);
+
+    },
+    [search.reference, selected?.forwardReturn],
+  );
+
+  const runTransition = useCallback(
+    (target: EchoMatch | undefined) => {
+      if (anim.current) cancelAnimationFrame(anim.current);
+      const nextMatched = target?.matched ?? [];
+      const nextForward = target?.forward ?? [];
+      if (instant || prefersReducedMotion() || !shown.current.matched.length) {
+        shown.current = { matched: nextMatched, forward: nextForward };
+        paintOverlay(nextMatched, nextForward);
+        return;
+      }
+      const from = shown.current;
+      const t0 = performance.now();
+      const tick = (now: number) => {
+        const t = echoEase((now - t0) / TRANSITION_MS);
+        const matched = lerpSeries(from.matched, nextMatched, t);
+        const forward = lerpSeries(from.forward, nextForward, t);
+        shown.current = { matched, forward };
+        paintOverlay(matched, forward);
+        if (t < 1) anim.current = requestAnimationFrame(tick);
+        else {
+          shown.current = { matched: nextMatched, forward: nextForward };
+          anim.current = null;
+        }
+      };
+      anim.current = requestAnimationFrame(tick);
+    },
+    [instant, paintOverlay],
+  );
 
   useEffect(() => {
-    if (ui.phase !== "select") return;
-    paintSelect();
-    const stage = stageRef.current;
-    const onResize = () => paintSelect();
+    paintWindow();
+    const stage = windowStageRef.current;
+    const onResize = () => {
+      paintWindow();
+      paintOverlay(shown.current.matched, shown.current.forward);
+    };
     window.addEventListener("resize", onResize);
     const ro = stage ? new ResizeObserver(onResize) : null;
     if (stage && ro) ro.observe(stage);
+    const overlay = overlayStageRef.current;
+    const ro2 = overlay ? new ResizeObserver(onResize) : null;
+    if (overlay && ro2) ro2.observe(overlay);
     return () => {
       window.removeEventListener("resize", onResize);
       ro?.disconnect();
+      ro2?.disconnect();
     };
-  }, [paintSelect, ui.phase]);
+  }, [paintOverlay, paintWindow]);
+
+  useEffect(() => {
+    runTransition(selected);
+    return () => {
+      if (anim.current) cancelAnimationFrame(anim.current);
+    };
+  }, [runTransition, selected]);
 
   const idxFromX = (clientX: number) => {
-    const canvas = canvasRef.current;
-    const L = layout();
+    const canvas = windowRef.current;
+    const L = windowLayout();
     if (!canvas || !L || n < 2) return 0;
     const r = canvas.getBoundingClientRect();
     const x = clientX - r.left;
@@ -328,10 +512,9 @@ export function EchoesOverlay({
   };
 
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (ui.phase !== "select") return;
     e.preventDefault();
     const i = idxFromX(e.clientX);
-    const L = layout();
+    const L = windowLayout();
     if (!L) return;
     const x = e.clientX - e.currentTarget.getBoundingClientRect().left;
     const x0 = L.xOf(win.startIdx);
@@ -355,13 +538,7 @@ export function EchoesOverlay({
 
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const d = drag.current;
-    if (!d) {
-      const i = idxFromX(e.clientX);
-      const hit = search.matches.findIndex((m) => i >= m.startIdx && i <= m.endIdx);
-      hoverEcho.current = hit >= 0 ? hit : null;
-      paintSelect();
-      return;
-    }
+    if (!d) return;
     e.preventDefault();
     const i = idxFromX(e.clientX);
     if (d.kind === "left") setWin(clampWindow(i, d.end, n));
@@ -387,124 +564,75 @@ export function EchoesOverlay({
     if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
   };
 
-  const runFly = useCallback(() => {
-    if (instant) {
-      setUi((s) => echoesUi(s, { type: "flyDone" }));
-      return;
-    }
-    const canvas = flyRef.current;
-    const stage = stageRef.current;
-    const L = layout();
-    if (!canvas || !stage || !L) {
-      setUi((s) => echoesUi(s, { type: "flyDone" }));
-      return;
-    }
-    const dpr = window.devicePixelRatio || 1;
-    const w = stage.clientWidth;
-    const h = stage.clientHeight;
-    canvas.width = Math.floor(w * dpr);
-    canvas.height = Math.floor(h * dpr);
-    canvas.style.width = `${w}px`;
-    canvas.style.height = `${h}px`;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      setUi((s) => echoesUi(s, { type: "flyDone" }));
-      return;
-    }
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const cols = 3;
-    const rows = 2;
-    const gap = 8;
-    const cellW = (w - gap * (cols + 1)) / cols;
-    const cellH = (h - gap * (rows + 1)) / rows;
-    const targets = Array.from({ length: 6 }, (_, i) => ({
-      x: gap + (i % cols) * (cellW + gap) + cellW / 2,
-      y: gap + Math.floor(i / cols) * (cellH + gap) + cellH / 2,
-    }));
-    const particles: { x: number; y: number; tx: number; ty: number; c: string }[] = [];
-    const pushCluster = (start: number, end: number, target: { x: number; y: number }, color: string) => {
-      for (let i = start; i <= end; i += Math.max(1, Math.floor((end - start) / 10))) {
-        const x = i < L.visStart || i > L.visEnd ? L.w * 0.5 : L.xOf(i);
-        const y = i < L.visStart || i > L.visEnd ? L.h * 0.5 : L.yOf(i);
-        particles.push({ x, y, tx: target.x + (Math.random() - 0.5) * 24, ty: target.y + (Math.random() - 0.5) * 16, c: color });
-      }
-    };
-    pushCluster(win.startIdx, win.endIdx, targets[0]!, ORANGE);
-    search.matches.slice(0, 5).forEach((m, i) => pushCluster(m.startIdx, m.endIdx, targets[i + 1] ?? targets[0]!, GREEN));
-    const t0 = performance.now();
-    const dur = 900;
-    const tick = (now: number) => {
-      const t = Math.min(1, (now - t0) / dur);
-      const e = 1 - (1 - t) ** 3;
-      ctx.clearRect(0, 0, w, h);
-      ctx.fillStyle = `rgba(10,11,13,${0.35 + 0.65 * e})`;
-      ctx.fillRect(0, 0, w, h);
-      for (const p of particles) {
-        const x = p.x + (p.tx - p.x) * e;
-        const y = p.y + (p.ty - p.y) * e;
-        ctx.beginPath();
-        ctx.fillStyle = p.c;
-        ctx.shadowColor = p.c;
-        ctx.shadowBlur = 10;
-        ctx.arc(x, y, 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.shadowBlur = 0;
-      if (t < 1) requestAnimationFrame(tick);
-      else setUi((s) => echoesUi(s, { type: "flyDone" }));
-    };
-    requestAnimationFrame(tick);
-  }, [instant, layout, search.matches, win.endIdx, win.startIdx]);
-
-  useEffect(() => {
-    if (ui.phase === "fly") runFly();
-  }, [runFly, ui.phase]);
+  const pickFromScrubber = (clientX: number, el: HTMLElement) => {
+    if (!chrono.length) return;
+    const r = el.getBoundingClientRect();
+    const t = Math.max(0, Math.min(0.999, (clientX - r.left) / Math.max(1, r.width)));
+    const slot = Math.min(chrono.length - 1, Math.floor(t * chrono.length));
+    setEchoIndex(chrono[slot] ?? 0);
+  };
 
   const stats = search.summary;
-  const roseLabel = `${stats.roseAfter} of ${stats.of}`;
+  const headline = echoHeadline(stats);
   const medianLabel = formatSignedPct(stats.median);
   const rangeLabel = `${formatSignedPct(stats.rangeMin, 0)} to ${formatSignedPct(stats.rangeMax, 0)}`;
-
-  const primary =
-    ui.phase === "select" ? (
-      <button type="button" className="primary" data-testid="echoes-find" onClick={() => setUi((s) => echoesUi(s, { type: "find" }))} disabled={search.matches.length === 0}>
-        Find the echoes
-      </button>
-    ) : ui.phase === "mirror" ? (
-      <button type="button" className="primary" data-testid="echoes-all" onClick={() => setUi((s) => echoesUi(s, { type: "all" }))}>
-        All echoes
-      </button>
-    ) : (
-      <button type="button" className="primary" data-testid="echoes-back" onClick={() => setUi((s) => echoesUi(s, { type: "back" }))}>
-        Back to chart
-      </button>
-    );
+  const sims = search.matches.map((m) => m.similarity);
+  const minSim = sims.length ? Math.min(...sims) : 0;
+  const maxSim = sims.length ? Math.max(...sims) : 1;
+  const maxAbsFwd = Math.max(1e-6, ...leaders.map((x) => Math.abs(x.match.forwardReturn)));
+  const score = selected ? formatMatchScore(selected.similarity) : "—";
+  const fwd = selected ? formatSignedPct(selected.forwardReturn) : "—";
+  const fwdUp = (selected?.forwardReturn ?? 0) >= 0;
 
   return (
-    <div className="echoes" data-testid="echoes-overlay" data-phase={ui.phase} role="dialog" aria-label="Garuda Echoes">
+    <div className="echoes" data-testid="echoes-overlay" data-phase="compare" data-echo-index={echoIndex} role="dialog" aria-label="Garuda Echoes">
       <div className="echoes-hd">
         <div>
           <h2>Echoes</h2>
           <p>
-            {ui.phase === "mirror"
-              ? "Historical pattern analogs — not financial advice"
-              : `${symbol} · ${timeframe} · ${historySpan || formatEchoSpan(n, candles[0]?.time)} · drag the window (${ECHO_MIN_BARS}–${ECHO_MAX_BARS} bars)`}
+            {symbol} · {timeframe} · {historySpan || formatEchoSpan(n, candles[0]?.time)} · drag the window ({ECHO_MIN_BARS}–{ECHO_MAX_BARS} bars)
           </p>
         </div>
         <div className="echoes-actions">
-          {primary}
           <button type="button" data-testid="echoes-close" onClick={close}>
             Close
           </button>
         </div>
       </div>
-      <div className="echoes-stage" ref={stageRef}>
-        {n < ECHO_MIN_BARS + 8 ? (
-          <div className="echoes-empty">Need more history to match this chart.</div>
-        ) : ui.phase === "select" ? (
-          <>
+
+      {n < ECHO_MIN_BARS + 8 ? (
+        <div className="echoes-empty">Need more history to match this chart.</div>
+      ) : (
+        <div className="echoes-body">
+          <div className="echoes-hero">
+            <div className="echoes-hero-l">
+              <h3 className="echoes-headline" data-testid="echoes-headline">
+                {headline}
+              </h3>
+              <p className="echoes-quiet" data-testid="echoes-stat-rose">
+                <span data-testid="echoes-stat-median">
+                  Median <b className={stats.median >= 0 ? "up" : "dn"}>{medianLabel}</b>
+                </span>
+                <span data-testid="echoes-stat-range">
+                  Range <b>{rangeLabel}</b>
+                </span>
+              </p>
+            </div>
+            <div className="echoes-hero-r">
+              <div className="echoes-metric" data-testid="echoes-match-score">
+                <small>Match</small>
+                <b>{score}</b>
+              </div>
+              <div className="echoes-metric" data-testid="echoes-forward">
+                <small>Next</small>
+                <b className={selected ? (fwdUp ? "up" : "dn") : undefined}>{fwd}</b>
+              </div>
+            </div>
+          </div>
+
+          <div className="echoes-window" ref={windowStageRef}>
             <canvas
-              ref={canvasRef}
+              ref={windowRef}
               className="echoes-canvas"
               data-testid="echoes-chart"
               onPointerDown={onPointerDown}
@@ -512,188 +640,85 @@ export function EchoesOverlay({
               onPointerUp={onPointerUp}
               onPointerCancel={onPointerUp}
             />
-            <div className="echoes-hint">{BOX.tl}{BOX.h} orange window · green matches {BOX.h}{BOX.tr}</div>
-          </>
-        ) : ui.phase === "fly" ? (
-          <canvas ref={flyRef} className="echoes-canvas" data-testid="echoes-fly" />
-        ) : ui.phase === "grid" ? (
-          <EchoGrid
-            reference={search.reference}
-            matches={search.matches}
-            hover={hover}
-            onHover={setHover}
-            onPick={(i) => setUi((s) => echoesUi(s, { type: "pick", index: i }))}
-            windowLabel={`${formatDay(candles[win.startIdx]?.time)} – ${formatDay(candles[win.endIdx]?.time)}`}
-          />
-        ) : (
-          <EchoMirror reference={search.reference} match={search.matches[ui.echoIndex ?? 0]} />
-        )}
-      </div>
-      {ui.phase === "select" && (
-        <div className="echoes-stats">
-          <div className="echoes-stat" data-testid="echoes-stat-rose">
-            <small>Rose after</small>
-            <b>{roseLabel}</b>
           </div>
-          <div className="echoes-stat" data-testid="echoes-stat-median">
-            <small>Median</small>
-            <b className={stats.median >= 0 ? "up" : "dn"}>{medianLabel}</b>
+
+          <div className="echoes-plot" ref={overlayStageRef}>
+            <canvas ref={overlayRef} className="echoes-canvas" data-testid="echoes-overlay-chart" />
           </div>
-          <div className="echoes-stat" data-testid="echoes-stat-range">
-            <small>Range</small>
-            <b>{rangeLabel}</b>
+          <div className="echoes-legend">
+            <span>
+              <i style={{ background: ORANGE }} />
+              Current window
+            </span>
+            <span>
+              <i style={{ background: BONE }} />
+              Selected echo
+            </span>
+            <span>
+              <i className="stipple" />
+              Where they differ
+            </span>
+          </div>
+
+          <div
+            className="echoes-scrub"
+            data-testid="echoes-scrubber"
+            onPointerDown={(e) => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              pickFromScrubber(e.clientX, e.currentTarget);
+            }}
+            onPointerMove={(e) => {
+              if (e.currentTarget.hasPointerCapture(e.pointerId)) pickFromScrubber(e.clientX, e.currentTarget);
+            }}
+          >
+            {chrono.map((idx) => {
+              const m = search.matches[idx]!;
+              const h = scrubberBarHeight(m.similarity, minSim, maxSim);
+              const best = idx === 0;
+              const on = idx === echoIndex;
+              return (
+                <button
+                  key={`${m.startIdx}-${m.endIdx}`}
+                  type="button"
+                  className={`echoes-scrub-bar${on ? " on" : ""}${best ? " best" : ""}`}
+                  style={{ height: `${Math.round(h * 100)}%` }}
+                  aria-label={`Echo ${m.startDate}, match ${formatMatchScore(m.similarity)}`}
+                  aria-pressed={on}
+                  data-testid={`echoes-scrub-${idx}`}
+                  onClick={() => setEchoIndex(idx)}
+                />
+              );
+            })}
+          </div>
+          <div className="echoes-scrub-meta">
+            <span>{search.matches[chrono[0]!]?.startDate ? shortDate(search.matches[chrono[0]!]!.startDate) : "Oldest"}</span>
+            <span>{selected ? `${shortDate(selected.startDate)} · ${formatMatchScore(selected.similarity)}` : "No match"}</span>
+            <span>{search.matches[chrono[chrono.length - 1]!]?.startDate ? shortDate(search.matches[chrono[chrono.length - 1]!]!.startDate) : "Newest"}</span>
+          </div>
+
+          <div className="echoes-leaders" data-testid="echoes-top-matches">
+            {leaders.map(({ match, index }) => {
+              const up = match.forwardReturn >= 0;
+              const mag = Math.max(0.12, Math.abs(match.forwardReturn) / maxAbsFwd);
+              return (
+                <button
+                  key={`${match.startIdx}-${match.endIdx}`}
+                  type="button"
+                  className={`echoes-leader${index === echoIndex ? " on" : ""}`}
+                  data-testid={`echoes-top-${index}`}
+                  onClick={() => setEchoIndex(index)}
+                >
+                  <small>{shortDate(match.startDate)}</small>
+                  <span className="echoes-leader-track">
+                    <i className={up ? "up" : "dn"} style={{ height: `${Math.round(mag * 100)}%` }} />
+                  </span>
+                  <b className={up ? "up" : "dn"}>{formatSignedPct(match.forwardReturn)}</b>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function formatDay(ts?: number) {
-  if (!ts) return "—";
-  return new Date(ts).toLocaleDateString("en-US", { month: "short", day: "2-digit", timeZone: "UTC" });
-}
-
-function formatCardRange(start: string, end: string) {
-  const short = (s: string) => s.replace(/, \d{4}$/, "");
-  return `${short(start)} – ${short(end)}`;
-}
-
-function EchoGrid({
-  reference,
-  matches,
-  hover,
-  onHover,
-  onPick,
-  windowLabel,
-}: {
-  reference: number[];
-  matches: EchoMatch[];
-  hover: number | null;
-  onHover: (i: number | null) => void;
-  onPick: (i: number) => void;
-  windowLabel: string;
-}) {
-  const page = 11;
-  const [shown, setShown] = useState(page);
-  const visible = matches.slice(0, shown);
-  return (
-    <div className="echoes-grid-wrap" data-testid="echoes-grid">
-      <div className="echoes-grid-pin">
-        <div className="echoes-card ref" data-testid="echoes-card-ref">
-          <header>
-            <b>{BOX.tl}{BOX.h} YOUR WINDOW</b>
-            <span>{BOX.tr}</span>
-          </header>
-          <Spark series={reference} color={ORANGE} />
-          <span className="echoes-card-ft">{BOX.bl}{BOX.h} {windowLabel} {BOX.h}{BOX.br}</span>
-        </div>
-        <div className="echoes-grid-count" data-testid="echoes-match-count">
-          {matches.length} echo{matches.length === 1 ? "" : "es"} found
-        </div>
-      </div>
-      <div className="echoes-grid">
-        {visible.map((m, i) => {
-          const series = [...m.matched, ...m.forward];
-          const up = m.forwardReturn >= 0;
-          const lit = hover === i;
-          return (
-            <button
-              key={`${m.startIdx}-${m.endIdx}`}
-              type="button"
-              className={`echoes-card${lit ? " on" : ""}`}
-              data-testid={`echoes-card-${i}`}
-              onMouseEnter={() => onHover(i)}
-              onMouseLeave={() => onHover(null)}
-              onClick={() => onPick(i)}
-            >
-              <header>
-                <b>
-                  {BOX.tl}{BOX.h} {formatCardRange(m.startDate, m.endDate)}
-                </b>
-                <span>{Math.round(m.similarity * 100)}% {BOX.tr}</span>
-              </header>
-              <Spark series={series} color={BONE} splitAt={m.matched.length - 1} fwdColor={up ? GREEN : EMBER} />
-              <span className={`ret ${up ? "up" : "dn"}`}>
-                {BOX.bl}{BOX.h} {formatSignedPct(m.forwardReturn)} {BOX.h}{BOX.br}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      {shown < matches.length && (
-        <button type="button" className="echoes-more" data-testid="echoes-more" onClick={() => setShown((n) => n + page)}>
-          Show more · {matches.length - shown} left
-        </button>
-      )}
-    </div>
-  );
-}
-
-function Spark({ series, color, splitAt, fwdColor }: { series: number[]; color: string; splitAt?: number; fwdColor?: string }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    const paint = () => paintSpark(canvas, series, color, splitAt, fwdColor);
-    paint();
-    const ro = new ResizeObserver(paint);
-    ro.observe(canvas);
-    return () => ro.disconnect();
-  }, [series, color, splitAt, fwdColor]);
-  return <canvas ref={ref} className="echoes-ascii-plot" />;
-}
-
-function EchoMirror({ reference, match }: { reference: number[]; match?: EchoMatch }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas || !match) return;
-    const paint = () => {
-      const dpr = window.devicePixelRatio || 1;
-      const w = canvas.clientWidth || 640;
-      const h = canvas.clientHeight || 280;
-      canvas.width = Math.floor(w * dpr);
-      canvas.height = Math.floor(h * dpr);
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = "#000";
-      ctx.fillRect(0, 0, w, h);
-      const size = w < 420 ? 9 : 12;
-      const { cellW, cellH } = measureAscii(ctx, size);
-      const { cols, rows } = fitAsciiGrid(w - 8, h - 8, cellW, cellH);
-      const grid = mirrorGrid(reference, match.matched, match.forward, cols, rows, {
-        forwardUp: match.forwardReturn >= 0,
-        similarity: match.similarity,
-        forwardReturn: formatSignedPct(match.forwardReturn),
-      });
-      drawAsciiGrid(ctx, grid, 4, 4, cellW, cellH);
-    };
-    paint();
-    window.addEventListener("resize", paint);
-    const ro = new ResizeObserver(paint);
-    ro.observe(canvas);
-    return () => {
-      window.removeEventListener("resize", paint);
-      ro.disconnect();
-    };
-  }, [match, reference]);
-
-  if (!match) return <div className="echoes-empty">No echo selected.</div>;
-  return (
-    <div className="echoes-mirror" data-testid="echoes-mirror">
-      <canvas ref={ref} className="echoes-ascii-plot" />
-      <div className="echoes-legend">
-        <span>
-          <i className="ascii" style={{ color: ORANGE }}>{BOX.h}{BOX.h}</i>
-          YOUR WINDOW
-        </span>
-        <span>
-          <i className="ascii" style={{ color: match.forwardReturn >= 0 ? GREEN : EMBER }}>{BOX.h}{BOX.h}</i>
-          ECHO {match.startDate} – {match.endDate} · {Math.round(match.similarity * 100)}% · {formatSignedPct(match.forwardReturn)}
-        </span>
-      </div>
     </div>
   );
 }

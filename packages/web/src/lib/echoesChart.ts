@@ -39,3 +39,66 @@ export function echoYScale(
   const inner = Math.max(0, h - pad * 2);
   return (v: number) => pad + ((hi - v) / span) * inner;
 }
+
+/** Linear sample of a series at a fractional index. */
+export function sampleSeriesAt(series: readonly number[], t: number): number {
+  if (!series.length) return 0;
+  if (series.length === 1) return series[0]!;
+  const x = Math.max(0, Math.min(series.length - 1, t));
+  const i = Math.min(series.length - 2, Math.floor(x));
+  const u = x - i;
+  return series[i]! * (1 - u) + series[i + 1]! * u;
+}
+
+/** Blend two series of possibly different lengths. Used for scrub transitions. */
+export function lerpSeries(from: readonly number[], to: readonly number[], t: number): number[] {
+  const u = Math.max(0, Math.min(1, t));
+  const n = Math.max(from.length, to.length);
+  if (!n) return [];
+  const out = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    const a = from.length ? from[Math.min(i, from.length - 1)]! : 0;
+    const b = to.length ? to[Math.min(i, to.length - 1)]! : 0;
+    out[i] = a + (b - a) * u;
+  }
+  return out;
+}
+
+/** Echo path: matched window plus the forward bars after it. */
+export function echoOverlaySeries(matched: readonly number[], forward: readonly number[]): number[] {
+  if (!matched.length) return [...forward];
+  return [...matched, ...forward];
+}
+
+/**
+ * Overlay domain for the current window and the selected echo.
+ * Both curves are percent-from-start, so they share a 0% origin and a common y-scale.
+ */
+export function overlayDomainValues(
+  reference: readonly number[],
+  matched: readonly number[],
+  forward: readonly number[],
+): number[] {
+  return [...reference, ...matched, ...forward, 0];
+}
+
+/** Deterministic 0–1 hash for stipple dots. */
+export function stippleHash(x: number, y: number): number {
+  let n = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263);
+  n = Math.imul(n ^ (n >>> 13), 1274126177);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Ease used when scrubbing from one echo to the next. */
+export function echoEase(t: number): number {
+  const u = Math.max(0, Math.min(1, t));
+  return 1 - (1 - u) ** 3;
+}
+
+/** Scrubber bar height in 0–1. Encodes similarity, with a floor so every match stays hittable. */
+export function scrubberBarHeight(similarity: number, minSim: number, maxSim: number): number {
+  const s = Number.isFinite(similarity) ? similarity : 0;
+  if (!(maxSim > minSim)) return 0.72;
+  const t = (s - minSim) / (maxSim - minSim);
+  return 0.28 + 0.72 * Math.max(0, Math.min(1, t));
+}

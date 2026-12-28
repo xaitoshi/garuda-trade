@@ -45,7 +45,7 @@ export interface EchoSearch {
   summary: EchoSummary;
 }
 
-export type EchoesPhase = "select" | "fly" | "grid" | "mirror";
+export type EchoesPhase = "compare";
 
 export interface EchoesUiState {
   open: boolean;
@@ -55,14 +55,11 @@ export interface EchoesUiState {
 
 export type EchoesAction =
   | { type: "open" }
-  | { type: "find" }
-  | { type: "flyDone" }
   | { type: "pick"; index: number }
-  | { type: "all" }
   | { type: "back" }
   | { type: "close" };
 
-export const ECHOES_UI_CLOSED: EchoesUiState = { open: false, phase: "select", echoIndex: null };
+export const ECHOES_UI_CLOSED: EchoesUiState = { open: false, phase: "compare", echoIndex: null };
 
 export function echoesCandleLimit(tf: string): number {
   return tf === "1h" || tf === "4h" || tf === "1d" ? 1500 : 1000;
@@ -157,6 +154,34 @@ export function formatEchoDate(ts: number): string {
 export function formatSignedPct(n: number, digits = 1): string {
   const v = Number.isFinite(n) ? n : 0;
   return `${v < 0 ? "-" : "+"}${Math.abs(v).toFixed(digits)}%`;
+}
+
+/** Result headline from the live match summary, e.g. "60 of 112 echoes rose after". */
+export function echoHeadline(summary: EchoSummary): string {
+  if (!summary.of) return "No echoes found";
+  return `${summary.roseAfter} of ${summary.of} echoes rose after`;
+}
+
+export function formatMatchScore(similarity: number): string {
+  const v = Number.isFinite(similarity) ? similarity : 0;
+  return v.toFixed(2);
+}
+
+/** Match indices ordered by historical start, so the scrubber walks through time. */
+export function chronologicalMatchOrder(matches: readonly EchoMatch[]): number[] {
+  return matches.map((_, i) => i).sort((a, b) => matches[a]!.startIdx - matches[b]!.startIdx || a - b);
+}
+
+/** Top matches by similarity (engine already ranks them). */
+export function topEchoes(matches: readonly EchoMatch[], n: number): { match: EchoMatch; index: number }[] {
+  const count = Math.max(0, Math.min(matches.length, Math.floor(n)));
+  return matches.slice(0, count).map((match, index) => ({ match, index }));
+}
+
+export function clampEchoIndex(index: number | null | undefined, count: number): number {
+  if (count <= 0) return 0;
+  if (index == null || !Number.isFinite(index)) return 0;
+  return Math.max(0, Math.min(count - 1, Math.round(index)));
 }
 
 function closesOf(bars: readonly EchoBar[], start: number, end: number): number[] {
@@ -315,21 +340,12 @@ export function findEchoes(
 export function echoesUi(state: EchoesUiState, action: EchoesAction): EchoesUiState {
   switch (action.type) {
     case "open":
-      return { open: true, phase: "select", echoIndex: null };
+      return { open: true, phase: "compare", echoIndex: 0 };
     case "close":
       return ECHOES_UI_CLOSED;
-    case "find":
-      return state.open ? { ...state, phase: "fly", echoIndex: null } : state;
-    case "flyDone":
-      return state.open && state.phase === "fly" ? { ...state, phase: "grid" } : state;
     case "pick":
-      return state.open ? { ...state, phase: "mirror", echoIndex: action.index } : state;
-    case "all":
-      return state.open ? { ...state, phase: "grid", echoIndex: null } : state;
+      return state.open ? { ...state, phase: "compare", echoIndex: action.index } : state;
     case "back":
-      if (!state.open) return state;
-      if (state.phase === "mirror") return { ...state, phase: "grid", echoIndex: null };
-      if (state.phase === "grid" || state.phase === "fly") return { ...state, phase: "select", echoIndex: null };
       return ECHOES_UI_CLOSED;
     default:
       return state;

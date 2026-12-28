@@ -7,7 +7,7 @@ import { echoSeriesDomain } from "./echoesChart";
 export const ASCII_FONT = 'ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace';
 export const ASCII_ORANGE = "#ff5a1f";
 export const ASCII_ORANGE_BRIGHT = "#ff8a3d";
-export const ASCII_GREEN = "#22c55e";
+export const ASCII_GREEN = "#3ce362";
 /** Falling / negative returns: Garuda red, kept distinct from the orange user window. */
 export const ASCII_EMBER = "#ff4953";
 export const ASCII_BONE = "#f4f1ea";
