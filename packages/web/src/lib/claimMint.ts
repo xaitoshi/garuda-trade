@@ -1,5 +1,6 @@
 import { ComputeBudgetProgram, Transaction, type Connection } from "@solana/web3.js";
 import { api, ApiError, errorText } from "./api";
+import { codeErrorText, isWalletAlreadyClaimed } from "./claimCode";
 import type { PaySigner } from "./session";
 import type { ChallengeState, TierId } from "./types";
 
@@ -53,6 +54,12 @@ export interface ClaimResult {
 /** Shown when the knight was sent but the server has not seen it yet. Never tells the user to claim again. */
 export const CLAIM_STILL_PROCESSING = "Your knight was sent but is still minting. Refresh in a minute or look in Accounts. Do not claim again.";
 
+/** Plain fallback when a claim fails and there is no specific reason. */
+export const CLAIM_FAILED_FALLBACK = "The claim could not be completed. Try again.";
+
+/** Pay-step line when the wallet cannot cover the network fee and knight rent. */
+export const CLAIM_LOW_SOL = "This wallet does not have enough SOL to cover gas fees.";
+
 export const base64Bytes = (b64: string): Uint8Array => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 const bytesBase64 = (bytes: Uint8Array): string => {
   let s = "";
@@ -60,12 +67,82 @@ const bytesBase64 = (bytes: Uint8Array): string => {
   return btoa(s);
 };
 
+const solText = (lamports: number) => (lamports / 1e9).toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+
+/** Low-SOL line for the Pay step. Includes the approximate amount when the API sent `needLamports`. */
+export function lowSolClaimText(needLamports?: number): string {
+  if (typeof needLamports === "number" && Number.isFinite(needLamports) && needLamports > 0) {
+    return `${CLAIM_LOW_SOL} It needs about ${solText(needLamports)} SOL.`;
+  }
+  return `${CLAIM_LOW_SOL}`;
+}
+
+function needLamportsOf(e: ApiError): number | undefined {
+  const d = e.detail;
+  if (d && typeof d === "object" && "needLamports" in d) {
+    const n = (d as { needLamports: unknown }).needLamports;
+    if (typeof n === "number" && Number.isFinite(n) && n > 0) return n;
+  }
+  const m = /about\s+([0-9]*\.?[0-9]+)\s+SOL/i.exec(e.message);
+  if (!m) return undefined;
+  const sol = Number(m[1]);
+  return Number.isFinite(sol) && sol > 0 ? Math.round(sol * 1e9) : undefined;
+}
+
+const CODE_CLAIM_CODES = new Set([
+  "code_required",
+  "code_not_found",
+  "code_expired",
+  "code_revoked",
+  "code_already_redeemed",
+  "code_exhausted",
+  "code_squire_only",
+  "code_is_free_squire",
+  "wallet_already_claimed",
+  "wallet_required",
+  "unauthorized",
+  "rate_limited",
+  "not_found",
+]);
+
 /** A readable reason when the wallet did not sign the claim transaction. */
 export function claimSendError(e: unknown): string {
   const msg = errorText(e);
   if (/reject|declin|denied|cancel/i.test(msg)) return "You declined the transaction in your wallet.";
-  if (/insufficient|lamports|not enough sol|debit an account|no record of a prior credit/i.test(msg)) return "This wallet needs a little SOL to pay the network fee and the knight's rent.";
-  return msg;
+  if (/insufficient|lamports|not enough sol|debit an account|no record of a prior credit/i.test(msg)) return CLAIM_LOW_SOL;
+  return msg.trim() || CLAIM_FAILED_FALLBACK;
+}
+
+/** Pay-step message for a failed free Squire claim. Never returns an empty string. */
+export function claimErrorText(e: unknown): string {
+  if (e instanceof ApiError) {
+    if (e.code === "insufficient_sol") return lowSolClaimText(needLamportsOf(e));
+    if (isWalletAlreadyClaimed(e) || (e.reason && CODE_CLAIM_CODES.has(e.code)) || CODE_CLAIM_CODES.has(e.code) || e.status === 429 || e.status === 401) {
+      return codeErrorText(e);
+    }
+    if (e.code === "network") return e.message.trim() || "Cannot reach the Garuda API";
+    if (e.code === "invalid_request" || e.code === "internal_error") return CLAIM_FAILED_FALLBACK;
+    const msg = e.message.trim();
+    if (!msg || msg === e.code) return CLAIM_FAILED_FALLBACK;
+    return msg;
+  }
+  if (e instanceof Error) {
+    const mapped = claimSendError(e);
+    return mapped.trim() || CLAIM_FAILED_FALLBACK;
+  }
+  return CLAIM_FAILED_FALLBACK;
+}
+
+function unexpectedPrepare(p: unknown): boolean {
+  if (!p || typeof p !== "object") return true;
+  const status = (p as { status?: unknown }).status;
+  if (status === "opened") return !(p as { state?: unknown }).state;
+  if (status === "minted") return typeof (p as { asset?: unknown }).asset !== "string";
+  if (status === "sign") {
+    const s = p as { transaction?: unknown; ticket?: unknown };
+    return typeof s.transaction !== "string" || !s.transaction || typeof s.ticket !== "string" || !s.ticket;
+  }
+  return true;
 }
 
 /** Times a stale transaction (the user took longer than about a minute in the wallet) is rebuilt and signed again. */
@@ -92,6 +169,7 @@ export async function claimWithKnight(code: string, knight: string | undefined, 
   for (let attempt = 0; ; attempt++) {
     if (attempt === 0) onStep?.("prepare");
     const p = await api.prepareClaim(code, knight, tier);
+    if (unexpectedPrepare(p)) throw new Error(CLAIM_FAILED_FALLBACK);
     if (p.status === "opened") return { state: p.state };
     if (p.status === "minted") {
       onStep?.("minting");
@@ -100,7 +178,12 @@ export async function claimWithKnight(code: string, knight: string | undefined, 
     }
     const payer = ctx.signer.publicKey;
     if (!payer || !ctx.signer.sign) throw new Error(payer ? "This wallet cannot sign transactions. Try Phantom, Solflare or Backpack." : "Connect a wallet to claim");
-    const tx = Transaction.from(base64Bytes(p.transaction));
+    let tx: Transaction;
+    try {
+      tx = Transaction.from(base64Bytes(p.transaction));
+    } catch {
+      throw new Error(CLAIM_FAILED_FALLBACK);
+    }
     if (!tx.feePayer || !tx.feePayer.equals(payer)) throw new Error("This claim was prepared for another wallet. Sign in again and retry.");
     ensureClaimBudget(tx);
     onStep?.(attempt === 0 ? "wallet" : "retry");

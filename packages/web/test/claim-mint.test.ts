@@ -1,7 +1,7 @@
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, Transaction, type Connection } from "@solana/web3.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../src/lib/api";
-import { CLAIM_SIGN_RETRIES, CLAIM_STEP_TEXT, CLAIM_STILL_PROCESSING, claimSendError, claimWithKnight, confirmClaimMint } from "../src/lib/claimMint";
+import { CLAIM_FAILED_FALLBACK, CLAIM_LOW_SOL, CLAIM_SIGN_RETRIES, CLAIM_STEP_TEXT, CLAIM_STILL_PROCESSING, claimSendError, claimWithKnight, confirmClaimMint } from "../src/lib/claimMint";
 import { privySignOnly } from "../src/lib/privyTx";
 import { adapterPaySigner, type PaySigner } from "../src/lib/session";
 import type { ChallengeState } from "../src/lib/types";
@@ -158,8 +158,17 @@ describe("free Squire claim: the wallet signs first, the server co-signs and sen
 
   it("maps a declined wallet and a wallet with no SOL to clear messages", async () => {
     expect(claimSendError(new Error("User rejected the request."))).toBe("You declined the transaction in your wallet.");
-    expect(claimSendError(new Error("Attempt to debit an account but found no record of a prior credit."))).toMatch(/needs a little SOL/);
-    expect(claimSendError(new Error("insufficient lamports 0, need 3000000"))).toMatch(/needs a little SOL/);
+    expect(claimSendError(new Error("Attempt to debit an account but found no record of a prior credit."))).toBe(CLAIM_LOW_SOL);
+    expect(claimSendError(new Error("insufficient lamports 0, need 3000000"))).toBe(CLAIM_LOW_SOL);
+    expect(claimSendError(new Error(""))).toBe(CLAIM_FAILED_FALLBACK);
+  });
+
+  it("an unexpected prepare payload fails with the plain fallback and nothing is signed", async () => {
+    const payerKp = Keypair.generate();
+    vi.spyOn(api, "prepareClaim").mockResolvedValue({ status: "sign" } as never);
+    const sign = vi.fn();
+    await expect(claimWithKnight("SQABC", undefined, "squire", { signer: { publicKey: payerKp.publicKey, sign }, connection })).rejects.toThrow(CLAIM_FAILED_FALLBACK);
+    expect(sign).not.toHaveBeenCalled();
   });
 
   it("stops polling on a real error, and gives a do-not-claim-again message when it runs out of tries", async () => {

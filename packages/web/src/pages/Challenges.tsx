@@ -5,7 +5,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useConnection } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import { api, ApiError, errorText } from "../lib/api";
-import { CLAIM_STEP_TEXT, claimWithKnight, type ClaimStep } from "../lib/claimMint";
+import { CLAIM_FAILED_FALLBACK, CLAIM_STEP_TEXT, claimErrorText, claimWithKnight, type ClaimStep } from "../lib/claimMint";
 import { usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { STEP_TEXT, usePurchase } from "../lib/usePurchase";
@@ -200,7 +200,10 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   }
 
   async function claimWithCode() {
-    if (!chosen || chosen.id !== "squire" || !appliedCode) return;
+    if (!chosen || chosen.id !== "squire" || !appliedCode) {
+      setClaimErr(CLAIM_FAILED_FALLBACK);
+      return;
+    }
     const knightName = name.trim().slice(0, 24) || undefined;
     setClaimBusy(true);
     setClaimErr(null);
@@ -211,12 +214,8 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
       setMinted({ challengeId: out.state.id, tier: "squire", name: out.state.knight || knightName || "Squire", count: 1 });
     } catch (e) {
       // A code problem clears the applied code; a wallet problem (declined, no SOL) keeps it so the user can retry.
-      if (e instanceof ApiError) {
-        setClaimErr(codeErrorText(e));
-        if (e.reason || isWalletAlreadyClaimed(e)) setAppliedCode(null);
-      } else {
-        setClaimErr(errorText(e));
-      }
+      setClaimErr(claimErrorText(e));
+      if (e instanceof ApiError && (e.reason || isWalletAlreadyClaimed(e))) setAppliedCode(null);
     } finally {
       setClaimBusy(false);
       setClaimStep(null);
@@ -933,7 +932,7 @@ function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAg
           {!codeApplied && !(done && paid?.code) && <PayNotes chain={chain} mainnet={mainnet} />}
                   </>
                 )}
-          {buy.error && !codeApplied && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{buy.error}</div>}
+          {(code.error || (!codeApplied && buy.error)) && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{code.error ?? buy.error}</div>}
               </>}
             </>
           )}
