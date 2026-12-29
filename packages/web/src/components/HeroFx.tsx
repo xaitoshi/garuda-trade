@@ -7,33 +7,24 @@ import { PITCH, TOP, BOTTOM } from "./heroOpening";
  * Nothing is drawn by hand: `src` holds the artwork's own light pixels around the opening (every dot that borders the
  * dark dome of the helmet), taken from it by scripts/hero-art.ts, and they are painted on a layer that sits on the <img> with the same
  * object-fit and object-position. So the coloured dots are the white dots, pixel for pixel, never beside them.
- * Mostly dark; then the eyes snap on, the knight sinks into shadow, a blink, a harder stare, and a stuttering death.
+ * Mostly dark; then the eyes glow up, blink once and fade. The knight itself never changes.
  */
 const CYCLE = 7.5; // seconds between wakings: mostly darkness
 const FIRST = 2.4; // the first waking, after the page settles
 const GLOW = "rgba(170,70,10,"; // round the dots; their own colour is in the picture (scripts/hero-art.ts)
 const PEAK = 0.72; // the brightest the dots get: lit, but never glaring
-const ease = (t: number) => 1 - Math.pow(1 - Math.max(0, Math.min(1, t)), 3);
+const smooth = (t: number) => { const x = Math.max(0, Math.min(1, t)); return x * x * (3 - 2 * x); };
 
-/** Menace, not decoration: long darkness, then the eyes snap on at once and the rest of the knight sinks into shadow.
- * They smoulder with a slow breath, blink once (the lid falls from the top), stare harder, then die with a stutter.
- * reveal = how much of the opening is lit from the bottom (the lid), b = brightness, bloom, dim = shadow over the knight. */
+/** Long darkness, then the eyes glow up, smoulder with a slow breath, blink once (the lid falls from the top) and fade.
+ * Only the eyes change: the knight round them keeps its brightness, because any change to the whole picture reads as a
+ * flicker of the page.
+ * reveal = how much of the opening is lit from the bottom (the lid), b = brightness, bloom = the glow round the dots. */
 function phase(t: number) {
-  const off = { reveal: 0, b: 0, bloom: 0, dim: 0 };
-  if (t < FIRST) return off;
-  const k = (t - FIRST) % CYCLE;
-  const on = (reveal: number, b: number, bloom: number, dim: number) => ({ reveal, b: b * PEAK, bloom, dim });
-  if (k < 0.05) return on(1, 1.4 * (k / 0.05), 1.2 * (k / 0.05), 0.45 * (k / 0.05));            // snaps on
-  if (k < 0.35) { const f = 1 - (k - 0.05) / 0.3; return on(1, 1 + 0.4 * f, 0.6 + 0.6 * f, 0.45); } // the flash settles
-  const breath = 0.8 + 0.2 * Math.sin((k - 0.35) * 1.8);
-  if (k < 2.0) return on(1, breath, 0.55 * breath, 0.45);                                       // smoulders
-  if (k < 2.45) { const x = (k - 2.0) / 0.45, lid = Math.abs(1 - 2 * x); return on(0.1 + 0.9 * lid, breath, 0.5 * lid, 0.45); } // one slow blink
-  if (k < 2.9) { const f = (k - 2.45) / 0.45; return on(1, breath + 0.3 * Math.sin(f * Math.PI), 0.55 + 0.4 * Math.sin(f * Math.PI), 0.5); } // stares harder
-  if (k < 3.6) return on(1, breath, 0.5 * breath, 0.45);
-  // dies with a stutter: off, on, off, faint, gone
-  const st = [[3.6, 0], [3.68, 0.9], [3.74, 0], [3.86, 0.5], [3.92, 0]] as const;
-  for (let i = st.length - 1; i >= 0; i--) if (k >= st[i]![0]) return st[i]![1] ? on(1, st[i]![1], 0.3 * st[i]![1], 0.45 * st[i]![1]) : { ...off, dim: i < st.length - 1 ? 0.25 : 0 };
-  return off;
+  const k = t < FIRST ? CYCLE : (t - FIRST) % CYCLE;
+  if (k >= 4.2) return { reveal: 0, b: 0, bloom: 0 };
+  const level = smooth(k / 0.7) * (1 - smooth((k - 3.3) / 0.9)) * (0.88 + 0.12 * Math.sin(k * 1.8));
+  const lid = k > 2.0 && k < 2.45 ? Math.abs(1 - (2 * (k - 2.0)) / 0.45) : 1;
+  return { reveal: 0.1 + 0.9 * lid, b: level * PEAK, bloom: 0.55 * level * lid };
 }
 
 export function HeroFx({ src, imgClass }: { src: string; imgClass: string }) {
@@ -65,7 +56,6 @@ export function HeroFx({ src, imgClass }: { src: string; imgClass: string }) {
     const paint = (st: ReturnType<typeof phase>) => {
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, canvas.width, canvas.height);
-      if (st.dim > 0) { g.fillStyle = `rgba(0,0,0,${st.dim})`; g.fillRect(0, 0, canvas.width, canvas.height); }
       if (!glow || st.b <= 0.01 || st.reveal <= 0) return;
       g.setTransform(dpr * s, 0, 0, dpr * s, dpr * ox, dpr * oy);
       // only rows below the current level are lit
@@ -96,7 +86,7 @@ export function HeroFx({ src, imgClass }: { src: string; imgClass: string }) {
     probe.onload = () => {
       if (dead) return;
       glow = probe; layout();
-      if (reduce) paint({ reveal: 1, b: PEAK, bloom: 0.3, dim: 0.3 }); // lit, still
+      if (reduce) paint({ reveal: 1, b: PEAK, bloom: 0.3 }); // lit, still
       else raf = requestAnimationFrame(frame);
     };
     probe.src = src;
