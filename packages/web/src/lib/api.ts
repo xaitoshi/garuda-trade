@@ -128,7 +128,11 @@ export const api = {
   payoutQuote: (id: string) => call<PayoutQuote>(`/challenges/${id}/payout-quote`),
   /** Request the account's full profit as USDC to the signed-in wallet. Re-sending the same key never pays twice. */
   requestPayout: (id: string, idempotencyKey: string) => post<PayoutView>(`/challenges/${id}/payouts`, undefined, { "idempotency-key": idempotencyKey }),
-  payouts: () => call<{ payouts: PayoutView[] }>("/payouts").then((r) => r.payouts),
+  /** Payouts switched off on the server is an answer too: there are none. Pages must not wait for a list that never comes. */
+  payouts: () => call<{ payouts: PayoutView[] }>("/payouts").then((r) => r.payouts, (e: unknown) => {
+    if (e instanceof ApiError && e.code === "payouts_disabled") return [];
+    throw e;
+  }),
 
   quoteChallenge: (tier: TierId, knightName?: string, knightAsset?: string, quantity?: number, code?: string, usePoints?: boolean) =>
     post<PaymentInstructions>("/purchases/challenge", { tier, knightName, knightAsset, ...(quantity && quantity > 1 ? { quantity } : {}), ...(code ? { code } : {}), ...(usePoints ? { usePoints: true } : {}) }),

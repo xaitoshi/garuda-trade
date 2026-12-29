@@ -9,6 +9,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("payouts switched off", () => {
+  const answer = (status: number, body: unknown) => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status })));
+
+  it("is an empty list, so the page opens", async () => {
+    answer(404, { error: "payouts_disabled", message: "Payouts are not configured on this server" });
+    expect(await api.payouts()).toEqual([]);
+  });
+
+  it("any other failure is still an error", async () => {
+    answer(502, {});
+    await expect(api.payouts()).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
 describe("api reads time out", () => {
   it("a read that never answers fails with a timeout ApiError after READ_TIMEOUT_MS", async () => {
     vi.useFakeTimers();

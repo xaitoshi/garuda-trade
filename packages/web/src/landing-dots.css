@@ -125,13 +125,17 @@ main.pg-landing.reveal-ready :is(.hero-copy > *,.strip > div,.s-head,.step,.tier
 main.pg-landing.reveal-ready .s-head h2{clip-path:inset(0 0 100% 0);transition:clip-path 1s cubic-bezier(.22,.7,.24,1) .1s}
 main.pg-landing.reveal-ready .s-head.in h2{clip-path:inset(0 0 -10% 0)}
 /* artwork resolves dot by dot: a dot-grid mask whose dots grow until they merge */
-main.pg-landing.reveal-ready :is(.hero-art,.step .art,.tier-art,.lvl-art){
+main.pg-landing.reveal-ready :is(.step .art,.tier-art,.lvl-art){
   -webkit-mask:radial-gradient(circle,#000 var(--dot),transparent calc(var(--dot) + .5px)) 0 0/8px 8px;mask:radial-gradient(circle,#000 var(--dot),transparent calc(var(--dot) + .5px)) 0 0/8px 8px;
   --dot:0px;transition:--dot 1.3s cubic-bezier(.22,.7,.24,1) .15s}
-main.pg-landing.reveal-ready :is(.hero-art.in,.in .art,.in .tier-art,.in .lvl-art){--dot:6px}
+main.pg-landing.reveal-ready :is(.in .art,.in .tier-art,.in .lvl-art){--dot:6px}
 main.pg-landing.reveal-ready .stairs{opacity:1;transform:none}
-/* once revealed the hero keeps its soft round fade */
-main.pg-landing.reveal-ready .hero-art.in{-webkit-mask:radial-gradient(closest-side,#000 52%,rgba(0,0,0,.55) 74%,transparent 100%),radial-gradient(circle,#000 var(--dot),transparent calc(var(--dot) + .5px)) 0 0/8px 8px;-webkit-mask-composite:source-in;mask:radial-gradient(closest-side,#000 52%,rgba(0,0,0,.55) 74%,transparent 100%) intersect,radial-gradient(circle,#000 var(--dot),transparent calc(var(--dot) + .5px)) 0 0/8px 8px}
+/* the hero knight fades in whole, once its picture is ready (pages/Landing.tsx) */
+main.pg-landing .hero-art{opacity:0;transition:opacity .9s ease}
+main.pg-landing .hero-art.ready{opacity:1}
+/* "powered by" is a line of its own, so the headline breaks the same way in any face */
+main.pg-landing .hero-headline .powered-by{display:flex}
+@media (prefers-reduced-motion:reduce){main.pg-landing .hero-art{transition:none}}
 /* the 80 lands with a short overshoot */
 main.pg-landing .pay-big.in .num{animation:dl-land .9s cubic-bezier(.22,1.4,.36,1) .2s both}
 @keyframes dl-land{from{transform:scale(.86);opacity:0}to{transform:none;opacity:1}}

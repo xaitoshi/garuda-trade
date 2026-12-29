@@ -50,7 +50,17 @@ export function Landing() {
     if (row && card) row.scrollTo({ left: card.offsetLeft - (row.clientWidth - card.offsetWidth) / 2, behavior: "smooth" });
   };
   // what rises into view as you scroll (styles in landing-dots.css)
-  useReveal(page, ".hero-copy > *, .hero-art, .strip > div, .s-head, .step, .tier, .fine, .stairs, .pay-big, .feed-row, .trust > div, .faq-grid > div > .eyebrow, .faq-grid h2, .faq details, .final h2, .final .cta-row");
+  useReveal(page, ".hero-copy > *, .strip > div, .s-head, .step, .tier, .fine, .stairs, .pay-big, .feed-row, .trust > div, .faq-grid > div > .eyebrow, .faq-grid h2, .faq details, .final h2, .final .cta-row");
+
+  // the knight appears whole: once the picture is decoded and the headline has its face (it would move the knight)
+  const hero = useRef<HTMLImageElement>(null);
+  const [heroReady, setHeroReady] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const face = Promise.race([document.fonts?.load('40px "Geist Pixel Circle"'), new Promise((r) => setTimeout(r, 2500))]);
+    Promise.allSettled([hero.current?.decode(), face]).then(() => { if (live) setHeroReady(true); });
+    return () => { live = false; };
+  }, []);
 
   // Match document chrome to the hero artwork so the dotted knight has no visible page card edge.
   useEffect(() => {
@@ -86,16 +96,18 @@ export function Landing() {
             <XMarketsButton />
           </div>
         </div>
-        <div className="hero-art">
+        <div className={`hero-art${heroReady ? " ready" : ""}`}>
           <img
+            ref={hero}
             className="hero-knight"
-            src="/art/landing/hero-knight-dotted.png"
+            src="/art/landing/hero-knight.webp"
             alt="Dotted Garuda knight"
-            width={904}
-            height={884}
+            width={879}
+            height={879}
+            fetchPriority="high"
             decoding="async"
           />
-          <HeroFx src="/art/landing/hero-knight-dotted.png" imgClass="hero-knight" />
+          {heroReady && <HeroFx src="/art/landing/hero-eyes.png" imgClass="hero-knight" />}
         </div>
       </header>
 
@@ -126,7 +138,7 @@ export function Landing() {
           </article>
           <article className="step rv">
             <div className="art">
-              <img className="knight knight-fill" src="/art/landing/hero-knight-dotted.png" alt="" draggable={false} />
+              <img className="knight knight-fill" src="/art/landing/hero-knight.webp" alt="" draggable={false} />
             </div>
             <div className="step-body"><span className="step-n">03</span><h3>Ascend, get funded</h3><p>Bank {pct(c.profitTargetPct, 0)} in closed profit over at least 3 trading days inside the limits, then claim a funded account.</p></div>
           </article>
