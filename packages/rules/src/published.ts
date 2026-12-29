@@ -4,7 +4,7 @@
  * Source: docs/trading-rules.md. A change here is a changelog entry below.
  */
 
-export const RULES_VERSION = "1.8.0";
+export const RULES_VERSION = "1.9.0";
 
 export const SOURCE_URL = "https://github.com/xaitoshi/garuda-trade/blob/main/packages/rules/src/published.ts";
 
@@ -44,7 +44,8 @@ export const COMMON_RULES = {
   /** 10% of starting balance, evaluation only, closed balance, no time limit. */
   profitTargetPct: 0.1,
   minTradingDays: 3,
-  bestDayMaxShare: 0.5,
+  /** 1 or more disables the best-day consistency gate on every tier (pass and payouts). */
+  bestDayMaxShare: 1,
   /** 80% of profit to the trader. */
   profitSplit: 0.8,
   minPayoutUsd: 20,
@@ -54,10 +55,10 @@ export const COMMON_RULES = {
 
 /**
  * Best-day consistency share for a tier. 1 or more disables the gate on the pass and on payouts
- * (see payout.ts). Pixel Knight has no consistency rule; every other tier keeps the 50% rulebook share.
+ * (see payout.ts). No tier has a consistency rule.
  */
-export function bestDayMaxShareForTier(tier: TierId): number {
-  return tier === "pixel_knight" ? 1 : COMMON_RULES.bestDayMaxShare;
+export function bestDayMaxShareForTier(_tier: TierId): number {
+  return COMMON_RULES.bestDayMaxShare;
 }
 
 /** True when the best-day consistency gate is on. */
@@ -173,6 +174,14 @@ export function isPolymarketEvalMarket(symbol: string): boolean {
 }
 
 export const RULES_CHANGELOG: readonly { date: string; version: string; changes: readonly string[] }[] = [
+  {
+    date: "2026-12-29",
+    version: "1.9.0",
+    changes: [
+      "No tier has a best-day consistency rule. An evaluation passes on 10% closed profit, a flat book, and at least 3 UTC trading days. Funded payouts are not gated by best-day share.",
+      "The 3 trading day minimum stays. Other rules are unchanged: 10% closed profit target, flat to pass, 3% daily loss soft lock, 6% static max drawdown, 80% split, $20 minimum payout, graduation approval.",
+    ],
+  },
   {
     date: "2026-12-22",
     version: "1.8.0",

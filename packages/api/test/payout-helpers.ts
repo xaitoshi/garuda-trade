@@ -17,8 +17,7 @@ export interface PayoutRig extends Rig {
 }
 
 /**
- * Payout MECHANICS tests earn their profit in one trade on one day, so they switch the best-day rule off
- * (bestDayMaxShare 1). The rule itself is covered in path-to-funded.test.ts with the rulebook default (0.5).
+ * Payout MECHANICS tests earn their profit in one trade on one day. The published best-day share is 1, so the gate is off.
  */
 export const NO_BEST_DAY = { ...DEFAULT_PAYOUT_POLICY, bestDayMaxShare: 1 };
 

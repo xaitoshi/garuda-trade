@@ -45,8 +45,8 @@ export async function dailyLock(rig: Rig, id: string) {
 
 /**
  * Pass an evaluation the Path to Funded way (rulebook section 9): three UTC days, each with one closed winning trade of
- * the same size, so the closed balance reaches +10%, the book is flat, there are 3 trading days and no day is more
- * than 50% of the profit. Size scales with the account. Advances the rig clock by a day between trades.
+ * the same size, so the closed balance reaches +10%, the book is flat, and there are 3 trading days.
+ * Size scales with the account. Advances the rig clock by a day between trades.
  */
 export async function passEvaluation(rig: Rig, id: string, opts: { move?: number; maxDays?: number } = {}) {
   const start = (await rig.svc.getState(id, { refresh: false })).account.startingBalance;

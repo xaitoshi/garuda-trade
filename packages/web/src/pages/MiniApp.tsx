@@ -190,7 +190,7 @@ export function MiniProgress({ id }: { id: string }) {
             <div className="rowline"><span>Closed profit</span><b>{usd(c.evaluation.closedProfit)} / {usd(c.evaluation.targetProfit).replace("+", "")}</b></div>
             <div className="rowline"><span>Flat</span><b>{c.evaluation.flat ? "Yes" : "No"}</b></div>
             <div className="rowline"><span>Trading days</span><b>{c.evaluation.tradingDays} / {c.evaluation.minTradingDays}</b></div>
-            {(c.evaluation.bestDayMaxShare ?? 0.5) < 1 && (
+            {(c.evaluation.bestDayMaxShare ?? 1) < 1 && (
               <div className="rowline"><span>Best day</span><b>{c.evaluation.bestDayShare === null ? "—" : `${(c.evaluation.bestDayShare * 100).toFixed(1)}%`}</b></div>
             )}
             <div className="rowline"><span>Eligible</span><b>{c.evaluation.eligible ? "Yes" : "Not yet"}</b></div>

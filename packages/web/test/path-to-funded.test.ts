@@ -26,6 +26,7 @@ describe("Path to Funded UI", () => {
 
   it("drops the best-day clause from the profit-target tooltip when the gate is off", () => {
     expect(evalTargetTitle(1)).toBe(EVAL_TARGET_TITLE_NO_BEST_DAY);
+    expect(evalTargetTitle(undefined)).toBe(EVAL_TARGET_TITLE_NO_BEST_DAY);
     expect(evalTargetTitle(0.5)).toBe(EVAL_TARGET_TITLE);
     expect(evalTargetTitle(1)).not.toMatch(/best-day/);
   });

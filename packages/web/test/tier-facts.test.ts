@@ -33,7 +33,7 @@ describe("mini app tier cards", () => {
       expect(rows["Daily loss limit"]).toBe(`${usd(spec.accountSize * COMMON_RULES.dailyLossPct, 0)} · ${pct(COMMON_RULES.dailyLossPct, 0)}`);
       expect(rows["Profit split"]).toBe(pct(COMMON_RULES.profitSplit, 0));
       expect(rows["Trading days"]).toBe(String(COMMON_RULES.minTradingDays));
-      expect(rows["Best day"]).toBe(id === "pixel_knight" ? "None" : pct(COMMON_RULES.bestDayMaxShare, 0));
+      expect(rows["Best day"]).toBeUndefined();
       expect(rows["Max leverage"]).toBe("50×");
     }
   });

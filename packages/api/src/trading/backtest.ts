@@ -501,18 +501,18 @@ function finish(w: Working, input: { symbol: string; tier: TierId }, cost: CostM
       at: w.thirdDayAt,
       detail: `${progress.tradingDays} of ${progress.minTradingDays} UTC days with an open or a close.`,
     },
-    {
-      id: "best_day",
-      label: progress.bestDay.maxShare >= 1 ? "Best day rule (none)" : "Best day at most 50% of profitable days",
-      passed: progress.bestDay.ok,
-      at: progress.bestDay.bestDayKey ? Date.parse(`${progress.bestDay.bestDayKey}T00:00:00.000Z`) : undefined,
-      detail:
-        progress.bestDay.maxShare >= 1
-          ? "This tier has no best-day consistency rule."
-          : share === null
-            ? "No profitable day yet."
-            : `Best day ${cents(progress.bestDay.bestDay)} is ${Math.round(share * 1000) / 10}% of ${cents(progress.bestDay.profitableTotal)} (max ${Math.round(progress.bestDay.maxShare * 100)}%).`,
-    },
+    ...(progress.bestDay.maxShare < 1
+      ? [{
+          id: "best_day" as const,
+          label: "Best day at most 50% of profitable days",
+          passed: progress.bestDay.ok,
+          at: progress.bestDay.bestDayKey ? Date.parse(`${progress.bestDay.bestDayKey}T00:00:00.000Z`) : undefined,
+          detail:
+            share === null
+              ? "No profitable day yet."
+              : `Best day ${cents(progress.bestDay.bestDay)} is ${Math.round(share * 1000) / 10}% of ${cents(progress.bestDay.profitableTotal)} (max ${Math.round(progress.bestDay.maxShare * 100)}%).`,
+        }]
+      : []),
     {
       id: "daily_loss",
       label: "3% daily loss",

@@ -1,6 +1,6 @@
 # Garuda Trading Rules
 
-> **Version 1.8 (soft daily lock) · Drafted 2026-11-04 · Updated 2026-12-22 · Owner: xaitoshi**
+> **Version 1.9 (no consistency rule) · Drafted 2026-11-04 · Updated 2026-12-29 · Owner: xaitoshi**
 > Format and defaults follow Propr's Official Rulebook ([propr.xyz/rules](https://www.propr.xyz/rules), v1.0.5, fetched 2026-11-04). Every rule line is tagged **(mirrors Propr)** or **(Garuda-specific)**. Where Propr is silent the tag says so.
 > Tag key: **(mirrors Propr)** = same value and wording as Propr's Classic 1-Step. **(Garuda-specific)** = Garuda's own rule or a Phoenix-driven adaptation.
 
@@ -53,7 +53,7 @@ Choose your tier and pay the challenge fee in USDC. A knight NFT of that tier is
 Reach the profit target on closed trades over at least 3 trading days while staying within the drawdown limits. No time limit. **(Path to Funded, Section 9; in line with FTMO, OWNIT and HyroTrader)**
 
 ### Step 3: Pass
-Meet the pass requirements (Section 9) without breaching any equity limit: closed profit target, flat book, 3 trading days, and (except Pixel Knight) the best-day rule. The challenge passes. Nothing is closed for you, and the knight's tier and level do not change. **(Path to Funded)**
+Meet the pass requirements (Section 9) without breaching any equity limit: closed profit target, flat book, and 3 trading days. The challenge passes. Nothing is closed for you, and the knight's tier and level do not change. **(Path to Funded)**
 
 ### Step 4: Claim, then review
 Press Claim on the passed challenge. Garuda runs a risk review that takes about one business day. No identity documents are required. **(Path to Funded)**
@@ -61,7 +61,7 @@ Press Claim on the passed challenge. Garuda runs a risk review that takes about 
 ### Step 5: Get Funded
 On approval you receive a funded account at **Lv.1** of your tier, with the same starting balance and no profit target, bound to your knight. It then scales by level (Section 10A). Sign in with the wallet that holds the knight (Section 19), trade freely and request on-demand payouts. Challenge profit is never paid or carried over. **(mirrors Propr)**
 
-One-Step Challenge: Reach the 10% profit target on closed trades, end flat, trade on at least 3 UTC days and, except on Pixel Knight, keep your best day at or under 50% of your profitable days, all while staying within the drawdown limits (3% daily loss, 6% max drawdown). There is no time limit. Pixel Knight has no best-day consistency rule. **(Path to Funded, Section 9)**
+One-Step Challenge: Reach the 10% profit target on closed trades, end flat, and trade on at least 3 UTC days, all while staying within the drawdown limits (3% daily loss, 6% max drawdown). There is no time limit. **(Path to Funded, Section 9)**
 
 ## 4. Definitions
 
@@ -80,8 +80,6 @@ One-Step Challenge: Reach the 10% profit target on closed trades, end flat, trad
 **Profit Target** The account growth required to pass the challenge, as a percentage of the starting balance, measured on the closed balance. **(Path to Funded)**
 
 **Trading Day** A UTC day (00:00 to 24:00 UTC) on which at least one position was opened or closed. Adding to or trimming an open position alone does not count. **(Path to Funded)**
-
-**Best-Day Rule** Your best single UTC day's realized profit may be at most 50% of the sum of all your profitable days' realized profit. Losing days are ignored. Pixel Knight has no best-day rule. **(Path to Funded; mirrors OWNIT's 50% consistency rule)**
 
 **Start-of-Day Balance (SOD)** Your balance snapshot at 00:00 UTC. **(mirrors Propr)**
 
@@ -174,18 +172,17 @@ To pass the challenge you must grow the **closed** balance by the profit target 
 | Paladin | $1,500 | $16,500 |
 | Ascended | $2,500 | $27,500 |
 
-### Path to Funded (7 rules)
+### Path to Funded (6 rules)
 
 1. **Profit target counts closed profit only.** Your balance (realized P&L after fees and funding) must reach the target. Open profit does not pass, so a floating spike never passes. The equity limits (Sections 6 and 7) are still measured on equity. **(mirrors FTMO, OWNIT and Bitfunded)**
 2. **Be flat to pass.** You must have no open positions. Garuda never closes positions for you on a pass, and the funded account never opens on its own. **(in line with peers)**
 3. **At least 3 trading days.** A UTC day counts when at least one position is opened or closed. Days do not need to be consecutive. Hitting +10% on day one is not enough. **(mirrors HyroTrader's 3 days)**
-4. **Best-day rule.** Your best single UTC day's realized profit may be at most **50%** of the sum of all your profitable days' realized profit; losing days are ignored. It is a soft gate, never a breach: if one day is too big you simply keep trading until the profit is spread out. It applies to the pass and to payout requests. **(mirrors OWNIT)**
-5. **Claim the funded account.** When rules 1 to 4 are met the challenge passes and the dashboard shows "Eligible: claim funded account". You press Claim; nothing opens automatically. **(Garuda-specific flow)**
-6. **Risk review, target about 1 business day.** The claim goes straight to review. Checks: hedging across Garuda accounts or with external venues, collusion or third-party coordination, feed or latency exploits, account sharing, and all-in lottery-style account cycling (Section 15). Approval opens the funded account. No identity documents are collected. **(in line with FTMO and HyroTrader reviews; Garuda does not add an identity-document step)**
-7. **First payout on demand.** Once funded and in profit, with all positions closed, at least $20 due to you and the best-day rule met for the payout cycle, you can request a payout immediately. There is no waiting period. Challenge profit is never paid out or carried over. **(in line with crypto peers; tighter option of a 14-day first payout like FTMO was not adopted)**
+4. **Claim the funded account.** When rules 1 to 3 are met the challenge passes and the dashboard shows "Eligible: claim funded account". You press Claim; nothing opens automatically. **(Garuda-specific flow)**
+5. **Risk review, target about 1 business day.** The claim goes straight to review. Checks: hedging across Garuda accounts or with external venues, collusion or third-party coordination, feed or latency exploits, account sharing, and all-in lottery-style account cycling (Section 15). Approval opens the funded account. No identity documents are collected. **(in line with FTMO and HyroTrader reviews; Garuda does not add an identity-document step)**
+6. **First payout on demand.** Once funded and in profit, with all positions closed and at least $20 due to you, you can request a payout immediately. There is no waiting period. Challenge profit is never paid out or carried over. **(in line with crypto peers; tighter option of a 14-day first payout like FTMO was not adopted)**
 
 - There is no time limit to meet these requirements. **(mirrors Propr)**
-- The dashboard shows progress on each requirement: closed target, flat, days x/3, best-day share. **(Garuda-specific)**
+- The dashboard shows progress on each requirement: closed target, flat, days x/3. **(Garuda-specific)**
 - Boss HP bar = remaining distance of the closed balance to the profit target. **(Garuda-specific)**
 
 ## 10. Funded Account Rules
@@ -201,7 +198,7 @@ After passing the challenge, claiming it and clearing the risk review (Section 9
 
 ### What Changes
 - No profit target. You trade freely and withdraw profits when you choose. **(mirrors Propr)**
-- Payouts become available as soon as the account is funded and in profit, subject to Section 11 (including the best-day rule). No waiting period. **(Path to Funded rule 7)**
+- Payouts become available as soon as the account is funded and in profit, subject to Section 11. No waiting period. **(Path to Funded rule 6)**
 - A funded breach makes the knight Wounded. Reviving it returns you to a **challenge** at the same tier, not straight to a funded account. **(Garuda-specific)**
 - A funded account is bound to its knight NFT. **(Garuda-specific)**
 - The account grows by level: 5% profit of the current size plus 1 paid payout since the last level up (Section 10A). **(Garuda-specific)**
@@ -236,7 +233,7 @@ Ascended is a single $25,000 level. There is no scaling above it.
 - **Max drawdown** resets to 6% static of the new size (floor = new size × 0.94).
 - **Daily loss** resets to 3% of the new size, measured from the balance at the moment of the level up, then resets at 00:00 UTC as usual.
 - **Graduation** (a level up from Lv.3) moves the account to Lv.1 of the next tier. The knight NFT's tier, and its art, change with it.
-- **Unchanged:** the 80% split, the $20 minimum payout, the best day rule per payout cycle, leverage caps and markets.
+- **Unchanged:** the 80% split, the $20 minimum payout, leverage caps and markets.
 - Every level up is kept in the account history and the combat log.
 
 ### Caps and breaches
@@ -262,7 +259,6 @@ You keep 80% of all profits generated on your funded account. Garuda retains 20%
 | Processing | Within 24 hours. Phase 1 is manually reviewed from a treasury multisig; Phase 2 targets automated payouts under 1 hour with manual review above $10,000 | mirrors Propr's 24h; review thresholds are Garuda-specific |
 | Fees | No withdrawal fee. Network fees are paid by Garuda. | mirrors Propr (no withdrawal fee) |
 | Identity checks | None. A payout is sent to the authenticated wallet only. | Garuda-specific |
-| Best-day rule | Best UTC day's realized profit at most 50% of the profitable days' total, counted over the current payout cycle (since the funded account opened or since the last payout) | Path to Funded (mirrors OWNIT) |
 
 Payout = (Current Balance − Account Size) × 0.80
 
@@ -270,7 +266,6 @@ Each payout sweeps all available profit. After a payout, your account balance re
 
 ### Payout Restrictions
 - All positions must be closed before requesting a payout. **(mirrors Propr)**
-- The best-day rule must be met for the current payout cycle. It never breaches the account; keep trading until it holds. **(Path to Funded, mirrors OWNIT)**
 - Full profit sweep only; no partial withdrawals. **(mirrors Propr)**
 - Not available on challenge, Demo or breached accounts. **(mirrors Propr)**
 - Payouts are not available to accounts under investigation. **(mirrors Propr's right to suspend)**
@@ -333,7 +328,7 @@ The exact list of markets is determined by Phoenix's listings and the weekly rev
 
 | Rule | Status | Source |
 | --- | --- | --- |
-| Consistency rule | Only the best-day rule: best day at most 50% of profitable days. A soft gate on the pass and on payouts, never a breach (Section 9). Pixel Knight has no consistency rule. | Path to Funded (mirrors OWNIT) |
+| Consistency rule | None. There is no best-day or other consistency gate on the pass or on payouts. | Garuda-specific |
 | Minimum trading days | 3 UTC trading days to pass (Section 9). None on funded accounts. | Path to Funded (mirrors HyroTrader) |
 | Time limit | None on challenges. | mirrors Propr |
 | Profit cap | None. | mirrors Propr |
@@ -498,7 +493,7 @@ By purchasing a Garuda challenge, you acknowledge and accept:
 | Identity checks | None to buy, trade, graduate, or get paid | Payouts go to the signed-in wallet |
 | Time limit | None | None |
 | Minimum trading days | 3 UTC days with a position opened or closed | None |
-| Best-day rule | Best day at most 50% of profitable days (soft gate on pass) | Same, per payout cycle (soft gate on payouts) |
+| Consistency rule | None | None |
 | Funded activation | Claim, then risk review (about 1 business day) | |
 | Inactivity | None | Dormant at 90 days, free reactivation |
 | Breach | Max drawdown only. Permanent for the account; knight Wounded | Garuda-specific |
@@ -514,13 +509,18 @@ Support channel: Discord (to be set up). **(mirrors Propr; handle TBD)**
 
 Every rule change is documented here with the date it took effect. We never change rules retroactively. **(mirrors Propr)**
 
+**2026-12-29 · v1.9 No consistency rule**
+- ✓ No tier has a best-day consistency rule on the evaluation pass or on funded payouts
+- ✓ Pass rules: 10% closed profit, flat, at least 3 UTC trading days
+- ✓ Other rules unchanged: 3% daily loss soft lock, 6% static max drawdown, 80% split, $20 minimum payout, graduation approval
+
 **2026-12-02 · v1.5 Ascended cap**
 - ✓ Ascended is a single $25,000 level. There is no scaling above it.
 
 **2026-12-02 · v1.4 Graduation**
 - ✓ A passed challenge is claimed, then an admin risk review opens the funded account
 - ✓ No identity documents are collected before funded trading
-- ✓ Pass rules unchanged: 10% closed, flat, 3 UTC days, best day at most 50%
+- ✓ Pass rules then: 10% closed, flat, 3 UTC days, best day at most 50%
 
 **2026-11-11 · v1.2 Funded scaling**
 - ✓ All four tiers open to buy; no knight gating. Every paid challenge mints a knight of the purchased tier
@@ -536,9 +536,9 @@ Every rule change is documented here with the date it took effect. We never chan
 - ✓ Profit target counts closed (realized) balance only; open profit does not pass
 - ✓ Must be flat to pass; no auto close on pass, no automatic funded account
 - ✓ Minimum 3 UTC trading days (a position opened or closed; non-consecutive)
-- ✓ Best-day rule: best day at most 50% of profitable days (soft gate on pass and payouts)
+- ✓ Best-day rule then: best day at most 50% of profitable days (soft gate on pass and payouts)
 - ✓ Trader claims the funded account; a risk review of about 1 business day before it opens
-- ✓ First payout on demand once funded, in profit, flat, $20 minimum and best-day rule met; no waiting period
+- ✓ First payout on demand once funded, in profit, flat, $20 minimum; no waiting period
 - ✓ Tier table corrected to the live pricing: Squire $5k/$39, Knight $10k/$79, Paladin $15k/$119, Ascended $25k/$200
 
 **2026-11-04 · v1.0 draft**

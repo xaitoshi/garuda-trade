@@ -12,7 +12,7 @@ function nftRig(extra: Partial<ConstructorParameters<typeof ChallengeService>[0]
   return { ...rig, knights };
 }
 
-/** Pass a challenge the Path to Funded way (3 days, +10% closed, flat, best-day rule). */
+/** Pass a challenge the Path to Funded way (3 days, +10% closed, flat). */
 async function pass(rig: Rig, id: string) {
   const st = await passEvaluation(rig, id);
   if (st.status !== "passed") throw new Error(`expected passed, got ${st.status}`);

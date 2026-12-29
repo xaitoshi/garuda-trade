@@ -47,7 +47,7 @@ export interface RiskLimits {
   profitTargetPct: number | null;
   /** Path to Funded (evaluation): minimum UTC trading days before a pass. */
   minTradingDays: number;
-  /** Path to Funded: best-day consistency share (soft gate on pass and on payouts). 1 or more disables the gate. */
+  /** Path to Funded: best-day consistency share. Published value is 1 on every tier, which disables the gate. */
   bestDayMaxShare: number;
   warningLevels: readonly number[];
 }

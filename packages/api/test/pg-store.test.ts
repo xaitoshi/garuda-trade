@@ -38,6 +38,7 @@ describe("PgChallengeStore", () => {
       expect(again.status).toBe("passed");
       expect(again.pathToFunded).toMatchObject({ tradingDays: passed.pathToFunded!.tradingDays, next: "funded", claim: { status: "approved", fundedId: st.pathToFunded!.claim!.fundedId } });
       expect(again.pathToFunded!.bestDay.share).toBeCloseTo(passed.pathToFunded!.bestDay.share!, 9);
+      expect(again.pathToFunded!.bestDay.maxShare).toBe(1);
     } finally {
       await r.t.close();
     }

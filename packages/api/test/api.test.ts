@@ -149,7 +149,7 @@ describe("rule engine through the API", () => {
     expect(st.pathToFunded).toMatchObject({ targetMet: false, flat: false, next: "trade" });
   });
 
-  it("pass: three days of closed profit, flat, best-day rule met; locks the challenge and logs the boss kill", async () => {
+  it("pass: three days of closed profit, flat; locks the challenge and logs the boss kill", async () => {
     const { body: c } = await create();
     const size = Math.round((c.account.startingBalance * 2400) / 25_000);
     let last: any;

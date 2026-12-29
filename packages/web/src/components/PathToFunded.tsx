@@ -6,7 +6,7 @@ import type { ChallengeState, PathToFunded } from "../lib/types";
 
 type Req = { id: string; label: string; value: string; ok: boolean; hint: string };
 
-/** Pass requirements, in the order the rulebook lists them. Pixel Knight omits the best-day gate. */
+/** Pass requirements, in the order the rulebook lists them. The best-day gate is omitted when the published share is 1 or more. */
 export function requirements(p: PathToFunded): Req[] {
   const share = p.bestDay.share;
   const reqs: Req[] = [

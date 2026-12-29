@@ -153,7 +153,7 @@ describe("Pixel Knight codes and funded account", () => {
     expect(after.scaling).toBeNull();
   });
 
-  it("passes eval and is payout-eligible with 100% of profit on a single day; Squire still enforces the best-day rule", async () => {
+  it("passes eval and is payout-eligible with 100% of profit on a single day, including Squire", async () => {
     const r = makeRig();
     const pk = await r.svc.create({ tier: "pixel_knight", wallet: WALLET_A, knight: "Pip" });
     const size = Math.round((1_000 * 2400) / 25_000);
@@ -185,8 +185,9 @@ describe("Pixel Knight codes and funded account", () => {
     r.clock.t += DAY;
     sqSt = await trip(sq.id, 0, sqSize);
     expect(sqSt.pathToFunded).toMatchObject({ targetMet: true, flat: true, daysMet: true });
-    expect(sqSt.pathToFunded!.bestDay.ok).toBe(false);
-    expect(sqSt.status).toBe("active");
+    expect(sqSt.pathToFunded!.bestDay.maxShare).toBe(1);
+    expect(sqSt.pathToFunded!.bestDay.ok).toBe(true);
+    expect(sqSt.status).toBe("passed");
 
     const pay = makePayoutRig({ deps: { payoutPolicy: DEFAULT_PAYOUT_POLICY } });
     const fundedPk = await pay.svc.create({ tier: "pixel_knight", stage: "funded", wallet: WALLET_A, knight: "Pip" });
@@ -198,6 +199,7 @@ describe("Pixel Knight codes and funded account", () => {
     const fundedSq = await pay.svc.create({ tier: "squire", stage: "funded", wallet: WALLET_A, knight: "Sq" });
     for (let i = 0; i < 8; i++) await earn(pay, fundedSq.id, { size: 40, move: 0.05 });
     const sqQuote = await pay.svc.payoutQuote(fundedSq.id);
-    expect(sqQuote).toMatchObject({ eligible: false, reason: "best_day_rule" });
+    expect(sqQuote.eligible).toBe(true);
+    expect(sqQuote.reason).toBeUndefined();
   });
 });

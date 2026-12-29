@@ -2,7 +2,7 @@
 
 Core engine for **Garuda**, a gamified onchain prop firm on Phoenix Perps (Solana). Traders pass a one-step challenge on a **simulated** account that trades against the **live Phoenix L2 book**, then get funded and paid out in USDC. Phase 1 is simulation only: nothing is ever sent to Phoenix.
 
-The rules implemented here are the settled "Garuda Trading Rules" (Notion page, copy at `garuda/rules.md`): Demo $5k free, Squire $5k/$39, Knight $10k/$79, Paladin $15k/$119, Ascended $25k/$200; 10% target, 6% **static** max drawdown, 3% daily loss on start-of-day balance, 80% split, no time limit. Path to Funded (v1.1): the target counts the closed balance only, you must be flat, trade on at least 3 UTC days and keep your best day at or under 50% of your profitable days; then you claim the funded account and pass a risk review (about one business day). No identity documents. Full rulebook: `docs/trading-rules.md`.
+The rules implemented here are the settled "Garuda Trading Rules" (Notion page, copy at `garuda/rules.md`): Demo $5k free, Squire $5k/$39, Knight $10k/$79, Paladin $15k/$119, Ascended $25k/$200; 10% target, 6% **static** max drawdown, 3% daily loss on start-of-day balance, 80% split, no time limit. Path to Funded: the target counts the closed balance only, you must be flat, and trade on at least 3 UTC days; then you claim the funded account and pass a risk review (about one business day). No identity documents. Full rulebook: `docs/trading-rules.md`.
 
 ## Quick start
 
@@ -72,7 +72,7 @@ Deterministic and network-free: callers pass in an `L2Book` and a timestamp.
 - **Accounting**: average-entry positions with flips, `balance` = realized cash, `equity` = balance + unrealized at the latest mark. `closeAll` flattens at the book (remainder the book cannot absorb closes at mark minus a 100 bps haircut, flagged `forced`).
 
 ### `@garuda/risk-engine`
-- `RiskMonitor.evaluate({balance, equity, now})` returns events: `day_reset`, `warning` (50% / 80% of either buffer, with hysteresis so each fires once per cycle), `breach` (equity at or below the effective floor, no grace; reports the binding rule and whether both broke), `pass` (CLOSED balance at or above target, flat book, and the caller's Path to Funded soft gates met: 3 trading days and the best-day rule, see `path-to-funded.ts`). Breach is checked before pass; both are terminal.
+- `RiskMonitor.evaluate({balance, equity, now})` returns events: `day_reset`, `warning` (50% / 80% of either buffer, with hysteresis so each fires once per cycle), `breach` (equity at or below the effective floor, no grace; reports the binding rule and whether both broke), `pass` (CLOSED balance at or above target, flat book, and the caller's Path to Funded soft gates met: 3 trading days, see `path-to-funded.ts`). Breach is checked before pass; both are terminal.
 - Floors: `daily = SOD balance × 0.97` (SOD snapshotted from the last evaluated **balance** at 00:00 UTC, measured on **equity**); `static DD = start × 0.94`, never trails; effective floor = the higher one.
 - `snapshot()` gives the dashboard numbers: HP (daily buffer left), armor (DD buffer left), boss HP (distance to target), seconds to reset.
 - Leverage (rulebook §12): required margin = Σ notional at mark ÷ class cap; an order that raises it above equity is rejected; reducing orders always allowed. Caps: BTC/ETH/SOL 10x, other crypto 2x, stocks 4x, SPY/QQQ 10x, TLT 5x, GOLD/SILVER/WTIOIL 8x, COPPER 5x. 46-market whitelist.

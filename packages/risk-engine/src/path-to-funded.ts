@@ -4,11 +4,10 @@ import { COMMON_RULES, targetEquity } from "./rules.js";
  * Path to Funded (rulebook section 9). A challenge passes only when ALL of these hold:
  *   1. closed (realized) balance >= starting balance x (1 + 10%); open profit does not count,
  *   2. the book is flat (no open positions),
- *   3. at least 3 UTC trading days (a day counts when a position is opened or closed),
- *   4. best-day rule: the best UTC day's realized profit <= 50% of the sum of the profitable days (losing days ignored).
- *      A max share of 1 or more disables this gate (Pixel Knight).
- * Rules 3 and 4 are soft gates: missing them never breaches, the trader just keeps trading. The best-day rule also
- * gates funded payout requests (over the current payout cycle).
+ *   3. at least 3 UTC trading days (a day counts when a position is opened or closed).
+ * Rule 3 is a soft gate: missing it never breaches, the trader just keeps trading.
+ * The best-day share is still computed for API compatibility. A max share of 1 or more
+ * (the published default on every tier) disables that gate on the pass and on payouts.
  */
 
 const EPS = 1e-9;

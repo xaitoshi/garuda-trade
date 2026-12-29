@@ -27,7 +27,7 @@ export function accountStatus(c: ChallengeState): AccountStatus {
     if (p.targetMet) {
       if (days > 0) return { title: "Target reached", note: `Trade on ${days} more ${days === 1 ? "day" : "days"} to pass.`, tone: "good" };
       if (!p.flat) return { title: "Target reached", note: "Close your open positions to pass.", tone: "good" };
-      return { title: "Target reached", note: "Your best day is too big a share of the profit. Keep trading to even it out.", tone: "good" };
+      return { title: "Target reached", note: "Meet every remaining requirement to pass.", tone: "good" };
     }
     if (p.closedProfit / p.targetProfit >= 0.8) return { title: "Almost there", note: `${money(left)} to go until you pass.`, tone: "good" };
     if (p.tradingDays === 0) return { title: "Ready to trade", note: c.demo ? `Make ${money(p.targetProfit)} to clear the demo.` : `Make ${money(p.targetProfit)} to get funded.`, tone: "plain" };

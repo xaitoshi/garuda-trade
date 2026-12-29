@@ -53,7 +53,7 @@ describe("Path to Funded: the four pass requirements (service)", () => {
     expect(st.account.balance).toBeGreaterThan(11_000);
     expect(st.status).toBe("active");
     expect(st.pathToFunded).toMatchObject({ targetMet: true, flat: true, tradingDays: 1, daysMet: false, next: "trade" });
-    // days 2 and 3 (non-consecutive is fine): comparable wins so the best-day rule also holds
+    // days 2 and 3 (non-consecutive is fine)
     r.clock.t += DAY;
     st = await roundTrip(r, c.id, 0.016);
     expect(st.status).toBe("active");
@@ -64,7 +64,7 @@ describe("Path to Funded: the four pass requirements (service)", () => {
     expect(st.status).toBe("passed");
   });
 
-  it("rule 4: one lucky day blocks the pass (soft gate, never a breach) until later days spread the profit", async () => {
+  it("one lucky day does not block the pass once the target, flat book, and 3 trading days hold", async () => {
     const r = makeRig();
     const c = await r.svc.create({ tier: "knight" });
     let st = await roundTrip(r, c.id, 0.016); // big day
@@ -73,15 +73,20 @@ describe("Path to Funded: the four pass requirements (service)", () => {
       st = await roundTrip(r, c.id, 0.002); // small days
     }
     expect(st.pathToFunded).toMatchObject({ targetMet: true, flat: true, daysMet: true });
-    expect(st.pathToFunded!.bestDay.ok).toBe(false);
     expect(st.pathToFunded!.bestDay.share!).toBeGreaterThan(0.5);
-    expect(st.status).toBe("active"); // not wounded, not passed: keep trading
-    for (let d = 0; d < 10 && st.status === "active"; d++) {
-      r.clock.t += DAY;
-      st = await roundTrip(r, c.id, 0.008);
-    }
+    expect(st.pathToFunded!.bestDay.maxShare).toBe(1);
+    expect(st.pathToFunded!.bestDay.ok).toBe(true);
     expect(st.status).toBe("passed");
-    expect(st.pathToFunded!.bestDay.share!).toBeLessThanOrEqual(0.5);
+  });
+
+  it("still cannot pass with only 2 trading days, even with 10% closed and a flat book", async () => {
+    const r = makeRig();
+    const c = await r.svc.create({ tier: "squire" });
+    let st = await roundTrip(r, c.id, 0.016);
+    r.clock.t += DAY;
+    st = await roundTrip(r, c.id, 0.016);
+    expect(st.pathToFunded).toMatchObject({ targetMet: true, flat: true, tradingDays: 2, daysMet: false });
+    expect(st.status).toBe("active");
   });
 
   it("a loss can still breach while the soft gates are unmet (limits stay on equity)", async () => {
@@ -232,7 +237,7 @@ describe("Path to Funded over HTTP", () => {
     expect(row.accountSize).toBe(10_000);
     expect(row.tradingDays).toBeGreaterThanOrEqual(3);
     expect(row.closedProfitPct).toBeGreaterThanOrEqual(0.1);
-    expect(row.bestDayShare).toBeLessThanOrEqual(0.5);
+    expect(row.bestDayShare === null || typeof row.bestDayShare === "number").toBe(true);
     expect(row.wallet).not.toBe(A);
     expect(row.wallet).toMatch(/^.{4}….{4}$/);
     expect(JSON.stringify(row)).not.toContain(A);
@@ -255,8 +260,8 @@ describe("Path to Funded over HTTP", () => {
     const history = (await app.inject({ method: "GET", url: "/admin/claims", headers: admin })).json().claims as { claim: { status: string } }[];
     expect(history.map((x) => x.claim.status).sort()).toEqual(["approved", "rejected"]);
     const rules = (await app.inject({ method: "GET", url: "/rules" })).json();
-    expect(rules.pathToFunded).toMatchObject({ targetCounts: "closed_balance", mustBeFlat: true, minTradingDays: 3, bestDayMaxShare: 0.5, riskReview: "manual", payoutWaitingPeriodDays: 0 });
-    expect(rules.pathToFunded.bestDayMaxShareByTier).toMatchObject({ pixel_knight: 1, squire: 0.5, knight: 0.5 });
+    expect(rules.pathToFunded).toMatchObject({ targetCounts: "closed_balance", mustBeFlat: true, minTradingDays: 3, bestDayMaxShare: 1, riskReview: "manual", payoutWaitingPeriodDays: 0 });
+    expect(rules.pathToFunded.bestDayMaxShareByTier).toMatchObject({ pixel_knight: 1, squire: 1, knight: 1, demo: 1, paladin: 1, ascended: 1 });
     expect(rules.pathToFunded).not.toHaveProperty("kyc");
   });
 
@@ -306,21 +311,15 @@ describe("Path to Funded over HTTP", () => {
   });
 });
 
-describe("rule 8: first payout on demand with the best-day rule (rulebook default 0.5)", () => {
-  it("one profitable day is refused (best_day_rule); after more comparable days it is payable at once", async () => {
+describe("first payout on demand with no best-day gate", () => {
+  it("one profitable day is payable at once and is not blocked by best_day_rule", async () => {
     const rig = makePayoutRig({ deps: { payoutPolicy: DEFAULT_PAYOUT_POLICY } });
     const f = await rig.svc.create({ tier: "knight", stage: "funded", wallet: WALLET_A });
     await roundTrip(rig, f.id, 0.01, 100);
-    let q = await rig.svc.payoutQuote(f.id);
-    expect(q).toMatchObject({ eligible: false, reason: "best_day_rule" });
-    await expect(rig.payouts.request(f.id, { actorWallet: WALLET_A })).rejects.toMatchObject({ code: "payout_not_eligible" });
-    rig.clock.t += DAY;
-    await roundTrip(rig, f.id, 0.01, 100);
-    rig.clock.t += DAY; // no waiting period beyond the rule itself
-    await roundTrip(rig, f.id, 0.01, 100);
-    q = await rig.svc.payoutQuote(f.id);
-    expect(q.bestDay, JSON.stringify(q.bestDay)).toMatchObject({ ok: true });
+    const q = await rig.svc.payoutQuote(f.id);
     expect(q.eligible).toBe(true);
+    expect(q.reason).toBeUndefined();
+    expect(q.reason).not.toBe("best_day_rule");
     const res = await rig.payouts.request(f.id, { actorWallet: WALLET_A });
     expect(res.status).toMatch(/approved|sending|submitted|paid/);
   });

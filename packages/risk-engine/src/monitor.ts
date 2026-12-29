@@ -122,7 +122,7 @@ export interface RiskMonitorState {
  *  - max drawdown: equity <= static floor => hard breach (`wounded`). Checked first, even if daily loss also hit.
  *  - daily loss: equity <= daily floor => soft lock for the rest of the UTC day. Status stays `active`.
  *  - pass (evaluation only), Path to Funded: CLOSED balance >= target AND flat book AND the caller's soft gates
- *    (minimum trading days, best-day rule) are met. Open profit never passes. Hard breach is checked first.
+ *    (minimum trading days) are met. Open profit never passes. Hard breach is checked first.
  *  - warnings at 50% / 80% of either buffer; re-armed once the buffer recovers below the level.
  */
 export class RiskMonitor {
@@ -236,7 +236,7 @@ export class RiskMonitor {
     now: number;
     /** No open positions. Default: equity equals balance. */
     flat?: boolean;
-    /** Path to Funded soft gates computed from the ledger (minimum trading days and best-day rule). Default true. */
+    /** Path to Funded soft gates computed from the ledger (minimum trading days). Default true. */
     gatesMet?: boolean;
   }): RiskEvent[] {
     const { balance, equity, now } = input;

@@ -24,16 +24,16 @@ export function evalTargetPlacement(priceY: number, paneHeight: number): EvalTar
 /** Visible chip. Does not say the evaluation passes. */
 export const EVAL_TARGET_LABEL = "Profit target";
 
-/** Tooltip and accessible name. Names the other Path to Funded gates. */
+/** Tooltip used only if a payload still publishes a best-day gate. */
 export const EVAL_TARGET_TITLE =
   "Closing this whole position here reaches the profit target on closed profit. It does not pass the evaluation by itself. A pass also needs a flat book, the minimum trading days, and the best-day rule.";
 
-/** Pixel Knight has no best-day gate, so the tooltip names only the remaining pass requirements. */
+/** Published rules have no best-day gate, so the tooltip names only the remaining pass requirements. */
 export const EVAL_TARGET_TITLE_NO_BEST_DAY =
   "Closing this whole position here reaches the profit target on closed profit. It does not pass the evaluation by itself. A pass also needs a flat book and the minimum trading days.";
 
 export function evalTargetTitle(bestDayMaxShare?: number): string {
-  return bestDayMaxShare !== undefined && bestDayMaxShare >= 1 ? EVAL_TARGET_TITLE_NO_BEST_DAY : EVAL_TARGET_TITLE;
+  return bestDayMaxShare !== undefined && bestDayMaxShare < 1 ? EVAL_TARGET_TITLE : EVAL_TARGET_TITLE_NO_BEST_DAY;
 }
 
 export interface EvalPassTarget {

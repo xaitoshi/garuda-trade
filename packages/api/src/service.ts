@@ -28,6 +28,7 @@ import {
   PRE_IPO_MIN_NOTIONAL_USD,
   leverageCap,
   limitsForTier,
+  bestDayMaxShareForTier,
   maxOrderSize,
   nextLifecycle,
   normalizeSymbol,
@@ -1112,7 +1113,7 @@ export class ChallengeService {
 
   /**
    * Evaluate rules; on a breach, flatten the book. A pass needs every Path to Funded rule (closed-balance target, flat
-   * book, minimum trading days, best-day rule), so there is nothing to close on a pass. Returns the events produced.
+   * book, minimum trading days), so there is nothing to close on a pass. Returns the events produced.
    */
   private evaluateRisk(ch: Challenge, t: number): { events: RiskEvent[]; combat: CombatLogEntry[] } {
     const flat = ch.account.positions.size === 0;
@@ -1593,17 +1594,14 @@ export class ChallengeService {
   }
 
   private quoteFor(ch: Challenge): PayoutQuote {
-    const policyShare = this.payoutPolicy.bestDayMaxShare ?? COMMON_RULES.bestDayMaxShare;
-    // Pixel Knight (and any tier whose limits disable the gate) skips the best-day check even when the operator policy is 0.5.
-    // Other tiers keep the operator-tunable payout policy.
-    const share = ch.risk.limits.bestDayMaxShare >= 1 ? ch.risk.limits.bestDayMaxShare : policyShare;
+    // Published share wins over any in-memory limits or operator policy, so a stored account cannot keep a 50% gate.
+    const share = bestDayMaxShareForTier(ch.tier);
     return quotePayout({
       startingBalance: ch.account.startingBalance,
       balance: ch.account.balance,
       hasOpenPositions: ch.account.positions.size > 0,
       split: this.payoutPolicy.split,
       minPayout: this.payoutPolicy.minUsd,
-      // Rule 8: the best-day rule over the current payout cycle (since the funded account opened or the last payout).
       bestDay: share < 1 ? fundedProgress({ startingBalance: ch.account.startingBalance, balance: ch.account.balance, openPositions: 0, ledger: this.ledgerOf(ch, this.lastSweepAt(ch)), bestDayMaxShare: share }).bestDay : undefined,
     });
   }
@@ -1623,7 +1621,7 @@ export class ChallengeService {
     return dailyLedger(ch.account.fills, ch.account.fundingLedger(), since, correctionsFromAdjustments(ch.account.adjustments));
   }
 
-  /** Progress on the four Path to Funded pass requirements (rulebook section 9). */
+  /** Progress on the Path to Funded pass requirements (rulebook section 9). */
   private progressOf(ch: Challenge): FundedProgress {
     const l = ch.risk.limits;
     return fundedProgress({
@@ -1633,7 +1631,7 @@ export class ChallengeService {
       ledger: this.ledgerOf(ch),
       profitTargetPct: l.profitTargetPct ?? COMMON_RULES.profitTargetPct,
       minTradingDays: l.minTradingDays,
-      bestDayMaxShare: l.bestDayMaxShare,
+      bestDayMaxShare: bestDayMaxShareForTier(ch.tier),
     });
   }
 
@@ -1665,7 +1663,7 @@ export class ChallengeService {
     if (ch.tier === "demo") throw new ServiceError(403, "demo_no_funded", "Demo has no funded stage");
     if (ch.stage !== "evaluation") throw new ServiceError(409, "not_an_evaluation", "Only a passed challenge can be claimed");
     if (ch.risk.status !== "passed") {
-      throw new ServiceError(409, "not_eligible", ch.risk.limits.bestDayMaxShare >= 1 ? "Meet every Path to Funded requirement first: +10% closed, flat, 3 trading days" : "Meet every Path to Funded requirement first: +10% closed, flat, 3 trading days, best-day rule", { pathToFunded: this.pathView(ch) });
+      throw new ServiceError(409, "not_eligible", "Meet every Path to Funded requirement first: +10% closed, flat, 3 trading days", { pathToFunded: this.pathView(ch) });
     }
     let holder = ch.wallet;
     if (this.knights && ch.knightId) {

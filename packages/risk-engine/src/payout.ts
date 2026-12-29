@@ -14,8 +14,9 @@ export interface PayoutQuote {
 }
 
 /**
- * Payout = (balance - starting) x 80%; sweeps all profit; min $20; all positions must be closed; and (Path to Funded
- * rule 8) the best-day rule must hold over the current payout cycle when `bestDay` is supplied. No waiting period.
+ * Payout = (balance - starting) x 80%; sweeps all profit; min $20; all positions must be closed.
+ * When `bestDay` is supplied and the published share is below 1, the best-day rule must hold over the current
+ * payout cycle. The published share is 1 on every tier, so that gate is off. No waiting period.
  */
 export function quotePayout(args: {
   startingBalance: number;
@@ -52,7 +53,7 @@ export interface PayoutPolicy {
   minUsd: number;
   /** A payout up to and including this many USD (trader share) is approved automatically; above it waits for an admin. */
   autoMaxUsd: number;
-  /** Best-day consistency share for payout requests (rulebook: 0.5). 1 or more disables the gate. */
+  /** Best-day consistency share for payout requests. Published default is 1 (gate off). */
   bestDayMaxShare?: number;
 }
 

@@ -43,8 +43,9 @@ describe("Pixel Knight on the web", () => {
     expect(demoVersusPaidCopy({ demoSize: 5_000, pixelFee: 10, pixelSize: 1_000, squireFee: 39, squireSize: 5_000, ascendedFee: 200, ascendedSize: 25_000 })).toMatch(/\$10 for a \$1,000 Pixel Knight account, then \$39 for a \$5,000 Squire/);
   });
 
-  it("has no best-day consistency rule, unlike Squire", () => {
+  it("has no best-day consistency rule, same as Squire", () => {
     expect(bestDayMaxShareForTier("pixel_knight")).toBe(1);
-    expect(bestDayMaxShareForTier("squire")).toBe(COMMON_RULES.bestDayMaxShare);
+    expect(bestDayMaxShareForTier("squire")).toBe(1);
+    expect(COMMON_RULES.bestDayMaxShare).toBe(1);
   });
 });

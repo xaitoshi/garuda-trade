@@ -18,7 +18,7 @@ function run(opts: Partial<Parameters<typeof runBacktest>[0]> & Pick<Parameters<
 }
 
 describe("backtest rules", () => {
-  it("passes when the closed target, flat book, 3 UTC days and the best-day rule all hold", () => {
+  it("passes when the closed target, flat book, and 3 UTC days all hold", () => {
     const candles: CandleBar[] = [];
     const orders = [];
     for (let day = 1; day <= 3; day++) {
@@ -32,13 +32,14 @@ describe("backtest rules", () => {
     expect(result.passed).toBe(true);
     expect(result.status).toBe("passed");
     expect(result.endingBalance).toBe(5600);
-    for (const id of ["profit_target", "flat_book", "min_trading_days", "best_day", "daily_loss", "max_drawdown"]) {
+    for (const id of ["profit_target", "flat_book", "min_trading_days", "daily_loss", "max_drawdown"]) {
       expect(result.rules.find((r) => r.id === id)?.passed, id).toBe(true);
     }
     expect(result.rules.find((r) => r.id === "min_trading_days")?.at).toBeTypeOf("number");
+    expect(result.rules.find((r) => r.id === "best_day")).toBeUndefined();
   });
 
-  it("lets Pixel Knight pass when one day is all of the profit", () => {
+  it("lets Pixel Knight and Squire pass when one day is all of the profit", () => {
     const candles: CandleBar[] = [];
     const orders = [];
     const moves = [40, 0, 0];
@@ -51,7 +52,7 @@ describe("backtest rules", () => {
     }
     const pixel = run({ candles, orders, tier: "pixel_knight" });
     expect(pixel.rules.find((r) => r.id === "profit_target")?.passed).toBe(true);
-    expect(pixel.rules.find((r) => r.id === "best_day")?.passed).toBe(true);
+    expect(pixel.rules.find((r) => r.id === "best_day")).toBeUndefined();
     expect(pixel.passed).toBe(true);
 
     const squireMoves = [80, 0, 0];
@@ -66,11 +67,11 @@ describe("backtest rules", () => {
     }
     const squire = run({ candles: squireCandles, orders: squireOrders, tier: "squire" });
     expect(squire.rules.find((r) => r.id === "profit_target")?.passed).toBe(true);
-    expect(squire.rules.find((r) => r.id === "best_day")?.passed).toBe(false);
-    expect(squire.passed).toBe(false);
+    expect(squire.rules.find((r) => r.id === "best_day")).toBeUndefined();
+    expect(squire.passed).toBe(true);
   });
 
-  it("fails the best-day rule when one day is more than half of profitable days", () => {
+  it("passes when one day is more than half of profitable days", () => {
     const candles: CandleBar[] = [];
     const orders = [];
     const moves = [40, 5, 5];
@@ -85,8 +86,8 @@ describe("backtest rules", () => {
     expect(result.rules.find((r) => r.id === "profit_target")?.passed).toBe(true);
     expect(result.rules.find((r) => r.id === "min_trading_days")?.passed).toBe(true);
     expect(result.rules.find((r) => r.id === "flat_book")?.passed).toBe(true);
-    expect(result.rules.find((r) => r.id === "best_day")?.passed).toBe(false);
-    expect(result.passed).toBe(false);
+    expect(result.rules.find((r) => r.id === "best_day")).toBeUndefined();
+    expect(result.passed).toBe(true);
   });
 
   it("fails the 3-day rule when the profit is spread over only two days", () => {
@@ -101,7 +102,7 @@ describe("backtest rules", () => {
     }
     const result = run({ candles, orders });
     expect(result.rules.find((r) => r.id === "profit_target")?.passed).toBe(true);
-    expect(result.rules.find((r) => r.id === "best_day")?.passed).toBe(true);
+    expect(result.rules.find((r) => r.id === "best_day")).toBeUndefined();
     expect(result.rules.find((r) => r.id === "min_trading_days")?.passed).toBe(false);
     expect(result.passed).toBe(false);
   });
