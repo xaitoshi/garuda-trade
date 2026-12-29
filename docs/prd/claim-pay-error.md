@@ -21,7 +21,7 @@ Baseline: five wallets hit `POST /claim/prepare` 409 `insufficient_sol` between 
 - Keep backend claim logic, fee sponsorship, and checkout layout unchanged.
 - Add `claimErrorText()` for the claim tap. Map `insufficient_sol` to a gas-fee line and include `detail.needLamports` when present (3,000,000 lamports = 0.003 SOL).
 - Reuse the existing Pay-step error line (`.dn.note`, `role="alert"`, `data-testid="pay-error"`) under **Claim free Squire**.
-- Show `claimErr` on the Pay step even if a code problem cleared the applied code.
+- Show `claimErr` on the Pay step even if a code problem cleared the applied code. Clear it when a new code is applied, when a USDC or card payment starts, when leaving the Pay step, and when continuing from Order to Pay, so a later paid checkout still shows `buy.error` and a discount re-check stays on the Order step.
 - Guard `claimWithKnight()` so an unexpected prepare payload throws the fallback instead of a blank or cryptic failure.
 - `/claim` keeps `errorText()` (API or thrown message). This change is the checkout Pay step.
 

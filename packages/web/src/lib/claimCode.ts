@@ -83,6 +83,15 @@ const REASONS: Record<string, string> = {
   invalid: "That code is not valid.",
 };
 
+/**
+ * Pay-step alert. A claim failure stays visible after it happens, including when the code was cleared.
+ * Paid checkout still shows `buy.error` once that claim line has been cleared.
+ */
+export function checkoutPayError(claimErr: string | null, buyError: string | null, freeCodeApplied: boolean): string | null {
+  if (claimErr) return claimErr;
+  return freeCodeApplied ? null : buyError;
+}
+
 /** A clear message for a failed check or redeem. */
 export function codeErrorText(e: unknown): string {
   if (e instanceof ApiError) {

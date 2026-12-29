@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../src/lib/api";
-import { WALLET_ALREADY_CLAIMED_TEXT, isWalletAlreadyClaimed, checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, normaliseCode, type CodeCheck, type DiscountCodeCheck } from "../src/lib/claimCode";
+import { WALLET_ALREADY_CLAIMED_TEXT, checkoutPayError, isWalletAlreadyClaimed, checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, normaliseCode, type CodeCheck, type DiscountCodeCheck } from "../src/lib/claimCode";
 
 describe("checkout claim code (web)", () => {
   it("shows the code box on every paid tier, never the demo", () => {
@@ -52,6 +52,14 @@ describe("checkout claim code (web)", () => {
     expect(isDiscountCode(null)).toBe(false);
     expect(discountSummary(usd)).toBe("$20.00 off");
     expect(discountSummary(pct)).toBe("15% off ($14.85)");
+  });
+
+  it("keeps a claim failure on the Pay step, then lets paid checkout show buy.error once that line is cleared", () => {
+    expect(checkoutPayError("This code has already been used.", null, false)).toBe("This code has already been used.");
+    expect(checkoutPayError("This wallet does not have enough SOL to cover gas fees.", null, true)).toBe("This wallet does not have enough SOL to cover gas fees.");
+    expect(checkoutPayError(null, "You declined the transfer in your wallet.", false)).toBe("You declined the transfer in your wallet.");
+    expect(checkoutPayError(null, "You declined the transfer in your wallet.", true)).toBeNull();
+    expect(checkoutPayError(null, null, false)).toBeNull();
   });
 
   it("uses the API reason for the used-code notice (docs/prd/used-code-notice.md)", () => {

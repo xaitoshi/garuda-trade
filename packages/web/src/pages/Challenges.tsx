@@ -23,7 +23,7 @@ import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../lib/tierFacts
 import { pct, shortAddr, usd } from "../lib/format";
 import { squireLaunch } from "../lib/squire";
 import { MAX_PER_CHECKOUT, clampQuantity, maxQuantity, quantityLabel, totalUsd } from "../lib/quantity";
-import { checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, isWalletAlreadyClaimed, normaliseCode, type CodeCheck } from "../lib/claimCode";
+import { checkoutPayError, checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, isWalletAlreadyClaimed, normaliseCode, type CodeCheck } from "../lib/claimCode";
 import { CONFIRMING_LABEL, checkoutExplorerUrl, checkoutNetworkLabel, knightMintLabel, showConfirmingSpinner, type KnightMintStatus } from "../lib/checkoutTransition";
 import type { Health, PaymentInstructions, PurchaseAllowance, Rules, TierId, TierSpec } from "../lib/types";
 import { Icon, type IconName } from "../components/Icon";
@@ -163,6 +163,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   /** One path for USDC and card. `fund` runs between the quote and the payment, so both end in the same receipt and account. */
   async function pay(fund?: FundStep) {
     if (!chosen || !elig) return;
+    setClaimErr(null);
     const knightName = name.trim().slice(0, 24) || undefined;
     journeyStep(fund ? "pay_card" : "pay_usdc", chosen.id);
     try {
@@ -229,6 +230,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     if (wanted) setSel(null);
     setMinted(null);
     setPaid(null);
+    setClaimErr(null);
     buy.reset();
   }
 
@@ -412,8 +414,9 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
             applied: codeBox ? appliedCode : null,
             tier: chosen?.id ?? "squire",
             quantity,
-            onApply: (c) => setAppliedCode(c),
+            onApply: (c) => { setAppliedCode(c); setClaimErr(null); },
             onRemove: () => { setAppliedCode(null); setClaimErr(null); },
+            onClearError: () => setClaimErr(null),
             busy: claimBusy,
             busyText: claimStep ? CLAIM_STEP_TEXT[claimStep] : undefined,
             error: claimErr,
@@ -641,6 +644,7 @@ type CodeProps = {
   quantity: number;
   onApply: (c: CodeCheck) => void;
   onRemove: () => void;
+  onClearError: () => void;
   busy: boolean;
   /** Claim step shown on the button while the knight mint runs. */
   busyText?: string;
@@ -648,7 +652,7 @@ type CodeProps = {
 };
 
 /** "Have a code?" on every paid tier. Apply validates with POST /claim/check and opens nothing. */
-function CodeBox({ applied, tier, quantity, onApply, onRemove, busy, error, signedIn, disabled }: Omit<CodeProps, "show"> & { signedIn: boolean; disabled: boolean }) {
+function CodeBox({ applied, tier, quantity, onApply, onRemove, busy, error, signedIn, disabled }: Omit<CodeProps, "show" | "onClearError" | "busyText"> & { signedIn: boolean; disabled: boolean }) {
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
   const [checking, setChecking] = useState(false);
@@ -839,6 +843,7 @@ function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAg
   const close = () => !busy && onClose();
   const last = step === STEPS.length - 1;
   const nextOff = step === 1 && !agree;
+  const payAlert = checkoutPayError(code.error, buy.error, codeApplied);
   return createPortal(
     <div className="ck-back" role="presentation" onClick={(e) => e.target === e.currentTarget && close()} onKeyDown={(e) => e.key === "Escape" && close()}>
       <CheckoutTransition className="ck" role="dialog" aria-modal="true" aria-label="Checkout" data-testid="pay-panel" confirmed={done} onReveal={() => setRevealed(true)}>
@@ -932,7 +937,7 @@ function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAg
           {!codeApplied && !(done && paid?.code) && <PayNotes chain={chain} mainnet={mainnet} />}
                   </>
                 )}
-          {(code.error || (!codeApplied && buy.error)) && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{code.error ?? buy.error}</div>}
+          {payAlert && <div className="dn note" style={{ marginTop: 10 }} role="alert" data-testid="pay-error">{payAlert}</div>}
               </>}
             </>
           )}
@@ -942,8 +947,8 @@ function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAg
             <Link className="btn btn-fire" to={minted && minted.count === 1 && minted.challengeId ? `/terminal/${minted.challengeId}` : "/barracks"} data-testid="enter-battle">{minted && minted.count > 1 ? "See my accounts" : "Start trading"}</Link>
           ) : (
             <>
-              {step > 0 && <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => setStep(step - 1)} data-testid="ck-prev">Back</button>}
-              {!last && <button className="btn btn-fire" type="button" disabled={nextOff} onClick={() => setStep(step + 1)} data-testid="ck-next">{step === 1 ? "Continue to payment" : "Next"}</button>}
+              {step > 0 && <button className="btn btn-ghost" type="button" disabled={busy} onClick={() => { if (step === 2) code.onClearError(); setStep(step - 1); }} data-testid="ck-prev">Back</button>}
+              {!last && <button className="btn btn-fire" type="button" disabled={nextOff} onClick={() => { if (step === 1) code.onClearError(); setStep(step + 1); }} data-testid="ck-next">{step === 1 ? "Continue to payment" : "Next"}</button>}
             </>
           )}
         </footer>
