@@ -115,8 +115,9 @@ describe("GET /admin/funnel", () => {
     expect(res.body.toLowerCase()).not.toContain("payouts");
     const s = res.json();
     expect(s.stages[0]).toMatchObject({ id: "traffic", count: 3, tracked: true, unit: "visitors" });
-    expect(s.stages[1]).toMatchObject({ id: "wallet", count: 2, tracked: true });
+    expect(s.stages[1]).toMatchObject({ id: "wallet", count: 3, tracked: true, unit: "wallets" });
     expect(s.stages[2]).toMatchObject({ id: "demo", count: 2, tracked: true, unit: "accounts" });
+    expect(s.stages[1].count).toBeGreaterThanOrEqual(s.stages[2].count);
     expect(s.stages[3]).toMatchObject({ id: "free", count: 1, tracked: true });
     expect(s.stages[4]).toMatchObject({ id: "paid", count: 1, tracked: true });
     expect(s.finishPct).toBeCloseTo(33.3, 1);
@@ -128,6 +129,25 @@ describe("GET /admin/funnel", () => {
     const phone = (await app.inject({ method: "GET", url: "/admin/funnel?range=7d&device=phone", headers: bearer(ADMIN) })).json();
     expect(phone.stages[0].count).toBe(1);
     expect(phone.stages[1].count).toBe(0);
+  });
+
+  it("counts a demo wallet as connected even when the beacon never recorded the sign-in", () => {
+    const built = buildAdminFunnel({
+      now: NOW,
+      range: "7d",
+      device: "all",
+      views: [view({ sessionId: "anon", visitorHash: "anon" })],
+      summaries: [
+        { tier: "demo", wallet: W1, createdAt: NOW - 1_000 },
+        { tier: "demo", wallet: W2, createdAt: NOW - 2_000 },
+      ],
+      freeClaims: [],
+      orders: [],
+      sessions: [],
+    });
+    expect(built.stages[1]?.count).toBe(2);
+    expect(built.stages[2]?.count).toBe(2);
+    expect(built.stages[1]!.count!).toBeGreaterThanOrEqual(built.stages[2]!.count!);
   });
 
   it("buildAdminFunnel marks missing sources untracked and treats a configured empty source as zero", () => {

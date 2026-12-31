@@ -7,7 +7,7 @@ export type FunnelStageId = "traffic" | "wallet" | "demo" | "free" | "paid";
 export type FunnelStage = {
   id: FunnelStageId;
   label: string;
-  unit: "visitors" | "accounts";
+  unit: "visitors" | "wallets" | "accounts";
   count: number | null;
   tracked: boolean;
   ofFirstPct: number | null;

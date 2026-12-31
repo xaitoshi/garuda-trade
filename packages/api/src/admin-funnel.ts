@@ -25,7 +25,7 @@ export type FunnelStageId = "traffic" | "wallet" | "demo" | "free" | "paid";
 export interface FunnelStage {
   id: FunnelStageId;
   label: string;
-  unit: "visitors" | "accounts";
+  unit: "visitors" | "wallets" | "accounts";
   count: number | null;
   tracked: boolean;
   ofFirstPct: number | null;
@@ -169,7 +169,6 @@ export function buildAdminFunnel(i: FunnelInput): AdminFunnel {
       }
     }
     trafficCount = visitors.size;
-    walletCount = connected.size;
     const seenSession = new Set<string>();
     for (const r of rows) {
       if (!matchesDevice(r.device, i.device) || seenSession.has(r.sessionId)) continue;
@@ -178,7 +177,7 @@ export function buildAdminFunnel(i: FunnelInput): AdminFunnel {
       else directSessions++;
     }
   } else {
-    notes.push("Visit tracking is not configured on this server, so Traffic and Wallet connect are untracked.");
+    notes.push("Visit tracking is not configured on this server, so Traffic is untracked.");
   }
 
   const viewDays = new Set((i.views ?? []).map((r) => dateOf(sgtDay(r.ts))));
@@ -262,6 +261,48 @@ export function buildAdminFunnel(i: FunnelInput): AdminFunnel {
     notes.push("Checkout is not configured, so Paid accounts and revenue are untracked.");
   }
 
+  const walletOn = i.sessions !== null || viewsOn;
+  const connectedWallets = new Set<string>();
+  if (walletOn) {
+    if (i.sessions) {
+      for (const w of i.sessions) {
+        if (w.lastSeen >= start && w.lastSeen <= i.now) connectedWallets.add(w.wallet);
+      }
+    }
+    for (const r of rows) {
+      if (r.wallet && matchesDevice(r.device, i.device)) connectedWallets.add(r.wallet);
+    }
+    for (const a of i.summaries) {
+      if (a.tier === "demo" && a.wallet && a.createdAt >= start && a.createdAt <= i.now) connectedWallets.add(a.wallet);
+    }
+    if (i.freeClaims) {
+      for (const c of i.freeClaims) {
+        if (c.createdAt >= start && c.createdAt <= i.now) connectedWallets.add(c.wallet);
+      }
+    }
+    if (i.orders) {
+      for (const o of i.orders) {
+        const ts = orderTime(o);
+        if (paidAccounts(o) && ts >= start && ts <= i.now) connectedWallets.add(o.wallet);
+      }
+    }
+    if (i.device !== "all") {
+      for (const wallet of [...connectedWallets]) {
+        if (!walletOk(wallet, i.device, devices, viewsOn)) connectedWallets.delete(wallet);
+      }
+    }
+    walletCount = connectedWallets.size;
+    for (const d of daily) d.connected.clear();
+    if (i.sessions) {
+      for (const w of i.sessions) {
+        if (w.lastSeen >= start && w.lastSeen <= i.now && connectedWallets.has(w.wallet)) dayAt(w.lastSeen)?.connected.add(w.wallet);
+      }
+    }
+    notes.push("Wallet connect counts distinct wallets that signed in, appeared signed in on a visit, or opened a demo, free or paid account in this range.");
+  } else {
+    notes.push("Sign-ins are not recorded on this server, so Wallet connect is untracked.");
+  }
+
   const first = trafficCount;
   const stage = (id: FunnelStageId, label: string, unit: FunnelStage["unit"], count: number | null, tracked: boolean, note: string | null): FunnelStage => ({
     id, label, unit, count, tracked, ofFirstPct: tracked && count !== null && first !== null ? pct(count, first) : null, note,
@@ -269,7 +310,7 @@ export function buildAdminFunnel(i: FunnelInput): AdminFunnel {
 
   const stages: FunnelStage[] = [
     stage("traffic", "Traffic", "visitors", trafficCount, viewsOn, viewsOn ? (estimatedVisitors > 0 ? `incl. ~${estimatedVisitors.toLocaleString("en-US")} est.` : null) : "untracked"),
-    stage("wallet", "Wallet connect", "visitors", walletCount, viewsOn, viewsOn ? null : "untracked"),
+    stage("wallet", "Wallet connect", "wallets", walletCount, walletOn, walletOn ? null : "untracked"),
     stage("demo", "Demo", "accounts", demoCount, true, null),
     stage("free", "Free", "accounts", freeCount, i.freeClaims !== null, i.freeClaims ? null : "untracked"),
     stage("paid", "Paid", "accounts", paidCount, i.orders !== null, i.orders ? null : "untracked"),

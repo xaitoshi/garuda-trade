@@ -15,12 +15,12 @@ Add an admin-only trader funnel board to `/admin` as an extension of the existin
 | Stage | What it counts | Real data source | Tracked today? |
 | --- | --- | --- | --- |
 | Traffic | Unique visitors in the selected SGT range, plus stored server-log estimates for days before first-party tracking | `page_views` via the first-party beacon (`POST /track/pageview`, migration 026). Same person key as `/admin/traffic` (`peopleBySession`). Days before the first `page_views` day use `traffic_log_estimates.app_visitors` (migration 027). A day that already has `page_views` is never also counted from the estimates. | Yes. Estimates cover about 30 Nov–14 Dec 2026. |
-| Wallet connect | Unique visitors whose session in the range had a wallet (view with wallet, or `event='connect'`) | Same `page_views` rows. The beacon already fires `connect` once when a wallet signs in mid-session (`PageviewTracker` + `packages/web/src/lib/track.ts`). Distinct wallets with a first sign-in in the range (`sessions` / `walletActivity`) are shown as a secondary count, not as the funnel step. | Yes. No new event table. |
+| Wallet connect | Distinct wallets that connected in the range | Union of wallets whose last sign-in falls in the range (`sessions` / `walletActivity`), wallets recorded on a `page_views` row, and wallets that opened a demo, free or paid account in the range. The page-view beacon alone under-counted traders who were already signed in or whose connect was never beaconed. | Yes. No new event table. |
 | Demo accounts | Demo challenges created in the range | `challenges` where `tier = 'demo'` (`ChallengeStore.summaries()`, `createdAt`). | Yes. |
 | Free accounts | Used free Squire claim-code redemptions in the range | `claim_redemptions` with `status` used (default) on codes with `kind = 'free_squire'`. Discount-code uses are not free accounts. | Yes, when claim codes are configured. Otherwise untracked (`null`). |
 | Paid accounts | Accounts opened by fulfilled checkout in the range | `payment_orders` with `status = 'fulfilled'` and `kind = 'challenge'`. Count is `quantity` (default 1), so a multi-account order counts each account. Tiers: Pixel Knight, Squire, Knight, Paladin, Ascended. Revive orders are revenue, not new paid accounts. | Yes, when checkout is configured. Otherwise untracked (`null`). |
 
-Units differ: traffic and wallet connect are visitors; demo, free and paid are accounts. Step conversion is still shown, with the unit on each stage so the mix is explicit.
+Units differ: traffic is visitors; wallet connect is wallets; demo, free and paid are accounts. A wallet with a demo, free or paid account in the range is counted as connected, so wallet connect is at least the number of those account wallets. Step conversion is still shown, with the unit on each stage so the mix is explicit.
 
 Date range: `7d` / `30d` / `90d`, SGT days, same window rule as traffic (`today` and the `days-1` before it).
 
