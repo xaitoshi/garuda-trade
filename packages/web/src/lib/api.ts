@@ -155,6 +155,7 @@ export const api = {
 
   transparency: () => call<Record<string, unknown>>("/verify", { auth: false }),
   stats: () => call<{ payouts: { count: number; totalUsd: number; medianTimeToPayMs: number | null }; fundedAccounts: number; fundedLiveRouting: string; note: string }>("/stats", { auth: false }),
+  treasury: () => call<{ address: string; explorerUrl: string; sol: number | null; usdc: number | null; reason?: string }>("/treasury", { auth: false }),
   leaderboard: () => call<{ rows: import("./leaderboard").LeaderboardRow[] }>("/leaderboard", { auth: false }),
   mini: <T>(path: string) => call<T>(path, { auth: false, headers: { accept: "application/json" } }),
   publicAccount: (id: string) => call<Record<string, unknown>>(`/public/accounts/${id}`, { auth: false }),

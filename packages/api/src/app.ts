@@ -30,7 +30,7 @@ import { SGT_OFFSET_MS, buildAdminStats, dailySince } from "./admin-stats.js";
 import { FUNNEL_DEVICES, FUNNEL_RANGES, FunnelCache, buildAdminFunnel, funnelSince, type FunnelDevice, type FunnelRange } from "./admin-funnel.js";
 import type { PointsService } from "./points.js";
 import type { FundedLivePort } from "./funded-live-port.js";
-import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier, challengeCounts } from "./transparency.js";
+import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, readTreasuryBalance, statsDocument, verifyDocument, accountsByTier, challengeCounts } from "./transparency.js";
 import { CANDLE_TIMEFRAMES, type CandleTimeframe, type MarketSnapshot } from "@garuda/market-data";
 import type { AuthService } from "./auth.js";
 import { DEFAULT_RATE_LIMITS, RateLimiter, type RateLimitConfig } from "./rate-limit.js";
@@ -1347,6 +1347,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       const fundedAccounts = rows.filter((r) => r.stage === "funded" && r.tier !== "demo" && r.status !== "wounded" && r.lifecycle !== "archived").length;
       return statsDocument({ payouts: await payoutRows(), fundedAccounts, fundedLiveRouting: liveLabel() });
     });
+    app.get("/treasury", async () => readTreasuryBalance());
     app.get("/leaderboard", async () => ({ rows: leaderboard(await svc.store.list()) }));
     app.get<{ Params: { id: string } }>("/public/accounts/:id", async (req) => {
       const ch = await svc.store.get(req.params.id);

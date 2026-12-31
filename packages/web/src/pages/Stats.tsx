@@ -1,4 +1,5 @@
 import { ListLoading } from "../components/Skeleton";
+import { TreasuryMultisig } from "../components/TreasuryMultisig";
 import { api, errorText } from "../lib/api";
 import { usePoll } from "../lib/hooks";
 
@@ -23,6 +24,7 @@ export function Stats() {
           {row.payouts.count === 0 && row.fundedAccounts === 0 && <p className="empty-note" data-testid="stats-empty">Nothing has been paid and no funded account is open.</p>}
         </>
       )}
+      <TreasuryMultisig />
     </main>
   );
 }

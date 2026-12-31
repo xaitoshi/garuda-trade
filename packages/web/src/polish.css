@@ -97,6 +97,14 @@
 .si-x{display:grid;place-items:center;padding:0;line-height:1}
 .set [data-testid="chart-style"] button{min-height:36px;padding:0 14px;font-size:14px}
 .pg-verify .empty-note{padding:0;color:#979899}
+
+/* Treasury vault on /verify and /stats. Address wraps; the rest matches those pages. */
+.treasury-block{padding:18px;margin:16px 0;display:grid;align-content:start;gap:10px;min-width:0;max-width:100%}
+.treasury-block h2{margin:0 0 6px;font-size:17px;font-weight:600;letter-spacing:-.01em}
+.treasury-block p{margin:0;line-height:1.55;font-size:14px;color:#c9cbd2}
+.treasury-addr,.treasury-addr a{display:block;overflow-wrap:anywhere;word-break:break-all;font-size:13px}
+.treasury-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.pg-stats .treasury-block a{text-decoration:underline;text-underline-offset:3px;text-decoration-color:#ffffff40}
 :root main.pg-terminal :is([class*="term-hud"] span,.term-hud-pill,.term-hud-vs){font-size:11px}
 @media(max-width:520px){.set-dev summary span{display:none}}
 

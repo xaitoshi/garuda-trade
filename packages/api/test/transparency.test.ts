@@ -3,7 +3,8 @@ import { PAYOUT_ECONOMICS, quotePayout } from "@garuda/risk-engine";
 import { buildApp } from "../src/app.js";
 import { makeRig } from "./helpers.js";
 import type { FundedLivePort } from "../src/funded-live-port.js";
-import { readReserveBalance, verifyDocument } from "../src/transparency.js";
+import { TREASURY } from "@garuda/risk-engine";
+import { readReserveBalance, readTreasuryBalance, resetTreasuryBalanceCache, verifyDocument } from "../src/transparency.js";
 
 describe("public transparency", () => {
   it("verify and stats are empty of invented numbers, and a payout still resets equity", async () => {
@@ -88,6 +89,41 @@ describe("public transparency", () => {
     expect(view.balanceUsd).toBeNull();
     expect(view.reason).toBe("unavailable");
     expect(view.address).toBeTruthy();
+  });
+
+  it("reads the published treasury vault and does not invent a balance", async () => {
+    resetTreasuryBalanceCache();
+    const fetchImpl: typeof fetch = async (_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { method: string };
+      if (body.method === "getBalance") {
+        return { ok: true, json: async () => ({ result: { value: 1_001_000 } }) } as Response;
+      }
+      return {
+        ok: true,
+        json: async () => ({
+          result: { value: [{ account: { data: { parsed: { info: { tokenAmount: { uiAmount: 12.5 } } } } } }] },
+        }),
+      } as Response;
+    };
+    const view = await readTreasuryBalance({ fetchImpl, skipCache: true });
+    expect(view.address).toBe(TREASURY.address);
+    expect(view.explorerUrl).toBe(TREASURY.explorerUrl);
+    expect(view.sol).toBe(0.001001);
+    expect(view.usdc).toBe(12.5);
+  });
+
+  it("a failed treasury read is unavailable, not zero", async () => {
+    resetTreasuryBalanceCache();
+    const view = await readTreasuryBalance({
+      skipCache: true,
+      fetchImpl: async () => {
+        throw new Error("down");
+      },
+    });
+    expect(view.address).toBe(TREASURY.address);
+    expect(view.sol).toBeNull();
+    expect(view.usdc).toBeNull();
+    expect(view.reason).toBe("unavailable");
   });
 });
 

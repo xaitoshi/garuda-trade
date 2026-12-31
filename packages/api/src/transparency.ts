@@ -1,4 +1,4 @@
-import { PAYOUT_ECONOMICS, publishedRules, type TierId } from "@garuda/risk-engine";
+import { PAYOUT_ECONOMICS, TREASURY, TREASURY_RPC, TREASURY_USDC_MINT, publishedRules, type TierId } from "@garuda/risk-engine";
 import { API_TRADING_TERMS } from "./trading/terms.js";
 import type { Challenge } from "./store.js";
 import type { Payout } from "./payouts.js";
@@ -274,5 +274,91 @@ export async function readReserveBalance(args: {
     return { address, cluster, mint: args.mint, balanceUsd: Math.round(sum * 100) / 100 };
   } catch {
     return { address, cluster, mint: args.mint, balanceUsd: null, reason: "unavailable" };
+  }
+}
+
+export type TreasuryBalanceView = {
+  address: string;
+  explorerUrl: string;
+  sol: number | null;
+  usdc: number | null;
+  reason?: "unavailable";
+};
+
+const TREASURY_CACHE_MS = 60_000;
+const LAMPORTS_PER_SOL = 1_000_000_000;
+let treasuryCache: { at: number; value: TreasuryBalanceView } | null = null;
+
+export function resetTreasuryBalanceCache(): void {
+  treasuryCache = null;
+}
+
+type TokenAccounts = {
+  value?: { account?: { data?: { parsed?: { info?: { tokenAmount?: { uiAmount?: number | null } } } } } }[];
+};
+
+function usdcFromAccounts(result: TokenAccounts): number | null {
+  const accounts = result.value ?? [];
+  if (accounts.length === 0) return 0;
+  let sum = 0;
+  let saw = false;
+  for (const a of accounts) {
+    const n = a.account?.data?.parsed?.info?.tokenAmount?.uiAmount;
+    if (typeof n === "number" && Number.isFinite(n)) {
+      sum += n;
+      saw = true;
+    }
+  }
+  return saw ? sum : null;
+}
+
+async function rpcResult<T>(fetchImpl: typeof fetch, rpcUrl: string, method: string, params: unknown[]): Promise<T> {
+  const res = await fetchImpl(rpcUrl, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  if (!res.ok) throw new Error(`rpc ${res.status}`);
+  const body = (await res.json()) as { result?: T; error?: unknown };
+  if (body.error !== undefined || body.result === undefined) throw new Error("rpc error");
+  return body.result;
+}
+
+/**
+ * Read SOL and USDC for the published treasury vault from public RPC.
+ * Cached. Returns null balances on failure. Does not invent a number.
+ */
+export async function readTreasuryBalance(args?: {
+  rpcUrl?: string;
+  fetchImpl?: typeof fetch;
+  now?: () => number;
+  skipCache?: boolean;
+}): Promise<TreasuryBalanceView> {
+  const now = args?.now ?? Date.now;
+  if (!args?.skipCache && treasuryCache && now() - treasuryCache.at < TREASURY_CACHE_MS) return treasuryCache.value;
+
+  const fetchImpl = args?.fetchImpl ?? fetch;
+  const rpcUrl = args?.rpcUrl ?? TREASURY_RPC;
+  const base = { address: TREASURY.address, explorerUrl: TREASURY.explorerUrl };
+
+  try {
+    const [lamports, tokens] = await Promise.all([
+      rpcResult<{ value?: number }>(fetchImpl, rpcUrl, "getBalance", [TREASURY.address]),
+      rpcResult<TokenAccounts>(fetchImpl, rpcUrl, "getTokenAccountsByOwner", [
+        TREASURY.address,
+        { mint: TREASURY_USDC_MINT },
+        { encoding: "jsonParsed" },
+      ]),
+    ]);
+    const solRaw = lamports.value;
+    const sol = typeof solRaw === "number" && Number.isFinite(solRaw) ? solRaw / LAMPORTS_PER_SOL : null;
+    const usdc = usdcFromAccounts(tokens);
+    const value: TreasuryBalanceView = { ...base, sol, usdc };
+    treasuryCache = { at: now(), value };
+    return value;
+  } catch {
+    const value: TreasuryBalanceView = { ...base, sol: null, usdc: null, reason: "unavailable" };
+    treasuryCache = { at: now(), value };
+    return value;
   }
 }

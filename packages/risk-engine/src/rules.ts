@@ -33,6 +33,10 @@ export {
   bestDayRuleEnabled,
   cents,
   publishedRules,
+  TREASURY,
+  TREASURY_RPC,
+  TREASURY_USDC_MINT,
+  TREASURY_VAULT,
 } from "@garuda/rules";
 
 import { COMMON_RULES, TIERS, bestDayMaxShareForTier, cents, type TierId } from "@garuda/rules";

@@ -1,4 +1,5 @@
 import { ListLoading } from "../components/Skeleton";
+import { TreasuryMultisig } from "../components/TreasuryMultisig";
 import { API_URL } from "../lib/config";
 import { api, errorText } from "../lib/api";
 import { usePoll } from "../lib/hooks";
@@ -27,6 +28,7 @@ export function Verify() {
       <p className="mute">Every payout we have made, with its transaction, and the exact rules the trading engine uses.</p>
       {err && <p className="dn">{err}</p>}
       {!doc && !err && <ListLoading n={4} />}
+      <TreasuryMultisig />
       {doc && (
         <div className="verify-grid">
           <section className="panel" style={{ padding: 18 }}>
