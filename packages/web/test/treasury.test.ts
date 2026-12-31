@@ -7,6 +7,5 @@ describe("treasury constant", () => {
     expect(TREASURY.address).toBe("7QKjTW92diaNkjLmrUmMsZfrQJdxsoTEUUg6DYvXqZYd");
     expect(TREASURY.explorerUrl).toBe(`https://solscan.io/account/${TREASURY.address}`);
     expect(TREASURY.label).toBe("Garuda treasury");
-    expect(TREASURY.kind).toMatch(/2-of-3 Squads multisig/);
   });
 });

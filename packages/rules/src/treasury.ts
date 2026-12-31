@@ -7,7 +7,6 @@ export const TREASURY_VAULT = "7QKjTW92diaNkjLmrUmMsZfrQJdxsoTEUUg6DYvXqZYd";
 
 export const TREASURY = {
   label: "Garuda treasury",
-  kind: "2-of-3 Squads multisig on Solana",
   address: TREASURY_VAULT,
   explorerUrl: `https://solscan.io/account/${TREASURY_VAULT}`,
 } as const;

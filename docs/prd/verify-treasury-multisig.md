@@ -2,7 +2,7 @@
 
 Version 1.0 · 2026-12-31
 
-Traders open `/verify` (https://garuda.markets/verify) to check rules and payouts, and `/stats` (https://garuda.markets/stats) for public counts. Both pages should show where Garuda's treasury sits: a 2-of-3 Squads multisig on Solana.
+Traders open `/verify` (https://garuda.markets/verify) to check rules and payouts, and `/stats` (https://garuda.markets/stats) for public counts. Both pages should show the Garuda treasury vault and its USDC balance.
 
 ## Goal
 
@@ -13,7 +13,6 @@ Publish the Garuda treasury vault so a stranger can copy the address and open it
 | Field | Value |
 | --- | --- |
 | Label | Garuda treasury |
-| Kind | 2-of-3 Squads multisig on Solana |
 | Vault address | `7QKjTW92diaNkjLmrUmMsZfrQJdxsoTEUUg6DYvXqZYd` |
 | Explorer | https://solscan.io/account/7QKjTW92diaNkjLmrUmMsZfrQJdxsoTEUUg6DYvXqZYd |
 
@@ -24,7 +23,8 @@ The address lives in one module, `packages/rules/src/treasury.ts`. Pages, the ex
 The block is a panel in the existing `/verify` and `/stats` style:
 
 - Heading: Garuda treasury
-- One line: 2-of-3 Squads multisig on Solana
+- USDC amount as the large stat, in the style of the `/stats` tiles, when the live read succeeds
+- SOL as a smaller secondary line
 - The full vault address, wrapping on a narrow screen
 - A **Copy address** button
 - A Solscan link to the vault

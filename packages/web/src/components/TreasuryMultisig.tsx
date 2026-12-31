@@ -43,7 +43,26 @@ export function TreasuryMultisig() {
   return (
     <section className="panel treasury-block" data-testid="treasury-multisig">
       <h2>{TREASURY.label}</h2>
-      <p className="mute">{TREASURY.kind}.</p>
+      {typeof usdc === "number" && (
+        <p className="treasury-usdc" data-testid="treasury-balances">
+          {formatTreasuryUsdc(usdc)}
+        </p>
+      )}
+      {typeof sol === "number" && (
+        <p className="mute treasury-sol" data-testid="treasury-sol">
+          {formatTreasurySol(sol)}
+        </p>
+      )}
+      {showBal && typeof usdc !== "number" && (
+        <p className="mute" data-testid="treasury-balances">
+          USDC unavailable
+        </p>
+      )}
+      {failed && (
+        <p className="mute" data-testid="treasury-balance-unavailable">
+          Balance unavailable.
+        </p>
+      )}
       <p className="treasury-addr">
         <a href={TREASURY.explorerUrl} target="_blank" rel="noreferrer" data-testid="treasury-address">
           {TREASURY.address}
@@ -58,18 +77,6 @@ export function TreasuryMultisig() {
         </a>
       </div>
       {blocked && <p className="dn">Copy was blocked by the browser. Select the address and copy it.</p>}
-      {showBal && (
-        <p data-testid="treasury-balances">
-          {typeof usdc === "number" ? formatTreasuryUsdc(usdc) : "USDC unavailable"}
-          {" · "}
-          {typeof sol === "number" ? formatTreasurySol(sol) : "SOL unavailable"}
-        </p>
-      )}
-      {failed && (
-        <p className="mute" data-testid="treasury-balance-unavailable">
-          Balance unavailable.
-        </p>
-      )}
     </section>
   );
 }
