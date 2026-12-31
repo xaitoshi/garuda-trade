@@ -20,6 +20,7 @@ import "./terminal-hud.css";
 import "./polish.css";
 import "./fire.css";
 import "./trade.css";
+import "./calm.css";
 import { App } from "./App";
 import { installSlidingIndicators } from "./lib/slide";
 

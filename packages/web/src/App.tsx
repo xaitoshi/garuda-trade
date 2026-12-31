@@ -18,6 +18,7 @@ import { Landing } from "./pages/Landing";
 import { Challenges } from "./pages/Challenges";
 import { ChallengeFaq, ChallengeMarkets, ChallengeRules } from "./pages/ChallengeInfo";
 import { Terminal } from "./pages/Terminal";
+import { Calm } from "./pages/Calm";
 import { Barracks } from "./pages/Barracks";
 import { Revive } from "./pages/Revive";
 import { Leaderboard } from "./pages/Leaderboard";
@@ -130,6 +131,8 @@ function Shell() {
         <Route path="/demo" element={<Navigate to="/challenges" replace />} />
         <Route path="/terminal" element={<Terminal />} />
         <Route path="/terminal/:id" element={<Terminal />} />
+        {/* Visual mock only. Not in the nav. Does not replace the terminal. */}
+        <Route path="/calm" element={<Calm />} />
         <Route path="/barracks" element={<Barracks />} />
         <Route path="/barracks/:id" element={<Barracks />} />
         <Route path="/revive/:id" element={<Revive />} />
