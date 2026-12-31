@@ -1,7 +1,7 @@
 # Garuda admin Telegram bot (@Garudaknightbot)
 
 Закритий бот для команди, зроблений за зразком stats-бота Nuke TD: алерти, щоденний дайджест, команди та
-Telegram Mini App дашборд. **Нічого не змінює**: читає адмін-API з серверним `GARUDA_ADMIN_TOKEN` (токен не
+Telegram Mini App дашборд. **Нічого не змінює, крім кодів на челендж** (`/codes`, через адмін-API): читає адмін-API з серверним `GARUDA_ADMIN_TOKEN` (токен не
 покидає процес) і Postgres у read-only сесії (`default_transaction_read_only=on`).
 
 ## Що вміє
@@ -10,7 +10,7 @@ Telegram Mini App дашборд. **Нічого не змінює**: читає
 |---|---|
 | Алерти | 💰 продаж (тир, сума, код знижки) · ⚠️ потрібне повернення (`refund_pending/failed/due`) · ⚔️ пройшов оцінку · 💀 злив (6% DD; funded окремо) · 🔒 funded у денному локу · 🏆 funded відкрито · 🎟 челендж за кодом / revive · 📝 заявка на funded · 🔔 виплата чекає схвалення · ✅ виплата відправлена · ❌ виплата не пройшла · 🎉 мілстоуни гаманців · 📝 вейтліст · 🔴/🟢 API · 🟠 фід застарів / halt |
 | Дайджест | щодня о `DIGEST_HOUR` (`TZ_NAME`, за замовч. 9:00 Київ): зведення за 24 год |
-| Команди | `/stats [day\|week\|month\|all]` `/today` `/week` `/month` `/all` `/money` `/funnel` `/risk` `/accounts` `/a <id>` `/payouts` `/refs` `/health` `/dash` `/mute` `/unmute` `/help` |
+| Команди | `/stats [day\|week\|month\|all]` `/today` `/week` `/month` `/all` `/money` `/funnel` `/risk` `/accounts` `/a <id>` `/payouts` `/codes` `/code` `/refs` `/health` `/dash` `/mute` `/unmute` `/help` |
 | Mini App | вкладки Огляд (KPI зі стрілками до попереднього періоду, графіки 30 днів), Акаунти (сортування: біля зливу, денний ліміт, PnL…), Виплати + винні повернення, Трафік (воронка, джерела, сторінки), Події (стрічка алертів) |
 
 Демо-акаунти не алертять (`ALERT_DEMO=1` вмикає). Доступ: `/start <START_CODE>` або chat id в `ALLOW`.
@@ -52,6 +52,19 @@ node src/bot.js --now stats week     # друкує замість відпра�
 node src/bot.js --json day           # JSON для дашборда
 pnpm vitest run packages/tgbot       # тести агрегацій і перевірки initData
 ```
+
+## Codes
+
+`/codes` (or the Codes button) shows how many codes are unused, used and revoked, the latest ones, and makes new ones. A free
+single-use Squire code is two taps: Free Squire, Create code. `$ off` and `% off` take a quick value or a typed one, then uses
+(1 to 1000) and expiry (never, 24 hours, 7 days). One line works too: `/code free`, `/code 10usd`, `/code 25% 5` (5 uses),
+`/code 25% 5 7d`. `/code free` still asks before it creates, because it gives away a real account; the discount lines create
+at once. A fully free code exists only for Squire: the API refuses a $0 paid order.
+
+Codes are made and revoked only through `POST /admin/claim-codes` and `/admin/claim-codes/:code/revoke`, labelled
+"Telegram bot" in Admin. This needs `GARUDA_ADMIN_TOKEN`: the bot takes it from the environment, then `packages/tgbot/.env`,
+then the repo `.env` (`/opt/garuda/.env` on the server, where the API keeps it). There is nothing new to set. Everyone who has
+unlocked the bot can create codes, and in an unlocked group so can every member.
 
 ## Traders
 

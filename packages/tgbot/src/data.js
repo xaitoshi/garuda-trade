@@ -39,9 +39,22 @@ export function makeApi(base, adminToken) {
 			return admin ? null : { ok: false, error: String((e && e.message) || e) };
 		}
 	}
+	/** Admin call that keeps the reason of a failure: { ok, status, data } or { ok: false, error: no_token | down | no_answer }. */
+	async function call(method, p, body) {
+		if (!adminToken) return { ok: false, error: "no_token" };
+		try {
+			const r = await fetch(root + p, { method, headers: { authorization: `Bearer ${adminToken}`, "x-admin-actor": "telegram-bot", ...(body ? { "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(15_000) });
+			return { ok: r.ok, status: r.status, data: await r.json().catch(() => null) };
+		} catch (e) {
+			return { ok: false, error: e?.cause?.code === "ECONNREFUSED" ? "down" : "no_answer" }; // no_answer: the request may have gone through
+		}
+	}
 	return {
 		root,
 		hasAdmin: Boolean(adminToken),
+		codes: () => call("GET", "/admin/claim-codes"),
+		createCode: (body) => call("POST", "/admin/claim-codes", body),
+		revokeCode: (code) => call("POST", `/admin/claim-codes/${encodeURIComponent(code)}/revoke`, {}),
 		health: () => get("/health", false),
 		metrics: () => get("/metrics", false),
 		stats: () => get("/admin/stats", true),

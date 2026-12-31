@@ -1,9 +1,11 @@
 // 🦅 Garuda admin Telegram bot (modelled on the Nuke TD stats bot): instant alerts, a daily digest, commands and a
-// Telegram Mini App dashboard. Read-only: admin API with the server's GARUDA_ADMIN_TOKEN + SQL in a read-only session.
+// Telegram Mini App dashboard. Admin API with the server's GARUDA_ADMIN_TOKEN + SQL in a read-only session.
+// Read-only except for challenge codes (codes.js), which are made and revoked through the admin API.
 //   alerts: purchases, refunds owed, passes, breaches, funded daily locks, funded accounts, funded claims, payouts
 //           (awaiting approval / paid / failed), wallet milestones, waitlist joins, API down, market feed stale
 //   commands: /stats [day|week|month|all] /today /week /month /all /money /funnel /accounts /risk /payouts /health
 //             /refs /a <account id> /dash /mute /unmute /help
+//             /codes /code free|10usd|25% [uses] [24h|7d]
 //             /traders /t <id, wallet or name> /positions, and /watch_<id> for a message on every trade of one person
 // Config (env or packages/tgbot/.env, then the repo .env for DATABASE_URL / GARUDA_ADMIN_TOKEN / PORT):
 //   TG_BOT_TOKEN, START_CODE (subscribe with /start <code>), ALLOW (chat ids that may /start without the code),
@@ -19,6 +21,7 @@ import {
 	DAY, PERIODS, PERIOD_LABEL, loadEnvFiles, makeApi, makeDb, readOrders, readChallenges, readRiskEvents, readPayouts, readWallets, readClaims,
 	readWaitlist, readActiveTraders, readFillStats, readFills, buildTraders, sortTraders, findTraders, traderId, positionExtras, cols, readActions, actionText, windowStats, liveStats, dailySeries, breakdowns, originOf, shortWallet, OPEN_PAYOUTS, REVENUE_STATUSES,
 } from "./data.js";
+import { makeCodes } from "./codes.js";
 
 const DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const fileEnv = loadEnvFiles([path.join(DIR, ".env"), path.join(DIR, "..", "..", ".env")]);
@@ -38,7 +41,7 @@ const db = makeDb(env.DATABASE_URL);
 const MILES = [10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000];
 
 // ------------------------------------------------------------------ state
-const stateFile = path.join(DIR, "state.json");
+const stateFile = env.STATE_FILE || path.join(DIR, "state.json");
 let state = { subs: [], muted: [], offset: 0, cursor: 0, seen: {}, watch: {}, fillCursor: 0, feed: [], walletMile: 0, health: { down: 0, alerted: false, stale: {} }, lastDigest: "" };
 try { state = Object.assign(state, JSON.parse(fs.readFileSync(stateFile, "utf8"))); } catch {}
 const save = () => { if (DRY) return; fs.writeFileSync(stateFile + ".tmp", JSON.stringify(state)); fs.renameSync(stateFile + ".tmp", stateFile); };
@@ -75,6 +78,8 @@ async function broadcast(text, extra) {
 	for (const chat of state.subs) if (!state.muted.includes(chat)) await sendTo(chat, text, extra);
 }
 const dashKeyboard = (label = "📊 Open dashboard", hash = "") => ({ reply_markup: { inline_keyboard: [[{ text: label, web_app: { url: DASH_URL + hash } }]] } });
+/** Dashboard and Codes. Telegram allows web_app buttons only in private chats, so a group gets Codes alone. */
+const menuKeyboard = (chat) => ({ reply_markup: { inline_keyboard: [...(chat < 0 ? [] : dashKeyboard().reply_markup.inline_keyboard), [{ text: "🎟 Codes", callback_data: "c:home" }]] } });
 
 const REFRESH = "🔄 Refresh";
 const positionsKeyboard = () => ({ reply_markup: { inline_keyboard: [[{ text: REFRESH, callback_data: "positions" }, { text: "📌 Dashboard", web_app: { url: `${DASH_URL}#traders` } }]] } });
@@ -98,6 +103,9 @@ function arw(cur, prev) {
 	return Math.abs(d) < 0.05 ? " ▸" : d > 0 ? ` ▲${Math.round(d * 100)}%` : ` ▼${Math.round(-d * 100)}%`;
 }
 const listObj = (o, map, fmt) => Object.entries(o || {}).sort((a, b) => (fmt ? b[1].usd - a[1].usd : b[1] - a[1])).map(([k, v]) => (fmt ? fmt(k, v) : `${esc((map && map[k]) || k)} <b>${v}</b>`)).join(" · ") || "—";
+
+// ------------------------------------------------------------------ challenge codes
+const codes = makeCodes({ api, send: sendTo, tg, save, esc, site: SITE, dry: DRY, allowed: (chat) => DRY || state.subs.includes(chat) });
 
 // ------------------------------------------------------------------ data snapshot (shared by commands, digest and dashboard; 20 s cache)
 let snapCache = null;
@@ -507,6 +515,7 @@ const HELP = [
 	"/log [name] — what people did: orders, sign-ins, purchases, refusals",
 	"/suspicious — hedging, copied trades and linked accounts",
 	"/payouts — open and recent payouts",
+	"/codes — challenge codes: list, create, revoke · /code free, /code 10usd, /code 25% 5",
 	"/refs — referrals · /health — API, feed and routing status",
 	"/dash — dashboard (Mini App) · /mute /unmute — alerts",
 	`Daily digest at ${DIGEST_HOUR}:00 (${TZ}). Every purchase is posted here instantly.`,
@@ -620,7 +629,7 @@ async function digest() {
 // ------------------------------------------------------------------ commands (long polling)
 const CMDS = [
 	["stats", "Summary: /stats day|week|month|all"], ["today", "Last 24 hours"], ["week", "Last 7 days"], ["month", "Last 30 days"],
-	["money", "Revenue, codes and refunds"], ["funnel", "30-day funnel"], ["risk", "Accounts closest to breach"], ["traders", "All traders"], ["positions", "Open positions now"], ["suspicious", "Hedging and linked accounts"], ["log", "What people did"], ["accounts", "Top PnL"], ["payouts", "Payouts"],
+	["money", "Revenue, codes and refunds"], ["funnel", "30-day funnel"], ["risk", "Accounts closest to breach"], ["traders", "All traders"], ["positions", "Open positions now"], ["suspicious", "Hedging and linked accounts"], ["log", "What people did"], ["accounts", "Top PnL"], ["payouts", "Payouts"], ["codes", "Challenge codes: list and create"], ["code", "New code: /code free, 10usd, 25% 5"],
 	["health", "API and feed status"], ["refs", "Referrals"], ["dash", "Open the dashboard"], ["mute", "Mute alerts"], ["unmute", "Unmute alerts"], ["help", "Help"],
 ];
 async function runCommand(chat, raw) {
@@ -650,12 +659,13 @@ async function runCommand(chat, raw) {
 		case "/payouts": return sendTo(chat, await payoutsText(), dashKeyboard("💸 Payouts in the dashboard", "#payouts"));
 		case "/suspicious": case "/flags": return sendTo(chat, await flagsText(), dashKeyboard("⚔️ Traders in the dashboard", "#traders"));
 		case "/log": return sendTo(chat, await logText(args.join(" ")), dashKeyboard("📜 Full log", "#log"));
+		case "/codes": case "/code": return codes.command(chat, cmd, args);
 		case "/refs": return sendTo(chat, await refsText());
 		case "/health": return sendTo(chat, await healthText());
-		case "/dash": return sendTo(chat, "📊 Garuda dashboard", dashKeyboard());
+		case "/dash": return sendTo(chat, "📊 Garuda dashboard", menuKeyboard(chat));
 		case "/mute": state.muted = [...new Set([...state.muted, chat])]; save(); return sendTo(chat, "🔕 Alerts muted for this chat. The digest and commands still work. /unmute to turn them back on.");
 		case "/unmute": state.muted = state.muted.filter((c) => c !== chat); save(); return sendTo(chat, "🔔 Alerts on.");
-		default: return sendTo(chat, HELP);
+		default: return sendTo(chat, HELP, menuKeyboard(chat));
 	}
 }
 /** The Refresh button under a trader or the positions list: the same message with fresh numbers. */
@@ -668,28 +678,31 @@ async function refresh(q) {
 	const r = await tg("editMessageText", { chat_id: chat, message_id: q.message.message_id, text: `${text}\n\nUpdated ${new Date().toLocaleTimeString("en-GB", { timeZone: TZ })}`, parse_mode: "HTML", disable_web_page_preview: true, ...keys });
 	if (!r || !r.ok) console.log("edit failed:", r && r.description);
 }
+export async function handleUpdate(u) {
+	state.offset = u.update_id + 1;
+	const q = u.callback_query;
+	if (q) return (String(q.data).startsWith("c:") ? codes.tap(q) : refresh(q)).catch((e) => console.log("button failed", e && e.message));
+	const m = u.message;
+	if (!m || !m.text) return;
+	const chat = m.chat.id, text = m.text.trim();
+	try {
+		if (text.startsWith("/start")) {
+			const arg = text.split(/\s+/)[1] || "";
+			if (ALLOW.has(chat) || (CODE && arg === CODE)) {
+				if (!state.subs.includes(chat)) state.subs.push(chat);
+				save();
+				await sendTo(chat, `✅ Subscribed to Garuda alerts. Every purchase will be posted here.\n\n${HELP}`, menuKeyboard(chat));
+				await menuButton(chat);
+			} else if (!state.subs.includes(chat)) await tg("sendMessage", { chat_id: chat, text: `🦅 Garuda admin bot is private. Send /start <access code>.\n(your chat id: ${chat})` });
+			else await sendTo(chat, HELP, menuKeyboard(chat));
+		} else if (!state.subs.includes(chat)) await tg("sendMessage", { chat_id: chat, text: "Send /start <access code> first." });
+		else if (text.startsWith("/")) { codes.forget(chat); await runCommand(chat, text); }
+		else if (!(await codes.typed(chat, text))) await runCommand(chat, text);
+	} catch (err) { console.log("cmd failed", text, err && err.message); }
+}
 async function poll() {
 	const r = await tg("getUpdates", { offset: state.offset, timeout: 25, allowed_updates: ["message", "callback_query"] });
-	for (const u of (r && r.result) || []) {
-		state.offset = u.update_id + 1;
-		if (u.callback_query) { await refresh(u.callback_query).catch((e) => console.log("refresh failed", e && e.message)); continue; }
-		const m = u.message;
-		if (!m || !m.text) continue;
-		const chat = m.chat.id, text = m.text.trim();
-		try {
-			if (text.startsWith("/start")) {
-				const arg = text.split(/\s+/)[1] || "";
-				if (ALLOW.has(chat) || (CODE && arg === CODE)) {
-					if (!state.subs.includes(chat)) state.subs.push(chat);
-					save();
-					await sendTo(chat, `✅ Subscribed to Garuda alerts. Every purchase will be posted here.\n\n${HELP}`, dashKeyboard());
-					await menuButton(chat);
-				} else if (!state.subs.includes(chat)) await tg("sendMessage", { chat_id: chat, text: `🦅 Garuda admin bot is private. Send /start <access code>.\n(your chat id: ${chat})` });
-				else await sendTo(chat, HELP, dashKeyboard());
-			} else if (!state.subs.includes(chat)) await tg("sendMessage", { chat_id: chat, text: "Send /start <access code> first." });
-			else await runCommand(chat, text);
-		} catch (err) { console.log("cmd failed", text, err && err.message); }
-	}
+	for (const u of (r && r.result) || []) await handleUpdate(u);
 	save();
 	setTimeout(poll, r && r.ok ? 0 : 5000);
 }
