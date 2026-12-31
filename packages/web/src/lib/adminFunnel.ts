@@ -24,7 +24,7 @@ export type AdminFunnel = {
   steps: { from: FunnelStageId; to: FunnelStageId; dropPct: number | null; keptPct: number | null }[];
   finishPct: number | null;
   dropOff: { stage: FunnelStageId; label: string; dropPct: number } | null;
-  daily: { date: string; visitors: number; connected: number; demo: number; free: number; paid: number; revenueUsd: number }[];
+  daily: { date: string; visitors: number; connected: number; demo: number; free: number; paid: number; revenueUsd: number; estimated?: boolean }[];
   revenue: {
     goalUsd: number;
     windowFrom: string;
@@ -38,7 +38,8 @@ export type AdminFunnel = {
   };
   sources: { host: string; sessions: number; sharePct: number }[];
   directSessions: number;
-  activity: { date: string; views: number; visitors: number }[];
+  activity: { date: string; views: number; visitors: number; estimated?: boolean }[];
+  estimatedVisitors?: number;
   newWallets: number | null;
   notes: string[];
 };

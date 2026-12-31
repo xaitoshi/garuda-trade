@@ -14,7 +14,7 @@ Add an admin-only trader funnel board to `/admin` as an extension of the existin
 
 | Stage | What it counts | Real data source | Tracked today? |
 | --- | --- | --- | --- |
-| Traffic | Unique visitors in the selected SGT range | `page_views` via the first-party beacon (`POST /track/pageview`, migration 026). Same person key as `/admin/traffic` (`peopleBySession`). | Yes, from tracking go-live. Pre-tracking nginx estimates stay on `/admin/traffic` and are **not** mixed into the funnel. |
+| Traffic | Unique visitors in the selected SGT range, plus stored server-log estimates for days before first-party tracking | `page_views` via the first-party beacon (`POST /track/pageview`, migration 026). Same person key as `/admin/traffic` (`peopleBySession`). Days before the first `page_views` day use `traffic_log_estimates.app_visitors` (migration 027). A day that already has `page_views` is never also counted from the estimates. | Yes. Estimates cover about 30 Nov–14 Dec 2026. |
 | Wallet connect | Unique visitors whose session in the range had a wallet (view with wallet, or `event='connect'`) | Same `page_views` rows. The beacon already fires `connect` once when a wallet signs in mid-session (`PageviewTracker` + `packages/web/src/lib/track.ts`). Distinct wallets with a first sign-in in the range (`sessions` / `walletActivity`) are shown as a secondary count, not as the funnel step. | Yes. No new event table. |
 | Demo accounts | Demo challenges created in the range | `challenges` where `tier = 'demo'` (`ChallengeStore.summaries()`, `createdAt`). | Yes. |
 | Free accounts | Used free Squire claim-code redemptions in the range | `claim_redemptions` with `status` used (default) on codes with `kind = 'free_squire'`. Discount-code uses are not free accounts. | Yes, when claim codes are configured. Otherwise untracked (`null`). |
@@ -30,7 +30,7 @@ Device toggle: All / Desktop / Phone. `page_views.device` already stores `mobile
 
 - Wallet connect **is** tracked. No lean event table and no migration 039.
 - Device on later stages is inferred from visits, not stored on the account.
-- Funnel traffic starts when the beacon went live. Older log estimates are not unique-visitor funnel input.
+- Pre-tracking days add the stored daily `app_visitors` estimates. Those daily uniques are summed, not de-duplicated across days. Desktop and Phone exclude estimates because the logs have no device split. Visits by source stays first-party only: the logs have no referrer. Visit activity uses stored `page_loads` and `app_visitors` on estimate days, drawn as hollow dots.
 - `page_views` rows older than 180 days are pruned, so 90d is inside retention.
 - If traffic, auth, claim codes or checkout is not configured on this process, that stage is `tracked: false` and `count: null` (shown as untracked), not zero.
 - Zero is a real zero when the source is configured and the range is empty.

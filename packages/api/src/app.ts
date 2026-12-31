@@ -1497,14 +1497,15 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       if (cached) return cached;
       const heatSince = (sgtDay(t) - 83) * 86_400_000 - SGT_OFFSET_MS;
       const viewSince = Math.min(funnelSince(t, range), heatSince);
-      const [views, summaries, sessions, freeClaims, orders] = await Promise.all([
+      const [views, summaries, sessions, freeClaims, orders, estimates] = await Promise.all([
         opts.traffic ? opts.traffic.store.since(viewSince) : Promise.resolve(null),
         svc.store.summaries(),
         auth ? auth.store.walletActivity() : Promise.resolve(null),
         opts.claimCodes ? opts.claimCodes.usedFreeClaims() : Promise.resolve(null),
         opts.purchases ? opts.purchases.listAll() : Promise.resolve(null),
+        opts.traffic?.store.history ? opts.traffic.store.history().catch(() => []) : Promise.resolve([]),
       ]);
-      const doc = buildAdminFunnel({ now: t, range, device, views, summaries, freeClaims, orders, sessions });
+      const doc = buildAdminFunnel({ now: t, range, device, views, summaries, freeClaims, orders, sessions, estimates });
       funnelCache.set(key, t, doc);
       return doc;
     });

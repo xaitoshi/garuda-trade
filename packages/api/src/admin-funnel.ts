@@ -2,7 +2,7 @@ import type { WalletActivity } from "./auth.js";
 import { SGT_OFFSET_MS, STATS_TZ } from "./admin-stats.js";
 import type { PaymentOrder } from "./purchases.js";
 import type { ChallengeSummary } from "./store.js";
-import { peopleBySession, sgtDay, type Device, type PageView } from "./traffic.js";
+import { peopleBySession, sgtDay, type Device, type PageView, type TrafficLogEstimate } from "./traffic.js";
 
 /** Trader funnel board (docs/prd/trader-funnel-stat-board.md). Aggregates only: no wallets or emails in the output. */
 
@@ -49,7 +49,7 @@ export interface AdminFunnel {
   steps: FunnelStep[];
   finishPct: number | null;
   dropOff: { stage: FunnelStageId; label: string; dropPct: number } | null;
-  daily: { date: string; visitors: number; connected: number; demo: number; free: number; paid: number; revenueUsd: number }[];
+  daily: { date: string; visitors: number; connected: number; demo: number; free: number; paid: number; revenueUsd: number; estimated: boolean }[];
   revenue: {
     goalUsd: number;
     windowFrom: string;
@@ -63,7 +63,9 @@ export interface AdminFunnel {
   };
   sources: { host: string; sessions: number; sharePct: number }[];
   directSessions: number;
-  activity: { date: string; views: number; visitors: number }[];
+  activity: { date: string; views: number; visitors: number; estimated: boolean }[];
+  /** Sum of stored daily app-visitor estimates included in Traffic. Zero when none were used. */
+  estimatedVisitors: number;
   newWallets: number | null;
   notes: string[];
 }
@@ -80,6 +82,8 @@ export interface FunnelInput {
   /** Null when checkout is not configured. */
   orders: Pick<PaymentOrder, "kind" | "status" | "amountUsd" | "quantity" | "wallet" | "updatedAt" | "createdAt">[] | null;
   sessions: WalletActivity[] | null;
+  /** Pre-tracking daily server-log estimates (migration 027). Absent or empty: nothing to merge. */
+  estimates?: TrafficLogEstimate[] | null;
 }
 
 const dateOf = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
@@ -177,6 +181,37 @@ export function buildAdminFunnel(i: FunnelInput): AdminFunnel {
     notes.push("Visit tracking is not configured on this server, so Traffic and Wallet connect are untracked.");
   }
 
+  const viewDays = new Set((i.views ?? []).map((r) => dateOf(sgtDay(r.ts))));
+  const trackingStart = viewDays.size ? [...viewDays].sort()[0]! : null;
+  const estimateRows = i.estimates ?? [];
+  let estimatedVisitors = 0;
+  const estimatedDates = new Set<string>();
+  if (viewsOn && estimateRows.length) {
+    if (i.device !== "all") {
+      const inRange = estimateRows.some((e) => e.day >= dateOf(firstDay) && e.day <= dateOf(sgtDay(i.now)) && (!trackingStart || e.day < trackingStart) && !viewDays.has(e.day));
+      if (inRange) notes.push("Server-log estimates have no device split, so Desktop and Phone leave them out.");
+    } else {
+      for (const e of estimateRows) {
+        if (e.day < dateOf(firstDay) || e.day > dateOf(sgtDay(i.now))) continue;
+        if (viewDays.has(e.day)) continue;
+        if (trackingStart && e.day >= trackingStart) continue;
+        estimatedDates.add(e.day);
+        estimatedVisitors += e.appVisitors;
+        const slot = daily.find((d) => d.date === e.day);
+        if (slot) {
+          slot.visitors = new Set(Array.from({ length: e.appVisitors }, (_, n) => `est:${e.day}:${n}`));
+        }
+      }
+      if (estimatedVisitors > 0 && trafficCount !== null) {
+        trafficCount += estimatedVisitors;
+        const before = trackingStart ? trackingStart : "tracking";
+        notes.push(`incl. ~${estimatedVisitors.toLocaleString("en-US")} est. visitors from server logs before ${before}. Daily estimate counts are summed; they are not de-duplicated across days.`);
+        notes.push("Finish and step rates that use Traffic mix tracked unique visitors with those summed daily estimates. Wallet connect and later stages stay on real records.");
+        notes.push("Visits by source uses first-party sessions only: the server logs have no referrer.");
+      }
+    }
+  }
+
   if (i.device !== "all") {
     notes.push("Desktop and Phone filter visits by the recorded device. Demo, free and paid accounts count only when that wallet visited on the same device in this range.");
   }
@@ -233,7 +268,7 @@ export function buildAdminFunnel(i: FunnelInput): AdminFunnel {
   });
 
   const stages: FunnelStage[] = [
-    stage("traffic", "Traffic", "visitors", trafficCount, viewsOn, viewsOn ? null : "untracked"),
+    stage("traffic", "Traffic", "visitors", trafficCount, viewsOn, viewsOn ? (estimatedVisitors > 0 ? `incl. ~${estimatedVisitors.toLocaleString("en-US")} est.` : null) : "untracked"),
     stage("wallet", "Wallet connect", "visitors", walletCount, viewsOn, viewsOn ? null : "untracked"),
     stage("demo", "Demo", "accounts", demoCount, true, null),
     stage("free", "Free", "accounts", freeCount, i.freeClaims !== null, i.freeClaims ? null : "untracked"),
@@ -259,15 +294,31 @@ export function buildAdminFunnel(i: FunnelInput): AdminFunnel {
 
   const heatStart = (sgtDay(i.now) - (HEAT_DAYS - 1)) * DAY_MS - SGT_OFFSET_MS;
   const heatFirst = sgtDay(heatStart);
-  const heat = Array.from({ length: HEAT_DAYS }, (_, k) => ({ date: dateOf(heatFirst + k), views: 0, visitors: new Set<string>() }));
+  const heat = Array.from({ length: HEAT_DAYS }, (_, k) => ({ date: dateOf(heatFirst + k), views: 0, visitors: 0, estimated: false }));
   if (viewsOn) {
     const heatRows = (i.views ?? []).filter((r) => r.ts >= heatStart && r.ts <= i.now && matchesDevice(r.device, i.device));
     const people = peopleBySession(heatRows);
+    const heatVisitors = Array.from({ length: HEAT_DAYS }, () => new Set<string>());
     for (const r of heatRows) {
-      const slot = heat[sgtDay(r.ts) - heatFirst];
+      const idx = sgtDay(r.ts) - heatFirst;
+      const slot = heat[idx];
       if (!slot) continue;
       if (r.event === "view") slot.views++;
-      slot.visitors.add(people.get(r.sessionId)!);
+      heatVisitors[idx]!.add(people.get(r.sessionId)!);
+    }
+    heat.forEach((slot, idx) => {
+      slot.visitors = heatVisitors[idx]!.size;
+    });
+    if (i.device === "all") {
+      for (const e of estimateRows) {
+        if (viewDays.has(e.day)) continue;
+        if (trackingStart && e.day >= trackingStart) continue;
+        const slot = heat.find((h) => h.date === e.day);
+        if (!slot) continue;
+        slot.views = e.pageLoads;
+        slot.visitors = e.appVisitors;
+        slot.estimated = true;
+      }
     }
   }
 
@@ -303,11 +354,13 @@ export function buildAdminFunnel(i: FunnelInput): AdminFunnel {
       free: d.free,
       paid: d.paid,
       revenueUsd: d.revenueUsd,
+      estimated: estimatedDates.has(d.date),
     })),
     revenue,
     sources: sourceRows,
     directSessions,
-    activity: heat.map((h) => ({ date: h.date, views: h.views, visitors: h.visitors.size })),
+    activity: heat,
+    estimatedVisitors,
     newWallets,
     notes,
   };

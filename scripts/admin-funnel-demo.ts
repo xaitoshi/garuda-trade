@@ -43,7 +43,9 @@ const refs: (string | null)[] = [null, "x.com", "t.co", "google.com", "farcaster
 async function seedAll() {
   let walletN = 0;
   const wallets: string[] = [];
-  for (let day = 89; day >= 0; day--) {
+  // First-party views start on 15 Dec so 90d includes the pre-tracking estimate days.
+  const trackedDays = Math.max(0, Math.floor((now - Date.UTC(2026, 11, 14, 16, 0, 0)) / DAY));
+  for (let day = trackedDays; day >= 0; day--) {
     const base = now - day * DAY - 4 * 3_600_000;
     clock.t = base;
     const visitors = 18 + Math.floor((89 - day) / 6) + Math.floor(rnd() * 10);
@@ -120,10 +122,15 @@ async function seedAll() {
     await service.placeOrder(id, { symbol: "SOL", side: "buy", size: 8, type: "market" });
     await service.placeOrder(id, { symbol: "BTC", side: "buy", size: 0.02, type: "market" });
   }
-  trafficStore.estimates.push(
-    { day: "2026-12-13", appVisitors: 40, pageLoads: 90, pageLoadIps: 38, source: "nginx-log", note: "fake seed" },
-    { day: "2026-12-14", appVisitors: 55, pageLoads: 120, pageLoadIps: 50, source: "nginx-log", note: "fake seed" },
-  );
+  const fakeEstimates: [string, number, number, number][] = [
+    ["2026-11-30", 18, 40, 16], ["2026-12-01", 22, 48, 20], ["2026-12-02", 19, 44, 18], ["2026-12-03", 25, 51, 22],
+    ["2026-12-04", 28, 60, 24], ["2026-12-05", 21, 42, 19], ["2026-12-06", 17, 36, 15], ["2026-12-07", 30, 66, 27],
+    ["2026-12-08", 24, 50, 21], ["2026-12-09", 16, 33, 14], ["2026-12-10", 27, 58, 23], ["2026-12-11", 20, 41, 18],
+    ["2026-12-12", 15, 31, 13], ["2026-12-13", 40, 90, 38], ["2026-12-14", 55, 120, 50],
+  ];
+  for (const [day, appVisitors, pageLoads, pageLoadIps] of fakeEstimates) {
+    trafficStore.estimates.push({ day, appVisitors, pageLoads, pageLoadIps, source: "nginx-log", note: "fake seed" });
+  }
   clock.t = now;
 }
 

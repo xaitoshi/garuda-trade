@@ -142,4 +142,30 @@ describe("GET /admin/funnel", () => {
     expect(missing.stages[2]).toMatchObject({ tracked: true, count: 0 });
     expect(missing.revenue.tracked).toBe(false);
   });
+
+  it("adds server-log estimates only for days before page_views, and skips them on device filters", () => {
+    const views = [view({ sessionId: "s1", visitorHash: "v1", ts: Date.UTC(2026, 11, 15, 4, 0, 0) })];
+    const estimates = [
+      { day: "2026-12-13", appVisitors: 40, pageLoads: 90, pageLoadIps: 38, source: "nginx-log", note: null },
+      { day: "2026-12-14", appVisitors: 55, pageLoads: 120, pageLoadIps: 50, source: "nginx-log", note: null },
+      { day: "2026-12-15", appVisitors: 99, pageLoads: 10, pageLoadIps: 9, source: "nginx-log", note: "must not double count" },
+    ];
+    const all = buildAdminFunnel({
+      now: NOW, range: "30d", device: "all", views, summaries: [], freeClaims: [], orders: [], sessions: [], estimates,
+    });
+    expect(all.stages[0]?.count).toBe(1 + 40 + 55);
+    expect(all.estimatedVisitors).toBe(95);
+    expect(all.daily.find((d) => d.date === "2026-12-13")).toMatchObject({ visitors: 40, estimated: true });
+    expect(all.daily.find((d) => d.date === "2026-12-15")).toMatchObject({ visitors: 1, estimated: false });
+    expect(all.activity.find((d) => d.date === "2026-12-14")).toMatchObject({ views: 120, visitors: 55, estimated: true });
+    expect(all.notes.some((n) => n.includes("est. visitors from server logs"))).toBe(true);
+    expect(all.stages[1]?.count).toBe(0);
+
+    const phone = buildAdminFunnel({
+      now: NOW, range: "30d", device: "phone", views, summaries: [], freeClaims: [], orders: [], sessions: [], estimates,
+    });
+    expect(phone.stages[0]?.count).toBe(0);
+    expect(phone.estimatedVisitors).toBe(0);
+    expect(phone.notes.some((n) => n.includes("no device split"))).toBe(true);
+  });
 });

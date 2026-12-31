@@ -211,7 +211,19 @@ function Heat({ days, hover, onHover }: { days: AdminFunnel["activity"]; hover: 
           {w.map((d) => {
             const t = d.views / peak;
             const bg = d.views === 0 ? DIM : `rgba(244,244,245,${0.28 + t * 0.72})`;
-            return <i key={d.date} title={`${d.date}: ${d.views} views`} style={{ background: hover && hover !== d.date ? "rgba(255,255,255,.08)" : bg }} onMouseEnter={() => onHover(d.date)} />;
+            const estimated = Boolean(d.estimated);
+            return (
+              <i
+                key={d.date}
+                title={`${d.date}: ${estimated ? "~" : ""}${d.views} views${estimated ? " (estimated)" : ""}`}
+                style={{
+                  background: estimated ? "transparent" : hover && hover !== d.date ? "rgba(255,255,255,.08)" : bg,
+                  boxShadow: estimated ? "inset 0 0 0 1px rgba(244,244,245,.55)" : undefined,
+                  opacity: estimated ? 0.7 : 1,
+                }}
+                onMouseEnter={() => onHover(d.date)}
+              />
+            );
           })}
         </div>
       ))}
@@ -301,6 +313,9 @@ export function AdminFunnelBoard({ token }: { token: string }) {
               {last?.tracked ? countText(last.count) : "untracked"} paid of {first?.tracked ? countText(first.count) : "untracked"} visitors
               {data.newWallets !== null ? ` · ${countText(data.newWallets)} new wallet sign-ins` : ""}
             </p>
+            {data.notes.filter((n) => n.startsWith("incl.") || n.startsWith("Server-log")).map((n) => (
+              <p className="fb-note" key={n} data-testid="funnel-estimate-note">{n}</p>
+            ))}
             <FunnelDashes data={data} hover={hoverStage} />
             <div className="fb-stages">
               {data.stages.map((s, i) => (
