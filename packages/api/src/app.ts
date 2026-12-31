@@ -22,11 +22,12 @@ import { PHOENIX_FEES } from "@garuda/sim-engine";
 import { ClaimError, claimServiceError, type ClaimCodeService } from "./claim-codes.js";
 import { SORT_KEYS, accountDetail, listAccounts } from "./admin-accounts.js";
 import { WALLET_SORT_KEYS, listWallets } from "./admin-wallets.js";
-import { TRACK_LIMIT, TRAFFIC_RANGES, clientIp, type TrafficService } from "./traffic.js";
+import { TRACK_LIMIT, TRAFFIC_RANGES, clientIp, sgtDay, type TrafficService } from "./traffic.js";
 import type { IntegrityService } from "./integrity.js";
 import { registerActionLog, type ActionStore } from "./action-log.js";
 import type { JourneyService } from "./journey.js";
 import { SGT_OFFSET_MS, buildAdminStats, dailySince } from "./admin-stats.js";
+import { FUNNEL_DEVICES, FUNNEL_RANGES, FunnelCache, buildAdminFunnel, funnelSince, type FunnelDevice, type FunnelRange } from "./admin-funnel.js";
 import type { PointsService } from "./points.js";
 import type { FundedLivePort } from "./funded-live-port.js";
 import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, statsDocument, verifyDocument, accountsByTier, challengeCounts } from "./transparency.js";
@@ -333,6 +334,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   const claimConfirmLimiter = new RateLimiter({ limit: 40, windowMs: 60_000 }, now);
   const journeyLimiter = new RateLimiter(rl ? TRACK_LIMIT : { limit: Number.MAX_SAFE_INTEGER, windowMs: 60_000 }, now);
   const trackLimiter = new RateLimiter(rl ? TRACK_LIMIT : { limit: Number.MAX_SAFE_INTEGER, windowMs: 60_000 }, now);
+  const funnelCache = new FunnelCache();
 
   const limit = (req: FastifyRequest, reply: { header(k: string, v: string | number): unknown }, l: RateLimiter | undefined, key: string, scope: string) => {
     if (!l) return;
@@ -1481,6 +1483,30 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         squiresSold: sale ? sale.sold : null,
         squiresClaimed: claimRows ? claimRows.filter((c) => c.kind === "free_squire").reduce((n, c) => n + c.claimers.length, 0) : null,
       });
+    });
+    // Trader funnel: visit → wallet → demo → free → paid. Aggregates only. Cached 30s. Admin auth from the hook above.
+    const funnelQuery = z.object({
+      range: z.enum(Object.keys(FUNNEL_RANGES) as [FunnelRange, ...FunnelRange[]]).default("30d"),
+      device: z.enum(FUNNEL_DEVICES).default("all"),
+    });
+    app.get("/admin/funnel", async (req) => {
+      const { range, device } = funnelQuery.parse(req.query ?? {});
+      const t = now();
+      const key = `${range}:${device}`;
+      const cached = funnelCache.get(key, t);
+      if (cached) return cached;
+      const heatSince = (sgtDay(t) - 83) * 86_400_000 - SGT_OFFSET_MS;
+      const viewSince = Math.min(funnelSince(t, range), heatSince);
+      const [views, summaries, sessions, freeClaims, orders] = await Promise.all([
+        opts.traffic ? opts.traffic.store.since(viewSince) : Promise.resolve(null),
+        svc.store.summaries(),
+        auth ? auth.store.walletActivity() : Promise.resolve(null),
+        opts.claimCodes ? opts.claimCodes.usedFreeClaims() : Promise.resolve(null),
+        opts.purchases ? opts.purchases.listAll() : Promise.resolve(null),
+      ]);
+      const doc = buildAdminFunnel({ now: t, range, device, views, summaries, freeClaims, orders, sessions });
+      funnelCache.set(key, t, doc);
+      return doc;
     });
     // Read-only account desk: which accounts are live, their rule usage, positions and trades. Admin auth only (the preHandler hook above).
     const claimCodeByChallenge = async (): Promise<Map<string, string>> => {

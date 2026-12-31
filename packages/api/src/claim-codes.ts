@@ -289,6 +289,20 @@ export class ClaimCodeService {
     return (await this.store.list()).map((r) => toClaimCodeView(r, now));
   }
 
+  /**
+   * Used free Squire redemptions for admin aggregates. Wallets stay on the server: the funnel board never returns them.
+   */
+  async usedFreeClaims(): Promise<{ wallet: string; createdAt: number }[]> {
+    const out: { wallet: string; createdAt: number }[] = [];
+    for (const row of await this.store.list()) {
+      if (row.kind !== "free_squire") continue;
+      for (const r of row.redemptions) {
+        if ((r.status ?? "used") === "used") out.push({ wallet: r.wallet, createdAt: r.createdAt });
+      }
+    }
+    return out;
+  }
+
   async revoke(code: string): Promise<ClaimCodeView> {
     const now = this.now();
     return this.store.withCode(code, async (row) => {

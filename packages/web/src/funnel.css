@@ -1,0 +1,57 @@
+/* Trader funnel stat board. Dash-matrix charts, scoped to .funnel-board so the rest of /admin stays put. */
+
+.funnel-board{--fb-bg:#0E0E0E;--fb-card:#18181A;--fb-line:rgba(255,255,255,.08);--fb-mint:#5EEAD4;--fb-mint2:#2DD4BF;--fb-amber:#F5A524;--fb-dim:#3A3A3E;--fb-mute:#8B8B93;--fb-text:#F4F4F5;background:var(--fb-bg);color:var(--fb-text);border:1px solid var(--fb-line);border-radius:24px;padding:20px;margin:12px 0 20px;overflow:hidden;max-width:100%}
+.funnel-board *{box-sizing:border-box}
+.funnel-board h2,.funnel-board .fb-hero,.funnel-board .fb-num,.funnel-board .fb-stage b{font-family:"Geist Pixel Circle",ui-monospace,monospace;font-weight:400;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.funnel-board .fb-top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-bottom:16px}
+.funnel-board .fb-top h2{margin:0;font-size:22px;margin-right:auto}
+.funnel-board .fb-seg{display:flex;gap:4px;padding:3px;border-radius:999px;background:#111113;border:1px solid var(--fb-line)}
+.funnel-board .fb-seg button{border:0;background:transparent;color:var(--fb-mute);padding:6px 12px;border-radius:999px;font:500 12px/1 Inter,sans-serif;cursor:pointer}
+.funnel-board .fb-seg button.on{background:#2A2A2E;color:var(--fb-text)}
+.funnel-board .fb-card{background:var(--fb-card);border:1px solid var(--fb-line);border-radius:22px;padding:20px 22px;min-width:0}
+.funnel-board .fb-kicker{display:flex;justify-content:space-between;gap:8px;align-items:flex-start;margin-bottom:10px}
+.funnel-board .fb-kicker b{font:500 15px/1.2 Inter,sans-serif}
+.funnel-board .fb-kicker span{display:block;color:var(--fb-mute);font-size:12px;margin-top:3px}
+.funnel-board .fb-hero-row{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:baseline;margin:4px 0 6px}
+.funnel-board .fb-hero{font-size:clamp(36px,6vw,56px);line-height:1}
+.funnel-board .fb-hero small{font:500 16px/1 Inter,sans-serif;color:var(--fb-mute);margin-left:8px}
+.funnel-board .fb-pill{display:inline-flex;align-items:center;border-radius:999px;padding:5px 10px;font:500 12px/1 Inter,sans-serif;background:rgba(245,165,36,.12);color:var(--fb-amber);border:1px solid rgba(245,165,36,.28)}
+.funnel-board .fb-sub{color:var(--fb-mute);font-size:13px;margin:0 0 14px}
+.funnel-board .fb-funnel{width:100%;height:auto;display:block}
+.funnel-board .fb-stages{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:12px}
+.funnel-board .fb-stage{min-width:0}
+.funnel-board .fb-stage span{display:block;color:var(--fb-mute);font-size:12px}
+.funnel-board .fb-stage b{display:block;font-size:22px;margin-top:2px}
+.funnel-board .fb-stage em{display:block;font-style:normal;color:var(--fb-mute);font-size:12px;margin-top:2px}
+.funnel-board .fb-grid{display:grid;grid-template-columns:1.2fr .8fr;gap:14px;margin-top:14px}
+.funnel-board .fb-grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:14px}
+.funnel-board .fb-chart{width:100%;height:auto;display:block;touch-action:none;cursor:crosshair}
+.funnel-board .fb-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.funnel-board .fb-stat{background:#121214;border:1px solid var(--fb-line);border-radius:14px;padding:10px 12px;min-width:0}
+.funnel-board .fb-stat span{display:block;color:var(--fb-mute);font-size:11px}
+.funnel-board .fb-stat b{display:block;margin-top:4px;font-size:18px}
+.funnel-board .fb-legend{display:flex;flex-direction:column;gap:6px;min-width:0}
+.funnel-board .fb-leg{display:flex;align-items:center;gap:8px;padding:8px 10px;border-radius:12px;border:1px solid transparent;cursor:pointer;min-width:0}
+.funnel-board .fb-leg.on,.funnel-board .fb-leg:hover{background:#121214;border-color:var(--fb-line)}
+.funnel-board .fb-leg i{width:18px;height:10px;border-radius:2px;background:repeating-linear-gradient(90deg,var(--fb-mint) 0 2px,transparent 2px 4px);flex:none}
+.funnel-board .fb-leg span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
+.funnel-board .fb-leg b{font-variant-numeric:tabular-nums;font-size:13px}
+.funnel-board .fb-heat{display:flex;gap:3px;overflow:hidden;max-width:100%}
+.funnel-board .fb-heat-col{display:flex;flex-direction:column;gap:3px}
+.funnel-board .fb-heat i{width:9px;height:9px;border-radius:2px;background:var(--fb-dim);display:block}
+.funnel-board .fb-goalbar{display:flex;gap:3px;margin-top:10px}
+.funnel-board .fb-goalbar i{flex:1;height:10px;border-radius:2px;display:block}
+.funnel-board .fb-slider{width:100%;accent-color:var(--fb-mint)}
+.funnel-board .fb-note{color:var(--fb-mute);font-size:12px;margin:12px 0 0;line-height:1.45}
+.funnel-board .fb-err{color:#ff8a8a;font-size:13px}
+.funnel-board .fb-donut-wrap{display:grid;grid-template-columns:minmax(0,180px) minmax(0,1fr);gap:12px;align-items:center}
+.funnel-board a,.funnel-board button{text-decoration:none}
+@media (max-width:900px){
+  .funnel-board{padding:14px;border-radius:20px}
+  .funnel-board .fb-grid,.funnel-board .fb-grid2,.funnel-board .fb-donut-wrap{grid-template-columns:1fr}
+  .funnel-board .fb-stages{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .funnel-board .fb-stage b{font-size:18px}
+  .funnel-board .fb-top h2{width:100%}
+  .funnel-board .fb-stats{grid-template-columns:1fr}
+  .funnel-board .fb-heat i{width:7px;height:7px}
+}

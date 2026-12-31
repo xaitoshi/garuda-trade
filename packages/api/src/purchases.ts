@@ -582,6 +582,11 @@ export class PurchaseService {
     return this.store.list({ wallet });
   }
 
+  /** Every order, for admin aggregates. Callers must not send wallets to the browser. */
+  listAll() {
+    return this.store.list();
+  }
+
   /**
    * The payer submits the transfer signature. We verify it ON CHAIN (mint, destination, amount, payer, reference, age),
    * then fulfil. Safe to call repeatedly: a fulfilled order returns its result, a paid-but-unfinished order resumes.

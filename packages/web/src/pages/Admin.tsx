@@ -4,7 +4,7 @@ import { AffiliateDesk } from "../components/AffiliateDesk";
 import { AdminAccounts } from "../components/AdminAccounts";
 import { AdminShareStats } from "../components/AdminShareStats";
 import { AdminWallets } from "../components/AdminWallets";
-import { AdminTraffic } from "../components/AdminTraffic";
+import { AdminFunnelBoard } from "../components/AdminFunnelBoard";
 import { API_URL } from "../lib/config";
 import { pct, usd } from "../lib/format";
 
@@ -306,8 +306,8 @@ export function Admin() {
       )}
       {overview && (
         <>
+          <AdminFunnelBoard token={token} />
           <AdminShareStats token={token} />
-          <AdminTraffic token={token} />
           <div className="admin-stats">
             {overview.challenges && (
               <div className="panel" style={{ padding: 12 }} data-testid="admin-active-challenges"><b>{overview.challenges.active}</b><span className="mute">active challenges</span></div>
