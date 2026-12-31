@@ -8,7 +8,7 @@ Design reference: the attached dash-matrix clip (dark cards, LED/VFD dashes, min
 
 ## Goal
 
-Replace the top of `/admin` (Share stats + Traffic) with one admin-only trader funnel board. Every number is a real aggregate. Counts only: no emails, no wallet addresses, no `payouts.enabled`. A stage with no source is labelled untracked, never filled with invented figures.
+Add an admin-only trader funnel board to `/admin` as an extension of the existing Share stats card. Leave Share stats, Traffic and the summary tiles in place. Every number is a real aggregate. Counts only: no emails, no wallet addresses, no `payouts.enabled`. A stage with no source is labelled untracked, never filled with invented figures.
 
 ## Funnel stages
 
@@ -76,22 +76,24 @@ Privacy test: the JSON must not contain a wallet, an email, or the string `payou
 4. **Visit activity**. Heatmap of dash clusters from daily page views (last 12 weeks, or the selected range if shorter). Streak / Longest / Busiest from real daily view counts.
 5. **Visits by source**. Concentric dashed donut from session referrer host (direct when none). Hover a legend row to highlight that slice.
 
-Share stats PNG card stays under the funnel so the X export is unchanged. The old Traffic section is folded into this board; `GET /admin/traffic` stays.
+The Share stats card stays first. The funnel board sits directly after it, then the existing Traffic panel and summary tiles stay as they are. `GET /admin/traffic` stays.
 
 ## UI rules
 
-- Dark board: page `#0E0E0E`, cards `#18181A`, 1px faint border, 20–24px radius, generous padding.
-- Charts are grids of discrete dashes, not solid fills. Mint/cyan primary, amber drop-off, dim gray inactive.
+- Same language as the Share stats card: black tiles, hairline white borders, Geist Pixel Circle figures, round white/grey dots.
+- Charts are grids of discrete dots, not solid fills. Active dots are white (`#f4f4f5`), secondary mid grey, inactive dim grey. No mint, green or amber.
+- Drop-off dots are hollow white outlines so they stay distinct in greyscale.
+- Pills and toggles are greyscale.
 - Hover highlights one segment and dims the rest.
-- Geist Pixel Circle on hero numbers. No underline decoration on words.
-- Desktop and mobile: no horizontal overflow.
+- No underline decoration on words.
+- Desktop and mobile: the funnel section has no horizontal overflow.
 
 ## Tasks
 
 1. Write this PRD.
 2. Add `buildAdminFunnel` and `GET /admin/funnel` with cache and privacy checks.
 3. Add lean `listAll` reads on claim codes and orders (no new writes).
-4. Build the dash-matrix board and mount it at the top of `/admin`.
+4. Build the dash-matrix board and mount it after Share stats, before Traffic.
 5. Tests, typecheck, web build.
 6. Local demo with clearly fake seed data; screenshots at 1440×900 and 390×844; short interaction video.
 

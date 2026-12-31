@@ -113,6 +113,17 @@ async function seedAll() {
     };
     await orderStore.save(o);
   }
+  // A few fake challenge fills so the Share stats card is not empty in local screenshots.
+  const paid = await service.create({ tier: "squire", wallet: fakeWallet(++walletN), knight: "Fake paid" });
+  const demo = await service.create({ tier: "demo", wallet: fakeWallet(++walletN), knight: "Fake demo" });
+  for (const id of [paid.id, demo.id]) {
+    await service.placeOrder(id, { symbol: "SOL", side: "buy", size: 8, type: "market" });
+    await service.placeOrder(id, { symbol: "BTC", side: "buy", size: 0.02, type: "market" });
+  }
+  trafficStore.estimates.push(
+    { day: "2026-12-13", appVisitors: 40, pageLoads: 90, pageLoadIps: 38, source: "nginx-log", note: "fake seed" },
+    { day: "2026-12-14", appVisitors: 55, pageLoads: 120, pageLoadIps: 50, source: "nginx-log", note: "fake seed" },
+  );
   clock.t = now;
 }
 

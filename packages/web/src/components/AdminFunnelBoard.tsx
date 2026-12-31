@@ -20,9 +20,8 @@ const DEVICES: { id: FunnelDevice; label: string }[] = [
   { id: "phone", label: "Phone" },
 ];
 
-const MINT = "#5EEAD4";
-const AMBER = "#F5A524";
-const DIM = "#2C2C30";
+const ON = "#f4f4f5";
+const DIM = "rgba(255,255,255,.14)";
 
 function FunnelDashes({ data, hover }: { data: AdminFunnel; hover: number | null }) {
   const cols = 56;
@@ -51,16 +50,16 @@ function FunnelDashes({ data, hover }: { data: AdminFunnel; hover: number | null
   return (
     <svg className="fb-funnel" viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Trader funnel" data-testid="funnel-dashes">
       {dashes.map((d, i) => (
-        <rect
+        <circle
           key={i}
-          x={d.x}
-          y={d.y}
-          width={5.2}
-          height={6.4}
-          rx={1.2}
-          fill={d.on ? (d.drop ? AMBER : MINT) : DIM}
-          opacity={d.dim ? 0.22 : d.on ? 0.95 : 0.55}
-          style={{ transition: "opacity .35s ease, fill .35s ease, y .45s ease" }}
+          cx={d.x + 2.6}
+          cy={d.y + 3.2}
+          r={d.drop ? 2.5 : 2.4}
+          fill={d.drop ? "none" : d.on ? ON : DIM}
+          stroke={d.drop ? ON : "none"}
+          strokeWidth={d.drop ? 1.2 : 0}
+          opacity={d.dim ? 0.22 : d.on || d.drop ? 0.95 : 0.7}
+          style={{ transition: "opacity .35s ease, fill .35s ease" }}
         />
       ))}
     </svg>
@@ -111,15 +110,13 @@ function AreaDashes({
         return Array.from({ length: rows }, (_, r) => {
           const on = rows - 1 - r < lit;
           return (
-            <rect
+            <circle
               key={`${c}-${r}`}
-              x={10 + c * (540 / cols)}
-              y={8 + r * 9.2}
-              width={Math.max(3, 540 / cols - 3)}
-              height={6}
-              rx={1}
-              fill={on ? MINT : DIM}
-              opacity={inSel ? (on ? 0.95 : 0.4) : 0.18}
+              cx={10 + c * (540 / cols) + Math.max(3, 540 / cols - 3) / 2}
+              cy={8 + r * 9.2 + 3}
+              r={2.3}
+              fill={on ? ON : DIM}
+              opacity={inSel ? (on ? 0.95 : 0.55) : 0.18}
             />
           );
         });
@@ -127,7 +124,7 @@ function AreaDashes({
       {labels.filter((_, i) => i === 0 || i === labels.length - 1 || i === Math.floor(labels.length / 2)).map((lb) => {
         const i = labels.indexOf(lb);
         return (
-          <text key={lb + i} x={10 + i * (540 / cols)} y={172} fill="#8B8B93" fontSize="10">
+          <text key={lb + i} x={10 + i * (540 / cols)} y={172} fill="#6d6f76" fontSize="10">
             {shortDate(lb)}
           </text>
         );
@@ -152,13 +149,13 @@ function GoalDashes({ daily, goal, growth }: { daily: AdminFunnel["revenue"]["da
           const lit = Math.round((value / peak) * rows);
           return Array.from({ length: rows }, (_, r) => {
             const on = rows - 1 - r < lit;
-            return <rect key={`${c}-${r}`} x={10 + c * (540 / cols)} y={8 + r * 9.2} width={Math.max(3, 540 / cols - 3)} height={6} rx={1} fill={on ? MINT : DIM} opacity={on ? 0.95 : 0.35} />;
+            return <circle key={`${c}-${r}`} cx={10 + c * (540 / cols) + Math.max(3, 540 / cols - 3) / 2} cy={8 + r * 9.2 + 3} r={2.3} fill={on ? ON : DIM} opacity={on ? 0.95 : 0.55} />;
           });
         })}
       </svg>
       <div className="fb-goalbar" data-testid="funnel-goal-bar" aria-label="Progress to the $100K goal">
         {Array.from({ length: 40 }, (_, i) => (
-          <i key={i} style={{ background: i / 40 < goalShare ? MINT : DIM }} />
+          <i key={i} style={{ background: i / 40 < goalShare ? ON : DIM }} />
         ))}
       </div>
       <p className="fb-sub">{Math.round(goalShare * 1000) / 10}% of the $100K goal</p>
@@ -189,13 +186,13 @@ function Donut({ sources, hover, onHover }: { sources: AdminFunnel["sources"]; h
           const a = frac * Math.PI * 2 - Math.PI / 2;
           const rad = 38 + ring * 7;
           const on = !hover || hover === host;
-          return <rect key={`${ring}-${k}`} x={cx + Math.cos(a) * rad - 1.6} y={cy + Math.sin(a) * rad - 2.2} width={3.2} height={4.4} rx={0.8} fill={on ? MINT : DIM} opacity={on ? 0.95 : 0.25} />;
+          return <circle key={`${ring}-${k}`} cx={cx + Math.cos(a) * rad} cy={cy + Math.sin(a) * rad} r={1.7} fill={on ? ON : DIM} opacity={on ? 0.95 : 0.28} />;
         }),
       )}
       <text x={cx} y={cy - 4} textAnchor="middle" fill="#F4F4F5" fontSize="18" fontFamily="Geist Pixel Circle, monospace">
         {total === 1 && sources.length === 0 ? 0 : sources.reduce((s, r) => s + r.sessions, 0)}
       </text>
-      <text x={cx} y={cy + 14} textAnchor="middle" fill="#8B8B93" fontSize="10">
+      <text x={cx} y={cy + 14} textAnchor="middle" fill="#6d6f76" fontSize="10">
         sessions
       </text>
       <rect x="0" y="0" width="180" height="180" fill="transparent" onMouseLeave={() => onHover(null)} />
@@ -213,8 +210,8 @@ function Heat({ days, hover, onHover }: { days: AdminFunnel["activity"]; hover: 
         <div className="fb-heat-col" key={wi}>
           {w.map((d) => {
             const t = d.views / peak;
-            const bg = d.views === 0 ? DIM : `rgba(94,234,212,${0.25 + t * 0.75})`;
-            return <i key={d.date} title={`${d.date}: ${d.views} views`} style={{ background: hover && hover !== d.date ? "#222" : bg }} onMouseEnter={() => onHover(d.date)} />;
+            const bg = d.views === 0 ? DIM : `rgba(244,244,245,${0.28 + t * 0.72})`;
+            return <i key={d.date} title={`${d.date}: ${d.views} views`} style={{ background: hover && hover !== d.date ? "rgba(255,255,255,.08)" : bg }} onMouseEnter={() => onHover(d.date)} />;
           })}
         </div>
       ))}
@@ -261,7 +258,7 @@ export function AdminFunnelBoard({ token }: { token: string }) {
   const last = data?.stages[4];
 
   return (
-    <section className="funnel-board" data-testid="admin-funnel">
+    <section className="panel funnel-board" data-testid="admin-funnel">
       <div className="fb-top">
         <h2>Trader funnel</h2>
         <div className="fb-seg" role="group" aria-label="Date range">
