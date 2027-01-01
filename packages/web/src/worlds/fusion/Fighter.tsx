@@ -95,13 +95,13 @@ function begin(host: HTMLElement, L: Live, lite: boolean, fail: () => void): () 
   const draw = (now: number) => {
     raf = 0;
     if (dead || !n || !W) return;
-    const raw = now - last, dt = Math.min(0.05, raw / 1000), down = L.out; last = now;
+    const raw = now - last, dt = Math.min(0.1, raw / 1000), down = L.out; last = now;
     // a slow phone gets fewer pixels, not fewer frames
     if (raw > 0 && raw < 200) slow = slow * 0.95 + raw * 0.05;
     if (slow > 24 && dpr > 1.1) { dpr = Math.max(1, dpr * 0.75); slow = 16; size(); }
     t += dt * (L.fast ? 1.9 : 1); L.blow *= Math.exp(-dt * 3.2);
     const to = L.gone ? 1 : 0;
-    fly = to > fly ? Math.min(1, fly + dt * 1.05) : Math.max(0, fly - dt * 1.15);
+    fly = to > fly ? Math.min(1, fly + dt * 1.05) : Math.max(0, fly - dt * 1.7);
     hx += (tx - hx) * Math.min(1, dt * 3.2); hy += (ty - hy) * Math.min(1, dt * 3.2);
     gl.viewport(0, 0, c.width, c.height); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform1f(U.t, t); gl.uniform1f(U.alive, down ? 0 : 1); gl.uniform2f(U.view, W, H); gl.uniform2f(U.head, hx + Math.sin(t * 60) * L.blow * 0.5, hy); gl.uniform1f(U.h, bird ? Math.min(H * 0.84, W / 1.62) : Math.min(H * 0.97, (W * 0.96) / aspectOf(now_))); gl.uniform1f(U.dpr, dpr); gl.uniform1f(U.hot, 1 + L.blow * 0.8); gl.uniform1f(U.warm, bird ? 1 : L.blow * 0.7);

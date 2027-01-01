@@ -20,8 +20,16 @@ PRIVY_ID="${VITE_PRIVY_APP_ID:-cmy7ejbe600d30hlambbzerys}"
 # gets rewritten into C:/Program Files/Git/api by MSYS path conversion.)
 (cd packages/web && env -u VITE_API_URL VITE_PRIVY_APP_ID="$PRIVY_ID" node node_modules/vite/bin/vite.js build --outDir "$OUT" --emptyOutDir >/dev/null)
 if grep -rq "Program Files" "$OUT/assets"; then echo "build has a Windows path baked in, aborting" >&2; exit 1; fi
+# Every text file is packed here once, at the strongest setting: nginx then sends the ready .br or .gz (brotli_static, gzip_static).
+node -e '
+const fs=require("fs"),z=require("zlib"),p=require("path");
+const walk=(d)=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=p.join(d,e.name);if(e.isDirectory())walk(f);else if(/\.(js|css|svg|html|json|txt|wasm)$/.test(f)){const b=fs.readFileSync(f);if(b.length<700)continue;
+fs.writeFileSync(f+".br",z.brotliCompressSync(b,{params:{[z.constants.BROTLI_PARAM_QUALITY]:11,[z.constants.BROTLI_PARAM_SIZE_HINT]:b.length}}));fs.writeFileSync(f+".gz",z.gzipSync(b,{level:9}))}}};walk(process.argv[1])' "$OUT"
 tar czf - -C "$OUT" . | "${SSH[@]}" 'set -e; rm -rf /var/www/garuda.markets.new; mkdir -p /var/www/garuda.markets.new
-  tar xzf - -C /var/www/garuda.markets.new; chown -R www-data:www-data /var/www/garuda.markets.new
+  tar xzf - -C /var/www/garuda.markets.new
+  # page files of the last two weeks stay, so a tab opened before this deploy can still load its other pages
+  if [ -d /var/www/garuda.markets/assets ]; then find /var/www/garuda.markets/assets -type f -mtime -14 -exec cp -pn -t /var/www/garuda.markets.new/assets {} +; fi
+  chown -R www-data:www-data /var/www/garuda.markets.new
   rm -rf /var/www/garuda.markets.old; mv /var/www/garuda.markets /var/www/garuda.markets.old; mv /var/www/garuda.markets.new /var/www/garuda.markets'
 rm -rf "$OUT"
 echo "web: deployed"

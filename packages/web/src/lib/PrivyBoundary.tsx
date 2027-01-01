@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Captcha, PrivyProvider, useDepositFunds, useLoginWithOAuth, usePrivy, useUser, type PrivyClientConfig } from "@privy-io/react-auth";
 import { toSolanaWalletConnectors, useCreateWallet, useExportWallet, useSignAndSendTransaction, useSignTransaction, useWallets } from "@privy-io/react-auth/solana";
 import { createDefaultRpcTransport, createSolanaRpc, createSolanaRpcFromTransport, createSolanaRpcSubscriptions } from "@solana/kit";
@@ -6,7 +6,7 @@ import type { Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { CARD_SANDBOX, EARLY_RPC, RPC_PROXY_URL, SOLANA_RPC } from "./config";
 import { createProxyFirstTransport } from "./rpcFetch";
-import { PrivyCtx, type PrivyLoginMethod, type PrivyState } from "./privyState";
+import { type PrivyLoginMethod, type PrivyState } from "./privyState";
 import { OAUTH_START_MS, createWalletWithRetry, linkedSolanaAddresses, startsWithin } from "./privyWallet";
 import { privyChain, privySignOnly, wireTransaction } from "./privyTx";
 
@@ -19,8 +19,12 @@ function mainnetRpc() {
   return createSolanaRpcFromTransport(createProxyFirstTransport(proxy as never, pub as never) as never);
 }
 
-/** Loaded lazily (only when a Privy app id is known), so the Privy SDK stays out of the wallet-only bundle's startup path. */
-export default function PrivyBoundary({ children, appId }: { children: ReactNode; appId: string }) {
+/**
+ * Loaded lazily (only when a Privy app id is known), beside the page. It hands its state up with onState, which renders the
+ * parent again: memo stops that from coming back here, or the two would update each other for ever.
+ */
+export default memo(PrivyBoundary);
+function PrivyBoundary({ appId, onState }: { appId: string; onState: (s: PrivyState) => void }) {
   const config = useMemo(
     () => ({
       // Each one must also be switched on in the Privy dashboard. loginMethodsAndOrder decides what the first screen shows.
@@ -48,12 +52,12 @@ export default function PrivyBoundary({ children, appId }: { children: ReactNode
   );
   return (
     <PrivyProvider appId={appId} config={config}>
-      <Bridge>{children}</Bridge>
+      <Bridge onState={onState} />
     </PrivyProvider>
   );
 }
 
-function Bridge({ children }: { children: ReactNode }) {
+function Bridge({ onState }: { onState: (s: PrivyState) => void }) {
   const { ready, authenticated, user, login, logout, getAccessToken } = usePrivy();
   const { wallets: connected, ready: walletsReady } = useWallets();
   const { createWallet } = useCreateWallet();
@@ -151,6 +155,7 @@ function Bridge({ children }: { children: ReactNode }) {
     }),
     [ready, authenticated, walletsReady, creatingWallet, walletError, wallets, user, login, loginWith, exportWallet, logout, getAccessToken, sendTransaction, sendSponsoredTransaction, signTransaction, fundWithCard],
   );
+  useEffect(() => onState(state), [state, onState]);
   // Captcha is invisible. Without it Privy refuses a sign-in started from our own buttons.
-  return <PrivyCtx.Provider value={state}>{children}<Captcha /></PrivyCtx.Provider>;
+  return <Captcha />;
 }

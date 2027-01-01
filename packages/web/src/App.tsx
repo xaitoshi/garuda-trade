@@ -14,33 +14,6 @@ import { FarcasterWalletBoundary } from "./lib/farcasterWallet";
 import { SessionProvider } from "./lib/session";
 import { PrivyApp } from "./lib/PrivyApp";
 import { TopBar } from "./components/TopBar";
-import { Landing } from "./pages/Landing";
-import { Challenges } from "./pages/Challenges";
-import { ChallengeFaq, ChallengeMarkets, ChallengeRules } from "./pages/ChallengeInfo";
-import { Terminal } from "./pages/Terminal";
-import { Barracks } from "./pages/Barracks";
-import { Revive } from "./pages/Revive";
-import { Leaderboard } from "./pages/Leaderboard";
-import { Verify } from "./pages/Verify";
-import { Stats } from "./pages/Stats";
-import { Rev } from "./pages/Rev";
-import { PublicAccount } from "./pages/PublicAccount";
-import { Claim } from "./pages/Claim";
-import { Admin } from "./pages/Admin";
-import { AdminAccount } from "./pages/AdminAccount";
-import { LevelPreview } from "./pages/LevelPreview";
-import { Payouts } from "./pages/Payouts";
-import { Settings } from "./pages/Settings";
-import { Wallet } from "./pages/Wallet";
-import { Terms } from "./pages/Terms";
-import { Invite } from "./pages/Invite";
-import { Early } from "./pages/Early";
-import { Sandbox } from "./pages/Sandbox";
-import { SandboxDocs } from "./pages/SandboxDocs";
-import { Competition } from "./pages/Competition";
-import { MiniHome, MiniLayout, MiniLeaderboard, MiniPayout, MiniProgress, MiniShare, MiniStart, MiniTrade, MiniTrader } from "./pages/MiniApp";
-import { MiniDesk } from "./pages/Desk";
-import { SocialFeed, SocialNotifications, SocialPost, SocialProfile, SocialSearch } from "./pages/Social";
 import { MobileNav } from "./components/MobileNav";
 import { useRevealAll } from "./lib/revealAll";
 import { PageviewTracker } from "./components/PageviewTracker";
@@ -51,6 +24,89 @@ import { BackLink } from "./components/BackLink";
 import { PageSkeleton } from "./components/Skeleton";
 import { SectionNav } from "./components/SectionNav";
 import { useWorld } from "./worlds/world";
+
+/**
+ * Every page is its own file, so a visitor downloads the page they open and not the whole site. The main ones are fetched
+ * quietly once the first page is up (see READY), so moving between them never waits.
+ */
+const loadLanding = () => import("./pages/Landing");
+const loadChallenges = () => import("./pages/Challenges");
+const loadChallengeInfo = () => import("./pages/ChallengeInfo");
+const loadTerminal = () => import("./pages/Terminal");
+const loadBarracks = () => import("./pages/Barracks");
+const loadRevive = () => import("./pages/Revive");
+const loadLeaderboard = () => import("./pages/Leaderboard");
+const loadVerify = () => import("./pages/Verify");
+const loadStats = () => import("./pages/Stats");
+const loadRev = () => import("./pages/Rev");
+const loadPublicAccount = () => import("./pages/PublicAccount");
+const loadClaim = () => import("./pages/Claim");
+const loadAdmin = () => import("./pages/Admin");
+const loadAdminAccount = () => import("./pages/AdminAccount");
+const loadLevelPreview = () => import("./pages/LevelPreview");
+const loadPayouts = () => import("./pages/Payouts");
+const loadSettings = () => import("./pages/Settings");
+const loadWallet = () => import("./pages/Wallet");
+const loadTerms = () => import("./pages/Terms");
+const loadInvite = () => import("./pages/Invite");
+const loadEarly = () => import("./pages/Early");
+const loadSandbox = () => import("./pages/Sandbox");
+const loadSandboxDocs = () => import("./pages/SandboxDocs");
+const loadCompetition = () => import("./pages/Competition");
+const loadMiniApp = () => import("./pages/MiniApp");
+const loadDesk = () => import("./pages/Desk");
+const loadSocial = () => import("./pages/Social");
+const Landing = lazy(async () => ({ default: (await loadLanding()).Landing }));
+const Challenges = lazy(async () => ({ default: (await loadChallenges()).Challenges }));
+const ChallengeFaq = lazy(async () => ({ default: (await loadChallengeInfo()).ChallengeFaq }));
+const ChallengeMarkets = lazy(async () => ({ default: (await loadChallengeInfo()).ChallengeMarkets }));
+const ChallengeRules = lazy(async () => ({ default: (await loadChallengeInfo()).ChallengeRules }));
+const Terminal = lazy(async () => ({ default: (await loadTerminal()).Terminal }));
+const Barracks = lazy(async () => ({ default: (await loadBarracks()).Barracks }));
+const Revive = lazy(async () => ({ default: (await loadRevive()).Revive }));
+const Leaderboard = lazy(async () => ({ default: (await loadLeaderboard()).Leaderboard }));
+const Verify = lazy(async () => ({ default: (await loadVerify()).Verify }));
+const Stats = lazy(async () => ({ default: (await loadStats()).Stats }));
+const Rev = lazy(async () => ({ default: (await loadRev()).Rev }));
+const PublicAccount = lazy(async () => ({ default: (await loadPublicAccount()).PublicAccount }));
+const Claim = lazy(async () => ({ default: (await loadClaim()).Claim }));
+const Admin = lazy(async () => ({ default: (await loadAdmin()).Admin }));
+const AdminAccount = lazy(async () => ({ default: (await loadAdminAccount()).AdminAccount }));
+const LevelPreview = lazy(async () => ({ default: (await loadLevelPreview()).LevelPreview }));
+const Payouts = lazy(async () => ({ default: (await loadPayouts()).Payouts }));
+const Settings = lazy(async () => ({ default: (await loadSettings()).Settings }));
+const Wallet = lazy(async () => ({ default: (await loadWallet()).Wallet }));
+const Terms = lazy(async () => ({ default: (await loadTerms()).Terms }));
+const Invite = lazy(async () => ({ default: (await loadInvite()).Invite }));
+const Early = lazy(async () => ({ default: (await loadEarly()).Early }));
+const Sandbox = lazy(async () => ({ default: (await loadSandbox()).Sandbox }));
+const SandboxDocs = lazy(async () => ({ default: (await loadSandboxDocs()).SandboxDocs }));
+const Competition = lazy(async () => ({ default: (await loadCompetition()).Competition }));
+const MiniHome = lazy(async () => ({ default: (await loadMiniApp()).MiniHome }));
+const MiniLayout = lazy(async () => ({ default: (await loadMiniApp()).MiniLayout }));
+const MiniLeaderboard = lazy(async () => ({ default: (await loadMiniApp()).MiniLeaderboard }));
+const MiniPayout = lazy(async () => ({ default: (await loadMiniApp()).MiniPayout }));
+const MiniProgress = lazy(async () => ({ default: (await loadMiniApp()).MiniProgress }));
+const MiniShare = lazy(async () => ({ default: (await loadMiniApp()).MiniShare }));
+const MiniStart = lazy(async () => ({ default: (await loadMiniApp()).MiniStart }));
+const MiniTrade = lazy(async () => ({ default: (await loadMiniApp()).MiniTrade }));
+const MiniTrader = lazy(async () => ({ default: (await loadMiniApp()).MiniTrader }));
+const MiniDesk = lazy(async () => ({ default: (await loadDesk()).MiniDesk }));
+const SocialFeed = lazy(async () => ({ default: (await loadSocial()).SocialFeed }));
+const SocialNotifications = lazy(async () => ({ default: (await loadSocial()).SocialNotifications }));
+const SocialPost = lazy(async () => ({ default: (await loadSocial()).SocialPost }));
+const SocialProfile = lazy(async () => ({ default: (await loadSocial()).SocialProfile }));
+const SocialSearch = lazy(async () => ({ default: (await loadSocial()).SocialSearch }));
+const READY = [loadChallenges, () => import("./worlds/fusion/Accounts"), () => import("./worlds/fusion/Boards"), loadTerminal, loadChallengeInfo, loadSettings, loadWallet];
+/** One after another, a moment after the page is up, so they never compete with what is on screen. */
+function usePagesReady() {
+  useEffect(() => {
+    if ((navigator as { connection?: { saveData?: boolean } }).connection?.saveData) return;
+    let live = true;
+    const t = window.setTimeout(async () => { for (const load of READY) if (live) await load().catch(() => undefined); }, 2500);
+    return () => { live = false; window.clearTimeout(t); };
+  }, []);
+}
 
 // Its own chart library, needed on this page only.
 const CalledIt = lazy(async () => ({ default: (await import("./pages/CalledIt")).CalledIt }));
@@ -96,6 +152,7 @@ function Shell() {
   // Garuda Social has its own bottom bar, so the app's mobile nav and footer stay off there.
   const socialPage = pathname === "/social" || pathname.startsWith("/social/");
   useRevealAll();
+  usePagesReady();
   // The pages people open next, loaded quietly: their own accounts right after sign-in, the public ones when idle.
   const { signedIn, wallet } = useSession();
   useEffect(() => {
@@ -121,6 +178,7 @@ function Shell() {
       {!bare && !mini && <ReferralCapture />}
       {W?.Backdrop && !bare && !mini && <W.Backdrop pathname={pathname} />}
       {!bare && !mini && (W?.Top ? <W.Top landing={landing} /> : <><TopBar landing={landing} /><SectionNav /><BackLink /></>)}
+      <Suspense fallback={<PageSkeleton kind={pathname.startsWith("/terminal") ? "terminal" : "cards"} />}>
       <Routes>
         <Route path="/" element={W?.Landing ? <W.Landing /> : <Landing />} />
         <Route path="/challenges/rules" element={<ChallengeRules />} />
@@ -149,7 +207,7 @@ function Shell() {
         <Route path="/wallet" element={<Wallet />} />
         <Route path="/terms" element={<Terms />} />
         <Route path="/invite" element={<Invite />} />
-        <Route path="/calledit" element={<Suspense fallback={<PageSkeleton kind="cards" />}><CalledIt /></Suspense>} />
+        <Route path="/calledit" element={<CalledIt />} />
         <Route path="/competition" element={<Competition />} />
         <Route path="/early" element={<Early />} />
         <Route path="/sandbox" element={<Sandbox />} />
@@ -173,7 +231,8 @@ function Shell() {
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      {!bare && !mini && !socialPage && (W?.MobileNav ? <W.MobileNav /> : <MobileNav />)}
+      </Suspense>
+      {!bare && !mini && !socialPage && !(landing && W) && (W?.MobileNav ? <W.MobileNav /> : <MobileNav />)}
     </>
   );
 }

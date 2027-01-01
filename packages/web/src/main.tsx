@@ -38,6 +38,28 @@ function Root() {
   );
 }
 
+// A phone on its side and a small tablet are a little too wide for the phone layout and too narrow for the desktop one:
+// they are shown at 820, where everything has its place.
+const side = matchMedia("(orientation:landscape)");
+const fitPhone = () => {
+  const w = (side.matches ? Math.max : Math.min)(screen.width, screen.height), fit = navigator.maxTouchPoints > 0 && w > 820 && w <= 960;
+  document.querySelector('meta[name="viewport"]')?.setAttribute("content", `width=${fit ? 820 : "device-width, initial-scale=1"}, viewport-fit=cover`);
+};
+fitPhone();
+side.addEventListener("change", fitPhone);
+
+// A tab left open over a deploy asks for a page file that is gone: load the new site once.
+addEventListener("vite:preloadError", (e) => {
+  const at = Number(sessionStorage.getItem("garuda.reloaded") ?? 0);
+  if (Date.now() - at < 60_000) return;
+  sessionStorage.setItem("garuda.reloaded", String(Date.now()));
+  e.preventDefault();
+  location.reload();
+});
+
+// The knight of the first screen: on its way before the page asks for it.
+if (location.pathname === "/") new Image().src = "/art/worlds/fusion/hero.webp?v=12";
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter>

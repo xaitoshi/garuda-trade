@@ -173,8 +173,7 @@ function Trials({ c, t }: { c: { profitTargetPct: number; dailyLossPct: number; 
           const s = t[id];
           return (
             <article key={id}>
-              <h3>{s.name} Trial</h3>
-              <p><b>{usd(s.accountSize)}</b> account</p>
+              <div className="ph-name"><h3>{s.name} Trial</h3><b>{usd(s.accountSize)}</b></div>
               <dl className="ph-list">
                 <div><dt>Profit target</dt><dd>{usd(s.accountSize * c.profitTargetPct)}</dd></div>
                 <div><dt>Daily loss</dt><dd>{usd(s.accountSize * c.dailyLossPct)}</dd></div>
