@@ -43,6 +43,9 @@ export function Pocket() {
         <Rise>{intro![0]}</Rise>
         <p className="al-lead">{intro![1]}</p>
         <Run target={c.profitTargetPct} floor={c.maxDrawdownPct} />
+      </section>
+
+      <section id="steps">
         <ol className="ph-steps">{steps.map(([h, p], i) => <li key={h}><i aria-hidden>{i + 1}</i><h3>{h}</h3><p>{p}</p></li>)}</ol>
       </section>
 
@@ -108,14 +111,14 @@ function Run({ target, floor }: { target: number; floor: number }) {
   const pts = Array.from({ length: 90 }, (_, i) => `${((i / 89) * W).toFixed(1)},${y(equityAt(i / 89)).toFixed(1)}`).join(" ");
   const label = (e: number, children: ReactNode, cls: string) => <span className={cls} style={{ top: `${y(e)}%` }}>{children}</span>;
   return (
-    <div className={`ph-run ${on ? "on" : ""}`} ref={ref} role="img" aria-label={`Example run: an account reaches plus ${pct(target, 0)} without touching minus ${pct(floor, 0)}`}>
-      <svg viewBox={`0 0 ${W} 100`} aria-hidden>
+    <div className={`ph-run ${on ? "on" : ""}`} ref={ref} role="img" aria-label={`Example run: an account reaches plus ${pct(target, 0)} without touching minus ${pct(floor, 0)}`}><div>
+      <svg viewBox={`0 0 ${W} 100`} preserveAspectRatio="none" aria-hidden>
         <path d={`M1 ${y(target)}H${W}`} className="t" /><path d={`M1 ${y(0)}H${W}`} className="z" /><path d={`M1 ${y(-floor)}H${W}`} className="f" />
         <polyline points={pts} />
       </svg>
       {label(target, <>Target +{pct(target, 0)}</>, "t")}{label(-floor, <>Floor -{pct(floor, 0)}</>, "f")}
       <small>Example run</small>
-    </div>
+    </div></div>
   );
 }
 
