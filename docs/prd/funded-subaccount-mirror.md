@@ -40,7 +40,7 @@ All four must be exactly the string `true` (after trim, case-insensitive) to lea
 | --- | --- | --- |
 | `FUNDED_LIVE_ROUTING` | off | No routing. Simulated fills. |
 | `FUNDED_LIVE_DRY_RUN` | on, until `false` or `0` | Audit row plus a built order in the log. Nothing is signed or sent. |
-| `FUNDED_SUBACCOUNT_FUNDING` | off | No USDC move. Status stays `awaiting_funding`. |
+| `FUNDED_SUBACCOUNT_FUNDING` | ignored | The process never moves USDC. A set flag logs one warning and does nothing. Anthony funds each subaccount by hand. |
 | `GARUDA_FUNDED_MAINNET` | off | Mainnet RPC, `FUNDED_LIVE_CLUSTER=mainnet`, and `perp-api.phoenix.trade` throw before a client exists. |
 | `FUNDED_LIVE_KILL` | off | When `true`, new exposure is halted and `/admin` resume is refused until the process is restarted without the flag. |
 
@@ -51,15 +51,15 @@ Dry run on mainnet is allowed once `GARUDA_FUNDED_MAINNET=true`. It may build th
 On `/admin` Approve (`reviewClaim`):
 
 1. Open the funded account exactly as today (same size, same rules).
-2. Allocate the next free `subaccount_index` in `1…65535` under `traderPdaIndex = 0`. Stable for that funded account. Not a hash of the symbol.
+2. Allocate the next free `subaccount_index` in `1…255` under `traderPdaIndex = 0`. Phoenix isolated accounts stop at 255, and the address seed is one byte. Index 0 is the treasury and is never allocated. One subaccount per funded account, one open market. When 255 is full, allocation fails with a clear error. Not a hash of the symbol.
 3. Insert the row (migration 016).
 4. If the mode is `live` and a venue exists, register the child (`buildRegisterTrader` isolated + `buildSyncParentToChild`) when it is not already on chain.
-5. If `FUNDED_SUBACCOUNT_FUNDING=true` and the mode is `live`, transfer `account size` USDC from subaccount 0 to the child. Success sets status `funded` and `collateral_usd`.
-6. Otherwise status is `awaiting_funding`. The admin **Fund** action runs the same transfer, and only when the funding flag is `true`. In dry run, Fund logs the transfer and sends nothing.
+5. If the mode is `live`, register the child (`buildRegisterTrader` isolated + `buildSyncParentToChild`) when it is not already on chain. Status becomes `awaiting_deposit`. The process does not call `fundSubaccount`.
+6. Collateral is whatever Anthony sends. Reconcile sets `deposit_confirmed` when collateral is at least the account size, within $1. Trading stays off until he clicks Activate, which sets `funded` plus `activated_at` and `activated_by`. See `docs/prd/funded-routing-completeness.md` section 6a.
 
 A venue error does not roll back the funded account. The row keeps the error string. Fund retries the register and the transfer. No second signer is ever attached: if Phoenix asks for a key this process does not hold, the send is refused.
 
-The parent cross account is not created here. It has to exist already, with USDC, or register/fund fails and the row stays `awaiting_funding`.
+The parent cross account is not created here. It has to exist already, or register fails and the row stays `awaiting_registration`. USDC is not transferred by this process.
 
 ## 5. Orders
 
@@ -104,7 +104,7 @@ Idempotency and the three retries for a transient venue error are unchanged.
 
 ## 7. Admin and verify
 
-`/admin` lists every funded subaccount: index, status, collateral, open positions, last reconcile, drift, error. Halt, Resume, and Fund (when `awaiting_funding`) are per row. Global halt, resume, and flatten sit above the table. Copy does not say orders are live while the mode is dry run or disabled.
+`/admin` lists every funded subaccount: index, status, required USD, collateral, the Phoenix deposit address, open positions, last reconcile, drift, error. Activate (only when `deposit_confirmed`), Deactivate (only when `funded`), Halt, and Resume are per row. There is no Fund button. Global halt, resume, and flatten sit above the table. Copy does not say orders are live while the mode is dry run or disabled. The deposit address is admin-only. It is not logged.
 
 `/verify` adds one sentence:
 
@@ -153,11 +153,11 @@ The host is the one in `scripts/ops/deploy-vps.sh`: code in `/opt/garuda`, secre
 ## 12. What the founder has to do before mainnet sends
 
 1. Onboard the platform wallet at Phoenix (cross account, portfolio 0, subaccount 0) and fund it with USDC. The balance has to cover the sum of live account sizes, plus losses and fees. This repo does not create that account and does not hold the owner key in git.
-2. Put SOL on the signer for fees. Set `FUNDED_FIRM_AUTHORITY` to the platform pubkey. Set `FUNDED_FIRM_SIGNER_KEYPAIR` to a 64-byte JSON array. If that key is a delegate rather than the authority, `DelegateTrader` has to be set on the parent first so `buildSyncParentToChild` copies it. A transfer the delegate cannot sign is refused, and the row stays `awaiting_funding` until the authority funds it.
+2. Put SOL on the signer for fees. Set `FUNDED_FIRM_AUTHORITY` to the platform pubkey. Set `FUNDED_FIRM_SIGNER_KEYPAIR` to a 64-byte JSON array. If that key is a delegate rather than the authority, `DelegateTrader` has to be set on the parent first so `buildSyncParentToChild` copies it. A register the delegate cannot sign is refused, and the row stays `awaiting_registration`. Anthony funds the subaccount himself.
 3. Set a paid mainnet RPC on `FUNDED_LIVE_RPC_URL`. Public RPC drops transactions.
 4. Choose the four caps. The defaults (10k per order, 50k per account, 250k total, 5x) will reject a full-size 25x FX order. Raise them on purpose.
 5. Turn on `FUNDED_LIVE_ROUTING=true` and `GARUDA_FUNDED_MAINNET=true` with `FUNDED_LIVE_CLUSTER=mainnet` and `FUNDED_LIVE_API_URL=https://perp-api.phoenix.trade`. Leave `FUNDED_LIVE_DRY_RUN` unset so it stays a dry run. Read the `[funded-live] dry_run … sub=` lines.
-6. Set `FUNDED_SUBACCOUNT_FUNDING=true` and click Fund on each `awaiting_funding` row, or approve new accounts after the flag is on. Confirm collateral on `/admin`.
+6. Do not set `FUNDED_SUBACCOUNT_FUNDING`. It is ignored. Fund each subaccount yourself at the deposit address on `/admin`, wait until the status is `deposit_confirmed`, then click Activate. See `docs/prd/funded-routing-completeness.md` section 6a.
 7. Set `FUNDED_LIVE_DRY_RUN=false` and restart. Watch the first signatures and per-account drift.
 8. To stop: `POST /admin/funded-live/halt`, or `FUNDED_LIVE_KILL=true` and restart. Flatten only by clicking Flatten. To stop the process from sending at all, unset `FUNDED_LIVE_ROUTING` and restart. Close anything still open on Phoenix with the platform wallet if the process is gone.
 

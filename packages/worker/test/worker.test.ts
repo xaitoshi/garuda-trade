@@ -78,8 +78,9 @@ describe("RiskWorker: replay with zero missed breaches", () => {
       { side: "buy" as const, size: 800 },
     ];
     const accounts = [] as { id: string; signed: number; entry: number; balance0: number }[];
-    for (const c of cases) {
-      const ch = await s.svc.create({ tier: "knight", wallet: W });
+    for (const [i, c] of cases.entries()) {
+      // Distinct wallets: Anti-Farming 1 refuses an opposite SOL position on another account of the same trader.
+      const ch = await s.svc.create({ tier: "knight", wallet: `Wallet${i}111111111111111111111111111111111` });
       const r = await s.svc.placeOrder(ch.id, { symbol: "SOL", side: c.side, size: c.size, type: "market" });
       expect(r.accepted).toBe(true);
       const p = r.state.positions[0]!;

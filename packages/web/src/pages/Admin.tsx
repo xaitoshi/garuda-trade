@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
+import { canActivateFunded, fundedDeskError, fundedReasonText, showFundButton, showHaltControls, showPauseButton, showUnpauseButton } from "../lib/fundedDesk";
 import { AffiliateDesk } from "../components/AffiliateDesk";
 import { AdminAccounts } from "../components/AdminAccounts";
 import { AdminShareStats } from "../components/AdminShareStats";
@@ -42,7 +43,10 @@ type GradClaim = {
   claimedAt: number;
   passedAt?: number;
   closedProfitPct: number;
+  realizedPnl?: number;
   tradingDays: number;
+  tradeCount?: number;
+  daysInReview?: number;
   bestDayShare: number | null;
   drawdownUsedPct: number;
   claim: { status: string; reason?: string; fundedId?: string };
@@ -54,6 +58,8 @@ type FundedAccount = {
   onchain?: boolean;
   accountSizeUsd: number;
   collateralUsd: number;
+  depositAddress?: string;
+  activatedAt?: number;
   halted: boolean;
   drift: boolean;
   driftDetail?: string;
@@ -61,6 +67,7 @@ type FundedAccount = {
   lastReconcileAt?: number;
   positions: { symbol: string; size: number; price: number }[];
 };
+type ReviewSettings = { minReviewHours: number; reviewTargetText: string; claimsPaused: boolean };
 type Overview = {
   accountsByTier?: Record<string, number>;
   challenges?: {
@@ -82,16 +89,23 @@ type Overview = {
     fundingEnabled?: boolean;
     mainnet?: boolean;
     killSwitch?: boolean;
+    accountMode?: "main" | "subaccount";
+    marketConflicts?: { symbol: string; challengeIds: string[] }[];
     cluster?: string;
     caps?: { maxOrderNotionalUsd: number; maxAccountNotionalUsd: number; maxGlobalNotionalUsd: number; maxLeverage: number };
     accounts?: FundedAccount[];
   };
 };
 
-function FundedDesk({ token, live, onDone, onError }: { token: string; live: Overview["fundedLive"]; onDone: () => void; onError: (m: string) => void }) {
+export function FundedDesk({ token, live, onDone, onError }: { token: string; live: Overview["fundedLive"]; onDone: () => void; onError: (m: string) => void }) {
   const accounts = live?.accounts ?? [];
   const caps = live?.caps;
+  const accountMode = live?.accountMode;
   const [note, setNote] = useState<string | null>(null);
+  const fail = (msg: string) => {
+    setNote(msg);
+    onError(msg);
+  };
   const act = async (path: string) => {
     setNote(null);
     onError("");
@@ -99,16 +113,14 @@ function FundedDesk({ token, live, onDone, onError }: { token: string; live: Ove
       const out = await api.admin(token, path, "POST", {});
       onDone();
       const fund = out.fund as { ok?: boolean; reason?: string } | undefined;
-      if (fund && fund.ok === false) {
-        const msg = fund.reason === "funding_disabled" ? "Funding is off. Set FUNDED_SUBACCOUNT_FUNDING=true before USDC can move." : (fund.reason ?? "Funding did not move USDC.");
-        setNote(msg);
-        onError(msg);
-      }
+      if (fund && fund.ok === false) fail(fundedReasonText(fund.reason ?? "funding_manual"));
     } catch (e) {
-      const msg = errorText(e);
-      setNote(msg);
-      onError(msg);
+      fail(fundedDeskError(e));
     }
+  };
+  const activate = (challengeId: string) => {
+    if (!window.confirm("Activate this funded account? Trading turns on. The app does not move USDC.")) return;
+    void act(`/admin/funded-live/accounts/${challengeId}/activate`);
   };
   return (
     <section data-testid="funded-desk" style={{ paddingBottom: 24 }}>
@@ -116,25 +128,38 @@ function FundedDesk({ token, live, onDone, onError }: { token: string; live: Ove
         Cluster {live?.cluster ?? "—"}. Dry run {live?.dryRun === false ? "off" : "on"}. Funding {live?.fundingEnabled ? "on" : "off"}. Mainnet {live?.mainnet ? "allowed" : "off"}. Kill switch {live?.killSwitch ? "on" : "off"}.
         {caps ? ` Caps: ${usd(caps.maxOrderNotionalUsd)} per order, ${usd(caps.maxAccountNotionalUsd)} per account, ${usd(caps.maxGlobalNotionalUsd)} total, ${caps.maxLeverage}x.` : ""}
       </p>
-      <p className="mute">Each row is one Phoenix isolated subaccount under the platform authority. Halt stops that account only. Flatten sends reduce-only orders and only when you click it.</p>
-      {accounts.length === 0 && <p className="empty-note" data-testid="funded-empty">No funded subaccounts yet. Approving a graduation reserves one.</p>}
+      <p className="mute">{live?.accountMode === "subaccount"
+        ? "Each row is one Phoenix isolated subaccount. Send the required USDC to the deposit address yourself. A confirmed deposit does not turn trading on. Activate does. Pause blocks new orders and still allows a reduce-only close."
+        : "Funded trades go to the firm Phoenix cross account (portfolio 0, subaccount 0). No subaccount registration, sync, or collateral transfer. Activate turns trading on after approval. Two funded accounts cannot hold the same market at once. Reconcile compares Garuda positions with Phoenix and does not send."}</p>
+      {(live?.marketConflicts ?? []).length > 0 && (
+        <p className="dn" data-testid="funded-market-conflict">
+          Same market held by more than one funded account: {(live?.marketConflicts ?? []).map((c) => `${c.symbol} (${c.challengeIds.map((id) => id.slice(0, 8)).join(", ")})`).join("; ")}. New orders on that market are refused.
+        </p>
+      )}
+      {accounts.length === 0 && <p className="empty-note" data-testid="funded-empty">No funded accounts yet. Approving a graduation creates one.</p>}
       {note && <p className="dn" data-testid="funded-note">{note}</p>}
       {accounts.length > 0 && (
         <div data-testid="funded-accounts">
           {accounts.map((a) => (
             <div key={a.challengeId} data-testid={`funded-${a.challengeId}`} className="panel" style={{ padding: 12, margin: "8px 0", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
               <div><span className="mute">Account</span><div>{a.challengeId.slice(0, 8)}</div></div>
-              <div><span className="mute">Subaccount</span><div>{a.subaccountIndex}{a.onchain ? "" : " · not on chain"}</div></div>
-              <div><span className="mute">Status</span><div>{a.status}{a.halted ? " · halted" : ""}{a.error ? ` · ${a.error}` : ""}</div></div>
-              <div><span className="mute">Balance</span><div>{usd(a.collateralUsd)}</div></div>
+              <div><span className="mute">{live?.accountMode === "subaccount" ? "Subaccount" : "Phoenix account"}</span><div>{live?.accountMode === "subaccount" ? `${a.subaccountIndex}${a.onchain ? "" : " · not on chain"}` : "cross · subaccount 0"}</div></div>
+              <div><span className="mute">Status</span><div data-testid={`funded-status-${a.challengeId}`}>{a.status}{a.halted ? " · halted" : ""}{a.error ? ` · ${a.error}` : ""}</div></div>
+              <div><span className="mute">Required</span><div>{usd(a.accountSizeUsd)}</div></div>
+              <div><span className="mute">Collateral</span><div>{usd(a.collateralUsd)}</div></div>
+              <div><span className="mute">{live?.accountMode === "subaccount" ? "Deposit address" : "Shared account"}</span><div className="mono" style={{ wordBreak: "break-all" }}>{live?.accountMode === "subaccount" ? (a.depositAddress ?? "—") : (a.depositAddress ?? "firm cross account")}</div></div>
               <div><span className="mute">Positions</span><div>{a.positions.length === 0 ? "flat" : a.positions.map((p) => `${p.symbol} ${p.size > 0 ? "+" : ""}${p.size}`).join(", ")}</div></div>
               <div><span className="mute">Reconcile</span><div>{when(a.lastReconcileAt)}</div></div>
-              <div><span className="mute">Drift</span><div>{a.drift ? a.driftDetail ?? "drift" : "—"}</div></div>
+              <div><span className="mute">Drift</span><div data-testid={`funded-drift-${a.challengeId}`}>{a.drift ? a.driftDetail ?? "drift" : "—"}</div></div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "end" }}>
-                {a.status !== "funded" && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-fund-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/fund`)}>Fund</button>}
-                {a.halted
+                {canActivateFunded(a.status, accountMode) && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-activate-${a.challengeId}`} onClick={() => activate(a.challengeId)}>Activate</button>}
+                {showFundButton(accountMode) && <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-fund-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/fund`)}>Fund</button>}
+                {a.error?.startsWith("market_occupied:") && <span className="dn" data-testid={`funded-occupied-${a.challengeId}`}>{a.error}</span>}
+                {showPauseButton(a.status) && <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-pause-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/pause`)}>Deactivate / pause</button>}
+                {showUnpauseButton(a.status) && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-unpause-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/unpause`)}>Resume trading</button>}
+                {showHaltControls(a.status) && (a.halted
                   ? <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-resume-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/resume`)}>Resume</button>
-                  : <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-halt-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/halt`)}>Halt</button>}
+                  : <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-halt-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/halt`)}>Halt</button>)}
               </div>
             </div>
           ))}
@@ -142,6 +167,15 @@ function FundedDesk({ token, live, onDone, onError }: { token: string; live: Ove
       )}
     </section>
   );
+}
+
+function countdown(ms: number): string {
+  if (ms <= 0) return "now";
+  const h = Math.floor(ms / 3_600_000);
+  const m = Math.floor((ms % 3_600_000) / 60_000);
+  if (h >= 48) return `${Math.ceil(h / 24)} days`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${Math.max(1, m)}m`;
 }
 
 export function when(ts?: number): string {
@@ -212,6 +246,7 @@ export function Admin() {
   const [value, setValue] = useState(20);
   const [expires, setExpires] = useState("");
   const [claims, setClaims] = useState<GradClaim[]>([]);
+  const [review, setReview] = useState<ReviewSettings>({ minReviewHours: 24, reviewTargetText: "1–3 business days", claimsPaused: false });
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [airWallet, setAirWallet] = useState("");
   const [airAmt, setAirAmt] = useState(100);
@@ -220,15 +255,17 @@ export function Admin() {
   const load = async (bearer = token) => {
     setErr(null);
     try {
-      const [ov, list, queue] = await Promise.all([
+      const [ov, list, queue, settings] = await Promise.all([
         api.admin(bearer, "/admin/overview"),
-        api.admin(bearer, "/admin/claim-codes"),
+        api.admin(bearer, "/admin/claim-codes").catch(() => ({ codes: [] })),
         api.admin(bearer, "/admin/claims"),
+        api.admin(bearer, "/admin/review-settings"),
       ]);
       sessionStorage.setItem(TOKEN_KEY, bearer);
       setOverview(ov as Overview);
       setCodes(((list.codes as CodeRow[]) ?? []));
       setClaims(((queue.claims as GradClaim[]) ?? []));
+      setReview(settings as unknown as ReviewSettings);
     } catch (e) {
       setOverview(null);
       setErr(errorText(e));
@@ -290,6 +327,16 @@ export function Admin() {
     }
   };
 
+  const saveReview = async (patch: Partial<ReviewSettings>) => {
+    setErr(null);
+    try {
+      const next = await api.admin(token, "/admin/review-settings", "POST", patch);
+      setReview(next as unknown as ReviewSettings);
+    } catch (e) {
+      setErr(errorText(e));
+    }
+  };
+
   const pending = claims.filter((c) => c.claim.status === "under_review");
   const history = claims.filter((c) => c.claim.status === "approved" || c.claim.status === "rejected").slice(-12).reverse();
 
@@ -340,35 +387,56 @@ export function Admin() {
           <h2>Squire refunds owed</h2>
           <p className="mute">Real USDC paid after Squire sold out. Nothing is refunded automatically: send it back from the receiver wallet, then paste the refund signature here.</p>
           <RefundDesk token={token} onError={setErr} />
-          <h2>Graduation</h2>
-          <p className="mute">Passed challenges waiting on a risk review. Approve opens a funded account at the same size and reserves a Phoenix subaccount. Execution stays simulated until funded live routing is live. Moving USDC onto that subaccount is a separate switch and stays off until it is turned on.</p>
+          <h2 data-testid="approvals">Claims / Approvals</h2>
+          <p className="mute">Approval is always manual. Traders are told the review takes {review.reviewTargetText}. A deposit does not turn trading on.</p>
+          <div className="panel" data-testid="review-settings" style={{ padding: 12, margin: "8px 0 16px", display: "grid", gap: 8 }}>
+            <label>Minimum hours before approval
+              <input type="number" min={0} max={720} value={review.minReviewHours} data-testid="review-hours" onChange={(e) => setReview({ ...review, minReviewHours: Number(e.target.value) })} style={{ display: "block", width: 120, marginTop: 4, padding: 6 }} />
+            </label>
+            <label>Review target shown to traders
+              <input value={review.reviewTargetText} data-testid="review-text" onChange={(e) => setReview({ ...review, reviewTargetText: e.target.value })} style={{ display: "block", width: "100%", maxWidth: 360, marginTop: 4, padding: 6 }} />
+            </label>
+            <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <input type="checkbox" checked={review.claimsPaused} data-testid="review-pause" onChange={(e) => void saveReview({ ...review, claimsPaused: e.target.checked })} />
+              Pause new claims
+            </label>
+            <button className="btn btn-ghost btn-sm" type="button" data-testid="review-save" onClick={() => void saveReview(review)}>Save review settings</button>
+          </div>
           {pending.length === 0 && <p className="empty-note" data-testid="grad-empty">No claims waiting.</p>}
           {pending.length > 0 && (
             <table className="verify-table" data-testid="grad-queue">
               <thead>
-                <tr><th>Trader</th><th>Tier</th><th>Size</th><th>Closed</th><th>Days</th><th>Best day</th><th>DD used</th><th>Passed</th><th>Claimed</th><th></th></tr>
+                <tr><th>Trader</th><th>Tier</th><th>Size</th><th>PnL</th><th>Max DD</th><th>Best day</th><th>Days</th><th>Trades</th><th>In review</th><th>Passed</th><th></th></tr>
               </thead>
               <tbody>
-                {pending.map((c) => (
-                  <tr key={c.challengeId} data-testid={`grad-${c.challengeId}`}>
-                    <td>{c.wallet ?? "—"}<div className="mute">{c.knight}</div></td>
-                    <td>{c.tier}</td>
-                    <td>{usd(c.accountSize)}</td>
-                    <td>{pct(c.closedProfitPct, 1)}</td>
-                    <td>{c.tradingDays}</td>
-                    <td>{c.tier === "pixel_knight" ? "None" : c.bestDayShare === null ? "—" : pct(c.bestDayShare, 0)}</td>
-                    <td>{pct(c.drawdownUsedPct, 0)}</td>
-                    <td>{when(c.passedAt)}</td>
-                    <td>{when(c.claimedAt)}</td>
-                    <td>
-                      <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                        <button className="btn btn-fire btn-sm" type="button" data-testid={`grad-approve-${c.challengeId}`} onClick={() => void decide(c.challengeId, "approve")}>Approve</button>
-                        <input aria-label={`Reject reason for ${c.knight}`} placeholder="Reason" value={reasons[c.challengeId] ?? ""} onChange={(e) => setReasons((m) => ({ ...m, [c.challengeId]: e.target.value }))} style={{ width: 140, padding: 6 }} />
-                        <button className="btn btn-ghost btn-sm" type="button" data-testid={`grad-reject-${c.challengeId}`} onClick={() => void decide(c.challengeId, "reject")}>Reject</button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {pending.map((c) => {
+                  const left = c.claimedAt + review.minReviewHours * 3_600_000 - Date.now();
+                  const locked = left > 0;
+                  const account = (overview?.fundedLive?.accounts ?? []).find((a) => a.challengeId === c.claim.fundedId);
+                  return (
+                    <tr key={c.challengeId} data-testid={`grad-${c.challengeId}`}>
+                      <td>{c.wallet ?? "—"}<div className="mute">{c.knight}</div></td>
+                      <td>{c.tier}</td>
+                      <td>{usd(c.accountSize)}</td>
+                      <td>{pct(c.closedProfitPct, 1)}</td>
+                      <td>{pct(c.drawdownUsedPct, 0)}</td>
+                      <td>{c.tier === "pixel_knight" ? "None" : c.bestDayShare === null ? "—" : pct(c.bestDayShare, 0)}</td>
+                      <td>{c.tradingDays}</td>
+                      <td>{c.tradeCount ?? "—"}</td>
+                      <td>{(c.daysInReview ?? 0).toFixed(1)}</td>
+                      <td>{when(c.passedAt)}<div><a href={`/terminal/${c.challengeId}`}>Trade history</a></div></td>
+                      <td>
+                        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+                          <button className="btn btn-fire btn-sm" type="button" disabled={locked} data-testid={`grad-approve-${c.challengeId}`} onClick={() => void decide(c.challengeId, "approve")}>Approve</button>
+                          {locked && <span className="mute" data-testid={`grad-wait-${c.challengeId}`}>Available in {countdown(left)}</span>}
+                          <input aria-label={`Reject reason for ${c.knight}`} placeholder="Reason" value={reasons[c.challengeId] ?? ""} onChange={(e) => setReasons((m) => ({ ...m, [c.challengeId]: e.target.value }))} style={{ width: 140, padding: 6 }} />
+                          <button className="btn btn-ghost btn-sm" type="button" data-testid={`grad-reject-${c.challengeId}`} onClick={() => void decide(c.challengeId, "reject")}>Reject</button>
+                        </div>
+                        {account && <div className="mute" style={{ marginTop: 6 }}>{account.status} · {usd(account.collateralUsd)} / {usd(account.accountSizeUsd)}{account.depositAddress ? ` · ${account.depositAddress}` : ""}</div>}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -376,18 +444,21 @@ export function Admin() {
           {history.length === 0 && <p className="empty-note">No approvals or rejections yet.</p>}
           {history.length > 0 && (
             <table className="verify-table" data-testid="grad-history">
-              <thead><tr><th>Trader</th><th>Tier</th><th>Size</th><th>Decision</th><th>When</th><th>Reason</th></tr></thead>
+              <thead><tr><th>Trader</th><th>Tier</th><th>Size</th><th>Decision</th><th>Subaccount</th><th>Reason</th></tr></thead>
               <tbody>
-                {history.map((c) => (
-                  <tr key={c.challengeId}>
-                    <td>{c.wallet ?? "—"}</td>
-                    <td>{c.tier}</td>
-                    <td>{usd(c.accountSize)}</td>
-                    <td>{c.claim.status}</td>
-                    <td>{when(c.claimedAt)}</td>
-                    <td>{c.claim.reason ?? ""}</td>
-                  </tr>
-                ))}
+                {history.map((c) => {
+                  const account = (overview?.fundedLive?.accounts ?? []).find((a) => a.challengeId === c.claim.fundedId);
+                  return (
+                    <tr key={c.challengeId}>
+                      <td>{c.wallet ?? "—"}</td>
+                      <td>{c.tier}</td>
+                      <td>{usd(c.accountSize)}</td>
+                      <td>{c.claim.status}</td>
+                      <td>{account ? `${account.status} · ${usd(account.collateralUsd)} / ${usd(account.accountSizeUsd)}${account.depositAddress ? ` · ${account.depositAddress.slice(0, 4)}…${account.depositAddress.slice(-4)}` : ""}` : "—"}</td>
+                      <td>{c.claim.reason ?? ""}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}

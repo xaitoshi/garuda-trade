@@ -227,6 +227,8 @@ describe("points: pass and funded bonus", () => {
     await tick();
     expect((await r.points.balance(W(1))).balance).toBe(975);
     await r.svc.claimFunded(ch.id, { actorWallet: W(1) });
+    await r.svc.setReviewSettings({ minReviewHours: 0 });
+    await r.svc.reviewClaim(ch.id, { decision: "approve", actor: "ops" });
     await tick();
     expect((await r.points.balance(W(1))).balance).toBe(1950);
     // a second claim, and the reconcile scan, add nothing
@@ -252,6 +254,8 @@ describe("points: pass and funded bonus", () => {
     expect((await r.points.balance(W(3))).balance).toBe(0);
     await passEvaluation(r, state.id);
     await r.svc.claimFunded(state.id, { actorWallet: W(3) });
+    await r.svc.setReviewSettings({ minReviewHours: 0 });
+    await r.svc.reviewClaim(state.id, { decision: "approve", actor: "ops" });
     await tick();
     expect((await r.points.balance(W(3))).balance).toBe(1950);
   });

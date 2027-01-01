@@ -112,7 +112,9 @@ describe("admin accounts", () => {
     const rig = makeRig();
     const ev = await rig.svc.create({ tier: "knight", wallet: WALLET_A, knight: "Lady" });
     await passEvaluation(rig, ev.id);
-    const st = await rig.svc.claimFunded(ev.id, { actorWallet: WALLET_A });
+    await rig.svc.claimFunded(ev.id, { actorWallet: WALLET_A });
+    await rig.svc.setReviewSettings({ minReviewHours: 0 });
+    const st = await rig.svc.reviewClaim(ev.id, { decision: "approve", actor: "ops" });
     const fundedId = st.pathToFunded?.claim?.fundedId;
     expect(fundedId).toBeTruthy();
     const app = buildApp({ service: rig.svc, adminToken: ADMIN, rateLimits: false });

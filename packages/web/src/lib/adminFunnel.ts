@@ -125,3 +125,92 @@ export function stageFill(count: number | null, peak: number): number {
   if (count === null || peak <= 0) return 0;
   return Math.max(0.04, Math.min(1, count / peak));
 }
+
+const DAY_MS = 86_400_000;
+
+function isoUtc(iso: string): number {
+  const [y, m, d] = iso.split("-").map(Number);
+  return Date.UTC(y!, (m ?? 1) - 1, d ?? 1);
+}
+
+function isoFromUtc(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function addIsoDays(iso: string, n: number): string {
+  return isoFromUtc(isoUtc(iso) + n * DAY_MS);
+}
+
+export function eachIsoDay(from: string, to: string): string[] {
+  const out: string[] = [];
+  for (let t = isoUtc(from); t <= isoUtc(to); t += DAY_MS) out.push(isoFromUtc(t));
+  return out;
+}
+
+export function daysBetweenIso(from: string, to: string): number {
+  return Math.round((isoUtc(to) - isoUtc(from)) / DAY_MS);
+}
+
+/** Trailing 14-day average daily net revenue; falls back to the overall average when the trail is empty or zero. */
+export function recentDailyPace(daily: { netUsd: number }[], trail = 14): number {
+  if (daily.length === 0) return 0;
+  const window = daily.slice(-Math.min(trail, daily.length));
+  const trailAvg = window.reduce((s, d) => s + d.netUsd, 0) / window.length;
+  if (trailAvg !== 0) return trailAvg;
+  return daily.reduce((s, d) => s + d.netUsd, 0) / daily.length;
+}
+
+export type GoalPoint = { date: string; cumulativeUsd: number; kind: "actual" | "projected" };
+
+export type GoalProjection = {
+  series: GoalPoint[];
+  paceUsd: number;
+  actualUsd: number;
+  projectedEndUsd: number;
+  hitDate: string | null;
+  scaleUsd: number;
+};
+
+/**
+ * Actual cumulative revenue through today, then a weekly-compounded pace to windowTo.
+ * growthPct is weekly growth. 0% is a flat pace extrapolation, not a freeze.
+ */
+export function projectGoalRevenue(input: {
+  daily: { date: string; netUsd: number; cumulativeUsd: number }[];
+  goalUsd: number;
+  growthPct: number;
+  windowFrom: string;
+  windowTo: string;
+  today?: string;
+}): GoalProjection {
+  const today = input.today ?? input.daily[input.daily.length - 1]?.date ?? input.windowFrom;
+  const byDate = new Map(input.daily.map((d) => [d.date, d]));
+  const paceUsd = recentDailyPace(input.daily);
+  const growth = input.growthPct / 100;
+  const series: GoalPoint[] = [];
+  let cum = 0;
+  let hitDate: string | null = null;
+  for (const date of eachIsoDay(input.windowFrom, input.windowTo)) {
+    if (date <= today) {
+      const row = byDate.get(date);
+      if (row) cum = row.cumulativeUsd;
+      series.push({ date, cumulativeUsd: cum, kind: "actual" });
+    } else {
+      const n = daysBetweenIso(today, date);
+      const dailyAdd = paceUsd * (1 + growth) ** (n / 7);
+      cum += dailyAdd;
+      series.push({ date, cumulativeUsd: cum, kind: "projected" });
+    }
+    if (hitDate === null && cum + 1e-9 >= input.goalUsd) hitDate = date;
+  }
+  const actualUsd = [...series].reverse().find((p) => p.kind === "actual")?.cumulativeUsd ?? 0;
+  const projectedEndUsd = series[series.length - 1]?.cumulativeUsd ?? actualUsd;
+  return {
+    series,
+    paceUsd,
+    actualUsd,
+    projectedEndUsd,
+    hitDate,
+    scaleUsd: Math.max(input.goalUsd, projectedEndUsd, 1),
+  };
+}

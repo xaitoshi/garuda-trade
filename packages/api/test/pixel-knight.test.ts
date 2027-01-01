@@ -129,7 +129,9 @@ describe("Pixel Knight codes and funded account", () => {
     expect(ev.scaling).toBeNull();
     const passed = await passEvaluation(rig, ev.id);
     expect(passed.status).toBe("passed");
-    const claimed = await rig.svc.claimFunded(ev.id, { actorWallet: WALLET_A });
+    await rig.svc.claimFunded(ev.id, { actorWallet: WALLET_A });
+    await rig.svc.setReviewSettings({ minReviewHours: 0 });
+    const claimed = await rig.svc.reviewClaim(ev.id, { decision: "approve", actor: "ops" });
     const fundedId = claimed.pathToFunded?.claim?.fundedId;
     expect(fundedId).toBeTruthy();
     const funded = await rig.svc.getState(fundedId!, { refresh: false });

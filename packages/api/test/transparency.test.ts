@@ -193,7 +193,7 @@ describe("funded orders follow the venue only when live", () => {
     expect(res.state.account.balance).toBe(5_000);
   });
 
-  it("sends a live limit to the venue and rejects a stop", async () => {
+  it("rests a live limit and a live stop without sending them", async () => {
     const seen: string[] = [];
     const port: FundedLivePort = {
       mode: "live",
@@ -201,7 +201,7 @@ describe("funded orders follow the venue only when live", () => {
       halted: () => false,
       async submit(o) {
         seen.push(o.type ?? "market");
-        return { ok: true, price: o.limitPrice ?? 100, size: o.size, signature: "sig", subaccountIndex: 4, liquidity: "taker" };
+        return { ok: true, price: o.limitPrice ?? o.refPrice, size: o.size, signature: "sig", subaccountIndex: 4, liquidity: "taker" };
       },
       async recordDryRun() {},
       async notePnl() {},
@@ -214,15 +214,21 @@ describe("funded orders follow the venue only when live", () => {
       async halt() {},
       async resume() {},
     };
-    const { svc } = makeRig({ fundedLive: () => port });
-    const funded = await svc.create({ tier: "squire", stage: "funded", wallet: "w" });
-    const lim = await svc.placeOrder(funded.id, { symbol: "SOL", side: "buy", size: 1, type: "limit", limitPrice: 100 });
+    const rig = makeRig({ fundedLive: () => port });
+    const funded = await rig.svc.create({ tier: "squire", stage: "funded", wallet: "w" });
+    const mark = (await rig.market.snapshot("SOL")).markPrice;
+    const opened = await rig.svc.placeOrder(funded.id, { symbol: "SOL", side: "buy", size: 1, type: "market" });
+    expect(opened.accepted).toBe(true);
+    expect(seen).toEqual(["market"]);
+    const lim = await rig.svc.placeOrder(funded.id, { symbol: "SOL", side: "sell", size: 1, type: "limit", limitPrice: +(mark * 1.05).toFixed(2), reduceOnly: true });
     expect(lim.accepted).toBe(true);
-    expect(seen).toEqual(["limit"]);
-    const stop = await svc.placeOrder(funded.id, { symbol: "SOL", side: "sell", size: 1, type: "stop", triggerPrice: 90, reduceOnly: true });
-    expect(stop.accepted).toBe(false);
-    expect(stop.reason).toBe("live_routing_stop_unsupported");
-    expect(seen).toEqual(["limit"]);
+    expect(lim.order?.status).toBe("open");
+    expect(lim.fills).toEqual([]);
+    const stop = await rig.svc.placeOrder(funded.id, { symbol: "SOL", side: "sell", size: 1, type: "stop", triggerPrice: +(mark * 0.95).toFixed(2), reduceOnly: true });
+    expect(stop.accepted).toBe(true);
+    expect(stop.fills).toEqual([]);
+    expect(stop.order?.status).toBe("open");
+    expect(seen).toEqual(["market"]);
   });
 });
 

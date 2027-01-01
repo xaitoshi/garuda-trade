@@ -251,6 +251,22 @@ describe("closeAll", () => {
     expect(acct.openOrders()).toHaveLength(0);
   });
 
+  it("rests a crossing limit without filling, then accepts a venue fill on that order", () => {
+    const { acct, eng } = mk();
+    eng.submit(acct, { symbol: "SOL", side: "buy", size: 10, type: "market" }, solBook(), T0);
+    const rested = eng.rest(acct, { symbol: "SOL", side: "sell", size: 10, type: "limit", limitPrice: 90, reduceOnly: true }, T0 + 1);
+    expect(rested.fills).toEqual([]);
+    expect(rested.order.status).toBe("open");
+    expect(acct.positionSize("SOL")).toBe(10);
+    const fill = eng.fillResting(acct, rested.order, { price: 91, size: 4, now: T0 + 2 });
+    expect(fill?.price).toBe(91);
+    expect(fill?.orderId).toBe(rested.order.id);
+    expect(acct.positionSize("SOL")).toBe(6);
+    const forced = eng.applyExternalFill(acct, { symbol: "SOL", side: "sell", size: 6, type: "market", reduceOnly: true }, { price: 80, size: 6, now: T0 + 3, forced: true });
+    expect(forced.fills[0]?.forced).toBe(true);
+    expect(acct.positions.size).toBe(0);
+  });
+
   it("closes the remainder at mark minus a haircut when the book is too thin", () => {
     const { acct, eng } = mk(1_000_000);
     eng.submit(acct, { symbol: "SOL", side: "buy", size: 500, type: "market" }, solBook(), T0);

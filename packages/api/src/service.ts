@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { FundedLivePort } from "./funded-live-port.js";
+import type { FundedLiveOrder, FundedLivePort } from "./funded-live-port.js";
+import { bookMid, closeClientOrderId, nextTrigger, triggerClientOrderId } from "./funded-exec.js";
+import { DEFAULT_REVIEW_SETTINGS, type ReviewSettings, type ReviewSettingsStore } from "./review-settings.js";
 import { deriveKnightState, isKnightTier, isLive, type KnightHistoryRow, type KnightInfo, type KnightNft, type KnightTier, type MintKnightResult } from "@garuda/chain";
 import { bookFitForFill, type MarketDataProvider, type MarketSnapshot } from "@garuda/market-data";
 import {
@@ -169,6 +171,8 @@ export interface ServiceDeps {
    * When manual, a funded account can ONLY be opened through an approved claim. There is no identity check.
    */
   fundedReview?: "auto" | "manual";
+  /** Persists the approval-desk settings. Absent: they live on this process only. */
+  reviewSettings?: ReviewSettingsStore;
   /**
    * Phase 2 routing hook (packages/router): called synchronously after every batch of simulated fills, on every stage.
    * Must not throw or block; the router filters to selected FUNDED accounts and queues its own work.
@@ -204,7 +208,11 @@ export interface ClaimQueueRow {
   passedAt?: number;
   /** Closed profit / starting balance. 0.1 is +10%. */
   closedProfitPct: number;
+  realizedPnl: number;
   tradingDays: number;
+  tradeCount: number;
+  /** Days since the claim, fractional. */
+  daysInReview: number;
   bestDayShare: number | null;
   /** Share of the static drawdown buffer consumed at the current equity. 0 when the account is in profit. */
   drawdownUsedPct: number;
@@ -214,11 +222,20 @@ export interface ClaimQueueRow {
 
 const shortWallet = (wallet: string): string => (wallet.length < 10 ? "••••" : `${wallet.slice(0, 4)}…${wallet.slice(-4)}`);
 
+const orderMessage = (reason: string): string | undefined => {
+  if (reason === "funded_not_activated") return "Your funded account is being set up";
+  if (reason === "funded_paused") return "This funded account is paused. You can still close a position.";
+  if (reason === "market_occupied") return "Another funded account already holds this market. Close that position first.";
+  return undefined;
+};
+
 /** Path to Funded view of an account: progress on the four pass requirements plus the claim (risk review). */
 export interface PathToFunded extends FundedProgress {
   claim?: FundedClaim;
   /** What the trader should do next. */
-  next: "trade" | "claim" | "under_review" | "funded" | "rejected" | "none";
+  next: "trade" | "claim" | "under_review" | "awaiting_funding" | "funded" | "rejected" | "none";
+  /** Copy shown while the claim is under review. */
+  reviewTarget?: string;
 }
 
 export interface CreateOpts {
@@ -263,6 +280,8 @@ export interface PlaceOrderResult {
   accepted: boolean;
   /** Present when !accepted. */
   reason?: string;
+  /** Trader-facing sentence for a refusal. */
+  message?: string;
   order?: Order;
   fills: Fill[];
   avgPrice?: number;
@@ -290,6 +309,8 @@ export interface ChallengeState {
   simulated: true;
   /** `phoenix` only when this funded account's orders are sent live. Evaluations stay `simulated`. */
   execution: "simulated" | "phoenix";
+  /** Live funded account setup. Absent when routing is off. */
+  funding?: { status: string; requiredUsd?: number; collateralUsd?: number; depositAddress?: string; message?: string };
   tier: TierId;
   stage: Stage;
   knight: string;
@@ -434,6 +455,9 @@ export class ChallengeService {
   private haltedSymbols = new Set<string>();
   private createChains = new Map<string, Promise<unknown>>();
   readonly fundedReview: "auto" | "manual";
+  private readonly reviewStore?: ReviewSettingsStore;
+  private review: ReviewSettings = { ...DEFAULT_REVIEW_SETTINGS };
+  private reviewLoaded = false;
   private readonly onFills?: (ev: FillsEvent) => void;
   private readonly onMilestone?: (m: ChallengeMilestone) => void | Promise<void>;
   private readonly fundedLive?: () => FundedLivePort | undefined;
@@ -454,6 +478,7 @@ export class ChallengeService {
     this.requirePayment = deps.requirePayment ?? false;
     this.payoutPolicy = deps.payoutPolicy ?? DEFAULT_PAYOUT_POLICY;
     this.fundedReview = deps.fundedReview ?? "auto";
+    this.reviewStore = deps.reviewSettings;
   }
 
   /** Notify the milestone listener without ever failing the caller. */
@@ -929,10 +954,10 @@ export class ChallengeService {
 
   async getState(id: string, opts: { refresh?: boolean } = {}): Promise<ChallengeState> {
     const ch = await this.get(id);
-    if (opts.refresh === false) return this.view(ch);
+    if (opts.refresh === false) return this.decorate(ch, this.view(ch));
     return this.mutate(ch, async () => {
       await this.refresh(ch);
-      return this.view(ch);
+      return this.decorate(ch, this.view(ch));
     });
   }
 
@@ -943,6 +968,20 @@ export class ChallengeService {
 
   async list(filter: { wallet?: string } = {}): Promise<ChallengeState[]> {
     return (await this.store.list(filter)).map((c) => this.view(c));
+  }
+
+  /** Signed funded positions for reconcile. Demo and evaluation accounts are omitted. */
+  async fundedPositions(): Promise<Record<string, Record<string, number>>> {
+    const out: Record<string, Record<string, number>> = {};
+    for (const ch of await this.store.list()) {
+      if (ch.stage !== "funded" || ch.tier === "demo") continue;
+      const book: Record<string, number> = {};
+      for (const p of ch.account.positions.values()) {
+        if (Math.abs(p.size) > 1e-12) book[p.symbol] = p.size;
+      }
+      out[ch.id] = book;
+    }
+    return out;
   }
 
   // -------------------------------------------------------------------- tick
@@ -974,8 +1013,8 @@ export class ChallengeService {
       newFills.push(...applied.fills);
     }
     this.logFills(ch, newFills);
-    this.attachTakeProfits(ch, newFills);
-    this.evaluateRisk(ch, t);
+    await this.attachTakeProfits(ch, newFills);
+    await this.evaluateRisk(ch, t);
     await this.maybeLevelUp(ch, t);
     return snaps;
   }
@@ -986,7 +1025,11 @@ export class ChallengeService {
     const use = guarded.snap;
     this.ingest(ch, use);
     this.engine.accrueFunding(ch.account, use.symbol, use.markPrice, use.fundingRateHourly, t);
+    const phase = this.fundedPhase(ch);
+    // Live venue fills are priced by Phoenix. A bad local book must not block a reduce or a trigger send.
+    if (phase === "live") return { snap: use, fills: await this.executeResting(ch, use.book, t) };
     if (!guarded.check.ok) return { snap: use, fills: [] };
+    if (phase === "dry_run") await this.auditResting(ch, use.book);
     return { snap: use, fills: this.engine.onBook(ch.account, use.book, t, this.fillGate(ch, t), this.fillCtx(use)) };
   }
 
@@ -1070,13 +1113,14 @@ export class ChallengeService {
    * fills (refresh and the streaming path). When either one closes the position the other is cancelled (the engine
    * drops reduce-only orders on a flat book).
    */
-  private attachTakeProfits(ch: Challenge, fills: Fill[]): void {
+  private async attachTakeProfits(ch: Challenge, fills: Fill[]): Promise<void> {
     const bySide = new Map<string, number>();
     for (const f of fills) {
       const o = ch.account.orders.get(f.orderId);
       if (!o || (o.takeProfit === undefined && o.stopLoss === undefined) || o.reduceOnly || f.forced) continue;
       bySide.set(o.id, (bySide.get(o.id) ?? 0) + f.size);
     }
+    const phase = this.fundedPhase(ch);
     for (const [orderId, size] of bySide) {
       const o = ch.account.orders.get(orderId)!;
       const book = ch.books.get(o.symbol);
@@ -1085,11 +1129,26 @@ export class ChallengeService {
       const exit = o.side === "buy" ? "sell" : "buy";
       const mark = ch.account.markOf(o.symbol);
       const ctx = mark ? { markPrice: mark, ...this.bookOpts(o.symbol) } : undefined;
-      if (o.takeProfit !== undefined) {
-        const tp = this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "limit", limitPrice: o.takeProfit, reduceOnly: true }, book, ts, ctx);
-        if (tp.fills.length) this.logFills(ch, tp.fills);
+      const children: OrderRequest[] = [];
+      if (o.takeProfit !== undefined) children.push({ symbol: o.symbol, side: exit, size, type: "limit", limitPrice: o.takeProfit, reduceOnly: true });
+      if (o.stopLoss !== undefined) children.push({ symbol: o.symbol, side: exit, size, type: "stop", triggerPrice: o.stopLoss, reduceOnly: true });
+      if (phase === "live") {
+        for (const req of children) this.engine.rest(ch.account, req, ts);
+        const extra = await this.executeResting(ch, book, ts);
+        if (extra.length) this.logFills(ch, extra);
+        continue;
       }
-      if (o.stopLoss !== undefined) this.engine.submit(ch.account, { symbol: o.symbol, side: exit, size, type: "stop", triggerPrice: o.stopLoss, reduceOnly: true }, book, ts, ctx);
+      if (phase === "dry_run") {
+        for (const req of children) this.engine.rest(ch.account, req, ts);
+        await this.auditResting(ch, book);
+        const placed = this.engine.onBook(ch.account, book, ts, this.fillGate(ch, ts), ctx);
+        if (placed.length) this.logFills(ch, placed);
+        continue;
+      }
+      for (const req of children) {
+        const placed = this.engine.submit(ch.account, req, book, ts, ctx);
+        if (placed.fills.length) this.logFills(ch, placed.fills);
+      }
     }
   }
 
@@ -1114,7 +1173,7 @@ export class ChallengeService {
    * Evaluate rules; on a breach, flatten the book. A pass needs every Path to Funded rule (closed-balance target, flat
    * book, minimum trading days, best-day rule), so there is nothing to close on a pass. Returns the events produced.
    */
-  private evaluateRisk(ch: Challenge, t: number): { events: RiskEvent[]; combat: CombatLogEntry[] } {
+  private async evaluateRisk(ch: Challenge, t: number): Promise<{ events: RiskEvent[]; combat: CombatLogEntry[] }> {
     const flat = ch.account.positions.size === 0;
     let gatesMet = true;
     if (ch.stage === "evaluation" && flat && ch.risk.status === "active") {
@@ -1136,7 +1195,9 @@ export class ChallengeService {
       for (const o of ch.account.openOrders()) this.engine.cancel(ch.account, o.id, t);
     }
     if (events.some((e) => e.type === "daily_lock" || e.type === "breach")) {
-      const forced = this.engine.closeAll(ch.account, this.booksForClose(ch, t), t);
+      const forced = events.some((e) => e.type === "breach") || this.fundedPhase(ch) === "live"
+        ? await this.closeBook(ch, t, events.some((e) => e.type === "breach") ? "breach" : "daily_lock")
+        : this.engine.closeAll(ch.account, this.booksForClose(ch, t), t);
       combat.push(...this.logFills(ch, forced));
       ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
     }
@@ -1150,7 +1211,7 @@ export class ChallengeService {
       events.push(...again);
       if (again.some((e) => e.type === "breach")) {
         ch.breachAt = t;
-        const forced = this.engine.closeAll(ch.account, this.booksForClose(ch, t), t);
+        const forced = await this.closeBook(ch, t, "breach");
         combat.push(...this.logFills(ch, forced));
         ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
       }
@@ -1180,8 +1241,8 @@ export class ChallengeService {
           const t = this.now();
           const { fills } = await this.applySnapshot(ch, snap, t);
           this.logFills(ch, fills);
-          this.attachTakeProfits(ch, fills);
-          const risk = this.evaluateRisk(ch, t);
+          await this.attachTakeProfits(ch, fills);
+          const risk = await this.evaluateRisk(ch, t);
           await this.maybeLevelUp(ch, t);
           out.push({ challengeId: id, events: risk.events, fills, status: ch.risk.status });
         });
@@ -1195,6 +1256,206 @@ export class ChallengeService {
   async placeOrder(id: string, input: PlaceOrderInput, opts: { clientOrderId?: string } = {}): Promise<PlaceOrderResult> {
     const ch = await this.get(id);
     return this.mutate(ch, () => this.placeOrderInner(ch, input, opts.clientOrderId));
+  }
+
+  /** Disabled, evaluation, and demo stay on the simulator. */
+  private fundedPhase(ch: Challenge): "sim" | "dry_run" | "live" {
+    const live = this.fundedLive?.();
+    if (!live || live.mode === "disabled") return "sim";
+    if (ch.stage !== "funded" || ch.tier === "demo") return "sim";
+    return live.mode === "live" ? "live" : "dry_run";
+  }
+
+  private async haltFunded(ch: Challenge, actor: string): Promise<void> {
+    const live = this.fundedLive?.();
+    if (!live?.haltAccount) return;
+    try {
+      await live.haltAccount(ch.id, actor);
+    } catch {
+      await live.assign?.({ challengeId: ch.id, accountSizeUsd: ch.account.startingBalance }).catch(() => undefined);
+      await live.haltAccount(ch.id, actor).catch(() => undefined);
+    }
+  }
+
+  private triggerIntent(ch: Challenge, plan: NonNullable<ReturnType<typeof nextTrigger>>): FundedLiveOrder {
+    return {
+      challengeId: ch.id,
+      clientOrderId: triggerClientOrderId(plan.order.id, plan.order.remaining),
+      symbol: plan.order.symbol,
+      side: plan.order.side,
+      size: plan.size,
+      reduceOnly: plan.order.reduceOnly,
+      refPrice: plan.refPrice,
+      positionSize: ch.account.positionSize(plan.order.symbol),
+      type: "market",
+      accountSizeUsd: ch.account.startingBalance,
+      source: "trigger",
+      ...(plan.priceLimit !== undefined ? { priceLimit: plan.priceLimit } : {}),
+    };
+  }
+
+  /** Live mode: a triggered resting order is a Phoenix market. The venue size and price are the fill. */
+  private async executeResting(ch: Challenge, book: L2Book, t: number): Promise<Fill[]> {
+    const live = this.fundedLive?.();
+    if (!live) return [];
+    const mid = bookMid(book);
+    if (mid !== undefined) ch.account.setMark(book.symbol, mid);
+    const cancelFlat = (keep?: string) => {
+      if (Math.abs(ch.account.positionSize(book.symbol)) > 1e-12) return;
+      for (const o of ch.account.openOrders(book.symbol)) {
+        if (!o.reduceOnly || o.id === keep) continue;
+        o.status = "cancelled";
+        o.rejectReason = "reduce_only_no_position";
+        o.remaining = 0;
+        o.updatedAt = t;
+      }
+    };
+    cancelFlat();
+    const fills: Fill[] = [];
+    const skip = new Set<string>();
+    for (let n = 0; n < 20; n++) {
+      const plan = nextTrigger(ch.account.openOrders(book.symbol), book, ch.account.positionSize(book.symbol), this.fillGate(ch, t), skip);
+      if (!plan) break;
+      if (plan.size <= 1e-12) {
+        plan.order.status = "cancelled";
+        plan.order.rejectReason = plan.reason ?? "cancelled";
+        plan.order.remaining = 0;
+        plan.order.updatedAt = t;
+        continue;
+      }
+      const sent = await live.submit(this.triggerIntent(ch, plan));
+      if (sent.ok && (!(sent.size > 0) || !(sent.price > 0))) {
+        // IOC leftover: nothing filled. A resting limit stays open for the next cross.
+        skip.add(plan.order.id);
+        if (plan.order.type === "stop" && plan.order.reduceOnly) {
+          await this.haltFunded(ch, "trigger");
+          ch.combatLog.push({ ts: t, kind: "warning", text: `${ch.knight}'s ${plan.order.symbol} exit did not fill on Phoenix (venue_no_fill). The account is halted.` });
+        }
+        continue;
+      }
+      if (!sent.ok || !(sent.size > 0) || !(sent.price > 0)) {
+        skip.add(plan.order.id);
+        const reason = sent.ok ? "venue_no_fill" : sent.reason;
+        if (plan.order.reduceOnly) {
+          await this.haltFunded(ch, "trigger");
+          ch.combatLog.push({ ts: t, kind: "warning", text: `${ch.knight}'s ${plan.order.symbol} exit did not reach Phoenix (${reason}). The account is halted.` });
+        } else {
+          plan.order.status = "cancelled";
+          plan.order.rejectReason = reason;
+          plan.order.remaining = 0;
+          plan.order.updatedAt = t;
+        }
+        continue;
+      }
+      const got = Math.min(sent.size, plan.size);
+      const fill = this.engine.fillResting(ch.account, plan.order, { price: sent.price, size: got, now: t });
+      if (fill) fills.push(fill);
+      const net = fill ? fill.realizedPnl - fill.fee : 0;
+      await live.notePnl(ch.id, net, t).catch(() => undefined);
+      plan.order.remaining = Math.max(0, plan.order.remaining - got);
+      plan.order.updatedAt = t;
+      if (plan.reason) {
+        plan.order.remaining = 0;
+        plan.order.status = "cancelled";
+        plan.order.rejectReason = plan.reason;
+      } else if (plan.dropRemainder || plan.order.remaining <= 1e-12) {
+        const incomplete = plan.order.remaining > 1e-12;
+        plan.order.remaining = 0;
+        plan.order.status = incomplete ? "partially_filled" : "filled";
+      } else {
+        plan.order.status = "partially_filled";
+      }
+      cancelFlat(plan.order.id);
+    }
+    return fills;
+  }
+
+  /** Dry run: audit the market that live mode would send, then the caller simulates. */
+  private async auditResting(ch: Challenge, book: L2Book): Promise<void> {
+    const live = this.fundedLive?.();
+    if (!live) return;
+    const skip = new Set<string>();
+    for (let n = 0; n < 20; n++) {
+      const plan = nextTrigger(ch.account.openOrders(book.symbol), book, ch.account.positionSize(book.symbol), this.fillGate(ch, this.now()), skip);
+      if (!plan) break;
+      skip.add(plan.order.id);
+      if (plan.size <= 1e-12) continue;
+      await live.recordDryRun(this.triggerIntent(ch, plan)).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Flatten one funded book. Live mode sends a reduce-only market, retries once on a new key,
+   * then halts. It does not invent a simulator fill. Dry run audits, then the simulator closes.
+   */
+  private async closeBook(ch: Challenge, t: number, source: "breach" | "archive" | "daily_lock"): Promise<Fill[]> {
+    const phase = this.fundedPhase(ch);
+    if (phase !== "live") {
+      if (phase === "dry_run") await this.auditClose(ch, source);
+      return this.engine.closeAll(ch.account, this.booksForClose(ch, t), t);
+    }
+    for (const o of ch.account.openOrders()) this.engine.cancel(ch.account, o.id, t);
+    const live = this.fundedLive?.();
+    const fills: Fill[] = [];
+    if (!live) return fills;
+    for (const pos of [...ch.account.positions.values()]) {
+      for (const leg of ["a", "esc"] as const) {
+        const signed = ch.account.positionSize(pos.symbol);
+        if (Math.abs(signed) <= 1e-9) break;
+        const side = signed > 0 ? "sell" : "buy";
+        const size = Math.abs(signed);
+        const mark = ch.account.markOf(pos.symbol) ?? pos.entryPrice;
+        const sent = await live.submit({
+          challengeId: ch.id,
+          clientOrderId: closeClientOrderId(source, ch.id, pos.symbol, leg),
+          symbol: pos.symbol,
+          side,
+          size,
+          reduceOnly: true,
+          refPrice: mark,
+          positionSize: signed,
+          type: "market",
+          accountSizeUsd: ch.account.startingBalance,
+          source,
+        });
+        if (!sent.ok || !(sent.size > 0) || !(sent.price > 0)) continue;
+        const got = Math.min(sent.size, size);
+        const applied = this.engine.applyExternalFill(
+          ch.account,
+          { symbol: pos.symbol, side, size: got, type: "market", reduceOnly: true },
+          { price: sent.price, size: got, now: t, forced: true },
+        );
+        fills.push(...applied.fills);
+        const net = applied.fills.reduce((s, f) => s + f.realizedPnl - f.fee, 0);
+        await live.notePnl(ch.id, net, t).catch(() => undefined);
+      }
+      if (Math.abs(ch.account.positionSize(pos.symbol)) > 1e-8) {
+        await this.haltFunded(ch, source);
+        ch.combatLog.push({ ts: t, kind: "warning", text: `${ch.knight}'s ${pos.symbol} close did not finish on Phoenix. The account is halted.` });
+      }
+    }
+    return fills;
+  }
+
+  private async auditClose(ch: Challenge, source: "breach" | "archive" | "daily_lock"): Promise<void> {
+    const live = this.fundedLive?.();
+    if (!live) return;
+    for (const pos of ch.account.positions.values()) {
+      if (Math.abs(pos.size) <= 1e-12) continue;
+      await live.recordDryRun({
+        challengeId: ch.id,
+        clientOrderId: closeClientOrderId(source, ch.id, pos.symbol, "a"),
+        symbol: pos.symbol,
+        side: pos.size > 0 ? "sell" : "buy",
+        size: Math.abs(pos.size),
+        reduceOnly: true,
+        refPrice: ch.account.markOf(pos.symbol) ?? pos.entryPrice,
+        positionSize: pos.size,
+        type: "market",
+        accountSizeUsd: ch.account.startingBalance,
+        source,
+      }).catch(() => undefined);
+    }
   }
 
   /**
@@ -1213,7 +1474,7 @@ export class ChallengeService {
     const ctx = this.fillCtx(snap);
     if (!live || live.mode === "disabled" || !funded) return this.engine.submit(ch.account, req, snap.book, t, ctx);
     const key = clientOrderId?.trim() || `auto_${ch.id}_${ch.account.seq + 1}`;
-    const intent = {
+    const intent: FundedLiveOrder = {
       challengeId: ch.id,
       clientOrderId: key,
       symbol: req.symbol,
@@ -1225,23 +1486,55 @@ export class ChallengeService {
       type: req.type === "limit" ? ("limit" as const) : ("market" as const),
       ...(req.limitPrice !== undefined ? { limitPrice: req.limitPrice } : {}),
       accountSizeUsd: ch.account.startingBalance,
+      source: "place",
     };
     if (live.mode === "dry_run") {
-      await live.recordDryRun(intent).catch(() => undefined);
-      return this.engine.submit(ch.account, req, snap.book, t, ctx);
+      // Audit only the order live mode would send now. Stops and limits rest until they would trigger.
+      if (req.type === "market") {
+        await live.recordDryRun(intent).catch(() => undefined);
+        return this.engine.submit(ch.account, req, snap.book, t, ctx);
+      }
+      if (req.type !== "limit" && req.type !== "stop") return { rejected: "live_routing_market_only" };
+      const rested = req.type === "stop" ? this.engine.submit(ch.account, req, snap.book, t, ctx) : this.engine.rest(ch.account, req, t);
+      if (rested.order.status === "rejected") return rested;
+      await this.auditResting(ch, snap.book);
+      const fills = this.engine.onBook(ch.account, snap.book, t, this.fillGate(ch, t), ctx);
+      const order = ch.account.orders.get(rested.order.id) ?? rested.order;
+      return { order, fills, ...this.externalStats(fills, req.side) };
     }
-    if (req.type === "stop") return { rejected: "live_routing_stop_unsupported" };
-    if (req.type !== "market" && req.type !== "limit") return { rejected: "live_routing_market_only" };
+    // Stops and limits rest on Garuda. executeResting sends a price-capped market when they would fire.
+    if (req.type === "stop") return this.engine.submit(ch.account, req, snap.book, t, ctx);
+    if (req.type === "limit") {
+      const rested = this.engine.rest(ch.account, req, t);
+      if (rested.order.status === "rejected") return rested;
+      const fills = await this.executeResting(ch, snap.book, t);
+      const order = ch.account.orders.get(rested.order.id) ?? rested.order;
+      return { order, fills, ...this.externalStats(fills, req.side) };
+    }
+    if (req.type !== "market") return { rejected: "live_routing_market_only" };
     const sent = await live.submit(intent);
     if (!sent.ok) return { rejected: sent.reason };
+    if (!(sent.size > 0) || !(sent.price > 0)) return { rejected: "venue_no_fill" };
     const applied = this.engine.applyExternalFill(ch.account, req, { price: sent.price, size: sent.size, now: t });
     const net = applied.fills.reduce((s, f) => s + f.realizedPnl - f.fee, 0);
     await live.notePnl(ch.id, net, t).catch(() => undefined);
     return applied;
   }
 
-  private reject(ch: Challenge, reason: string, events: RiskEvent[] = [], combat: CombatLogEntry[] = []): PlaceOrderResult {
-    return { accepted: false, reason, fills: [], events, combat, state: this.view(ch) };
+  private externalStats(fills: Fill[], side: "buy" | "sell"): { avgPrice?: number } {
+    if (fills.length === 0) return {};
+    let n = 0;
+    let q = 0;
+    for (const f of fills) {
+      n += f.price * f.size;
+      q += f.size;
+    }
+    void side;
+    return q > 0 ? { avgPrice: n / q } : {};
+  }
+
+  private reject(ch: Challenge, reason: string, events: RiskEvent[] = [], combat: CombatLogEntry[] = [], message?: string): PlaceOrderResult {
+    return { accepted: false, reason, ...(message ? { message } : {}), fills: [], events, combat, state: this.view(ch) };
   }
 
   /**
@@ -1349,23 +1642,19 @@ export class ChallengeService {
     const entryRef = input.type === "limit" ? input.limitPrice! : input.type === "stop" ? input.triggerPrice! : snap.markPrice;
     if (input.takeProfit !== undefined && !reduceOnly && bracketOnWrongSide(input.side, entryRef, "tp", input.takeProfit)) return this.reject(ch, "take_profit_wrong_side");
     if (input.stopLoss !== undefined && !reduceOnly && bracketOnWrongSide(input.side, entryRef, "sl", input.stopLoss)) return this.reject(ch, "stop_loss_wrong_side");
-    const liveNow = this.fundedLive?.();
-    if (liveNow?.mode === "live" && ch.stage === "funded" && ch.tier !== "demo" && (input.takeProfit !== undefined || input.stopLoss !== undefined)) {
-      return this.reject(ch, "live_routing_bracket_unsupported");
-    }
     const routed = await this.routeOrSimulate(ch, req, snap, t, clientOrderId);
-    if ("rejected" in routed) return this.reject(ch, routed.rejected);
+    if ("rejected" in routed) return this.reject(ch, routed.rejected, [], [], orderMessage(routed.rejected));
     const res = routed;
     if (res.order.status === "rejected") return this.reject(ch, res.order.rejectReason ?? "rejected");
     if ((input.takeProfit !== undefined || input.stopLoss !== undefined) && !reduceOnly) {
       if (input.takeProfit !== undefined) res.order.takeProfit = input.takeProfit;
       if (input.stopLoss !== undefined) res.order.stopLoss = input.stopLoss;
       // what filled straight away gets its TP / SL now; later fills get theirs as they happen (attachTakeProfits)
-      this.attachTakeProfits(ch, res.fills);
+      await this.attachTakeProfits(ch, res.fills);
     }
 
     const combat = this.logFills(ch, res.fills);
-    const risk = this.evaluateRisk(ch, t);
+    const risk = await this.evaluateRisk(ch, t);
     return {
       accepted: true,
       order: res.order,
@@ -1557,7 +1846,7 @@ export class ChallengeService {
             ch.combatLog.push({ ts: at, kind: "dawn", text: `${ch.knight} falls dormant after ${DORMANCY.dormantAfterDays} idle days` });
           } else {
             ch.archivedAt = at;
-            const forced = this.engine.closeAll(ch.account, this.booksForClose(ch, at), at);
+            const forced = await this.closeBook(ch, at, "archive");
             this.logFills(ch, forced);
             ch.risk.syncFinal(ch.account.balance, ch.account.equity(), at);
             ch.combatLog.push({ ts: at, kind: "dawn", text: `${ch.knight} is archived after ${DORMANCY.archiveAfterDays} dormant days` });
@@ -1652,13 +1941,64 @@ export class ChallengeService {
     }
     // A passed account keeps showing the requirements as met even if the ledger view shifts later.
     const shown = ch.risk.status === "passed" ? { ...p, eligible: true } : p;
-    return { ...shown, claim: c, next };
+    return { ...shown, claim: c, next, reviewTarget: this.review.reviewTargetText };
+  }
+
+  async reviewSettings(): Promise<ReviewSettings> {
+    if (!this.reviewLoaded && this.reviewStore) {
+      const saved = await this.reviewStore.get().catch(() => undefined);
+      if (saved) this.review = { ...DEFAULT_REVIEW_SETTINGS, ...saved };
+      this.reviewLoaded = true;
+    }
+    return { ...this.review };
+  }
+
+  async setReviewSettings(patch: Partial<Pick<ReviewSettings, "minReviewHours" | "reviewTargetText" | "claimsPaused">>): Promise<ReviewSettings> {
+    await this.reviewSettings();
+    if (patch.minReviewHours !== undefined) {
+      if (!Number.isFinite(patch.minReviewHours) || patch.minReviewHours < 0 || patch.minReviewHours > 24 * 30) {
+        throw new ServiceError(400, "bad_review_hours", "Review hours must be between 0 and 720");
+      }
+      this.review.minReviewHours = patch.minReviewHours;
+    }
+    if (patch.reviewTargetText !== undefined) {
+      const text = patch.reviewTargetText.trim();
+      if (!text || text.length > 120) throw new ServiceError(400, "bad_review_text", "Review text must be 1 to 120 characters");
+      this.review.reviewTargetText = text;
+    }
+    if (patch.claimsPaused !== undefined) this.review.claimsPaused = patch.claimsPaused;
+    this.review.updatedAt = this.now();
+    await this.reviewStore?.save(this.review);
+    return this.reviewSettings();
+  }
+
+  /** Attach live subaccount setup onto a view. Dry run and disabled leave the view alone. */
+  private async decorate(ch: Challenge, state: ChallengeState): Promise<ChallengeState> {
+    const live = this.fundedLive?.();
+    const fundedId = ch.stage === "funded" ? ch.id : state.pathToFunded?.claim?.fundedId;
+    if (!live || live.mode !== "live" || !fundedId || !live.account) return state;
+    const row = await live.account(fundedId).catch(() => undefined);
+    if (!row) return state;
+    const funding = {
+      status: row.status,
+      requiredUsd: row.accountSizeUsd,
+      collateralUsd: row.collateralUsd,
+      ...(row.depositAddress ? { depositAddress: row.depositAddress } : {}),
+      ...(row.status === "funded" ? {} : { message: "Your funded account is being set up" }),
+    };
+    const path = state.pathToFunded;
+    const next = path && path.next === "funded" && row.status !== "funded" && row.status !== "paused" ? "awaiting_funding" as const : path?.next;
+    return {
+      ...state,
+      funding: ch.stage === "funded" || path ? funding : undefined,
+      ...(path && next ? { pathToFunded: { ...path, next } } : {}),
+    };
   }
 
   /**
-   * The trader claims the funded account on a PASSED evaluation. The claim goes straight to the risk review
-   * (about one business day). In "auto" review mode (dev, tests) the funded account opens now.
+   * The trader claims the funded account on a PASSED evaluation. The claim waits for a manual approval.
    * Idempotent: a second claim returns the current state. There is no identity check.
+   * GARUDA_FUNDED_REVIEW does not auto-approve.
    */
   async claimFunded(id: string, opts: { actorWallet?: string } = {}): Promise<ChallengeState> {
     const ch = await this.get(id);
@@ -1685,19 +2025,20 @@ export class ChallengeService {
           ch.claim = { status: "approved", claimedAt: t, wallet: ch.wallet, reviewedAt: t, reviewedBy: "legacy", fundedId: legacy.id };
           await this.store.save(ch);
         });
-        return this.view(ch);
+        return this.decorate(ch, this.view(ch));
       }
     }
     await this.locked(ch, async () => {
       if (ch.claim && ch.claim.status !== "rejected") return;
       if (ch.claim?.status === "rejected") throw new ServiceError(409, "claim_rejected", ch.claim.reason ? `Claim rejected: ${ch.claim.reason}` : "This claim was rejected");
+      if ((await this.reviewSettings()).claimsPaused) throw new ServiceError(409, "claims_paused", "New funded claims are paused");
       const t = this.now();
       ch.claim = { status: "under_review", claimedAt: t, wallet: opts.actorWallet ?? holder };
       ch.combatLog.push({ ts: t, kind: "dawn", text: `${ch.knight} claims a funded account: risk review started` });
       await this.store.save(ch);
     });
-    if (ch.claim && presentClaim(ch.claim).status === "under_review" && this.fundedReview === "auto") await this.reviewClaim(id, { decision: "approve", actor: "auto" });
-    return this.view((await this.store.get(id))!);
+    const fresh = (await this.store.get(id))!;
+    return this.decorate(fresh, this.view(fresh));
   }
 
   /**
@@ -1720,6 +2061,14 @@ export class ChallengeService {
     }
     if (c.status !== "under_review") throw new ServiceError(409, "claim_not_under_review", `Claim is ${c.status}`);
     const t = this.now();
+    if (a.decision === "approve") {
+      const settings = await this.reviewSettings();
+      const openAt = c.claimedAt + settings.minReviewHours * 3_600_000;
+      if (t < openAt) {
+        const hours = Math.max(1, Math.ceil((openAt - t) / 3_600_000));
+        throw new ServiceError(409, "review_period", `Approval opens in about ${hours} hour${hours === 1 ? "" : "s"}`);
+      }
+    }
     if (a.decision === "reject") {
       await this.locked(ch, async () => {
         c.status = "rejected";
@@ -1729,7 +2078,7 @@ export class ChallengeService {
         ch.combatLog.push({ ts: t, kind: "dawn", text: `${ch.knight}'s funded claim is rejected after risk review` });
         await this.store.save(ch);
       });
-      return this.view(ch);
+      return this.decorate(ch, this.view(ch));
     }
     const funded = await this.create(
       { tier: ch.tier, stage: "funded", wallet: c.wallet ?? ch.wallet, knight: ch.knight, knightAsset: ch.knightId },
@@ -1740,12 +2089,12 @@ export class ChallengeService {
       c.reviewedAt = t;
       c.reviewedBy = a.actor ?? "admin";
       c.fundedId = funded.id;
-      ch.combatLog.push({ ts: t, kind: "dawn", text: `${ch.knight}'s funded account is live: ${usd(funded.account.startingBalance)}, 80% profit split` });
+      ch.combatLog.push({ ts: t, kind: "dawn", text: `${ch.knight}'s funded claim is approved: ${usd(funded.account.startingBalance)}. Trading opens after the account is funded and activated` });
       await this.store.save(ch);
     });
     this.emitMilestone({ kind: "funded", challengeId: ch.id, wallet: c.wallet ?? ch.wallet, tier: ch.tier });
     await this.fundedLive?.()?.assign?.({ challengeId: funded.id, accountSizeUsd: funded.account.startingBalance }).catch(() => undefined);
-    return this.view(ch);
+    return this.decorate(ch, this.view(ch));
   }
 
   /** Ops queue: claims, optionally by status. Wallets are shortened. A stored `kyc_pending` row is listed as under review. */
@@ -1771,7 +2120,10 @@ export class ChallengeService {
         claimedAt: claim.claimedAt,
         passedAt,
         closedProfitPct: start > 0 ? Math.round(((path?.closedProfit ?? 0) / start) * 10_000) / 10_000 : 0,
+        realizedPnl: ch.account.realizedPnl,
         tradingDays: path?.tradingDays ?? 0,
+        tradeCount: ch.account.fills.length,
+        daysInReview: Math.max(0, (this.now() - claim.claimedAt) / 86_400_000),
         bestDayShare: path?.bestDay.share ?? null,
         drawdownUsedPct: Math.max(0, Math.round(snap.drawdownUsedPct * 10_000) / 10_000),
         claim: { ...claim, wallet: ch.wallet ? shortWallet(ch.wallet) : claim.wallet ? shortWallet(claim.wallet) : undefined },
@@ -1874,7 +2226,7 @@ export class ChallengeService {
       if (!applied) throw new ServiceError(409, "correction_exists", "This correction was already applied");
       const t = this.now();
       ch.combatLog.push({ ts: t, kind: "dawn", amount: input.amount, text: reason });
-      if (ch.risk.status === "active") this.evaluateRisk(ch, t);
+      if (ch.risk.status === "active") await this.evaluateRisk(ch, t);
       else ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
       return { applied: true, id: adjId, balance: ch.account.balance, state: this.view(ch) };
     });

@@ -16,6 +16,7 @@ import {
   type KeyPairSigner,
 } from "@solana/kit";
 import { assertFundedLiveEndpoint, VenueError, type FundedVenue, type VenueOrder, type VenueSubaccount } from "./funded-live.js";
+import { aggregateVenueFills, positionDeltaFill, venueSymbol, type VenueFillRow } from "./venue-fill.js";
 
 /**
  * Phoenix sender for one isolated subaccount per funded account.
@@ -23,8 +24,8 @@ import { assertFundedLiveEndpoint, VenueError, type FundedVenue, type VenueOrder
  * `placeIsolatedMarketOrder` does not take a trader subaccount index and sweeps collateral
  * back to the parent, so this client uses `buildPlaceMarketOrder` / `buildPlaceLimitOrder`
  * with an explicit `traderSubaccountIndex`. Register is `buildRegisterTrader` (isolated) plus
- * `buildSyncParentToChild`. Funding is `buildTransferCollateral` from subaccount 0.
- * Collateral is not swept back to the parent.
+ * `buildSyncParentToChild`. This client never transfers collateral. Anthony funds each
+ * child with the Phoenix CLI (`transfer <usd> --from 0 --to <index>`).
  *
  * Preview mode builds those instructions and does not sign or send.
  * A mainnet URL throws unless `allowMainnet` is set. Tests do not call this class.
@@ -38,6 +39,7 @@ export class DevnetPhoenixVenue implements FundedVenue {
     private readonly signer?: KeyPairSigner,
     private readonly rpc?: ReturnType<typeof createSolanaRpc>,
     private readonly send?: ReturnType<typeof sendAndConfirmTransactionFactory>,
+    private readonly crossAccount = false,
   ) {
     this.name = previewOnly ? "phoenix-preview" : "phoenix";
   }
@@ -53,6 +55,8 @@ export class DevnetPhoenixVenue implements FundedVenue {
     /** Build orders only. No signer, no send. */
     previewOnly?: boolean;
     builder?: { authority: string; pdaIndex?: number; subaccountIndex?: number };
+    /** Trade the cross account (subaccount 0). Default false keeps the isolated-child guard. */
+    crossAccount?: boolean;
   }): Promise<DevnetPhoenixVenue> {
     assertFundedLiveEndpoint(o.apiUrl, { allowMainnet: o.allowMainnet });
     assertFundedLiveEndpoint(o.rpcUrl, { allowMainnet: o.allowMainnet });
@@ -65,13 +69,13 @@ export class DevnetPhoenixVenue implements FundedVenue {
         ? { flight: { builderAuthority: o.builder.authority as never, builderPdaIndex: o.builder.pdaIndex ?? 0, builderSubaccountIndex: o.builder.subaccountIndex ?? 0 } }
         : {}),
     });
-    if (o.previewOnly) return new DevnetPhoenixVenue(px, o.firmAuthority, true);
+    if (o.previewOnly) return new DevnetPhoenixVenue(px, o.firmAuthority, true, undefined, undefined, undefined, Boolean(o.crossAccount));
     if (!o.delegateSecret || o.delegateSecret.length !== 64) throw new Error("FUNDED_FIRM_SIGNER_KEYPAIR must be 64 bytes");
     const signer = await createKeyPairSignerFromBytes(o.delegateSecret);
     const rpc = createSolanaRpc(o.rpcUrl);
     const subs = createSolanaRpcSubscriptions(o.wsUrl ?? o.rpcUrl.replace(/^http/, "ws"));
     const send = sendAndConfirmTransactionFactory({ rpc: rpc as never, rpcSubscriptions: subs as never });
-    return new DevnetPhoenixVenue(px, o.firmAuthority, false, signer, rpc, send);
+    return new DevnetPhoenixVenue(px, o.firmAuthority, false, signer, rpc, send, Boolean(o.crossAccount));
   }
 
   async preview(order: VenueOrder): Promise<VenueOrder> {
@@ -81,6 +85,7 @@ export class DevnetPhoenixVenue implements FundedVenue {
   }
 
   async registerSubaccount(index: number): Promise<{ signature: string }> {
+    if (this.crossAccount) throw new VenueError("main account mode does not register a subaccount", false);
     if (!(index > 0)) throw new VenueError("refusing subaccount 0 (platform treasury)", false);
     const authority = this.authority();
     const snap = await this.px.api.traders().getTraderStateSnapshot(authority, { traderPdaIndex: 0 });
@@ -100,25 +105,13 @@ export class DevnetPhoenixVenue implements FundedVenue {
     return { signature: await this.sendIxs([...asIxs(reg), ...asIxs(sync)]) };
   }
 
-  async fundSubaccount(index: number, amountUsd: number): Promise<{ signature: string }> {
-    if (!(index > 0)) throw new VenueError("refusing to fund subaccount 0", false);
-    if (!(amountUsd > 0)) throw new VenueError("funding amount must be positive", false);
-    const authority = this.authority();
-    const ix = await this.px.ixs.buildTransferCollateral({
-      authority: authority as never,
-      ...(this.signer ? { positionAuthority: this.signer.address as never } : {}),
-      traderPdaIndex: 0,
-      srcSubaccountIndex: 0,
-      dstSubaccountIndex: index,
-      amount: BigInt(Math.round(amountUsd * 1_000_000)),
-    });
-    return { signature: await this.sendIxs(asIxs(ix)) };
-  }
-
-  async place(order: VenueOrder): Promise<{ signature: string; price: number; size: number }> {
+  async place(order: VenueOrder): Promise<{ signature: string; price: number; size: number; fee?: number }> {
+    const before = await this.positionOf(order.subaccountIndex, order.symbol);
     const ixs = await this.buildOrderIxs(order);
     const signature = await this.sendIxs(ixs);
-    return { signature, price: order.limitPrice, size: order.size };
+    // Confirmed sends never throw: submit() would retry and place a second order.
+    const fill = await this.readFill(order, signature, before);
+    return { signature, price: fill.price, size: fill.size, ...(fill.fee > 0 ? { fee: fill.fee } : {}) };
   }
 
   async positions(): Promise<Record<string, number>> {
@@ -156,7 +149,9 @@ export class DevnetPhoenixVenue implements FundedVenue {
   }
 
   private async buildOrderIxs(order: VenueOrder): Promise<Instruction[]> {
-    if (!(order.subaccountIndex > 0)) throw new VenueError("refusing order on subaccount 0", false);
+    if (this.crossAccount ? order.subaccountIndex !== 0 : !(order.subaccountIndex > 0)) {
+      throw new VenueError(this.crossAccount ? "main account mode places orders on subaccount 0" : "refusing order on subaccount 0", false);
+    }
     await this.px.exchange.ready();
     const side = order.side === "buy" ? Side.Bid : Side.Ask;
     const flags = order.reduceOnly ? OrderFlags.ReduceOnly : OrderFlags.None;
@@ -186,6 +181,8 @@ export class DevnetPhoenixVenue implements FundedVenue {
       side,
       baseUnits: order.size.toFixed(8),
       priceLimitUsd: order.limitPrice.toFixed(8),
+      // IOC: fill what the book allows inside the cap. The unfilled remainder is cancelled, not rested.
+      minBaseUnitsToFill: "0",
       orderFlags: flags,
     });
     const lots = Number(packet.numBaseLots);
@@ -199,6 +196,53 @@ export class DevnetPhoenixVenue implements FundedVenue {
       traderSubaccountIndex: order.subaccountIndex,
     });
     return asIxs(ix);
+  }
+
+  private async positionOf(subaccountIndex: number, symbol: string): Promise<number> {
+    const snap = await this.snapshot();
+    const sub = snap.find((s) => s.subaccountIndex === subaccountIndex);
+    return sub?.positions[venueSymbol(symbol)] ?? 0;
+  }
+
+  /**
+   * Read the confirmed execution. Trade history is preferred (size, VWAP, fees).
+   * Market fills by signature and the position delta are fallbacks while history indexes.
+   */
+  private async readFill(order: VenueOrder, signature: string, before: number): Promise<{ size: number; price: number; fee: number }> {
+    const match = { signature, symbol: order.symbol, subaccountIndex: order.subaccountIndex };
+    for (let i = 0; i < 6; i++) {
+      const fromHistory = await this.fillsFromHistory(match).catch(() => undefined);
+      if (fromHistory) return fromHistory;
+      const fromMarket = await this.fillsFromMarket(match).catch(() => undefined);
+      if (fromMarket) return fromMarket;
+      if (i < 5) await sleep(250);
+    }
+    const after = await this.positionOf(order.subaccountIndex, order.symbol).catch(() => before);
+    const size = Math.min(order.size, positionDeltaFill(before, after, order.side));
+    if (!(size > 0)) return { size: 0, price: 0, fee: 0 };
+    // Size moved and no price row arrived. Do not invent the cap as the fill price.
+    return { size, price: 0, fee: 0 };
+  }
+
+  private async fillsFromHistory(match: { signature: string; symbol: string; subaccountIndex: number }) {
+    const res = await this.px.api.trades().getTraderTradesHistory(this.authority(), {
+      pdaIndex: 0,
+      marketSymbol: match.symbol,
+      limit: 50,
+    });
+    return aggregateVenueFills(res.data as VenueFillRow[], match);
+  }
+
+  private async fillsFromMarket(match: { signature: string; symbol: string; subaccountIndex: number }) {
+    const res = await this.px.api.trades().getMarketFills(match.symbol, { limit: 100 });
+    const rows: VenueFillRow[] = (res.data ?? []).map((r) => ({
+      signature: r.transactionSignature,
+      marketSymbol: r.marketSymbol,
+      baseQty: r.baseQty,
+      quoteQty: r.quoteQty,
+      price: r.price,
+    }));
+    return aggregateVenueFills(rows, match);
   }
 
   private async sendIxs(ixs: Instruction[]): Promise<string> {
@@ -220,6 +264,10 @@ export class DevnetPhoenixVenue implements FundedVenue {
     await this.send(tx as never, { commitment: "confirmed" });
     return getSignatureFromTransaction(tx);
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function asIxs(built: unknown): Instruction[] {

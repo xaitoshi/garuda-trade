@@ -28,6 +28,7 @@ import {
   type OrderStore,
   type PayoutStore,
   MIN_ADMIN_TOKEN_LENGTH,
+  PgReviewSettingsStore,
   EarlyAccessService,
   InMemoryEarlyStore,
   PgEarlyStore,
@@ -128,6 +129,7 @@ let orderStore: OrderStore = new InMemoryOrderStore();
 let payoutStore: PayoutStore = new InMemoryPayoutStore();
 let routingStore: RoutingStore = new InMemoryRoutingStore();
 let fundedLiveStore: FundedLiveStore = new InMemoryFundedLiveStore();
+let reviewStore: import("@garuda/api").ReviewSettingsStore | undefined;
 let claimStore: ClaimStore = new InMemoryClaimStore();
 let earlyStore: EarlyStore = new InMemoryEarlyStore();
 let uploadStore: UploadStore = new InMemoryUploadStore();
@@ -157,6 +159,7 @@ if (env.DATABASE_URL) {
   payoutStore = new PgPayoutStore(db);
   routingStore = new PgRoutingStore(db);
   fundedLiveStore = new PgFundedLiveStore(db);
+  reviewStore = new PgReviewSettingsStore(db);
   claimStore = new PgClaimStore(db);
   earlyStore = new PgEarlyStore(db);
   uploadStore = new PgUploadStore(db);
@@ -346,6 +349,7 @@ const service = new ChallengeService({
   },
   // Path to Funded: the risk review is a manual ops step unless set to "auto" (dev only). There is no identity check.
   fundedReview: env.GARUDA_FUNDED_REVIEW === "auto" ? "auto" : "manual",
+  ...(reviewStore ? { reviewSettings: reviewStore } : {}),
   market,
   store,
   payoutPolicy,
@@ -394,6 +398,7 @@ try {
         firmAuthority: env.FUNDED_FIRM_AUTHORITY?.trim() || "",
         delegateSecret: secret,
         allowMainnet: cfg.allowMainnet,
+        crossAccount: cfg.accountMode !== "subaccount",
         ...(builderAuthority ? { builder: { authority: builderAuthority, pdaIndex: Number(env.PHOENIX_BUILDER_PDA_INDEX ?? 0), subaccountIndex: Number(env.PHOENIX_BUILDER_SUBACCOUNT_INDEX ?? 0) } } : {}),
       });
     },
@@ -407,16 +412,18 @@ try {
         firmAuthority: authority,
         allowMainnet: cfg.allowMainnet,
         previewOnly: true,
+        crossAccount: cfg.accountMode !== "subaccount",
         ...(builderAuthority ? { builder: { authority: builderAuthority, pdaIndex: Number(env.PHOENIX_BUILDER_PDA_INDEX ?? 0), subaccountIndex: Number(env.PHOENIX_BUILDER_SUBACCOUNT_INDEX ?? 0) } } : {}),
       });
     },
+    traderPositions: () => service.fundedPositions(),
   });
 } catch (e) {
   console.error(`[funded-live] config rejected, funded routing stays OFF: ${e instanceof Error ? e.message : e}`);
   liveHolder.current = undefined;
 }
 let fundedReconcile: ReturnType<typeof setInterval> | undefined;
-if (liveHolder.current?.mode === "live") {
+if (liveHolder.current?.mode === "live" || liveHolder.current?.mode === "dry_run") {
   const ms = Number(env.FUNDED_LIVE_RECONCILE_MS ?? 60_000);
   if (Number.isFinite(ms) && ms > 0) {
     fundedReconcile = setInterval(() => {

@@ -14,6 +14,10 @@ export interface FundedLiveOrder {
   type?: "market" | "limit";
   limitPrice?: number;
   accountSizeUsd?: number;
+  /** Market IOC price cap. Triggered limits pass the trader's limit here. */
+  priceLimit?: number;
+  /** Which path built the order. Logged only. */
+  source?: "place" | "trigger" | "breach" | "archive" | "daily_lock" | "flatten" | "correct";
 }
 
 export interface FundedSubaccountView {
@@ -29,6 +33,9 @@ export interface FundedSubaccountView {
   driftDetail?: string;
   error?: string;
   lastReconcileAt?: number;
+  depositAddress?: string;
+  activatedAt?: number;
+  activatedBy?: string;
   positions: { symbol: string; size: number; price: number }[];
 }
 
@@ -55,6 +62,9 @@ export interface FundedLivePort {
     fundingEnabled?: boolean;
     mainnet?: boolean;
     killSwitch?: boolean;
+    autoCorrect?: boolean;
+    accountMode?: "main" | "subaccount";
+    marketConflicts?: { symbol: string; challengeIds: string[] }[];
     cluster?: string;
     caps?: { maxOrderNotionalUsd: number; maxAccountNotionalUsd: number; maxGlobalNotionalUsd: number; maxLeverage: number };
     accounts?: FundedSubaccountView[];
@@ -65,6 +75,13 @@ export interface FundedLivePort {
   haltAccount?(challengeId: string, actor: string): Promise<void>;
   resumeAccount?(challengeId: string, actor: string): Promise<void>;
   fundAccount?(challengeId: string): Promise<{ ok: boolean; reason?: string; status: string }>;
+  account?(challengeId: string): Promise<FundedSubaccountView | undefined>;
+  activateAccount?(challengeId: string, actor: string): Promise<FundedSubaccountView>;
+  pauseAccount?(challengeId: string, actor: string): Promise<FundedSubaccountView>;
+  unpauseAccount?(challengeId: string, actor: string): Promise<FundedSubaccountView>;
   flatten?(actor: string): Promise<{ planned: number; sent: number }>;
-  reconcile?(): Promise<{ drift: { challengeId: string; symbol: string; expected: number; actual: number }[] }>;
+  reconcile?(): Promise<{
+    drift: { challengeId: string; symbol: string; expected: number; actual: number }[];
+    corrected?: { challengeId: string; symbol: string; side?: "buy" | "sell"; size: number; ok: boolean; reason?: string }[];
+  }>;
 }
