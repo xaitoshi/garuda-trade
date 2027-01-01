@@ -77,22 +77,24 @@ export function PrivyApp({ children }: { children: ReactNode }) {
     void api.health().then(
       (h) => {
         const id = h.privyAppId?.trim();
-        if (live && id) setAppId(id);
+        if (!live) return;
+        if (id) setAppId(id);
+        else fail();
       },
-      () => undefined,
+      () => { if (live) fail(); },
     );
     return () => {
       live = false;
     };
-  }, [appId]);
+  }, [appId, fail]);
 
-  if (!appId) return PRIVY_PREVIEW ? <PrivyCtx.Provider value={PREVIEW}>{children}</PrivyCtx.Provider> : <>{children}</>;
+  // One tree, whether the id is known yet or not: another wrapper later would throw the whole page away and build it again.
   return (
-    <PrivyCtx.Provider value={state}>
+    <PrivyCtx.Provider value={!appId && PRIVY_PREVIEW ? PREVIEW : state}>
       {children}
       <Fallback onFail={fail}>
         <Suspense fallback={null}>
-          {started && <Boundary appId={appId} onState={take} />}
+          {started && appId && <Boundary appId={appId} onState={take} />}
         </Suspense>
       </Fallback>
     </PrivyCtx.Provider>
