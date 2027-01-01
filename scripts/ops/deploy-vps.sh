@@ -33,6 +33,8 @@ tar czf - -C "$OUT" . | "${SSH[@]}" 'set -e; rm -rf /var/www/garuda.markets.new;
   rm -rf /var/www/garuda.markets.old; mv /var/www/garuda.markets /var/www/garuda.markets.old; mv /var/www/garuda.markets.new /var/www/garuda.markets'
 rm -rf "$OUT"
 echo "web: deployed"
+# WEB_ONLY=1: the API, the worker and the bot keep running as they are
+if [ -n "${WEB_ONLY:-}" ]; then exit 0; fi
 
 # 2. API + worker: code only (.env and .keys stay), install, restart; migrations run at startup
 git archive --format=tar HEAD | gzip | "${SSH[@]}" 'set -e; cd /opt/garuda; tar xzf -
