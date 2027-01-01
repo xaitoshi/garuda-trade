@@ -264,6 +264,12 @@ class Field {
     this.canvas.setAttribute("aria-hidden", "true");
     // its size is told, not asked for each frame: asking makes the browser lay out the whole page at once
     new ResizeObserver(([e]) => { this.cw = Math.round(e!.contentRect.width); this.ch = Math.round(e!.contentRect.height); }).observe(this.canvas);
+  }
+  private started = false;
+  /** The big field belongs to wide windows. A phone never starts it: there every picture is a small canvas of its own. */
+  private start() {
+    if (this.started) return;
+    this.started = true;
     if (new URLSearchParams(location.search).has("nogl")) return;
     const gl = this.canvas.getContext("webgl2", { alpha: false, antialias: false, depth: false, powerPreference: "high-performance" });
     if (!gl) return;
@@ -374,6 +380,7 @@ class Field {
   strike(x: number, y: number, size: number) { if (this.reduce) return; this.flash = { x, y, p: 1, size }; this.burst(x, y, 1.5); }
 
   attach(host: HTMLElement) {
+    this.start();
     host.append(this.canvas);
     if (!this.ok) { document.documentElement.classList.add("al-still"); return this.blind(); }
     const move = (e: PointerEvent) => {

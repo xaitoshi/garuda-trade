@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../../lib/api";
 import { usePoll } from "../../lib/hooks";
 import { px } from "../../lib/format";
 import { field } from "./field";
+import { Dots } from "./Fighter";
+
+const PHONE = matchMedia("(max-width:820px)");
+/** A phone gets pictures that scroll with the page instead of the field behind it. */
+export function usePhone(): boolean {
+  return useSyncExternalStore((f) => { PHONE.addEventListener("change", f); return () => PHONE.removeEventListener("change", f); }, () => PHONE.matches);
+}
 
 const SHAPE: Record<string, string> = { demo: "mark", pixel_knight: "pixel", squire: "squire", knight: "knight", paladin: "paladin", ascended: "ascended" };
 export const ASPECT: Record<string, number> = { hero: 0.85, paladin: 0.98, squire: 0.86, knight: 0.77, ascended: 1.04, pixel: 0.7, phoenix: 1.62, strike: 2, mark: 0.6, split: 2.3, candles: 2, run: 1.72, dust: 1 };
@@ -23,7 +30,21 @@ const Pic = ({ shape }: { shape: string }) => {
 };
 
 /** A place on a page where the site's dots gather into a picture. */
-export function Stage({ shape, className = "", style, turn = 0, hpK, hpB, scale = 1, light = 1, label, children }: { shape: string; className?: string; style?: CSSProperties; turn?: number; hpK?: number; hpB?: number; scale?: number; light?: number; label?: string; children?: ReactNode }) {
+type StageProps = { shape: string; className?: string; style?: CSSProperties; turn?: number; hpK?: number; hpB?: number; scale?: number; light?: number; label?: string; children?: ReactNode };
+export function Stage(p: StageProps) {
+  return usePhone() ? <PhoneStage {...p} /> : <WideStage {...p} />;
+}
+function PhoneStage({ shape, className = "", style, light = 1, label, children }: StageProps) {
+  const duel = shape.startsWith("duel:");
+  return (
+    <div className={`al-stage ph-stage ${duel ? "two" : ""} ${className}`} style={style} role={label ? "img" : undefined} aria-label={label}>
+      <span style={light < 1 ? { opacity: light } : undefined}><Dots shape={duel ? shape.slice(5) : shape} className="ph-dots" n={7000} gather lite /></span>
+      {duel && <span><Dots shape="phoenix" className="ph-dots" n={2600} gather lite /></span>}
+      {children}
+    </div>
+  );
+}
+function WideStage({ shape, className = "", style, turn = 0, hpK, hpB, scale = 1, light = 1, label, children }: StageProps) {
   const ref = useRef<HTMLDivElement>(null);
   const live = useRef({ shape, turn, hpK, hpB, scale, light });
   live.current = { shape, turn, hpK, hpB, scale, light };

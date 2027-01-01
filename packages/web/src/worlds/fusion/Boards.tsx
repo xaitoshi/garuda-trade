@@ -13,7 +13,7 @@ import { Figure, Stage, shapeOfTier } from "./kit";
 /** The page as it works today, beside the share written in dots. */
 export function Payouts() {
   const { signedIn, restoring } = useSession();
-  return <div className={`al-pay ${signedIn || restoring ? "" : "guest"}`}><Stage className="al-pay-art" shape="split" turn={-0.18} label="80%"><p>of the profit is yours</p></Stage><PayoutsPage /></div>;
+  return <div className={`al-pay ${signedIn || restoring ? "" : "guest"}`}><Stage className="al-pay-art" shape="split" turn={-0.18} label="80%"><p>of every profit goes to you</p></Stage><PayoutsPage /></div>;
 }
 
 const FILTERS: { id: LeaderFilter; label: string }[] = [{ id: "all", label: "All" }, { id: "funded", label: "Funded" }, { id: "evaluation", label: "Evaluation" }];

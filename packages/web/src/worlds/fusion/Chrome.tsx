@@ -6,6 +6,7 @@ import { HeaderAccount } from "../../components/TopBar";
 import { Icon, type IconName } from "../../components/Icon";
 import { Logo } from "../../components/Art";
 import { field } from "./field";
+import { usePhone } from "./kit";
 
 const HOME = [["#how", "How it works"], ["#knights", "Knights"], ["#payouts", "Payouts"], ["#faq", "FAQ"]] as const;
 
@@ -19,6 +20,7 @@ export function Top({ landing }: { landing: boolean }) {
     const over = (e: HTMLElement | null) => { const r = e?.getBoundingClientRect(); return !!r && r.top < innerHeight * 0.5 && r.bottom > innerHeight * 0.5; };
     const f = () => {
       ref.current?.classList.toggle("moved", scrollY > 30);
+      if (innerWidth < 821) return; // on a phone the header has its own ground
       // the questions scroll under the header as plain text, so it needs a ground there
       ref.current?.classList.toggle("solid", (document.getElementById("faq")?.getBoundingClientRect().top ?? 999) < 20 || over(document.getElementById("boss")));
     };
@@ -63,8 +65,11 @@ export function MobileNav() {
   );
 }
 
-/** The dots live here, behind every page, so they fly from one page's picture to the next one's. */
 export function Backdrop({ pathname }: { pathname: string }) {
+  return usePhone() ? <div className="ph-sky" aria-hidden /> : <WideBackdrop pathname={pathname} />;
+}
+/** The dots live here, behind every page, so they fly from one page's picture to the next one's. */
+function WideBackdrop({ pathname }: { pathname: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const { rules } = useSession();
   useEffect(() => field.attach(ref.current!), []);

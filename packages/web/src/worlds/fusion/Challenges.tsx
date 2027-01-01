@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { COMMON_RULES } from "@garuda/rules";
+import { COMMON_RULES, PAID_TIER_ORDER, TIERS } from "@garuda/rules";
+import { api } from "../../lib/api";
+import { usePoll } from "../../lib/hooks";
 import { pct, usd } from "../../lib/format";
 import { useSession } from "../../lib/session";
 import type { TierId } from "../../lib/types";
@@ -9,14 +11,17 @@ import { Figure, Stage, shapeOfTier } from "./kit";
 
 export function ChallengesIntro() {
   const { rules } = useSession();
-  const c = rules?.common ?? COMMON_RULES;
+  const c = rules?.common ?? COMMON_RULES, tiers = rules?.tiers ?? TIERS;
+  const wl = new Set<string>(usePoll(() => api.launch(), 60_000, "launch-home", true, "launch").data?.waitlist ?? []);
+  const open = PAID_TIER_ORDER.filter((x) => !wl.has(x));
+  const from = Math.min(...(open.length ? open : PAID_TIER_ORDER).map((x) => tiers[x].fee));
   return (
     <header className="al-chin">
-      <h1 className="pt">Pick your knight</h1>
+      <h1 className="pt">Get a funded account</h1>
       <ol data-testid="how-it-works">
-        <li><b>Pay once</b><span>No monthly fee.</span></li>
-        <li><b>Make {pct(c.profitTargetPct, 0)}</b><span>Do not lose {pct(c.dailyLossPct, 0)} in a day or {pct(c.maxDrawdownPct, 0)} in total.</span></li>
-        <li><b>Keep {pct(c.profitSplit, 0)}</b><span>of the profit on your funded account.</span></li>
+        <li><b>Pay once</b><span>From {usd(from)}. No monthly fee.</span></li>
+        <li><b>Make {pct(c.profitTargetPct, 0)}</b><span>Trade practice money. Do not lose {pct(c.dailyLossPct, 0)} in a day or {pct(c.maxDrawdownPct, 0)} in total.</span></li>
+        <li><b>Keep {pct(c.profitSplit, 0)}</b><span>Pass, trade our account, get paid in USDC.</span></li>
       </ol>
     </header>
   );
