@@ -6,4 +6,5 @@ export * from "./phoenix-client.js";
 export * from "./setup.js";
 export * from "./funded-live.js";
 export { DevnetPhoenixVenue } from "./devnet-venue.js";
+export { aggregateVenueFills, positionDeltaFill, venueSymbol } from "./venue-fill.js";
 export { PgFundedLiveStore } from "./funded-live-pg.js";

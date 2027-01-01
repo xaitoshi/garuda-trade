@@ -327,6 +327,60 @@ describe("funded live routing", () => {
     expect(venue.books[venue.calls[0]!.subaccountIndex]?.EURUSD).toBeCloseTo(5);
   });
 
+  it("books a zero venue fill without changing the position", async () => {
+    const venue = new MockFundedVenue();
+    venue.fillFraction = 0;
+    const r = router(venue);
+    const fill = await r.submit(order({ size: 10, refPrice: 1 }));
+    expect(fill).toMatchObject({ ok: true, size: 0 });
+    const row = (await r.status()).accounts.find((a) => a.challengeId === "ch_funded");
+    expect(row?.positions ?? []).toEqual([]);
+  });
+
+  it("reconciles Garuda positions against Phoenix and stays read-only", async () => {
+    const venue = new MockFundedVenue();
+    const logs: string[] = [];
+    const books: Record<string, Record<string, number>> = { ch_funded: { EURUSD: 10 } };
+    const r = new FundedLiveRouter({
+      config: cfg,
+      store: new InMemoryFundedLiveStore(),
+      venue,
+      log: (m) => logs.push(m),
+      traderPositions: async () => books,
+    });
+    await r.submit(order({ size: 10, refPrice: 1 }));
+    const sub = venue.calls[0]!.subaccountIndex;
+    venue.books[sub]!.EURUSD = 4;
+    const before = venue.calls.length;
+    const rec = await r.reconcile();
+    expect(rec.drift).toEqual([{ challengeId: "ch_funded", symbol: "EURUSD", expected: 10, actual: 4 }]);
+    expect(rec.corrected).toEqual([]);
+    expect(venue.calls).toHaveLength(before);
+    expect(logs.some((l) => l.includes("drift") && l.includes("ch_funded"))).toBe(true);
+    expect((await r.status()).accounts.find((a) => a.challengeId === "ch_funded")?.drift).toBe(true);
+  });
+
+  it("dry-run reconcile surfaces Phoenix drift and does not halt", async () => {
+    const venue = new MockFundedVenue();
+    venue.books[1] = { EURUSD: 3 };
+    const logs: string[] = [];
+    const dry = new FundedLiveRouter({
+      config: { ...cfg, dryRun: true },
+      store: new InMemoryFundedLiveStore(),
+      venue,
+      log: (m) => logs.push(m),
+    });
+    expect(dry.mode).toBe("dry_run");
+    await dry.assign({ challengeId: "ch_funded", accountSizeUsd: 5_000 });
+    const rec = await dry.reconcile();
+    expect(rec.drift.some((d) => d.challengeId === "ch_funded" && d.actual === 3)).toBe(true);
+    expect(venue.calls).toHaveLength(0);
+    const row = (await dry.status()).accounts.find((a) => a.challengeId === "ch_funded");
+    expect(row?.drift).toBe(true);
+    expect(row?.halted).toBe(false);
+    expect(logs.some((l) => l.includes("drift"))).toBe(true);
+  });
+
   it("auto-correct cuts excess venue size and does not add exposure", async () => {
     const venue = new MockFundedVenue();
     const r = router(venue, { autoCorrect: true });

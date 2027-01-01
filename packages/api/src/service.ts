@@ -970,6 +970,20 @@ export class ChallengeService {
     return (await this.store.list(filter)).map((c) => this.view(c));
   }
 
+  /** Signed funded positions for reconcile. Demo and evaluation accounts are omitted. */
+  async fundedPositions(): Promise<Record<string, Record<string, number>>> {
+    const out: Record<string, Record<string, number>> = {};
+    for (const ch of await this.store.list()) {
+      if (ch.stage !== "funded" || ch.tier === "demo") continue;
+      const book: Record<string, number> = {};
+      for (const p of ch.account.positions.values()) {
+        if (Math.abs(p.size) > 1e-12) book[p.symbol] = p.size;
+      }
+      out[ch.id] = book;
+    }
+    return out;
+  }
+
   // -------------------------------------------------------------------- tick
 
   /** Pull fresh data for every symbol with exposure; accrue funding; fill resting orders; evaluate risk. */
@@ -1125,7 +1139,11 @@ export class ChallengeService {
         continue;
       }
       if (phase === "dry_run") {
-        for (const req of children) await this.auditOrder(ch, req, book, `bracket_${orderId}_${req.type}`);
+        for (const req of children) this.engine.rest(ch.account, req, ts);
+        await this.auditResting(ch, book);
+        const placed = this.engine.onBook(ch.account, book, ts, this.fillGate(ch, ts), ctx);
+        if (placed.length) this.logFills(ch, placed);
+        continue;
       }
       for (const req of children) {
         const placed = this.engine.submit(ch.account, req, book, ts, ctx);
@@ -1306,6 +1324,15 @@ export class ChallengeService {
         continue;
       }
       const sent = await live.submit(this.triggerIntent(ch, plan));
+      if (sent.ok && (!(sent.size > 0) || !(sent.price > 0))) {
+        // IOC leftover: nothing filled. A resting limit stays open for the next cross.
+        skip.add(plan.order.id);
+        if (plan.order.type === "stop" && plan.order.reduceOnly) {
+          await this.haltFunded(ch, "trigger");
+          ch.combatLog.push({ ts: t, kind: "warning", text: `${ch.knight}'s ${plan.order.symbol} exit did not fill on Phoenix (venue_no_fill). The account is halted.` });
+        }
+        continue;
+      }
       if (!sent.ok || !(sent.size > 0) || !(sent.price > 0)) {
         skip.add(plan.order.id);
         const reason = sent.ok ? "venue_no_fill" : sent.reason;
@@ -1355,27 +1382,6 @@ export class ChallengeService {
       if (plan.size <= 1e-12) continue;
       await live.recordDryRun(this.triggerIntent(ch, plan)).catch(() => undefined);
     }
-  }
-
-  private async auditOrder(ch: Challenge, req: OrderRequest, book: L2Book, clientOrderId: string): Promise<void> {
-    const live = this.fundedLive?.();
-    if (!live) return;
-    const mid = bookMid(book) ?? ch.account.markOf(req.symbol) ?? req.limitPrice ?? req.triggerPrice ?? 0;
-    const intent: FundedLiveOrder = {
-      challengeId: ch.id,
-      clientOrderId,
-      symbol: req.symbol,
-      side: req.side,
-      size: req.size,
-      reduceOnly: req.reduceOnly ?? false,
-      refPrice: mid,
-      positionSize: ch.account.positionSize(req.symbol),
-      type: req.type === "limit" ? "limit" : "market",
-      ...(req.limitPrice !== undefined ? { limitPrice: req.limitPrice } : {}),
-      accountSizeUsd: ch.account.startingBalance,
-      source: "trigger",
-    };
-    await live.recordDryRun(intent).catch(() => undefined);
   }
 
   /**
@@ -1483,18 +1489,48 @@ export class ChallengeService {
       source: "place",
     };
     if (live.mode === "dry_run") {
-      await live.recordDryRun(intent).catch(() => undefined);
-      return this.engine.submit(ch.account, req, snap.book, t, ctx);
+      // Audit only the order live mode would send now. Stops and limits rest until they would trigger.
+      if (req.type === "market") {
+        await live.recordDryRun(intent).catch(() => undefined);
+        return this.engine.submit(ch.account, req, snap.book, t, ctx);
+      }
+      if (req.type !== "limit" && req.type !== "stop") return { rejected: "live_routing_market_only" };
+      const rested = req.type === "stop" ? this.engine.submit(ch.account, req, snap.book, t, ctx) : this.engine.rest(ch.account, req, t);
+      if (rested.order.status === "rejected") return rested;
+      await this.auditResting(ch, snap.book);
+      const fills = this.engine.onBook(ch.account, snap.book, t, this.fillGate(ch, t), ctx);
+      const order = ch.account.orders.get(rested.order.id) ?? rested.order;
+      return { order, fills, ...this.externalStats(fills, req.side) };
     }
-    // A stop rests until the mark crosses, then executeResting sends the market. It is not a simulator fill.
+    // Stops and limits rest on Garuda. executeResting sends a price-capped market when they would fire.
     if (req.type === "stop") return this.engine.submit(ch.account, req, snap.book, t, ctx);
-    if (req.type !== "market" && req.type !== "limit") return { rejected: "live_routing_market_only" };
+    if (req.type === "limit") {
+      const rested = this.engine.rest(ch.account, req, t);
+      if (rested.order.status === "rejected") return rested;
+      const fills = await this.executeResting(ch, snap.book, t);
+      const order = ch.account.orders.get(rested.order.id) ?? rested.order;
+      return { order, fills, ...this.externalStats(fills, req.side) };
+    }
+    if (req.type !== "market") return { rejected: "live_routing_market_only" };
     const sent = await live.submit(intent);
     if (!sent.ok) return { rejected: sent.reason };
+    if (!(sent.size > 0) || !(sent.price > 0)) return { rejected: "venue_no_fill" };
     const applied = this.engine.applyExternalFill(ch.account, req, { price: sent.price, size: sent.size, now: t });
     const net = applied.fills.reduce((s, f) => s + f.realizedPnl - f.fee, 0);
     await live.notePnl(ch.id, net, t).catch(() => undefined);
     return applied;
+  }
+
+  private externalStats(fills: Fill[], side: "buy" | "sell"): { avgPrice?: number } {
+    if (fills.length === 0) return {};
+    let n = 0;
+    let q = 0;
+    for (const f of fills) {
+      n += f.price * f.size;
+      q += f.size;
+    }
+    void side;
+    return q > 0 ? { avgPrice: n / q } : {};
   }
 
   private reject(ch: Challenge, reason: string, events: RiskEvent[] = [], combat: CombatLogEntry[] = [], message?: string): PlaceOrderResult {

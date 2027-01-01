@@ -296,11 +296,11 @@ describe("funded fills go through Phoenix from every path", () => {
     const limit = +(mark * 0.99).toFixed(2);
     const placed = await rig.svc.placeOrder(funded.id, { symbol: "SOL", side: "buy", size: 1, type: "limit", limitPrice: limit });
     expect(placed.order?.status).toBe("open");
-    expect(audits.some((o) => o.source === "place")).toBe(true);
+    expect(audits.some((o) => o.source === "place")).toBe(false);
     const before = audits.length;
     rig.market.setMove("SOL", -0.02);
     await rig.svc.onMarketUpdate(await rig.market.snapshot("SOL"));
-    expect(audits.slice(before).some((o) => o.source === "trigger" && o.clientOrderId.startsWith("trig_"))).toBe(true);
+    expect(audits.slice(before).some((o) => o.source === "trigger" && o.type === "market" && o.clientOrderId.startsWith("trig_"))).toBe(true);
     expect((await rig.svc.getState(funded.id, { refresh: false })).positions.length).toBeGreaterThan(0);
 
     rig.market.setMove("SOL", 0);
@@ -311,5 +311,115 @@ describe("funded fills go through Phoenix from every path", () => {
     expect(wounded.status).toBe("wounded");
     expect(wounded.positions).toHaveLength(0);
     expect(audits.some((o) => o.source === "breach" && o.reduceOnly)).toBe(true);
+  });
+
+  it("books a full, partial, and zero Phoenix fill at the venue price", async () => {
+    const submits: FundedLiveOrder[] = [];
+    const p = port({
+      async submit(o) {
+        submits.push(o);
+        if (o.size === 3) return { ok: true, price: 97.5, size: 3, signature: "full", subaccountIndex: 3, liquidity: "taker" };
+        if (o.size === 4) return { ok: true, price: 96.25, size: 1.5, signature: "part", subaccountIndex: 3, liquidity: "taker" };
+        return { ok: true, price: 0, size: 0, signature: "zero", subaccountIndex: 3, liquidity: "taker" };
+      },
+    });
+    const rig = makeRig({ fundedLive: () => p.port });
+    const fullAcct = await rig.svc.create({ tier: "knight", stage: "funded", wallet: "full" });
+    const full = await rig.svc.placeOrder(fullAcct.id, { symbol: "SOL", side: "buy", size: 3, type: "market" });
+    expect(full.accepted).toBe(true);
+    expect(full.fills[0]).toMatchObject({ size: 3, price: 97.5 });
+    expect((await rig.svc.getState(fullAcct.id, { refresh: false })).positions[0]?.size).toBeCloseTo(3);
+
+    const partAcct = await rig.svc.create({ tier: "knight", stage: "funded", wallet: "part" });
+    const part = await rig.svc.placeOrder(partAcct.id, { symbol: "SOL", side: "buy", size: 4, type: "market" });
+    expect(part.accepted).toBe(true);
+    expect(part.fills[0]).toMatchObject({ size: 1.5, price: 96.25 });
+    expect((await rig.svc.getState(partAcct.id, { refresh: false })).positions[0]?.size).toBeCloseTo(1.5);
+
+    const zeroAcct = await rig.svc.create({ tier: "knight", stage: "funded", wallet: "zero" });
+    const zero = await rig.svc.placeOrder(zeroAcct.id, { symbol: "SOL", side: "buy", size: 2, type: "market" });
+    expect(zero.accepted).toBe(false);
+    expect(zero.reason).toBe("venue_no_fill");
+    expect((await rig.svc.getState(zeroAcct.id, { refresh: false })).positions).toHaveLength(0);
+    expect(submits).toHaveLength(3);
+  });
+
+  it("rests a live limit until the book crosses, then fills the Phoenix size", async () => {
+    const submits: FundedLiveOrder[] = [];
+    const p = port({
+      async submit(o) {
+        submits.push(o);
+        return { ok: true, price: o.reduceOnly ? 80 : 94.5, size: o.size, signature: "sig", subaccountIndex: 3, liquidity: "taker" };
+      },
+    });
+    const rig = makeRig({ fundedLive: () => p.port });
+    const funded = await rig.svc.create({ tier: "knight", stage: "funded", wallet: "lim" });
+    const mark = (await rig.market.snapshot("SOL")).markPrice;
+    const limit = +(mark * 0.99).toFixed(2);
+    const placed = await rig.svc.placeOrder(funded.id, { symbol: "SOL", side: "buy", size: 2, type: "limit", limitPrice: limit });
+    expect(placed.accepted).toBe(true);
+    expect(placed.order?.status).toBe("open");
+    expect(placed.fills).toEqual([]);
+    expect(submits).toHaveLength(0);
+    expect((await rig.svc.getState(funded.id, { refresh: false })).positions).toHaveLength(0);
+
+    rig.market.setMove("SOL", -0.02);
+    await rig.svc.onMarketUpdate(await rig.market.snapshot("SOL"));
+    expect(submits).toHaveLength(1);
+    expect(submits[0]).toMatchObject({ type: "market", side: "buy", source: "trigger", priceLimit: limit, size: 2 });
+    const st = await rig.svc.getState(funded.id, { refresh: false });
+    expect(st.positions[0]?.size).toBeCloseTo(2);
+    expect(st.recentFills.at(-1)?.price).toBe(94.5);
+  });
+
+  it("cancels a resting live limit without sending to Phoenix", async () => {
+    const p = port();
+    const rig = makeRig({ fundedLive: () => p.port });
+    const funded = await rig.svc.create({ tier: "knight", stage: "funded", wallet: "cx" });
+    const mark = (await rig.market.snapshot("SOL")).markPrice;
+    const placed = await rig.svc.placeOrder(funded.id, { symbol: "SOL", side: "buy", size: 1, type: "limit", limitPrice: +(mark * 0.99).toFixed(2) });
+    expect(placed.order?.status).toBe("open");
+    const cancelled = await rig.svc.cancelOrder(funded.id, placed.order!.id);
+    expect(cancelled.status).toBe("cancelled");
+    rig.market.setMove("SOL", -0.02);
+    await rig.svc.onMarketUpdate(await rig.market.snapshot("SOL"));
+    expect(p.submits).toHaveLength(0);
+    expect((await rig.svc.getState(funded.id, { refresh: false })).positions).toHaveLength(0);
+  });
+
+  it("does not audit a dry-run stop or resting limit until live mode would send", async () => {
+    const audits: FundedLiveOrder[] = [];
+    const p = port({
+      mode: "dry_run",
+      healthLabel: () => "dry_run",
+      async submit() {
+        throw new Error("dry run must not submit");
+      },
+      async recordDryRun(o) {
+        audits.push(o);
+      },
+      async status() {
+        return { mode: "dry_run", halted: false, markets: ["SOL"], dailyPnlUsd: 0, exposureUsd: 0 };
+      },
+    });
+    const rig = makeRig({ fundedLive: () => p.port });
+    const funded = await rig.svc.create({ tier: "knight", stage: "funded", wallet: "dry" });
+    const mark = (await rig.market.snapshot("SOL")).markPrice;
+    await rig.svc.placeOrder(funded.id, { symbol: "SOL", side: "buy", size: 2, type: "market" });
+    expect(audits).toHaveLength(1);
+    expect(audits[0]).toMatchObject({ type: "market", source: "place" });
+
+    const stop = await rig.svc.placeOrder(funded.id, { symbol: "SOL", side: "sell", size: 2, type: "stop", triggerPrice: +(mark * 0.98).toFixed(2), reduceOnly: true });
+    expect(stop.order?.status).toBe("open");
+    const limit = await rig.svc.placeOrder(funded.id, { symbol: "SOL", side: "sell", size: 2, type: "limit", limitPrice: +(mark * 1.05).toFixed(2), reduceOnly: true });
+    expect(limit.order?.status).toBe("open");
+    expect(audits).toHaveLength(1);
+
+    rig.market.setMove("SOL", -0.03);
+    await rig.svc.onMarketUpdate(await rig.market.snapshot("SOL"));
+    const triggers = audits.filter((o) => o.source === "trigger");
+    expect(triggers.length).toBeGreaterThan(0);
+    expect(triggers.every((o) => o.type === "market" && o.reduceOnly)).toBe(true);
+    expect(audits.some((o) => o.type === "limit")).toBe(false);
   });
 });

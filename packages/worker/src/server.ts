@@ -416,13 +416,14 @@ try {
         ...(builderAuthority ? { builder: { authority: builderAuthority, pdaIndex: Number(env.PHOENIX_BUILDER_PDA_INDEX ?? 0), subaccountIndex: Number(env.PHOENIX_BUILDER_SUBACCOUNT_INDEX ?? 0) } } : {}),
       });
     },
+    traderPositions: () => service.fundedPositions(),
   });
 } catch (e) {
   console.error(`[funded-live] config rejected, funded routing stays OFF: ${e instanceof Error ? e.message : e}`);
   liveHolder.current = undefined;
 }
 let fundedReconcile: ReturnType<typeof setInterval> | undefined;
-if (liveHolder.current?.mode === "live") {
+if (liveHolder.current?.mode === "live" || liveHolder.current?.mode === "dry_run") {
   const ms = Number(env.FUNDED_LIVE_RECONCILE_MS ?? 60_000);
   if (Number.isFinite(ms) && ms > 0) {
     fundedReconcile = setInterval(() => {

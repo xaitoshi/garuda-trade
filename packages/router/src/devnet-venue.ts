@@ -16,6 +16,7 @@ import {
   type KeyPairSigner,
 } from "@solana/kit";
 import { assertFundedLiveEndpoint, VenueError, type FundedVenue, type VenueOrder, type VenueSubaccount } from "./funded-live.js";
+import { aggregateVenueFills, positionDeltaFill, venueSymbol, type VenueFillRow } from "./venue-fill.js";
 
 /**
  * Phoenix sender for one isolated subaccount per funded account.
@@ -104,12 +105,13 @@ export class DevnetPhoenixVenue implements FundedVenue {
     return { signature: await this.sendIxs([...asIxs(reg), ...asIxs(sync)]) };
   }
 
-  async place(order: VenueOrder): Promise<{ signature: string; price: number; size: number }> {
+  async place(order: VenueOrder): Promise<{ signature: string; price: number; size: number; fee?: number }> {
+    const before = await this.positionOf(order.subaccountIndex, order.symbol);
     const ixs = await this.buildOrderIxs(order);
     const signature = await this.sendIxs(ixs);
-    // The chain fill is not decoded here. The gateway applies whatever size a venue reports;
-    // this sender reports the requested size and the price cap. Reconcile is the backstop.
-    return { signature, price: order.limitPrice, size: order.size };
+    // Confirmed sends never throw: submit() would retry and place a second order.
+    const fill = await this.readFill(order, signature, before);
+    return { signature, price: fill.price, size: fill.size, ...(fill.fee > 0 ? { fee: fill.fee } : {}) };
   }
 
   async positions(): Promise<Record<string, number>> {
@@ -179,6 +181,8 @@ export class DevnetPhoenixVenue implements FundedVenue {
       side,
       baseUnits: order.size.toFixed(8),
       priceLimitUsd: order.limitPrice.toFixed(8),
+      // IOC: fill what the book allows inside the cap. The unfilled remainder is cancelled, not rested.
+      minBaseUnitsToFill: "0",
       orderFlags: flags,
     });
     const lots = Number(packet.numBaseLots);
@@ -192,6 +196,53 @@ export class DevnetPhoenixVenue implements FundedVenue {
       traderSubaccountIndex: order.subaccountIndex,
     });
     return asIxs(ix);
+  }
+
+  private async positionOf(subaccountIndex: number, symbol: string): Promise<number> {
+    const snap = await this.snapshot();
+    const sub = snap.find((s) => s.subaccountIndex === subaccountIndex);
+    return sub?.positions[venueSymbol(symbol)] ?? 0;
+  }
+
+  /**
+   * Read the confirmed execution. Trade history is preferred (size, VWAP, fees).
+   * Market fills by signature and the position delta are fallbacks while history indexes.
+   */
+  private async readFill(order: VenueOrder, signature: string, before: number): Promise<{ size: number; price: number; fee: number }> {
+    const match = { signature, symbol: order.symbol, subaccountIndex: order.subaccountIndex };
+    for (let i = 0; i < 6; i++) {
+      const fromHistory = await this.fillsFromHistory(match).catch(() => undefined);
+      if (fromHistory) return fromHistory;
+      const fromMarket = await this.fillsFromMarket(match).catch(() => undefined);
+      if (fromMarket) return fromMarket;
+      if (i < 5) await sleep(250);
+    }
+    const after = await this.positionOf(order.subaccountIndex, order.symbol).catch(() => before);
+    const size = Math.min(order.size, positionDeltaFill(before, after, order.side));
+    if (!(size > 0)) return { size: 0, price: 0, fee: 0 };
+    // Size moved and no price row arrived. Do not invent the cap as the fill price.
+    return { size, price: 0, fee: 0 };
+  }
+
+  private async fillsFromHistory(match: { signature: string; symbol: string; subaccountIndex: number }) {
+    const res = await this.px.api.trades().getTraderTradesHistory(this.authority(), {
+      pdaIndex: 0,
+      marketSymbol: match.symbol,
+      limit: 50,
+    });
+    return aggregateVenueFills(res.data as VenueFillRow[], match);
+  }
+
+  private async fillsFromMarket(match: { signature: string; symbol: string; subaccountIndex: number }) {
+    const res = await this.px.api.trades().getMarketFills(match.symbol, { limit: 100 });
+    const rows: VenueFillRow[] = (res.data ?? []).map((r) => ({
+      signature: r.transactionSignature,
+      marketSymbol: r.marketSymbol,
+      baseQty: r.baseQty,
+      quoteQty: r.quoteQty,
+      price: r.price,
+    }));
+    return aggregateVenueFills(rows, match);
   }
 
   private async sendIxs(ixs: Instruction[]): Promise<string> {
@@ -213,6 +264,10 @@ export class DevnetPhoenixVenue implements FundedVenue {
     await this.send(tx as never, { commitment: "confirmed" });
     return getSignatureFromTransaction(tx);
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function asIxs(built: unknown): Instruction[] {

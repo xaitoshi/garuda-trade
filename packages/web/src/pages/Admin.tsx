@@ -130,7 +130,7 @@ export function FundedDesk({ token, live, onDone, onError }: { token: string; li
       </p>
       <p className="mute">{live?.accountMode === "subaccount"
         ? "Each row is one Phoenix isolated subaccount. Send the required USDC to the deposit address yourself. A confirmed deposit does not turn trading on. Activate does. Pause blocks new orders and still allows a reduce-only close."
-        : "Funded trades go to the firm Phoenix cross account (portfolio 0, subaccount 0). No subaccount registration, sync, or collateral transfer. Activate turns trading on after approval. Two funded accounts cannot hold the same market at once."}</p>
+        : "Funded trades go to the firm Phoenix cross account (portfolio 0, subaccount 0). No subaccount registration, sync, or collateral transfer. Activate turns trading on after approval. Two funded accounts cannot hold the same market at once. Reconcile compares Garuda positions with Phoenix and does not send."}</p>
       {(live?.marketConflicts ?? []).length > 0 && (
         <p className="dn" data-testid="funded-market-conflict">
           Same market held by more than one funded account: {(live?.marketConflicts ?? []).map((c) => `${c.symbol} (${c.challengeIds.map((id) => id.slice(0, 8)).join(", ")})`).join("; ")}. New orders on that market are refused.
@@ -150,7 +150,7 @@ export function FundedDesk({ token, live, onDone, onError }: { token: string; li
               <div><span className="mute">{live?.accountMode === "subaccount" ? "Deposit address" : "Shared account"}</span><div className="mono" style={{ wordBreak: "break-all" }}>{live?.accountMode === "subaccount" ? (a.depositAddress ?? "—") : (a.depositAddress ?? "firm cross account")}</div></div>
               <div><span className="mute">Positions</span><div>{a.positions.length === 0 ? "flat" : a.positions.map((p) => `${p.symbol} ${p.size > 0 ? "+" : ""}${p.size}`).join(", ")}</div></div>
               <div><span className="mute">Reconcile</span><div>{when(a.lastReconcileAt)}</div></div>
-              <div><span className="mute">Drift</span><div>{a.drift ? a.driftDetail ?? "drift" : "—"}</div></div>
+              <div><span className="mute">Drift</span><div data-testid={`funded-drift-${a.challengeId}`}>{a.drift ? a.driftDetail ?? "drift" : "—"}</div></div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "end" }}>
                 {canActivateFunded(a.status, accountMode) && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-activate-${a.challengeId}`} onClick={() => activate(a.challengeId)}>Activate</button>}
                 {showFundButton(accountMode) && <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-fund-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/fund`)}>Fund</button>}
