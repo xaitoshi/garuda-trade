@@ -1,20 +1,18 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
-import { api } from "../lib/api";
+import { ListLoading } from "../components/Skeleton";
+import { TreasuryMultisig } from "../components/TreasuryMultisig";
+import { api, errorText } from "../lib/api";
+import { usePoll } from "../lib/hooks";
 
 export function Stats() {
-  const [row, setRow] = useState<Awaited<ReturnType<typeof api.stats>> | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    api.stats().then(setRow).catch((e) => setErr(e instanceof Error ? e.message : "Could not load"));
-  }, []);
+  const poll = usePoll<Awaited<ReturnType<typeof api.stats>>>(async () => api.stats(), 60_000, "stats", true, "stats");
+  const row = poll.data ?? null;
+  const err = row === null && poll.error ? errorText(poll.error) : null;
   const hours = row?.payouts.medianTimeToPayMs === null || row?.payouts.medianTimeToPayMs === undefined ? null : row.payouts.medianTimeToPayMs / 3_600_000;
   return (
     <main className="pg-stats" data-testid="stats">
-      <div className="eyebrow">Stats</div>
-      <h1 className="pt">What has actually happened.</h1>
+      <h1 className="pt">Stats</h1>
       {err && <p className="dn">{err}</p>}
-      {!row && !err && <p className="mute">Loading…</p>}
+      {!row && !err && <ListLoading n={4} />}
       {row && (
         <>
           <div className="admin-stats">
@@ -23,11 +21,10 @@ export function Stats() {
             <div className="panel" style={{ padding: 16 }}><b>{hours === null ? "—" : `${hours.toFixed(1)}h`}</b><span className="mute">Median time to pay</span></div>
             <div className="panel" style={{ padding: 16 }}><b>{row.fundedAccounts}</b><span className="mute">Funded accounts</span></div>
           </div>
-          <p className="mute">{row.note} Funded routing is {row.fundedLiveRouting}.</p>
           {row.payouts.count === 0 && row.fundedAccounts === 0 && <p className="empty-note" data-testid="stats-empty">Nothing has been paid and no funded account is open.</p>}
-          <p><Link to="/verify">Verify the rules</Link> · <Link to="/leaderboard">Leaderboard</Link></p>
         </>
       )}
+      <TreasuryMultisig />
     </main>
   );
 }

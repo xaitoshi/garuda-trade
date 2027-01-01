@@ -12,7 +12,8 @@ describe("a payout sweep keeps today's losses", () => {
     expect(m.state.startOfDayBalance).toBe(24_700);
     // about 241 of room left (the 250 that was left, re-measured at 3% of the lower baseline), not ~726
     expect(24_200 - m.dailyFloor).toBeCloseTo(24_200 - (24_700 - 741), 6);
-    expect(m.evaluate({ balance: 23_950, equity: 23_950, now: D1 + 3000 }).map((e) => e.type)).toContain("breach");
+    expect(m.evaluate({ balance: 23_950, equity: 23_950, now: D1 + 3000 }).map((e) => e.type)).toContain("daily_lock");
+    expect(m.status).toBe("active");
   });
 
   it("a payout reversed the same day puts the baseline back", () => {

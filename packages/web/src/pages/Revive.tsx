@@ -47,7 +47,7 @@ function ReviveView({ id }: { id: string }) {
     const gone = st.error instanceof ApiError && (st.error.status === 404 || st.error.status === 403);
     return (
       <Notice title={gone ? "Knight not found" : "Cannot load this knight"} note={gone ? "It does not exist, or it belongs to another wallet." : errorText(st.error)}>
-        <Link className="btn btn-ghost" to="/barracks">Back to Barracks</Link>
+        <Link className="btn btn-ghost" to="/barracks">Back to accounts</Link>
       </Notice>
     );
   }
@@ -140,7 +140,7 @@ function ReviveView({ id }: { id: string }) {
           <button className="btn btn-fire" style={{ width: "100%", padding: 18 }} disabled={!eligible || busy} onClick={() => void go()} data-testid="revive-btn">
             {busy ? (STEP_TEXT[buy.step] || "Reviving...") : `Revive (${Math.round((rules?.revive.discount ?? 0.2) * 100)}% off)`}
           </button>
-          <Link className="btn btn-ghost" style={{ width: "100%", marginTop: 10, padding: 16 }} to="/barracks">Return to Barracks</Link>
+          <Link className="btn btn-ghost" style={{ width: "100%", marginTop: 10, padding: 16 }} to="/barracks">Back to accounts</Link>
           {i && !i.eligible && i.reason && <div className="dn note" style={{ marginTop: 12 }}>{WHY[i.reason]}{i.availableAt ? ` Available ${new Date(i.availableAt).toUTCString()}.` : ""}</div>}
           {err && <div className="dn note" style={{ marginTop: 12 }} role="alert">{err}</div>}
           <div className="dim" style={{ fontSize: 12, marginTop: 16, fontFamily: "GM, monospace" }}>{paid ? "Paid in USDC from your wallet." : "No payment is taken on this server."}</div>

@@ -198,7 +198,11 @@ pnpm web:screens                     # starts its own stub (:3111) and Vite (:51
 pnpm web:build                       # type-checks and builds packages/web/dist
 ```
 
-**Sign-in (Privy).** With `VITE_PRIVY_APP_ID` set the app loads `@privy-io/react-auth` (lazily, so wallet-only builds do not ship it). "Sign in with email or wallet" opens the Privy modal: email (with a Solana wallet created for the user on first login) or an external Solana wallet (Phantom, Solflare, Backpack). The Privy access token is exchanged at `POST /auth/privy` for the usual Garuda session, so every other route is unchanged. The browser wallet signature path stays as "Or sign in with a browser wallet signature". USDC checkout builds the same `transferChecked` transaction and sends it through whichever signer is active: the wallet adapter, or Privy's `signAndSendTransaction` for the embedded wallet.
+**Sign-in (Privy).** With a public Privy app id the app loads `@privy-io/react-auth` (lazily, so wallet-only builds do not ship it). The id comes from `VITE_PRIVY_APP_ID` at build time, or at runtime from `GET /health` `privyAppId` (the API's `PRIVY_APP_ID`). The secret never enters the web build. The header says **Sign in**. Email login creates a Solana wallet on first login. The Privy access token is exchanged at `POST /auth/privy` for the usual Garuda session. The browser wallet signature path stays as the fallback. USDC checkout builds the same `transferChecked` transaction and sends it through whichever signer is active.
+
+**Card checkout.** When Privy is on, checkout also offers **Pay with card**. Privy `useDepositFunds` (fallback `useFundWallet`) buys USDC on Solana into the buyer's wallet; the page waits for the balance, handles cancel, and refreshes an expired quote, then runs the existing USDC payment. Amounts under $20 buy $20; leftover USDC stays in the wallet. Enable card onramps on the Privy Funding page.
+
+**Checkout fee cover.** Off unless `CHECKOUT_FEE_SPONSOR=true`. Embedded wallets then try Privy `sponsor: true`. If a dedicated `CHECKOUT_FEE_PAYER_KEYPAIR_PATH` is set, `POST /purchases/:id/sponsor` can pay the fee on the exact open checkout payment only. The treasury/platform key is refused as the fee payer.
 
 `VITE_DEV_WALLET=1` adds a throwaway in-browser wallet ("Garuda Dev Wallet", key in `localStorage`) next to the real ones. It signs messages and fake transfers only and must never be enabled in a production build. Against a real server: `GARUDA_CHAIN=devnet pnpm api`, then `GARUDA_API_PROXY=http://localhost:3000 pnpm web:dev` with Phantom or Solflare set to devnet.
 
@@ -206,7 +210,9 @@ pnpm web:build                       # type-checks and builds packages/web/dist
 | --- | --- | --- |
 | `VITE_API_URL` | web build | API base URL. Default `/api` (the dev and preview proxy). Needs `GARUDA_CORS_ORIGIN` on the API when cross-origin. |
 | `VITE_SOLANA_RPC` | web build | RPC for the wallet adapter and the USDC transfer. Default devnet. |
-| `VITE_PRIVY_APP_ID` | web build | Privy app id (same value as `PRIVY_APP_ID`). Unset: the app runs on wallet signature sign-in only. A malformed id falls back to wallet sign-in with a console error. |
+| `VITE_PRIVY_APP_ID` | web build | Privy app id (same value as `PRIVY_APP_ID`). Unset: the web app reads `privyAppId` from `GET /health`. A malformed id falls back to wallet sign-in with a console error. |
+| `CHECKOUT_FEE_SPONSOR` | API | `true` covers the SOL checkout fee for embedded wallets. Off otherwise. |
+| `CHECKOUT_FEE_PAYER_KEYPAIR_PATH` | API | Dedicated fee-payer key file. Never the treasury or platform key. Optional if Privy gas sponsorship is on. |
 | `VITE_PRIVY_PREVIEW` | web build | `1` shows the Privy sign-in UI with inert buttons when no app id is set. Screenshots only; never in a deployment. |
 | `VITE_DEV_WALLET` | web build | `1` enables the dev wallet. |
 | `GARUDA_API_PROXY` | vite dev and preview | Where `/api` is proxied. Default `http://localhost:3000`. |

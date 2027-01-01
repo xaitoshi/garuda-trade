@@ -9,24 +9,46 @@ export interface Polled<T> {
   set: (v: T) => void;
 }
 
-/** Run `fn` now and every `ms`; pauses while the tab is hidden. `key` restarts it. */
-export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabled = true): Polled<T> {
-  const [data, setData] = useState<T>();
+const FIRST_RETRY_MS = 5_000;
+
+/** Last answers by name, so a page opened again shows them at once instead of a placeholder. Belongs to one signed-in wallet. */
+const memory = new Map<string, unknown>();
+let owner = 0;
+export const forgetPolls = () => {
+  owner++;
+  memory.clear();
+};
+/** Loads an answer before its page is opened, so the page draws once. A failure is silent: the page asks again itself. */
+export function warm(name: string, fn: () => Promise<unknown>): void {
+  if (memory.has(name)) return;
+  const mine = owner;
+  void fn().then((v) => { if (mine === owner && !memory.has(name)) memory.set(name, v); }, () => undefined);
+}
+
+/** Run `fn` now and every `ms`; pauses while the tab is hidden. `key` restarts it. `remember` names the answer in `memory`. */
+export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabled = true, remember?: string): Polled<T> {
+  const [data, setData] = useState<T | undefined>(() => (remember ? (memory.get(remember) as T | undefined) : undefined));
   const [error, setError] = useState<unknown>();
-  const [loading, setLoading] = useState(enabled);
+  const [loading, setLoading] = useState(enabled && data === undefined);
   const fnRef = useRef(fn);
   fnRef.current = fn;
+  const nameRef = useRef(remember);
+  nameRef.current = remember;
   const alive = useRef(true);
   // Requests belong to one run of the effect (one `key`): a late answer from a previous key is dropped, and a tick is
   // skipped while this run's previous request is still open, so a slow API never piles requests up.
   const gen = useRef(0);
   const inFlight = useRef(false);
+  // Nothing loaded yet for this key: a failed first request is tried again soon instead of after a whole interval.
+  const loaded = useRef(false);
 
   const run = useCallback(async (g: number) => {
     inFlight.current = true;
     try {
       const v = await fnRef.current();
       if (alive.current && g === gen.current) {
+        loaded.current = true;
+        if (nameRef.current) memory.set(nameRef.current, v);
         setData(v);
         setError(undefined);
       }
@@ -47,18 +69,26 @@ export function usePoll<T>(fn: () => Promise<T>, ms: number, key: unknown, enabl
     alive.current = true;
     const g = ++gen.current;
     inFlight.current = false;
+    loaded.current = false;
     if (!enabled) {
       setLoading(false);
       return () => void (alive.current = false);
     }
-    setLoading(true);
+    const known = nameRef.current ? (memory.get(nameRef.current) as T | undefined) : undefined;
+    if (known !== undefined) setData(known);
+    setLoading(known === undefined);
     void run(g);
     const t = setInterval(() => {
       if (document.visibilityState !== "hidden" && !inFlight.current) void run(g);
     }, ms);
+    const first = setInterval(() => {
+      if (loaded.current || ms <= FIRST_RETRY_MS) clearInterval(first);
+      else if (document.visibilityState !== "hidden" && !inFlight.current) void run(g);
+    }, FIRST_RETRY_MS);
     return () => {
       alive.current = false;
       clearInterval(t);
+      clearInterval(first);
     };
   }, [ms, key, enabled, run]);
 

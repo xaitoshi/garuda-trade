@@ -11,7 +11,7 @@ import {
   type ChallengeStatus,
 } from "@garuda/risk-engine";
 import { SimAccount, type BalanceAdjustment, type Fill, type FundingPayment, type Order } from "@garuda/sim-engine";
-import { defaultListing, defaultScaling, type Challenge, type ChallengeStore, type ChallengeSummary, type ReviveRequestRecord, type SummaryFilter } from "./store.js";
+import { defaultListing, defaultScaling, type Challenge, type ChallengeStore, type ChallengeSummary, type ReviveRequestRecord, type SummaryFilter, type TradeRollup, type TradeRollupQuery } from "./store.js";
 
 type Row = Record<string, any>;
 const num = (v: unknown): number => Number(v);
@@ -24,6 +24,8 @@ interface PersistedState {
   risk: RiskMonitorState;
   marks: Record<string, number>;
   fundingAccruedTo: Record<string, number>;
+  /** Open hourly funding entries, not yet in funding_payments (SimAccount.pendingFunding). */
+  pendingFunding?: FundingPayment[];
   fundingRates: Record<string, number>;
   seq: number;
   dataSource?: Challenge["dataSource"];
@@ -42,9 +44,28 @@ interface Cursor {
   combat: number;
   orders: Map<string, string>;
   row: string;
+  /** The row without the fields that move on every market tick (see `durableKey`). */
+  durable: string;
+  /** ms epoch of the last write. */
+  at: number;
 }
 
-const orderPrint = (o: Order) => `${o.status}|${o.remaining}|${o.updatedAt}|${o.rejectReason ?? ""}`;
+/**
+ * Recommended `volatileSaveMs` for the live server: how long a challenge row may lag when only per-tick fields changed (marks, funding clock and open hourly funding,
+ * last equity/balance/ts of the risk monitor, and the balance they move). Anything else, and every ledger row, is
+ * written at once. A restart inside this window restores a slightly older but consistent snapshot: the funding clock,
+ * the open funding entry and the balance were all saved together.
+ */
+export const VOLATILE_SAVE_MS = 5_000;
+
+function durableKey(row: Record<string, unknown>, state: PersistedState): string {
+  const { marks: _m, fundingAccruedTo: _f, pendingFunding: _p, fundingRates: _r, dataSource: _d, risk, ...rest } = state;
+  const { lastBalance: _lb, lastEquity: _le, lastTs: _lt, ...riskRest } = risk;
+  return JSON.stringify({ ...row, balance: undefined, state: undefined, s: { ...rest, risk: riskRest } });
+}
+
+// Bracket prices are part of the cursor so a drag onto a resting order is written even when size and status do not change.
+const orderPrint = (o: Order) => `${o.status}|${o.size}|${o.remaining}|${o.updatedAt}|${o.rejectReason ?? ""}|${o.takeProfit ?? ""}|${o.stopLoss ?? ""}`;
 
 /** Postgres (or pg-mem) challenge store: relational ledger, append-only fills/funding/risk events/combat log. */
 export class PgChallengeStore implements ChallengeStore {
@@ -52,7 +73,11 @@ export class PgChallengeStore implements ChallengeStore {
   private loading = new Map<string, Promise<Challenge | undefined>>();
   private cursors = new WeakMap<Challenge, Cursor>();
 
-  constructor(private readonly db: Db) {}
+  /** `volatileSaveMs`: see VOLATILE_SAVE_MS. 0 (default) writes every change at once. */
+  constructor(
+    private readonly db: Db,
+    private readonly opts: { volatileSaveMs?: number; now?: () => number } = {},
+  ) {}
 
   // ------------------------------------------------------------------ reads
 
@@ -109,6 +134,33 @@ export class PgChallengeStore implements ChallengeStore {
     }));
   }
 
+  async tradeRollup(q: TradeRollupQuery): Promise<TradeRollup> {
+    const [markets, orders, daily] = await Promise.all([
+      this.db.query<Row>(
+        `SELECT c.tier AS tier, c.stage AS stage, f.symbol AS symbol, COUNT(*) AS fills, COALESCE(SUM(f.notional), 0) AS notional,
+                SUM(CASE WHEN f.position_after - (CASE WHEN f.side = 'buy' THEN f.size ELSE -f.size END) < 0.000000001 AND f.position_after - (CASE WHEN f.side = 'buy' THEN f.size ELSE -f.size END) > -0.000000001 THEN 1 ELSE 0 END) AS opened
+         FROM fills f JOIN challenges c ON c.id = f.challenge_id
+         GROUP BY c.tier, c.stage, f.symbol`,
+      ),
+      this.db.query<Row>(
+        `SELECT c.tier AS tier, c.stage AS stage, COUNT(*) AS filled
+         FROM orders o JOIN challenges c ON c.id = o.challenge_id
+         WHERE o.status = 'filled' GROUP BY c.tier, c.stage`,
+      ),
+      this.db.query<Row>(
+        `SELECT c.tier AS tier, c.stage AS stage, ((f.ts + $2) / 86400000) AS day, COUNT(*) AS fills, COALESCE(SUM(f.notional), 0) AS notional
+         FROM fills f JOIN challenges c ON c.id = f.challenge_id
+         WHERE f.ts >= $1 GROUP BY c.tier, c.stage, ((f.ts + $2) / 86400000)`,
+        [q.sinceMs, q.tzOffsetMs],
+      ),
+    ]);
+    return {
+      markets: markets.rows.map((r) => ({ tier: r.tier as TierId, stage: r.stage as Stage, symbol: String(r.symbol), fills: num(r.fills), notional: num(r.notional), positionsOpened: num(r.opened) })),
+      orders: orders.rows.map((r) => ({ tier: r.tier as TierId, stage: r.stage as Stage, filled: num(r.filled) })),
+      daily: daily.rows.map((r) => ({ tier: r.tier as TierId, stage: r.stage as Stage, day: Math.floor(num(r.day)), fills: num(r.fills), notional: num(r.notional) })),
+    };
+  }
+
   async findReviveRequest(key: string): Promise<ReviveRequestRecord | undefined> {
     const r = (await this.db.query<Row>("SELECT * FROM revive_requests WHERE idempotency_key = $1", [key])).rows[0];
     return r
@@ -127,11 +179,12 @@ export class PgChallengeStore implements ChallengeStore {
 
   async save(c: Challenge): Promise<void> {
     const cur = this.cursors.get(c);
-    const prev: Cursor = cur ?? { fills: 0, funding: 0, adjustments: 0, risk: 0, combat: 0, orders: new Map(), row: "" };
+    const prev: Cursor = cur ?? { fills: 0, funding: 0, adjustments: 0, risk: 0, combat: 0, orders: new Map(), row: "", durable: "", at: 0 };
     const state: PersistedState = {
       risk: structuredClone(c.risk.state) as RiskMonitorState,
       marks: Object.fromEntries(c.account.marks),
       fundingAccruedTo: Object.fromEntries(c.account.fundingAccruedTo),
+      ...(c.account.pendingFunding.size ? { pendingFunding: [...c.account.pendingFunding.values()] } : {}),
       fundingRates: Object.fromEntries(c.fundingRates),
       seq: c.account.seq,
       dataSource: c.dataSource,
@@ -172,9 +225,13 @@ export class PgChallengeStore implements ChallengeStore {
     const risk = c.riskEvents.slice(prev.risk);
     const combat = c.combatLog.slice(prev.combat);
     const orders = [...c.account.orders.values()].filter((o) => prev.orders.get(o.id) !== orderPrint(o));
-    if (cur && rowKey === prev.row && !fills.length && !funding.length && !adjustments.length && !risk.length && !combat.length && !orders.length) return;
+    const ledgerQuiet = !fills.length && !funding.length && !adjustments.length && !risk.length && !combat.length && !orders.length;
+    if (cur && rowKey === prev.row && ledgerQuiet) return;
+    const durable = durableKey(row, state);
+    const now = (this.opts.now ?? Date.now)();
+    // Only per-tick fields moved: write them at most every volatileSaveMs instead of on every market update.
+    if (cur && ledgerQuiet && durable === prev.durable && now - prev.at < (this.opts.volatileSaveMs ?? 0)) return;
 
-    const now = Date.now();
     await this.db.tx(async (q) => {
       await upsertChallenge(q, row, now);
       for (const o of orders) await upsertOrder(q, c.id, o);
@@ -197,6 +254,8 @@ export class PgChallengeStore implements ChallengeStore {
       combat: c.combatLog.length,
       orders: new Map([...prev.orders, ...orders.map((o) => [o.id, orderPrint(o)] as const)]),
       row: rowKey,
+      durable,
+      at: now,
     };
     this.cursors.set(c, next);
     this.cache.set(c.id, c);
@@ -238,6 +297,7 @@ export class PgChallengeStore implements ChallengeStore {
       orders: ledger.orders,
       fills: ledger.fills,
       fundingPayments: ledger.funding,
+      pendingFunding: state.pendingFunding,
       adjustments: ledger.adjustments,
       marks: state.marks,
       fundingAccruedTo: state.fundingAccruedTo,
@@ -284,6 +344,8 @@ export class PgChallengeStore implements ChallengeStore {
       orders: new Map(ledger.orders.map((o) => [o.id, orderPrint(o)])),
       // Force the first save after a load to rewrite the row only if something changed.
       row: "",
+      durable: "",
+      at: 0,
     });
     return c;
   }
@@ -298,10 +360,11 @@ export class PgChallengeStore implements ChallengeStore {
    * challenge row. `ok` when they agree to within `tolerance` USD (floating-point summation order only).
    */
   async verifyLedger(id: string, tolerance = 1e-6): Promise<{ ok: boolean; storedBalance: number; replayedBalance: number; diff: number; fills: number } | undefined> {
-    const row = (await this.db.query<Row>("SELECT starting_balance, balance FROM challenges WHERE id = $1", [id])).rows[0];
+    const row = (await this.db.query<Row>("SELECT starting_balance, balance, state FROM challenges WHERE id = $1", [id])).rows[0];
     if (!row) return undefined;
     const ledger = await this.readLedger(this.db, id);
-    const acct = SimAccount.restore({ id, startingBalance: openingSize(num(row.starting_balance), ledger.adjustments), orders: ledger.orders, fills: ledger.fills, fundingPayments: ledger.funding, adjustments: ledger.adjustments });
+    const pendingFunding = json<PersistedState>(row.state).pendingFunding;
+    const acct = SimAccount.restore({ id, startingBalance: openingSize(num(row.starting_balance), ledger.adjustments), orders: ledger.orders, fills: ledger.fills, fundingPayments: ledger.funding, pendingFunding, adjustments: ledger.adjustments });
     const diff = Math.abs(acct.balance - num(row.balance));
     return { ok: diff <= tolerance, storedBalance: num(row.balance), replayedBalance: acct.balance, diff, fills: ledger.fills.length };
   }
@@ -329,7 +392,7 @@ async function upsertOrder(q: Queryable, challengeId: string, o: Order) {
   await q.query(
     `INSERT INTO orders (challenge_id, id, symbol, side, type, size, remaining, limit_price, reduce_only, post_only, status, reject_reason, created_at, updated_at, take_profit, trigger_price, stop_loss)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
-     ON CONFLICT (challenge_id, id) DO UPDATE SET remaining = EXCLUDED.remaining, status = EXCLUDED.status, reject_reason = EXCLUDED.reject_reason, updated_at = EXCLUDED.updated_at`,
+     ON CONFLICT (challenge_id, id) DO UPDATE SET size = EXCLUDED.size, remaining = EXCLUDED.remaining, status = EXCLUDED.status, reject_reason = EXCLUDED.reject_reason, updated_at = EXCLUDED.updated_at, take_profit = EXCLUDED.take_profit, stop_loss = EXCLUDED.stop_loss`,
     [challengeId, o.id, o.symbol, o.side, o.type, o.size, o.remaining, o.limitPrice ?? null, o.reduceOnly, o.postOnly, o.status, o.rejectReason ?? null, o.createdAt, o.updatedAt, o.takeProfit ?? null, o.triggerPrice ?? null, o.stopLoss ?? null],
   );
 }
@@ -350,10 +413,21 @@ async function insertFunding(q: Queryable, challengeId: string, seq: number, p: 
 }
 
 async function insertAdjustment(q: Queryable, challengeId: string, seq: number, a: BalanceAdjustment) {
-  await q.query("INSERT INTO balance_adjustments (challenge_id, seq, id, kind, amount, ref, ts) VALUES ($1, $2, $3, $4, $5, $6, $7)", [challengeId, seq, a.id, a.kind, a.amount, a.ref, a.ts]);
+  await q.query(
+    "INSERT INTO balance_adjustments (challenge_id, seq, id, kind, amount, ref, ts, reason, day) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+    [challengeId, seq, a.id, a.kind, a.amount, a.ref, a.ts, a.reason ?? null, a.day ?? null],
+  );
 }
 
-const rowToAdjustment = (r: Row): BalanceAdjustment => ({ id: String(r.id), kind: r.kind, amount: num(r.amount), ref: String(r.ref), ts: num(r.ts) });
+const rowToAdjustment = (r: Row): BalanceAdjustment => ({
+  id: String(r.id),
+  kind: r.kind,
+  amount: num(r.amount),
+  ref: String(r.ref),
+  ts: num(r.ts),
+  ...(r.reason != null && String(r.reason) !== "" ? { reason: String(r.reason) } : {}),
+  ...(r.day != null && String(r.day) !== "" ? { day: String(r.day) } : {}),
+});
 
 const rowToOrder = (r: Row): Order => ({
   id: String(r.id),

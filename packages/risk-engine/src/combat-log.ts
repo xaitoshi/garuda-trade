@@ -1,6 +1,6 @@
 import type { RiskEvent } from "./monitor.js";
 
-export type CombatKind = "strike" | "scorch" | "advance" | "warning" | "breach" | "pass" | "dawn" | "tribute";
+export type CombatKind = "strike" | "scorch" | "advance" | "warning" | "breach" | "pass" | "dawn" | "tribute" | "lock";
 
 export interface CombatLogEntry {
   ts: number;
@@ -144,6 +144,12 @@ export function riskEventToCombat(ctx: CombatContext, ev: RiskEvent): CombatLogE
         kind: "breach",
         text: `${ctx.knight} falls, Wounded! ${RULE_NAME[ev.rule]} limit breached at equity ${usd(ev.equity)} (limit ${usd(ev.floor)}). Revive to ride again`,
       };
+    case "daily_lock":
+      return {
+        ts: ev.ts,
+        kind: "lock",
+        text: `${ctx.knight} is locked for the day: Daily Loss hit at equity ${usd(ev.equity)} (floor ${usd(ev.floor)}). Positions flattened. Trading resumes at 00:00 UTC`,
+      };
     case "pass":
       return {
         ts: ev.ts,
@@ -154,7 +160,9 @@ export function riskEventToCombat(ctx: CombatContext, ev: RiskEvent): CombatLogE
       return {
         ts: ev.ts,
         kind: "dawn",
-        text: `A new day dawns for ${ctx.knight}: HP restored, daily limit ${usd(ev.dailyLossLimit)} (floor ${usd(ev.dailyFloor)})`,
+        text: ev.wasDailyLocked
+          ? `A new day dawns for ${ctx.knight}: daily lock lifted, HP restored, daily limit ${usd(ev.dailyLossLimit)} (floor ${usd(ev.dailyFloor)})`
+          : `A new day dawns for ${ctx.knight}: HP restored, daily limit ${usd(ev.dailyLossLimit)} (floor ${usd(ev.dailyFloor)})`,
       };
   }
 }

@@ -42,6 +42,50 @@ describe("stop-market orders", () => {
     expect(acct.positionSize("SOL")).toBeCloseTo(0, 8);
   });
 
+  it("adding to a long grows the single full-position stop, and that stop then closes the whole position", () => {
+    const { acct, eng } = mk();
+    eng.submit(acct, { symbol: "SOL", side: "buy", size: 16.31, type: "market" }, bookAt(100), T0);
+    const sl = eng.submit(acct, { symbol: "SOL", side: "sell", size: 16.31, type: "stop", triggerPrice: 97, reduceOnly: true }, bookAt(100, T0 + 1), T0 + 1);
+    eng.submit(acct, { symbol: "SOL", side: "buy", size: 16.35, type: "market" }, bookAt(100, T0 + 2), T0 + 2);
+    expect(acct.positionSize("SOL")).toBeCloseTo(32.66, 8);
+    expect(acct.orders.get(sl.order.id)).toMatchObject({ size: 32.66, remaining: 32.66, status: "open" });
+    eng.onBook(acct, bookAt(96.9, T0 + 3), T0 + 3);
+    expect(acct.positionSize("SOL")).toBeCloseTo(0, 8);
+  });
+
+  it("adding to a short grows the single full-position stop", () => {
+    const { acct, eng } = mk();
+    eng.submit(acct, { symbol: "SOL", side: "sell", size: 8, type: "market" }, bookAt(100), T0);
+    const sl = eng.submit(acct, { symbol: "SOL", side: "buy", size: 8, type: "stop", triggerPrice: 103, reduceOnly: true }, bookAt(100, T0 + 1), T0 + 1);
+    eng.submit(acct, { symbol: "SOL", side: "sell", size: 4, type: "market" }, bookAt(100, T0 + 2), T0 + 2);
+    expect(acct.positionSize("SOL")).toBeCloseTo(-12, 8);
+    expect(acct.orders.get(sl.order.id)).toMatchObject({ size: 12, remaining: 12 });
+    eng.onBook(acct, bookAt(103.2, T0 + 3), T0 + 3);
+    expect(acct.positionSize("SOL")).toBeCloseTo(0, 8);
+  });
+
+  it("does not resize a partial stop or staggered stops, and leaves a stop alone when the add carries its own stop", () => {
+    const partial = mk();
+    partial.eng.submit(partial.acct, { symbol: "SOL", side: "buy", size: 10, type: "market" }, bookAt(100), T0);
+    const half = partial.eng.submit(partial.acct, { symbol: "SOL", side: "sell", size: 4, type: "stop", triggerPrice: 97, reduceOnly: true }, bookAt(100, T0 + 1), T0 + 1);
+    partial.eng.submit(partial.acct, { symbol: "SOL", side: "buy", size: 5, type: "market" }, bookAt(100, T0 + 2), T0 + 2);
+    expect(partial.acct.orders.get(half.order.id)).toMatchObject({ size: 4, remaining: 4 });
+
+    const staggered = mk();
+    staggered.eng.submit(staggered.acct, { symbol: "SOL", side: "buy", size: 10, type: "market" }, bookAt(100), T0);
+    const a = staggered.eng.submit(staggered.acct, { symbol: "SOL", side: "sell", size: 6, type: "stop", triggerPrice: 97, reduceOnly: true }, bookAt(100, T0 + 1), T0 + 1);
+    const b = staggered.eng.submit(staggered.acct, { symbol: "SOL", side: "sell", size: 4, type: "stop", triggerPrice: 96, reduceOnly: true }, bookAt(100, T0 + 1), T0 + 1);
+    staggered.eng.submit(staggered.acct, { symbol: "SOL", side: "buy", size: 5, type: "market" }, bookAt(100, T0 + 2), T0 + 2);
+    expect(staggered.acct.orders.get(a.order.id)!.remaining).toBeCloseTo(6, 8);
+    expect(staggered.acct.orders.get(b.order.id)!.remaining).toBeCloseTo(4, 8);
+
+    const own = mk();
+    own.eng.submit(own.acct, { symbol: "SOL", side: "buy", size: 10, type: "market" }, bookAt(100), T0);
+    const full = own.eng.submit(own.acct, { symbol: "SOL", side: "sell", size: 10, type: "stop", triggerPrice: 97, reduceOnly: true }, bookAt(100, T0 + 1), T0 + 1);
+    own.eng.submit(own.acct, { symbol: "SOL", side: "buy", size: 5, type: "market", stopLoss: 95 }, bookAt(100, T0 + 2), T0 + 2);
+    expect(own.acct.orders.get(full.order.id)).toMatchObject({ size: 10, remaining: 10 });
+  });
+
   it("TP and SL act as a pair: when one closes the position the other is cancelled", () => {
     const { acct, eng } = mk();
     eng.submit(acct, { symbol: "SOL", side: "buy", size: 10, type: "market" }, bookAt(100), T0);

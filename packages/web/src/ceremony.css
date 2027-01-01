@@ -30,3 +30,15 @@
 .admin-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:16px 0}
 @media(max-width:800px){.admin-stats{grid-template-columns:1fr 1fr}}
 .admin-stats b{display:block;font-size:22px}
+.admin-accounts tr.row-link{cursor:pointer}
+.admin-accounts tr.row-link:hover,.admin-accounts tr.row-link:focus-visible{background:#ffffff0a;outline:none}
+.admin-accounts th,.admin-accounts td{white-space:nowrap}
+.admin-accounts .sort-btn{all:unset;cursor:pointer}
+.admin-accounts .sort-btn:hover{text-decoration:underline}
+.admin-wallets td.aff-cell{white-space:normal;min-width:220px}
+.admin-wallets .wallet-full,.wallet-full{font-size:12px;word-break:break-all;white-space:normal}
+.aff-ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.aff-form{display:grid;gap:6px;font-size:12px}
+.aff-form label{display:grid;gap:4px}
+.aff-form input{width:130px;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:#18191b;color:var(--bone)}
+.aff-btns{display:flex;gap:6px}

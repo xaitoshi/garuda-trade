@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TIERS, type TierId } from "@garuda/risk-engine";
+import { PAID_TIER_ORDER, TIERS, type TierId } from "@garuda/risk-engine";
 import type { HomeView, PayoutCard, ProgressCard, PublicTrade, TraderSnapshot, WeekRow } from "./cards.js";
 import { displayFontFace } from "./display-font.js";
 import { FARCASTER_OWNER } from "./manifest.js";
@@ -231,7 +231,7 @@ export function progressHtml(origin: string, id: string, card: ProgressCard | un
 <div class="row"><span>Closed profit</span><b>${esc(usd(e.closedProfit))} / ${esc(usd(e.targetProfit).replace("+", ""))}</b></div>
 <div class="row"><span>Flat</span><b>${e.flat ? "Yes" : "No"}</b></div>
 <div class="row"><span>Trading days</span><b>${e.tradingDays} / ${e.minTradingDays}</b></div>
-<div class="row"><span>Best day</span><b>${e.bestDayShare === null ? "—" : esc(pct(e.bestDayShare))}</b></div>
+${e.bestDayMaxShare >= 1 ? "" : `<div class="row"><span>Best day</span><b>${e.bestDayShare === null ? "—" : esc(pct(e.bestDayShare))}</b></div>`}
 <div class="row"><span>Eligible</span><b>${e.eligible ? "Yes" : "Not yet"}</b></div>
 </div>`;
   } else if (card?.funded) {
@@ -263,7 +263,7 @@ export function leaderboardHtml(origin: string, from: number, rows: WeekRow[]): 
   });
 }
 
-const PAID: TierId[] = ["squire", "knight", "paladin", "ascended"];
+const PAID: TierId[] = [...PAID_TIER_ORDER];
 
 export function startHtml(origin: string): string {
   const tiers = PAID.map((id) => {

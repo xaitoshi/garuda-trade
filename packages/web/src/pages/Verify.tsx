@@ -1,7 +1,8 @@
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { ListLoading } from "../components/Skeleton";
+import { TreasuryMultisig } from "../components/TreasuryMultisig";
 import { API_URL } from "../lib/config";
-import { api } from "../lib/api";
+import { api, errorText } from "../lib/api";
+import { usePoll } from "../lib/hooks";
 
 type VerifyDoc = {
   entity?: { name?: string; site?: string; venue?: string };
@@ -18,43 +19,18 @@ type VerifyDoc = {
 };
 
 export function Verify() {
-  const [doc, setDoc] = useState<VerifyDoc | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  useEffect(() => {
-    api.transparency().then((d) => setDoc(d as VerifyDoc)).catch((e) => setErr(e instanceof Error ? e.message : "Could not load"));
-  }, []);
+  const poll = usePoll<VerifyDoc>(async () => (await api.transparency()) as VerifyDoc, 60_000, "verify", true, "verify");
+  const doc = poll.data ?? null;
+  const err = doc === null && poll.error ? errorText(poll.error) : null;
   return (
     <main className="pg-verify" data-testid="verify">
-      <div className="eyebrow">Verify</div>
-      <h1 className="pt">The rules, the ledger, the reserve.</h1>
-      <p className="mute">This page reads the same constants the engine uses. Empty means there is nothing yet.</p>
+      <h1 className="pt">All payouts</h1>
+      <p className="mute">Every payout we have made, with its transaction, and the exact rules the trading engine uses.</p>
       {err && <p className="dn">{err}</p>}
-      {!doc && !err && <p className="mute">Loading…</p>}
+      {!doc && !err && <ListLoading n={4} />}
+      <TreasuryMultisig />
       {doc && (
         <div className="verify-grid">
-          <section className="panel" style={{ padding: 18 }}>
-            <h2>{doc.entity?.name}</h2>
-            <p className="mute">{doc.entity?.venue}. Version {doc.version}.</p>
-            <p><a href={doc.source} target="_blank" rel="noreferrer">Rule source</a></p>
-            <ul>
-              <li>Profit target {pct(doc.rules?.common?.profitTargetPct)}</li>
-              <li>Daily loss {pct(doc.rules?.common?.dailyLossPct)}</li>
-              <li>Max drawdown {pct(doc.rules?.common?.maxDrawdownPct)}</li>
-              <li>Split {pct(doc.rules?.common?.profitSplit)}</li>
-              <li>Funded live markets {(doc.rules?.fundedLiveMarkets ?? []).join(", ") || "none"}</li>
-            </ul>
-            <p>{doc.payoutEconomics?.statement}</p>
-            <p className="mute">Evaluations are {doc.execution?.evaluations}. Funded execution is {doc.execution?.funded} ({doc.execution?.fundedLiveRouting}).</p>
-            {doc.execution?.subaccounts && <p data-testid="verify-subaccounts">{doc.execution.subaccounts}</p>}
-            {doc.apiTrading && <p data-testid="verify-api">{doc.apiTrading}</p>}
-            <h3>Changelog</h3>
-            {(doc.changelog ?? []).map((c) => (
-              <div key={c.version + c.date}>
-                <b>{c.date} · {c.version}</b>
-                <ul>{c.changes.map((line) => <li key={line}>{line}</li>)}</ul>
-              </div>
-            ))}
-          </section>
           <section className="panel" style={{ padding: 18 }}>
             <h2>Reserve</h2>
             {!doc.reserve?.address && <p className="empty-note" data-testid="reserve-empty">No reserve address is published.</p>}
@@ -67,7 +43,7 @@ export function Verify() {
             )}
             <h2>Payouts</h2>
             <p>{doc.payoutStats?.count ?? 0} paid · ${doc.payoutStats?.totalUsd ?? 0}</p>
-            <p><a href={`${API_URL}/verify/payouts.csv`}>Download CSV</a> · <Link to="/stats">Stats</Link></p>
+            <p><a href={`${API_URL}/verify/payouts.csv`}>Download CSV</a></p>
             {(doc.payouts ?? []).length === 0 && <p className="empty-note">No payouts yet.</p>}
             {(doc.payouts ?? []).length > 0 && (
               <table className="verify-table">
@@ -84,6 +60,28 @@ export function Verify() {
                 </tbody>
               </table>
             )}
+          </section>
+          <section className="panel" style={{ padding: 18 }}>
+            <h2>{doc.entity?.name}</h2>
+            <p className="mute">{doc.entity?.venue}. Version {doc.version}.</p>
+            <ul>
+              <li>Profit target {pct(doc.rules?.common?.profitTargetPct)}</li>
+              <li>Daily loss {pct(doc.rules?.common?.dailyLossPct)} — soft daily lock: flatten and pause until 00:00 UTC. The account stays alive.</li>
+              <li>Max drawdown {pct(doc.rules?.common?.maxDrawdownPct)} static — hard breach. The account is wounded.</li>
+              <li>Split {pct(doc.rules?.common?.profitSplit)}</li>
+              <li>Funded live markets {(doc.rules?.fundedLiveMarkets ?? []).join(", ") || "none"}</li>
+            </ul>
+            <p>{doc.payoutEconomics?.statement}</p>
+            <p className="mute">Evaluations are {doc.execution?.evaluations}. Funded execution is {doc.execution?.funded} ({doc.execution?.fundedLiveRouting}).</p>
+            {doc.execution?.subaccounts && <p data-testid="verify-subaccounts">{doc.execution.subaccounts}</p>}
+            {doc.apiTrading && <p data-testid="verify-api">{doc.apiTrading}</p>}
+            <h3>Changelog</h3>
+            {(doc.changelog ?? []).map((c) => (
+              <div key={c.version + c.date}>
+                <b>{c.date} · {c.version}</b>
+                <ul>{c.changes.map((line) => <li key={line}>{line}</li>)}</ul>
+              </div>
+            ))}
           </section>
         </div>
       )}

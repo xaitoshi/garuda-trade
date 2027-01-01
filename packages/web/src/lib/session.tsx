@@ -1,12 +1,14 @@
+import { journeyStep } from "./journey";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey, type Connection, type Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
 import { api, ApiError, errorText, setApiToken, setUnauthorizedHandler } from "./api";
 import type { Health, Rules } from "./types";
-import { usePoll } from "./hooks";
-import { usePrivyState } from "./privyState";
+import { forgetPolls, usePoll } from "./hooks";
+import { usePrivyState, type PrivyLoginMethod } from "./privyState";
 import { storedRef } from "./ref";
+import { RESTORE_LIMIT_MS, isRestoring } from "./restoring";
 
 const KEY = "garuda.session";
 
@@ -15,6 +17,29 @@ export interface PaySigner {
   publicKey: PublicKey | null;
   /** Sign and send. Returns the transaction signature (base58). Absent when the wallet cannot send. */
   send?: (tx: Transaction, connection: Connection, cluster: string) => Promise<string>;
+  /** True for a Privy embedded wallet (email login). Browser wallets stay unset. */
+  embedded?: boolean;
+  /** Privy gas sponsorship send. Absent on browser wallets. */
+  sendSponsored?: (tx: Transaction, connection: Connection, cluster: string) => Promise<string>;
+  /**
+   * Sign only, never send (wallet signTransaction). The free-claim knight mint uses this: the server adds its signatures after
+   * the wallet's and sends it (docs/prd/claim-user-signs-first.md). Absent when the wallet cannot sign transactions.
+   */
+  sign?: (tx: Transaction, cluster: string) => Promise<Transaction>;
+}
+
+/** The browser wallet (wallet-adapter, which also carries the Farcaster provider) as a PaySigner. sign uses signTransaction, never signAndSend. */
+export function adapterPaySigner(w: {
+  publicKey: PublicKey | null;
+  sendTransaction?: (tx: Transaction, c: Connection) => Promise<string>;
+  signTransaction?: <T extends Transaction>(tx: T) => Promise<T>;
+}): PaySigner {
+  const { publicKey, sendTransaction, signTransaction } = w;
+  return {
+    publicKey,
+    send: sendTransaction ? (tx, c) => sendTransaction(tx, c) : undefined,
+    sign: signTransaction ? (tx) => signTransaction(tx) : undefined,
+  };
 }
 
 export interface SessionValue {
@@ -25,6 +50,8 @@ export interface SessionValue {
   /** A browser wallet (Phantom, Solflare...) is connected, so the signature fallback can run. */
   browserWallet: boolean;
   signedIn: boolean;
+  /** Not known yet whether this visitor is signed in. Show a placeholder, never "Sign in" or an empty list. */
+  restoring: boolean;
   signingIn: boolean;
   error: string | null;
   /** How this session was opened: Privy (email or wallet) or a plain wallet signature. */
@@ -36,8 +63,12 @@ export interface SessionValue {
   signOut: () => Promise<void>;
   /** Privy is configured (VITE_PRIVY_APP_ID): email or wallet sign-in is offered. */
   privyEnabled: boolean;
-  /** Opens the Privy sign-in modal. No-op when Privy is not configured. */
-  privyLogin: () => void;
+  /** The sign-in dialog: wallet, Google, Discord or email. */
+  signInOpen: boolean;
+  openSignIn: () => void;
+  closeSignIn: () => void;
+  /** Continue from the dialog with Privy. */
+  signInWith: (method: PrivyLoginMethod) => Promise<void>;
   paySigner: PaySigner;
   health: Health | undefined;
   /** True when the API is unreachable. */
@@ -77,7 +108,7 @@ const WALLET_RETRIES = 6;
  * Either way the API client sends the resulting bearer token.
  */
 export function SessionProvider({ children }: { children: ReactNode }) {
-  const { publicKey, signMessage, connected: adapterConnected, disconnect, wallet: adapterWallet, sendTransaction: adapterSend } = useWallet();
+  const { publicKey, signMessage, connecting, connected: adapterConnected, disconnect, wallet: adapterWallet, sendTransaction: adapterSend, signTransaction: adapterSign } = useWallet();
   const privy = usePrivyState();
   const [stored, setStored] = useState<Stored | null>(() => {
     const s = readStored();
@@ -85,6 +116,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return s;
   });
   const [signingIn, setSigningIn] = useState(false);
+  const [signInOpen, setSignInOpen] = useState(false);
+  const openSignIn = useCallback(() => { journeyStep("signin_open"); setSignInOpen(true); }, []);
+  const closeSignIn = useCallback(() => setSignInOpen(false), []);
   const [error, setError] = useState<string | null>(null);
   const attempted = useRef<string | null>(null);
   const privyAttempt = useRef<string | null>(null);
@@ -93,6 +127,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const rules = usePoll(() => api.rules(), 600_000, "rules");
 
   const apply = useCallback((s: Stored | null) => {
+    forgetPolls(); // another wallet must not see this one's accounts
     setApiToken(s?.token);
     setStored(s);
     try {
@@ -232,33 +267,58 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     if (viaPrivy && address) {
       return {
         publicKey: publicKeyOf(address),
+        embedded: Boolean(privy.wallets.find((w) => w.address === address)?.embedded),
         send: (tx, _c, cluster) => privy.sendTransaction(address, tx, cluster),
+        sendSponsored: (tx, _c, cluster) => privy.sendSponsoredTransaction(address, tx, cluster),
+        sign: (tx, cluster) => privy.signTransaction(address, tx, cluster),
       };
     }
-    return { publicKey, send: adapterSend ? (tx, c) => adapterSend(tx, c) : undefined };
-  }, [viaPrivy, address, publicKey, adapterSend, privy]);
+    return adapterPaySigner({ publicKey, sendTransaction: adapterSend, signTransaction: adapterSign });
+  }, [viaPrivy, address, publicKey, adapterSend, adapterSign, privy]);
+
+  const signedIn = Boolean(stored && address && stored.wallet === address) || (open && Boolean(anyAddress));
+  const waiting = isRestoring({
+    signedIn,
+    error: Boolean(error ?? privy.walletError),
+    stored: Boolean(stored),
+    connecting,
+    healthSettled: Boolean(health.data) || Boolean(health.error),
+    privyExpected: Boolean(health.data?.privyAppId?.trim()),
+    privy,
+  });
+  const [gaveUp, setGaveUp] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const t = setTimeout(() => setGaveUp(true), RESTORE_LIMIT_MS);
+    return () => { clearTimeout(t); setGaveUp(false); };
+  }, [waiting]);
+  const restoring = waiting && !gaveUp;
 
   const value = useMemo<SessionValue>(
     () => ({
       wallet: stored?.wallet ?? anyAddress,
       connected: Boolean(anyAddress),
       browserWallet: adapterConnected,
-      signedIn: Boolean(stored && address && stored.wallet === address) || (open && Boolean(anyAddress)),
-      signingIn,
-      error,
+      signedIn,
+      restoring,
+      signingIn: signingIn || Boolean(privy.creatingWallet),
+      error: error ?? privy.walletError ?? null,
       via: stored ? (viaPrivy ? "privy" : "wallet") : null,
       walletLabel: viaPrivy ? (privy.wallets.find((w) => w.address === address)?.embedded ? `Embedded wallet${privy.email ? ` · ${privy.email}` : ""}` : "Wallet via Privy") : adapterWallet?.adapter.name ?? null,
       signIn,
       signOut,
       privyEnabled: privy.enabled,
-      privyLogin: privy.login,
+      signInOpen,
+      openSignIn,
+      closeSignIn,
+      signInWith: async (method) => { journeyStep("signin_window", method); await privy.loginWith(method); closeSignIn(); },
       paySigner,
       health: health.data,
       // A health check that only timed out means a slow API, not a missing one: keep the app up while polling retries.
       offline: Boolean(health.error) && !(health.error instanceof ApiError && health.error.code === "timeout") && !health.data,
       rules: rules.data,
     }),
-    [stored, anyAddress, adapterConnected, address, viaPrivy, signingIn, error, signIn, signOut, health.data, health.error, rules.data, open, privy, adapterWallet, paySigner],
+    [stored, signedIn, restoring, signInOpen, openSignIn, closeSignIn, anyAddress, adapterConnected, address, viaPrivy, signingIn, error, signIn, signOut, health.data, health.error, rules.data, open, privy, adapterWallet, paySigner],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

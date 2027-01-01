@@ -1,0 +1,15 @@
+{
+  "name": "@garuda/tgbot",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Garuda admin Telegram bot: alerts, daily digest, commands and a Telegram Mini App dashboard",
+  "main": "./src/bot.js",
+  "scripts": {
+    "start": "node src/bot.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "pg": "^8.13.0"
+  }
+}

@@ -1,4 +1,4 @@
-import { artLevel, ceremonyCopy, money, tierName, type Ceremony } from "./ceremony";
+import { ceremonyArtSrc, ceremonyCopy, money, tierName, type Ceremony } from "./ceremony";
 
 const W = 1200;
 const H = 675;
@@ -28,8 +28,8 @@ export async function drawCeremonyCard(c: Ceremony): Promise<HTMLCanvasElement> 
   ctx.fillStyle = "#f4f4f5";
   ctx.font = "500 22px Inter, sans-serif";
   ctx.fillText("Garuda  ·  garuda.markets", 72, H - 72);
-  const from = await load(`/art/knights/${c.fromTier === "none" ? 1 : artLevel(c.fromTier)}-active.png`);
-  const to = await load(`/art/knights/${artLevel(c.toTier)}-victory.png`);
+  const from = await load(ceremonyArtSrc(c.fromTier, "active"));
+  const to = await load(ceremonyArtSrc(c.toTier, "victory"));
   if (from && c.fromTier !== "none") ctx.drawImage(from, 700, 150, 180, 180);
   if (to) ctx.drawImage(to, 920, 120, 220, 220);
   ctx.fillStyle = "#948f90";
@@ -40,7 +40,7 @@ export async function drawCeremonyCard(c: Ceremony): Promise<HTMLCanvasElement> 
 }
 
 function tierNameSafe(tier: string): string {
-  return tier === "none" ? "" : tier[0]!.toUpperCase() + tier.slice(1);
+  return tier === "none" ? "" : tierName(tier);
 }
 
 function load(src: string): Promise<HTMLImageElement | undefined> {

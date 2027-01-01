@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { TIMEFRAMES } from "./backtest.js";
 
-export const tierEnum = z.enum(["squire", "knight", "paladin", "ascended"]);
+export const tierEnum = z.enum(["pixel_knight", "squire", "knight", "paladin", "ascended"]);
 
 export const orderFields = {
   side: z.enum(["buy", "sell"]),

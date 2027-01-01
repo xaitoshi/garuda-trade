@@ -276,6 +276,8 @@ export interface PayoutServiceOptions {
   policy?: PayoutPolicy;
   now?: () => number;
   retry?: Partial<RetryPolicy>;
+  /** Reasons a person should look at this payout before it is sent (hedging, linked accounts). Any reason turns auto-approval off. */
+  review?: (challengeId: string, wallet: string) => Promise<string[]>;
   /** Called with errors from background execution (they are also recorded on the payout). */
   onError?: (e: unknown, ctx: string) => void;
 }
@@ -339,6 +341,7 @@ export class PayoutService {
   readonly policy: PayoutPolicy;
   readonly retry: RetryPolicy;
   private readonly svc: ChallengeService;
+  private readonly review?: PayoutServiceOptions["review"];
   private readonly now: () => number;
   private readonly onError: (e: unknown, ctx: string) => void;
   private chains = new Map<string, Promise<unknown>>();
@@ -346,6 +349,7 @@ export class PayoutService {
 
   constructor(o: PayoutServiceOptions) {
     this.svc = o.service;
+    this.review = o.review;
     this.store = o.store ?? new InMemoryPayoutStore();
     this.executor = o.executor;
     this.policy = o.policy ?? o.service.payoutPolicy;
@@ -381,7 +385,14 @@ export class PayoutService {
         if (!isSolanaAddress(q.destination)) throw new ServiceError(400, "bad_destination", "The payout destination is not a Solana address");
         const t = this.now();
         const amountUsd = floorCents(q.traderShare);
-        const autoApproved = amountUsd <= this.policy.autoMaxUsd;
+        // A check that cannot run is not a pass: the payout waits for a person.
+        const reviewReasons = this.review
+          ? await this.review(challengeId, q.destination).catch((e) => {
+              this.onError(e, `review ${challengeId}`);
+              return ["The hedging check could not run"];
+            })
+          : [];
+        const autoApproved = amountUsd <= this.policy.autoMaxUsd && reviewReasons.length === 0;
         const p: Payout = {
           id: `po_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
           challengeId,
@@ -406,7 +417,7 @@ export class PayoutService {
         const { payout, created } = await this.store.create(p, {
           type: "requested",
           ts: t,
-          data: { amountUsd, sweepUsd: q.sweepUsd, split: this.policy.split, autoMaxUsd: this.policy.autoMaxUsd, autoApproved, destination: q.destination, executor: this.executor.name },
+          data: { amountUsd, sweepUsd: q.sweepUsd, split: this.policy.split, autoMaxUsd: this.policy.autoMaxUsd, autoApproved, destination: q.destination, executor: this.executor.name, ...(reviewReasons.length ? { reviewReasons } : {}) },
         });
         return { id: payout.id, replayed: !created, payout };
       },

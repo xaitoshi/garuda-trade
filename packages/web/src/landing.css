@@ -46,7 +46,7 @@ section.s{padding:170px var(--pad) 0}
 .step p{color:var(--mute);font-size:18px}
 
 /* tiers */
-.tiers{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
+.tiers{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px}
 .tier{background:#0c0c0d;border:1px solid var(--line);border-radius:22px;padding:0;display:flex;flex-direction:column;position:relative;overflow:hidden;transition:border-color .3s,transform .3s;min-height:520px}
 .tier:hover{border-color:var(--line2);transform:translateY(-4px)}
 .tier[data-lv="4"]{border-color:rgba(255,95,1,.45)}

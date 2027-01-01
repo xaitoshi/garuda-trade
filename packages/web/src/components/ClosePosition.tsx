@@ -1,13 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { errorText } from "../lib/api";
 import { useTerminalHost } from "../lib/terminalHost";
-import { px, usd } from "../lib/format";
+import { priceDecimals, px, usd } from "../lib/format";
 import { roundSize } from "../lib/trade";
 import type { ChallengeState, Position } from "../lib/types";
 import { TokenIcon } from "./MarketPicker";
 
 /** Price step for the +/- buttons, matching how prices are shown: BTC 1, SOL 0.01, small coins 0.0001. */
-const tick = (p: number) => (p >= 1000 ? 1 : p >= 1 ? 0.01 : 0.0001);
+const tick = (p: number, symbol?: string) => {
+  const d = priceDecimals(symbol);
+  return d !== undefined ? 10 ** -d : p >= 1000 ? 1 : p >= 1 ? 0.01 : 0.0001;
+};
 const roundTick = (v: number, step: number) => Number((Math.round(v / step) * step).toFixed(Math.max(0, -Math.floor(Math.log10(step)))));
 
 /**
@@ -25,7 +28,7 @@ export function ClosePosition({ c, p, initial, fees, onClose, onDone }: {
   const { placeOrder } = useTerminalHost();
   const ref = useRef<HTMLDialogElement>(null);
   const [type, setType] = useState(initial);
-  const step = tick(p.markPrice);
+  const step = tick(p.markPrice, p.symbol);
   const [price, setPrice] = useState(String(roundTick(p.markPrice, step)));
   const [pct, setPct] = useState<number | null>(100);
   const [sizeStr, setSizeStr] = useState("");
@@ -35,7 +38,7 @@ export function ClosePosition({ c, p, initial, fees, onClose, onDone }: {
 
   const buy = p.side === "short"; // closing a short buys it back
   const limit = Number(price) || 0;
-  const size = pct !== null ? roundSize((p.size * pct) / 100, p.markPrice) || (pct === 100 ? p.size : 0) : Number(sizeStr) || 0;
+  const size = pct !== null ? roundSize((p.size * pct) / 100, p.markPrice, p.symbol) || (pct === 100 ? p.size : 0) : Number(sizeStr) || 0;
   const qty = pct === 100 ? p.size : Math.min(size, p.size);
   const ref$ = type === "limit" ? limit : p.markPrice;
   const value = qty * ref$;
@@ -100,7 +103,7 @@ export function ClosePosition({ c, p, initial, fees, onClose, onDone }: {
         </div>
         <div className="close-opts"><label><input type="checkbox" checked disabled /> Reduce only</label>{type === "limit" && <span>TIF <b>GTC</b></span>}</div>
         <dl className="close-sum close-tot">
-          <div><dt>{type === "limit" ? "Limit price" : "Est. price"}</dt><dd className="close-side">{ref$ > 0 ? px(ref$) : "—"}</dd></div>
+          <div><dt>{type === "limit" ? "Limit price" : "Est. price"}</dt><dd className="close-side">{ref$ > 0 ? px(ref$, p.symbol) : "—"}</dd></div>
           <div><dt>Order value</dt><dd>{value > 0 ? usd(value, 2) : "—"}</dd></div>
           <div><dt>PnL at this price ≈</dt><dd className={pnl >= 0 ? "up" : "dn"}>{qty > 0 && ref$ > 0 ? `${pnl >= 0 ? "+" : "-"}${usd(Math.abs(pnl), 2)}` : "—"}</dd></div>
           <div><dt>Fees <small>maker / taker</small></dt><dd>{(fees.maker * 100).toFixed(3)}% / {(fees.taker * 100).toFixed(3)}%</dd></div>

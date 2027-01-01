@@ -24,7 +24,13 @@ export class SimAccount {
   readonly orders = new Map<string, Order>();
   readonly fills: Fill[] = [];
   readonly fundingPayments: FundingPayment[] = [];
-  /** Payout sweeps and reversals, and funded level-ups: the only non-trading balance changes. Append-only. */
+  /**
+   * Funding accrued in the current UTC hour, one running entry per symbol. Already applied to `balance`, but not yet in
+   * the append-only `fundingPayments` ledger: it is moved there when the hour closes or the position changes, so the
+   * ledger gets about one row per symbol per hour instead of one per market tick. Persisted with the account state.
+   */
+  readonly pendingFunding = new Map<string, FundingPayment>();
+  /** Payout sweeps and reversals, funded level-ups, and trade corrections. Append-only. */
   readonly adjustments: BalanceAdjustment[] = [];
   /** Latest mark price per symbol. */
   readonly marks = new Map<string, number>();
@@ -49,6 +55,8 @@ export class SimAccount {
     orders: Order[];
     fills: Fill[];
     fundingPayments: FundingPayment[];
+    /** Open hourly funding entries saved with the state (see `pendingFunding`). */
+    pendingFunding?: FundingPayment[];
     adjustments?: BalanceAdjustment[];
     marks?: Record<string, number>;
     fundingAccruedTo?: Record<string, number>;
@@ -62,12 +70,33 @@ export class SimAccount {
       a.fundingPaid += p.amount;
       a.fundingPayments.push({ ...p });
     }
+    for (const p of input.pendingFunding ?? []) {
+      a.balance -= p.amount;
+      a.fundingPaid += p.amount;
+      a.pendingFunding.set(p.symbol, { ...p });
+    }
     for (const adj of input.adjustments ?? []) a.applyAdjustment(adj);
     for (const [k, v] of Object.entries(input.marks ?? {})) a.setMark(k, v);
     for (const [k, v] of Object.entries(input.fundingAccruedTo ?? {})) a.fundingAccruedTo.set(k, v);
     const maxFromIds = Math.max(0, ...[...a.orders.keys(), ...a.fills.map((f) => f.id)].map((id) => Number(id.split("_").pop()) || 0));
     a.seq = Math.max(input.seq ?? 0, maxFromIds);
     return a;
+  }
+
+  /** Every funding payment, ledger first, then the open hourly entries. Use this for P&L and day ledgers. */
+  fundingLedger(): FundingPayment[] {
+    if (!this.pendingFunding.size) return this.fundingPayments;
+    return [...this.fundingPayments, ...[...this.pendingFunding.values()].sort((x, y) => x.ts - y.ts)];
+  }
+
+  /** Move open hourly funding entries (one symbol, or all) into the append-only ledger. */
+  flushFunding(symbol?: string): void {
+    const syms = symbol === undefined ? [...this.pendingFunding.keys()] : [symbol];
+    const out = syms.map((s) => this.pendingFunding.get(s)).filter((p): p is FundingPayment => p !== undefined).sort((x, y) => x.ts - y.ts);
+    for (const p of out) {
+      this.fundingPayments.push(p);
+      this.pendingFunding.delete(p.symbol);
+    }
   }
 
   /** Apply one recorded fill to balance and position (the same average-entry rules the engine used). */
@@ -105,10 +134,12 @@ export class SimAccount {
     return this.adjustments.some((a) => a.id === id);
   }
 
-  /** Net USD swept out of the account by payouts (sweeps minus reversals). */
+  /** Net USD swept out of the account by payouts (sweeps minus reversals). A trade correction is not a payout. */
   payoutsSwept(): number {
     let n = 0;
-    for (const a of this.adjustments) if (a.kind !== "level_up") n -= a.amount;
+    for (const a of this.adjustments) {
+      if (a.kind === "payout_sweep" || a.kind === "payout_reversal") n -= a.amount;
+    }
     return n;
   }
 

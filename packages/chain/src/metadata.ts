@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { KNIGHT_STATUSES, KNIGHT_TIERS, isKnightTierName, type KnightAttrs, type KnightStatus, type KnightTier } from "./types.js";
+import { ALL_KNIGHT_TIERS, KNIGHT_STATUSES, KNIGHT_TIERS, isKnightTierName, type KnightAttrs, type KnightStatus, type KnightTier } from "./types.js";
 
 export const COLLECTION_NAME = "Garuda Knights";
 export const COLLECTION_SYMBOL = "KNIGHT";
@@ -10,14 +10,18 @@ const ART_FROM_MODULE = join(dirname(fileURLToPath(import.meta.url)), "../../../
 const ART_FROM_CWD = join(process.cwd(), "art/knights");
 export const DEFAULT_ART_DIR = existsSync(ART_FROM_MODULE) ? ART_FROM_MODULE : ART_FROM_CWD;
 
-/** One 1:1 PNG per tier, served at /nft/images/knight-N.png (art follows the tier). */
+/** One 1:1 PNG per tier, served at /nft/images/knight-N.png (art follows the tier). Pixel Knight is knight-pixel.png. */
 export const TIER_IMAGE: Record<KnightTier, string> = {
+  pixel_knight: "knight-pixel.png",
   squire: "knight-1.png",
   knight: "knight-2.png",
   paladin: "knight-3.png",
   ascended: "knight-4.png",
 };
-export const TIER_TITLE: Record<KnightTier, string> = { squire: "Squire", knight: "Knight", paladin: "Paladin", ascended: "Ascended" };
+export const TIER_TITLE: Record<KnightTier, string> = { pixel_knight: "Pixel Knight", squire: "Squire", knight: "Knight", paladin: "Paladin", ascended: "Ascended" };
+
+/** Squire..Ascended stay 1..4. Pixel Knight does not take one of those numbers. */
+export const tierNumber = (tier: KnightTier): number => (tier === "pixel_knight" ? 0 : KNIGHT_TIERS.indexOf(tier) + 1);
 
 const trimSlash = (s: string) => s.replace(/\/+$/, "");
 
@@ -63,15 +67,19 @@ export const sameAttrs = (a: KnightAttrs, b: KnightAttrs) =>
 /** Metaplex token-metadata style JSON for one tier. Per-asset truth (funded level, status, wins, revives) is the onchain Attributes plugin. */
 export function tierMetadata(baseUrl: string, tier: KnightTier) {
   const image = imageUrl(baseUrl, tier);
+  const title = TIER_TITLE[tier];
+  const description = tier === "pixel_knight"
+    ? "A Pixel Knight. It fights a $1,000 challenge on a simulated Phoenix Perps account. A pass opens a funded $1,000 account. It does not level up and does not graduate to Squire. Tier, status, wins and revives live onchain in the Attributes plugin. Rarity is cosmetic and never changes rules, size or payout."
+    : `A ${title} tier Garuda knight. It fights challenges on a simulated Phoenix Perps account. Once funded it levels up within its tier (${title} Lv.1, Lv.2 and so on) and graduates to the next tier. Tier, funded level, status, wins and revives live onchain in the Attributes plugin. Rarity is cosmetic and never changes rules, size or payout.`;
   return {
-    name: `Garuda Knight - ${TIER_TITLE[tier]}`,
+    name: `Garuda Knight - ${title}`,
     symbol: COLLECTION_SYMBOL,
-    description: `A ${TIER_TITLE[tier]} tier Garuda knight. It fights challenges on a simulated Phoenix Perps account. Once funded it levels up within its tier (${TIER_TITLE[tier]} Lv.1, Lv.2 and so on) and graduates to the next tier. Tier, funded level, status, wins and revives live onchain in the Attributes plugin. Rarity is cosmetic and never changes rules, size or payout.`,
+    description,
     image,
     external_url: trimSlash(baseUrl),
     attributes: [
-      { trait_type: "Tier", value: TIER_TITLE[tier] },
-      { trait_type: "Tier number", value: KNIGHT_TIERS.indexOf(tier) + 1, display_type: "number" },
+      { trait_type: "Tier", value: title },
+      { trait_type: "Tier number", value: tierNumber(tier), display_type: "number" },
     ],
     properties: { category: "image", files: [{ uri: image, type: "image/png" }] },
   };
@@ -82,7 +90,7 @@ export function collectionMetadata(baseUrl: string) {
   return {
     name: COLLECTION_NAME,
     symbol: COLLECTION_SYMBOL,
-    description: "Garuda knight NFTs: one per paid challenge (Squire, Knight, Paladin or Ascended).",
+    description: "Garuda knight NFTs: one per paid challenge (Pixel Knight, Squire, Knight, Paladin or Ascended).",
     image,
     external_url: trimSlash(baseUrl),
     properties: { category: "image", files: [{ uri: image, type: "image/png" }] },
@@ -96,4 +104,4 @@ export function readArt(dir: string, file: string): Buffer | undefined {
   return existsSync(p) ? readFileSync(p) : undefined;
 }
 
-export const allTiers = KNIGHT_TIERS;
+export const allTiers = ALL_KNIGHT_TIERS;

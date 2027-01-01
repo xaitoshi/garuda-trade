@@ -61,6 +61,8 @@ describe("combat log", () => {
     expect(riskEventToCombat(ctx, { type: "breach", ts: 1, rule: "max_drawdown", equity: 23_490, floor: 23_500, dailyFloor: 1, drawdownFloor: 23_500 }).text).toContain("falls, Wounded");
     expect(riskEventToCombat(ctx, { type: "pass", ts: 1, equity: 27_510, targetEquity: 27_500 }).text).toContain("slays the boss");
     expect(riskEventToCombat(ctx, { type: "day_reset", ts: 1, dayKey: "x", startOfDayBalance: 25_000, dailyLossLimit: 750, dailyFloor: 24_250 }).kind).toBe("dawn");
+    expect(riskEventToCombat(ctx, { type: "daily_lock", ts: 1, dayKey: "2026-11-04", equity: 24_250, floor: 24_250, unlockAt: 2 }).text).toMatch(/locked for the day/);
+    expect(riskEventToCombat(ctx, { type: "day_reset", ts: 1, dayKey: "x", startOfDayBalance: 24_250, dailyLossLimit: 727.5, dailyFloor: 23_522.5, wasDailyLocked: true }).text).toMatch(/daily lock lifted/);
   });
 
   it("usd() helper", () => {

@@ -6,10 +6,10 @@ import type { ChallengeState, PathToFunded } from "../lib/types";
 
 type Req = { id: string; label: string; value: string; ok: boolean; hint: string };
 
-/** The four pass requirements, in the order the rulebook lists them. */
+/** Pass requirements, in the order the rulebook lists them. Pixel Knight omits the best-day gate. */
 export function requirements(p: PathToFunded): Req[] {
   const share = p.bestDay.share;
-  return [
+  const reqs: Req[] = [
     {
       id: "target",
       label: "Profit target, closed trades",
@@ -31,14 +31,17 @@ export function requirements(p: PathToFunded): Req[] {
       ok: p.daysMet,
       hint: "A UTC day counts when you open or close a position. Days do not need to be in a row.",
     },
-    {
+  ];
+  if (p.bestDay.maxShare < 1) {
+    reqs.push({
       id: "bestday",
       label: "Best day rule",
       value: share === null ? "No profit yet" : `${pct(share, 0)} of ${pct(p.bestDay.maxShare, 0)} max`,
       ok: p.bestDay.ok,
       hint: `Your best day can be at most ${pct(p.bestDay.maxShare, 0)} of all profitable days. Losing days are ignored.`,
-    },
-  ];
+    });
+  }
+  return reqs;
 }
 
 /** Path to Funded progress on the terminal (evaluation accounts). */
@@ -52,7 +55,7 @@ export function PathToFundedPanel({ c }: { c: ChallengeState }) {
       <div className="ph">
         <b>Path to funded</b>
         <span className={`st ${p.eligible ? "funded" : "active"}`} data-testid="ptf-status">
-          {p.eligible ? (c.demo ? "Demo cleared" : "Eligible: claim funded account") : `${met} of 4 met`}
+          {p.eligible ? (c.demo ? "Demo cleared" : "Eligible: claim funded account") : `${met} of ${reqs.length} met`}
         </span>
       </div>
       <div className="ptf-grid">

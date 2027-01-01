@@ -208,7 +208,14 @@ describe("knight attributes and metadata", () => {
     expect(tierMetadata("http://h:1/", "knight").attributes[0]).toEqual({ trait_type: "Tier", value: "Knight" });
     expect(tierMetadataUri("http://h:1/", "knight")).toBe("http://h:1/nft/metadata/knight.json");
     expect(imageUrl("http://h:1", "squire")).toBe("http://h:1/nft/images/knight-1.png");
-    expect(collectionMetadata("http://h:1").description).toBe("Garuda knight NFTs: one per paid challenge (Squire, Knight, Paladin or Ascended).");
+    expect(collectionMetadata("http://h:1").description).toBe("Garuda knight NFTs: one per paid challenge (Pixel Knight, Squire, Knight, Paladin or Ascended).");
+    expect(tierMetadata("http://h:1/", "pixel_knight").image).toBe("http://h:1/nft/images/knight-pixel.png");
+    expect(tierMetadata("http://h:1/", "pixel_knight").attributes).toEqual([
+      { trait_type: "Tier", value: "Pixel Knight" },
+      { trait_type: "Tier number", value: 0, display_type: "number" },
+    ]);
+    expect(tierMetadata("http://h:1/", "pixel_knight").description).toMatch(/does not graduate/);
+    expect(tierMetadata("http://h:1/", "squire").attributes[1]).toEqual({ trait_type: "Tier number", value: 1, display_type: "number" });
   });
 });
 

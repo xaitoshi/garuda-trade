@@ -3,6 +3,7 @@ import type { ChallengeState } from "../lib/types";
 import { artState, bossState, knightView } from "../lib/knight";
 import { usd } from "../lib/format";
 import { BossImg, KnightImg } from "./Art";
+import { useWorld } from "../worlds/world";
 
 const SEGS = 18;
 
@@ -29,7 +30,7 @@ interface Hit { id: number; side: "k" | "b"; amount: number; from: number }
 export function BattleSlot({ c, symbol }: { c: ChallengeState; symbol: string }) {
   const k = knightView(c);
   const r = c.risk;
-  // the knight dies at whichever floor is nearer: the daily loss line or the max drawdown line (equity based)
+  // HP follows the nearer floor. Daily loss locks the day; max drawdown is the hard breach.
   const dailyHp = 100 - Math.max(0, Math.min(1, r.dailyUsedPct)) * 100;
   const ddHp = 100 - Math.max(0, Math.min(1, r.drawdownUsedPct)) * 100;
   const ddBinds = r.drawdownRemaining < r.dailyRemaining;
@@ -59,12 +60,13 @@ export function BattleSlot({ c, symbol }: { c: ChallengeState; symbol: string })
     return () => clearTimeout(t);
   }, [hit]);
 
+  const Fighter = useWorld()?.Fighter;
   const cls = ["panel", "vs", enraged && "enraged", defeated && "defeated", kLow && "k-low", hit && `hit-${hit.side}`].filter(Boolean).join(" ");
   return (
     <div className={cls} data-testid="battle-slot">
       <div className="vs-side k">
         <div className="vs-por">
-          <KnightImg level={k.level} state={artState(c)} fill className="vs-img" />
+          {Fighter ? <Fighter who={k.level} label={`${k.title}, ${artState(c)}`} out={kHp <= 0} hit={hit?.side === "k" ? hit.id : 0} /> : <KnightImg level={k.level} state={artState(c)} fill className="vs-img" />}
         </div>
         <div className="vs-info">
           <div className="vs-name" data-testid="knight-title">{k.title}</div>
@@ -78,7 +80,7 @@ export function BattleSlot({ c, symbol }: { c: ChallengeState; symbol: string })
 
       <div className="vs-side b">
         <div className="vs-por">
-          <BossImg state={bossState(c)} fill className="vs-img" />
+          {Fighter ? <Fighter who="phoenix" label={`The Phoenix, ${bossState(c)}`} fast={enraged} out={defeated} hit={hit?.side === "b" ? hit.id : 0} /> : <BossImg state={bossState(c)} fill className="vs-img" />}
           <span className="vs-eyes" aria-hidden />
         </div>
         <div className="vs-info">

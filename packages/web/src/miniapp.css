@@ -150,6 +150,7 @@
   gap: 3px;
 }
 .desk-seg span { color: #9a9a9a; line-height: 1; }
+.desk-reset { font-variant-numeric: tabular-nums; letter-spacing: -0.3px; font-size: 10px; }
 .desk-seg b, .desk-acct b, .desk-row b, .desk-sheet-hd b { font-size: 11px; line-height: 1.15; letter-spacing: -0.4px; white-space: nowrap; }
 .desk-stats { flex: none; width: 46px; color: #ff5f01; font-size: 11px; }
 .desk-bar { display: block; height: 3px; border-radius: 2px; background: #2c2d30; overflow: hidden; }

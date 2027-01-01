@@ -18,7 +18,7 @@ export function makeRig(deps: Partial<ServiceDeps> = {}): Rig {
   return { market, svc, clock };
 }
 
-/** Open a SOL long and crash the market until the challenge is wounded (daily loss). Size scales with account size. */
+/** Open a SOL long and crash the market until the challenge is wounded (max drawdown). Size scales with account size. */
 export async function breach(rig: Rig, id: string, _size = 1000) {
   const start = (await rig.svc.getState(id, { refresh: false })).account.startingBalance;
   const size = Math.max(20, Math.round((start / 25_000) * 1000));
@@ -28,6 +28,18 @@ export async function breach(rig: Rig, id: string, _size = 1000) {
   const st = await rig.svc.tick(id);
   if (st.status !== "wounded") throw new Error(`expected wounded, got ${st.status}`);
   rig.market.setMove("SOL", 0);
+  return st;
+}
+
+/** Open a SOL long and move price until the 3% daily floor locks the day. Account stays active. */
+export async function dailyLock(rig: Rig, id: string) {
+  const start = (await rig.svc.getState(id, { refresh: false })).account.startingBalance;
+  const size = Math.max(20, Math.round((start / 25_000) * 1000));
+  const r = await rig.svc.placeOrder(id, { symbol: "SOL", side: "buy", size, type: "market" });
+  if (!r.accepted) throw new Error(`setup order rejected: ${r.reason}`);
+  rig.market.setMove("SOL", -0.012);
+  const st = await rig.svc.tick(id);
+  if (!st.dailyLocked || st.status !== "active") throw new Error(`expected daily lock, got ${st.status} locked=${st.dailyLocked}`);
   return st;
 }
 

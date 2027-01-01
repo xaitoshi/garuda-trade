@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { ApiError, api, errorText } from "../lib/api";
+import { ApiError, isTransient, api, errorText } from "../lib/api";
 import { usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
 import { knightView, artState } from "../lib/knight";
@@ -12,7 +12,7 @@ import { Sk, SkRows } from "../components/Skeleton";
 
 export function Payouts() {
   return (
-    <Gate note="Payouts are tied to your funded accounts. Sign in to see them.">
+    <Gate note="Payouts are tied to your funded accounts. Sign in to see them." loading={<PayoutsWait />}>
       <PayoutsView />
     </Gate>
   );
@@ -21,18 +21,28 @@ export function Payouts() {
 const newKey = (): string => `web-payout-${typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
 const when = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ") + " UTC";
 
+/** Same heading and card as the page itself, so nothing moves when the answer comes. */
+function PayoutsWait({ error }: { error?: unknown }) {
+  return (
+    <main className="pg-payouts" data-testid="payouts-loading" aria-busy="true">
+      <h1 className="pt">My payouts</h1>
+      <section className="panel set pay-how pay-wait"><SkRows n={5} />{error !== undefined && <p className="mute">{isTransient(error) ? "This is slow, trying again..." : errorText(error)}</p>}</section>
+    </main>
+  );
+}
+
 function PayoutsView() {
   const { rules, wallet } = useSession();
-  const list = usePoll(() => api.challenges(), 10_000, "payouts-list");
+  const list = usePoll(() => api.challenges(), 10_000, "payouts-list", true, "challenges");
   const funded = (list.data ?? []).filter((c) => c.stage === "funded").sort((a, b) => b.lastActivityAt - a.lastActivityAt)[0];
   const quote = usePoll(() => (funded ? api.payoutQuote(funded.id) : Promise.resolve(null)), 10_000, funded?.id ?? "none");
-  const history = usePoll(() => api.payouts(), 5_000, "payouts-history");
+  const history = usePoll(() => api.payouts(), 5_000, "payouts-history", true, "payouts");
   const q = quote.data;
   const all = history.data ?? [];
   // first load: placeholders, never "you have no funded account" or $0 before the answer is in
-  const pending = list.data === undefined && list.loading;
+  const pending = list.data === undefined;
   const quotePending = Boolean(funded) && q === undefined && quote.loading;
-  const histPending = history.data === undefined && history.loading;
+  const histPending = history.data === undefined;
   const live = funded ? openPayout(all, funded.id) : undefined;
   const split = q?.split ?? rules?.payouts?.split ?? rules?.common.profitSplit ?? 0.8;
   const min = q?.minUsd ?? rules?.payouts?.minUsd ?? rules?.common.minPayoutUsd ?? 20;
@@ -66,15 +76,35 @@ function PayoutsView() {
   const canRequest = Boolean(funded && q?.eligible && !live && !busy && !payoutsOff);
   const st = live ? payoutStatusText(live) : undefined;
 
+  // Until it is known which of the two pages this is, only the heading and an empty card in their final place.
+  if (pending || histPending) {
+    return <PayoutsWait error={list.error ?? history.error} />;
+  }
+  if (list.data && !funded && all.length === 0) {
+    const challenge = list.data.find((c) => c.status === "active" && !c.demo);
+    return (
+      <main className="pg-payouts" data-testid="payouts">
+        <h1 className="pt">My payouts</h1>
+        <section className="panel set pay-how">
+          <h2>How you get paid</h2>
+          <ol>
+            <li><b>Pass a challenge</b><span>You get a funded account.</span></li>
+            <li><b>Make a profit on it</b><span>You keep {pct(split, 0)}. The smallest payout is {usd(min)}.</span></li>
+            <li><b>Request a payout here</b><span>It arrives as USDC in your wallet.</span></li>
+          </ol>
+          {challenge
+            ? <Link className="btn btn-fire" to={`/terminal/${challenge.id}`}>Continue your challenge</Link>
+            : <Link className="btn btn-fire" to="/challenges">Choose a challenge</Link>}
+        </section>
+      </main>
+    );
+  }
+
   return (
     <main className="pg-payouts" data-testid="payouts">
-      <div className="banner" role="note">
-        <b>Devnet payouts.</b> Payouts are paid in test USDC on Solana devnet to the wallet you are signed in with. There are no identity checks, and no real money moves on this network.
-      </div>
       <div className="hdr">
         <div>
-          <div className="eyebrow">Funded</div>
-          <h1 className="pt" style={{ fontSize: 48 }}>Payouts</h1>
+          <h1 className="pt">My payouts</h1>
         </div>
       </div>
       <div className="tp7">
@@ -137,9 +167,9 @@ function PayoutsView() {
               <span className="dim note" style={{ marginLeft: 10 }}>{st.hint}</span>
             </div>
           )}
-          <div className="dim" style={{ fontSize: 12, marginTop: 12, fontFamily: "GM, monospace" }}>
+          <div className="dim" style={{ fontSize: 13, marginTop: 12 }}>
             {payoutsOff
-              ? "Payouts are not enabled on this server."
+              ? "Payouts are sent by hand. Message us on X with the name of your account."
               : live
                 ? "Requesting a payout takes your whole profit and resets the account balance to its starting size."
                 : reason || `Minimum payout ${usd(min)}.${q?.autoApprove === false ? " This one is above the auto-approve limit, so Garuda reviews it first." : ""} Requesting takes your whole profit and resets the balance to the starting size.`}
@@ -150,11 +180,11 @@ function PayoutsView() {
         <div className="panel tre">
           <div className="lbl">Your payouts</div>
           {histPending ? <div className="v"><Sk w={120} h={36} /></div> : <div className="v" data-testid="paid-total">{usd(totalPaid(all), 2)}</div>}
-          <div className="sl" style={{ marginBottom: 18 }}><span>Total paid to you</span><span>USDC (devnet)</span></div>
+          <div className="sl" style={{ marginBottom: 18 }}><span>Total paid to you</span><span>USDC</span></div>
           <div className="kr"><span>Paid</span><b>{all.filter((p) => p.status === "paid").length}</b></div>
           <div className="kr"><span>In progress</span><b>{all.filter((p) => p.status !== "paid" && p.status !== "rejected").length}</b></div>
           <div className="kr"><span>Rejected</span><b>{all.filter((p) => p.status === "rejected").length}</b></div>
-          <p className="dim note" style={{ marginTop: 10 }}>Sent from the Garuda treasury on Solana devnet. Click a transaction in the history to see it on the explorer.</p>
+          <p className="dim note" style={{ marginTop: 10 }}>Paid in USDC on Solana to the wallet you signed in with.</p>
         </div>
       </div>
       <div className="panel">

@@ -97,17 +97,14 @@ try {
   // ---- sign-in screen: Privy (email or wallet) first, the wallet signature as the fallback. VITE_PRIVY_PREVIEW=1 renders
   // the Privy UI without an app id (inert buttons), so the screenshots need no keys.
   await go("/terminal");
-  await page.getByTestId("privy-login").waitFor();
-  ok("sign-in offers email or wallet through Privy", (await page.getByTestId("privy-login").innerText()).includes("email or wallet"));
+  await page.locator("main").getByTestId("connect").click();
+  await page.getByTestId("signin-dialog").waitFor();
+  ok("sign-in offers a wallet and Google", (await page.getByTestId("signin-dialog").innerText()).includes("Google"));
   await shot("08-signin", { full: true });
-  await page.getByTestId("connect").first().click();
-  await page.getByTestId("privy-login-menu").waitFor();
-  await shot("08b-signin-menu");
 
   // ---- connect the dev wallet and sign in through the fallback (real nonce + signMessage + verify)
-  await go("/challenges");
-  await page.getByTestId("connect").first().click();
   await page.locator('[data-testid^="wallet-"]').first().click();
+  await go("/challenges");
   await page.getByTestId("wallet-pill").waitFor();
   await page.waitForFunction(() => sessionStorage.getItem("garuda.session") !== null, undefined, { timeout: 15_000 });
   const session = JSON.parse(await page.evaluate(() => sessionStorage.getItem("garuda.session")!)) as { token: string; wallet: string };
@@ -120,9 +117,8 @@ try {
   await page.getByTestId("tier-squire").waitFor();
   ok("ascended is open to a fresh wallet", await page.getByTestId("pick-ascended").isEnabled());
   await shot("02-challenges", { full: true });
-  await page.getByTestId("challenges-menu").click();
-  await page.getByTestId("challenges-dropdown").waitFor();
-  await shot("09-challenges-dropdown");
+  await page.getByTestId("section-nav").waitFor();
+  await shot("09-challenges-tabs");
   for (const [name, path] of [["09b-rules", "/challenges/rules"], ["09c-markets", "/challenges/markets"], ["09d-faq", "/challenges/faq"]] as const) {
     await go(path);
     await shot(name, { full: true, settle: 800 });
@@ -134,7 +130,9 @@ try {
   await page.getByTestId("pick-squire").click();
   await page.getByTestId("pay-panel").waitFor();
   await page.getByTestId("knight-name").fill("Sir Pudding");
+  await page.getByTestId("ck-next").click();
   await page.getByTestId("agree").check({ force: true });
+  await page.getByTestId("ck-next").click();
   await shot("02b-checkout", { full: true });
   await page.getByTestId("pay-btn").click();
   await page.getByTestId("enter-battle").waitFor({ timeout: 30_000 });

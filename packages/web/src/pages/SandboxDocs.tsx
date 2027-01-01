@@ -27,9 +27,8 @@ const CLAUDE = `{
 export function SandboxDocs() {
   return (
     <main className="pg-sandbox docs" data-testid="sandbox-docs">
-      <div className="eyebrow">Sandbox</div>
-      <h1 className="pt">Connect Claude, or call the API.</h1>
-      <p className="mute">Keys are created in the Account menu. A personal key uses your sandbox by default. A sandbox key cannot touch a challenge. A connected key trades one challenge you own. Send <code>X-Garuda-Account</code> with an evaluation id to trade that challenge. Funded accounts, payouts, and checkout are refused (<code>funded_api_disabled</code> on a funded account). Garuda does not host your strategy.</p>
+      <h1 className="pt">API docs</h1>
+      <p className="mute">Create keys in Settings. A personal key uses your sandbox by default. A sandbox key cannot touch a challenge. A connected key trades one challenge you own. Send <code>X-Garuda-Account</code> with an evaluation id to trade that challenge. Funded accounts, payouts, and checkout are refused (<code>funded_api_disabled</code> on a funded account). Garuda does not host your strategy.</p>
       <section className="panel" style={{ padding: 18 }}>
         <h2>Claude</h2>
         <p>On claude.ai, open Settings, then Connectors, then add a custom connector. The URL is <code>https://garuda.markets/api/mcp</code>. Put the secret in the Authorization header as <code>Bearer gks_…</code>.</p>

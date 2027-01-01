@@ -3,13 +3,13 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, errorText } from "../lib/api";
 import { usePoll } from "../lib/hooks";
 import { useSession } from "../lib/session";
-import { knightView, tierLevelLabel } from "../lib/knight";
+import { knightView, tierLevelLabel, type ArtKey } from "../lib/knight";
 import { pct, usd, usdSigned } from "../lib/format";
 import type { ChallengeState } from "../lib/types";
 import { BossImg, KnightImg, Spark } from "../components/Art";
 import { ClaimFunded } from "../components/PathToFunded";
 
-const LEVEL_COLOR: Record<number, string> = { 1: "#d9d3d4", 2: "#bbb4fb", 3: "#8fd3ff", 4: "#ffc24a" };
+const LEVEL_COLOR: Record<ArtKey, string> = { 1: "#d9d3d4", 2: "#bbb4fb", 3: "#8fd3ff", 4: "#ffc24a", pixel: "#5cd6a8" };
 
 function claimStatusLabel(next?: string): string {
   if (next === "funded") return "Approved";

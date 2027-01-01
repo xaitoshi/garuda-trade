@@ -133,8 +133,8 @@ describe("checkout halftone shader", () => {
 describe("checkout receipt fields", () => {
   it("names Solana, and only links a real cluster", () => {
     expect(checkoutNetworkLabel("mainnet-beta")).toBe("Solana");
-    expect(checkoutNetworkLabel("devnet")).toBe("Solana devnet");
-    expect(checkoutNetworkLabel("testnet")).toBe("Solana testnet");
+    expect(checkoutNetworkLabel("devnet")).toBe("Solana");
+    expect(checkoutNetworkLabel("testnet")).toBe("Solana");
     expect(checkoutNetworkLabel("stub")).toBe("Solana");
     expect(checkoutNetworkLabel(undefined)).toBe("Solana");
     expect(checkoutExplorerUrl("sig", "mainnet-beta")).toBe("https://explorer.solana.com/tx/sig");

@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { buildApp } from "@garuda/api";
-import { makeRig } from "../packages/api/test/helpers.ts";
+import { makeRig } from "../packages/api/test/helpers.js";
 
 const root = resolve(import.meta.dirname, "..");
 const out = resolve(process.env.SCREENS_OUT ?? "/opt/cursor/artifacts/farcaster-miniapp");
@@ -130,7 +130,7 @@ await page.getByTestId("desk-short").click();
 await page.locator(".tk-wrap.open").waitFor({ timeout: 10_000 });
 await page.locator("[data-testid=side-short].on").waitFor({ timeout: 10_000 });
 await page.waitForTimeout(350);
-const sheetBg = await page.locator(".tk-sheet").evaluate((el) => getComputedStyle(el).backgroundColor);
+const sheetBg = await page.locator(".tk-sheet").evaluate((el: Element) => getComputedStyle(el).backgroundColor);
 if (sheetBg !== "rgb(17, 17, 18)") throw new Error(`sheet background is ${sheetBg}`);
 await page.screenshot({ path: `${out}/desk-short-sheet.png` });
 console.log("saved desk-short-sheet");

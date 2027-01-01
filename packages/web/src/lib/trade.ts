@@ -23,22 +23,34 @@ export function estSlippagePct(m: MarketView, side: "buy" | "sell", size: number
   return (side === "buy" ? w.avg / m.mid - 1 : 1 - w.avg / m.mid) * 100;
 }
 
-/** Order size granularity: the largest power of ten that is worth at most about one dollar (SOL 0.01, ETH 0.001, BTC 0.00001). */
-export function sizeStep(price: number): number {
+const QTY_DECIMALS: Record<string, number> = {
+  H100: 3, H200: 3, B200: 3, B300: 3,
+  OPENAI: 5, ANT: 3, DEEPSEEK: 4, DATABRICKS: 4, PERPLEXITY: 4, COGNITION: 4, CBRS: 4, UNITREE: 3,
+};
+
+function qtyDecimals(symbol?: string): number | undefined {
+  if (!symbol) return undefined;
+  return QTY_DECIMALS[symbol.trim().toUpperCase().replace(/-?(PERP|USD)$/, "")];
+}
+
+/** Order size granularity: the largest power of ten that is worth at most about one dollar (SOL 0.01, ETH 0.001, BTC 0.00001). Polymarket eval markets use the venue quantity decimals. */
+export function sizeStep(price: number, symbol?: string): number {
+  const d = qtyDecimals(symbol);
+  if (d !== undefined) return 1 / 10 ** d;
   if (!(price > 0)) return 0.01;
   return 10 ** Math.floor(Math.log10(1 / price));
 }
 
-export function roundSize(size: number, price: number): number {
-  const step = sizeStep(price);
+export function roundSize(size: number, price: number, symbol?: string): number {
+  const step = sizeStep(price, symbol);
   const dec = Math.max(0, Math.round(-Math.log10(step)));
   return Number((Math.floor(size / step + 1e-9) * step).toFixed(dec));
 }
 
 /** Largest size that `pct` (0..1) of the account supports at `leverage` times equity. */
-export function sizeForPct(pct: number, equity: number, leverage: number, price: number): number {
+export function sizeForPct(pct: number, equity: number, leverage: number, price: number, symbol?: string): number {
   if (!(price > 0) || !(equity > 0)) return 0;
-  return roundSize((pct * equity * leverage) / price, price);
+  return roundSize((pct * equity * leverage) / price, price, symbol);
 }
 
 /** Share of equity a size uses at the market's leverage cap (what the server's margin check will see). */

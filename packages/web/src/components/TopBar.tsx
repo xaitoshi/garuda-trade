@@ -1,130 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Link, NavLink, useLocation } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useSession } from "../lib/session";
 import { usePrivyState } from "../lib/privyState";
 import { shortAddr } from "../lib/format";
+import { SECTIONS, pageOf } from "../lib/nav";
 import { Logo } from "./Art";
 import { AccountMenu } from "./AccountMenu";
-
-const TABS = [
-  ["/terminal", "Terminal"],
-  ["/sandbox", "Sandbox"],
-  ["/barracks", "Barracks"],
-  ["/leaderboard", "Leaderboard"],
-  ["/payouts", "Payouts"],
-  ["/calledit", "Called It"],
-] as const;
-
-const CHALLENGE_LINKS = [
-  ["/challenges/rules", "Rules"],
-  ["/challenges/markets", "Markets"],
-  ["/challenges/faq", "FAQ"],
-] as const;
-
-function ChallengesMenu() {
-  const { pathname } = useLocation();
-  const [open, setOpen] = useState(false);
-  const [coords, setCoords] = useState<{ top: number; left: number } | null>(null);
-  const ref = useRef<HTMLDivElement>(null);
-  const menuRef = useRef<HTMLDivElement>(null);
-  const closeTimer = useRef(0);
-  const on = pathname.startsWith("/challenges");
-
-  const place = () => {
-    const el = ref.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    setCoords({ top: Math.round(r.bottom + 6), left: Math.round(r.left) });
-  };
-
-  const armOpen = () => {
-    window.clearTimeout(closeTimer.current);
-    setOpen(true);
-  };
-  const armClose = () => {
-    window.clearTimeout(closeTimer.current);
-    closeTimer.current = window.setTimeout(() => setOpen(false), 160);
-  };
-
-  useEffect(() => {
-    if (!open) {
-      setCoords(null);
-      return;
-    }
-    place();
-    const onWin = () => place();
-    window.addEventListener("resize", onWin);
-    window.addEventListener("scroll", onWin, true);
-    return () => {
-      window.removeEventListener("resize", onWin);
-      window.removeEventListener("scroll", onWin, true);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    const close = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (ref.current?.contains(t) || menuRef.current?.contains(t)) return;
-      setOpen(false);
-    };
-    document.addEventListener("mousedown", close);
-    return () => document.removeEventListener("mousedown", close);
-  }, []);
-
-  const menu = open && coords
-    ? createPortal(
-        <div
-          className="nav-drop-menu"
-          role="menu"
-          data-testid="challenges-dropdown"
-          ref={menuRef}
-          style={{ top: coords.top, left: coords.left }}
-          onMouseEnter={armOpen}
-          onMouseLeave={armClose}
-        >
-          {CHALLENGE_LINKS.map(([to, label]) => (
-            <NavLink key={to} to={to} role="menuitem" className={({ isActive }) => (isActive ? "on" : "")} onClick={() => setOpen(false)}>
-              {label}
-            </NavLink>
-          ))}
-        </div>,
-        document.body,
-      )
-    : null;
-
-  return (
-    <div className={`nav-drop${on ? " on" : ""}${open ? " open" : ""}`} ref={ref} onMouseEnter={armOpen} onMouseLeave={armClose}>
-      <div className="nav-drop-trigger">
-        <NavLink to="/challenges" className={({ isActive }) => (isActive && pathname === "/challenges" ? "on" : "")} onClick={() => setOpen(false)}>
-          Challenges
-        </NavLink>
-        <button
-          type="button"
-          className="nav-drop-btn"
-          aria-label="Challenge pages"
-          aria-expanded={open}
-          aria-haspopup="menu"
-          data-testid="challenges-menu"
-          onClick={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            // Hover already opens the menu on desktop. A click in that same gesture
-            // must not toggle it closed (Playwright and fine pointers hover before click).
-            const hoverDevice = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
-            if (hoverDevice) armOpen();
-            else setOpen((v) => !v);
-          }}
-        >
-          <span className="nav-drop-chev" />
-        </button>
-      </div>
-      {menu}
-    </div>
-  );
-}
+import { PointsChip } from "./PointsChip";
+import { Sk } from "./Skeleton";
 
 /** Logo-only header. /early now uses a centered logo link instead. */
 export function BareTopBar() {
@@ -139,6 +23,7 @@ export function BareTopBar() {
 }
 
 export function TopBar({ landing }: { landing: boolean }) {
+  const here = pageOf(useLocation().pathname)?.section;
   return (
     <header className="top">
       <Link className="brand" to="/">
@@ -148,19 +33,14 @@ export function TopBar({ landing }: { landing: boolean }) {
       {landing ? (
         <nav className="tabs landing-tabs" aria-label="Sections">
           <a href="#how">How it works</a>
-          <ChallengesMenu />
+          <Link to="/challenges">Challenges</Link>
           <a href="#knights">Knights</a>
           <a href="#faq">FAQ</a>
-          <Link to="/calledit">Called It</Link>
         </nav>
       ) : (
         <nav className="tabs" aria-label="Main">
-          <NavLink to="/terminal" className={({ isActive }) => (isActive ? "on" : "")}>Terminal</NavLink>
-          <ChallengesMenu />
-          {TABS.filter(([to]) => to !== "/terminal").map(([to, label]) => (
-            <NavLink key={to} to={to} className={({ isActive }) => (isActive ? "on" : "")}>
-              {label}
-            </NavLink>
+          {SECTIONS.map((x) => (
+            <Link key={x.id} to={x.pages[0]![0]} className={x === here ? "on" : ""} aria-current={x === here ? "true" : undefined}>{x.label}</Link>
           ))}
         </nav>
       )}
@@ -171,16 +51,19 @@ export function TopBar({ landing }: { landing: boolean }) {
   );
 }
 
-/** One header control. Signed in, it is the wallet pill and it opens Account. Signed out, it is Connect wallet. */
-function HeaderAccount() {
-  const { signedIn, wallet, via } = useSession();
+/** One header control. Signed in, it is the wallet pill and it opens Account. Signed out, it is Sign in (Privy) or Connect wallet. */
+export function HeaderAccount() {
+  const { signedIn, restoring, wallet, via } = useSession();
   const privy = usePrivyState();
   const [open, setOpen] = useState(false);
-  if (!signedIn) return <WalletButton label="Connect wallet" />;
+  if (restoring) return <Sk w={112} h={40} r={999} />;
+  if (!signedIn) return <WalletButton />;
   const embedded = via === "privy" && privy.wallets.some((w) => w.address === wallet && w.embedded);
-  const label = embedded && privy.email ? privy.email : shortAddr(wallet ?? "");
+  // Someone who came with Google or email knows their name, not a wallet we made for them.
+  const label = embedded ? privy.email?.split("@")[0]!.slice(0, 14) || "Account" : shortAddr(wallet ?? "");
   return (
     <>
+      <PointsChip />
       <button className="wallet" type="button" aria-haspopup="dialog" aria-expanded={open} data-testid="account-button" onClick={() => setOpen((v) => !v)}>
         <i className="chain" />
         <span className="wallet-id" data-testid="wallet-pill">{label}</span>
@@ -190,9 +73,9 @@ function HeaderAccount() {
   );
 }
 
-export function WalletButton({ label, ghost }: { label?: string; ghost?: boolean } = {}) {
-  const { connecting, wallets, select, disconnect } = useWallet();
-  const { wallet: address, connected, browserWallet, signedIn, signingIn, signIn, signOut, error, walletLabel, via, privyEnabled, privyLogin } = useSession();
+export function WalletButton({ label }: { label?: string } = {}) {
+  const { connecting, disconnect } = useWallet();
+  const { wallet: address, connected, browserWallet, signedIn, signingIn, signIn, signOut, error, walletLabel, via, privyEnabled, openSignIn } = useSession();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -239,36 +122,9 @@ export function WalletButton({ label, ghost }: { label?: string; ghost?: boolean
     );
   }
 
-  const usable = wallets.filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable);
   return (
-    <div className="wallet-wrap" ref={ref}>
-      <button className={`btn ${ghost ? "btn-ghost" : "btn-fire"} btn-sm`} onClick={() => setOpen((o) => !o)} disabled={connecting} data-testid="connect">
-        {connecting ? "Connecting..." : (label ?? (privyEnabled ? "Sign in" : "Connect wallet"))}
-      </button>
-      {open && (
-        <div className="menu" role="menu">
-          {privyEnabled && (
-            <>
-              <button className="btn btn-fire btn-sm" onClick={() => { setOpen(false); privyLogin(); }} data-testid="privy-login-menu">
-                Email or wallet
-              </button>
-              <div className="mute" style={{ fontSize: 12 }}>Email creates a Solana wallet for you. No identity checks.</div>
-            </>
-          )}
-          <div className="lbl">{privyEnabled ? "Or sign a message with a browser wallet" : "Choose a wallet"}</div>
-          {usable.length === 0 && (
-            <div className="mute" style={{ fontSize: 13, maxWidth: 220 }}>
-              No Solana wallet found. Install Phantom or Solflare, then reload.
-            </div>
-          )}
-          {usable.map((w) => (
-            <button key={w.adapter.name} className="wopt" onClick={() => select(w.adapter.name)} data-testid={`wallet-${w.adapter.name}`}>
-              <img src={w.adapter.icon} width={22} height={22} alt="" />
-              {w.adapter.name}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <button className="btn btn-fire btn-sm" type="button" onClick={openSignIn} disabled={connecting || signingIn} data-testid="connect">
+      {connecting ? "Connecting..." : signingIn ? "Signing in..." : label ?? "Sign in"}
+    </button>
   );
 }

@@ -12,12 +12,17 @@ import {
   PaymentRequiredProvider,
   PgAuthStore,
   PgChallengeStore,
+  VOLATILE_SAVE_MS,
   PgOrderStore,
   PgPayoutStore,
   InMemoryPayoutStore,
   PayoutService,
   PurchaseService,
+  SolanaCheckoutFeeSponsor,
+  checkoutFeeSponsorEnabled,
+  loadFeePayerKeypair,
   buildApp,
+  RpcProxy,
   type AuthStore,
   type ChallengeStore,
   type OrderStore,
@@ -34,6 +39,10 @@ import {
   type UploadStore,
   MemoryTradingStore,
   PgTradingStore,
+  MemoryAgentStore,
+  PgAgentStore,
+  AgentService,
+  type AgentStore,
   MemoryChatStore,
   PgChatStore,
   ChatService,
@@ -52,6 +61,7 @@ import {
   PgWaitlistStore,
   SquireSale,
   TierWaitlist,
+  pixelKnightSaleConfig,
   saleConfigFromEnv,
   type SaleConfig,
   type SlotStore,
@@ -62,6 +72,12 @@ import {
   type ReferralStore,
   InMemoryTraderStore,
   PgTraderStore,
+  MemorySocialStore,
+  PgSocialStore,
+  type SocialStore,
+  MemoryWalletProfileStore,
+  PgWalletProfileStore,
+  type WalletProfileStore,
   type TraderStore,
   InMemoryNotificationStore,
   PgNotificationStore,
@@ -73,9 +89,11 @@ import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, k
 import { MainnetUsdcReceiver, assertMainnetCluster, mainnetCheckoutConfig, saleConfigSafe } from "./launch-env.js";
 import { openDb } from "@garuda/db";
 import { payoutPolicyFromEnv } from "@garuda/risk-engine";
-import { CachedProvider, PhoenixSdkProvider, PollingFeed, ReplayProvider, loadRecordedMarkets, type MarketDataProvider } from "@garuda/market-data";
+import { CachedProvider, CompositeMarketDataProvider, PhoenixSdkProvider, PolymarketPerpsProvider, PollingFeed, ReplayProvider, StreamFirstProvider, isPolymarketEvalSymbol, loadRecordedPhoenixMarkets, loadRecordedPolymarketMarkets, type MarketDataProvider } from "@garuda/market-data";
 import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
 import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
+import { InMemoryPointsStore, PgPointsStore, PointsService, type PointsStore } from "@garuda/api";
+import { IntegrityService, PgActionStore, type ActionStore, InMemoryJourneyStore, InMemoryTrafficStore, JourneyService, PgJourneyStore, PgTrafficStore, TrafficService, type JourneyStore, type TrafficStore } from "@garuda/api";
 import { RiskWorker } from "./worker.js";
 
 const env = process.env;
@@ -92,13 +110,18 @@ if (Boolean(privyAppId) !== Boolean(privySecret)) {
 }
 const privy = privyAppId && privySecret ? new PrivyServerVerifier({ appId: privyAppId, appSecret: privySecret }) : undefined;
 
-let market: MarketDataProvider = new PhoenixSdkProvider();
-if (!(await market.ping())) {
+let phoenix: MarketDataProvider = new PhoenixSdkProvider();
+if (!(await phoenix.ping())) {
   console.warn("[garuda] Phoenix unreachable, falling back to RECORDED books (replay). Prices will not move.");
-  market = new ReplayProvider(loadRecordedMarkets());
+  phoenix = new ReplayProvider(loadRecordedPhoenixMarkets());
 }
-// one shared, de-duplicated upstream for the worker and every HTTP caller (Phoenix rate-limits per IP)
-market = new CachedProvider(market);
+let polymarket: MarketDataProvider = new PolymarketPerpsProvider();
+if (!(await polymarket.ping())) {
+  console.warn("[garuda] Polymarket Perps unreachable, falling back to RECORDED compute and Pre-IPO books. Those prices will not move.");
+  polymarket = new ReplayProvider(loadRecordedPolymarketMarkets(), { name: "polymarket-replay" });
+}
+// Phoenix symbols stay on Phoenix; Compute and Pre-IPO route to Polymarket. One cache for worker + HTTP.
+let market: MarketDataProvider = new CachedProvider(new CompositeMarketDataProvider({ phoenix, polymarket }));
 
 let store: ChallengeStore = new InMemoryChallengeStore();
 let authStore: AuthStore = new InMemoryAuthStore();
@@ -111,17 +134,26 @@ let claimStore: ClaimStore = new InMemoryClaimStore();
 let earlyStore: EarlyStore = new InMemoryEarlyStore();
 let uploadStore: UploadStore = new InMemoryUploadStore();
 let tradingStore: TradingStore = new MemoryTradingStore();
+let agentStore: AgentStore = new MemoryAgentStore();
 let chatStore: ChatStore = new MemoryChatStore();
 let slotStore: SlotStore = new InMemorySlotStore();
 let waitlistStore: WaitlistStore = new InMemoryWaitlistStore();
 let referralStore: ReferralStore = new MemoryReferralStore();
+let pointsStore: PointsStore = new InMemoryPointsStore();
+let trafficStore: TrafficStore = new InMemoryTrafficStore();
+let integrity: IntegrityService | undefined;
+let actions: ActionStore | undefined;
+let journeyStore: JourneyStore = new InMemoryJourneyStore();
 let traderStore: TraderStore = new InMemoryTraderStore();
 let notificationStore: NotificationStore = new InMemoryNotificationStore();
+let socialStore: SocialStore = new MemorySocialStore();
+let walletProfileStore: WalletProfileStore = new MemoryWalletProfileStore();
 let storage = "memory (state is lost on restart: set DATABASE_URL)";
 let closeDb: () => Promise<void> = async () => {};
 if (env.DATABASE_URL) {
   const db = await openDb(env.DATABASE_URL);
-  store = new PgChallengeStore(db);
+  // per-tick fields (marks, funding clock, last equity) are written at most every 5s; ledger and status changes at once
+  store = new PgChallengeStore(db, { volatileSaveMs: Number(env.GARUDA_VOLATILE_SAVE_MS ?? VOLATILE_SAVE_MS) });
   authStore = new PgAuthStore(db);
   orderStore = new PgOrderStore(db);
   payoutStore = new PgPayoutStore(db);
@@ -132,12 +164,20 @@ if (env.DATABASE_URL) {
   earlyStore = new PgEarlyStore(db);
   uploadStore = new PgUploadStore(db);
   tradingStore = new PgTradingStore(db);
+  agentStore = new PgAgentStore(db);
   chatStore = new PgChatStore(db);
   slotStore = new PgSlotStore(db);
   waitlistStore = new PgWaitlistStore(db);
   referralStore = new PgReferralStore(db);
+  pointsStore = new PgPointsStore(db);
+  trafficStore = new PgTrafficStore(db);
+  journeyStore = new PgJourneyStore(db);
+  integrity = new IntegrityService(db);
+  actions = new PgActionStore(db);
   traderStore = new PgTraderStore(db);
   notificationStore = new PgNotificationStore(db);
+  socialStore = new PgSocialStore(db);
+  walletProfileStore = new PgWalletProfileStore(db);
   closeDb = () => db.close();
   storage = "postgres";
 }
@@ -277,7 +317,12 @@ if (knightMintRequested && chainOn) {
     }
   }
 }
+// Browser checkout RPC proxy (POST /rpc): only with mainnet checkout ON and a paid CHECKOUT_RPC_URL. CHECKOUT_RPC_PROXY=0 turns it off.
+const rpcProxy =
+  mainnetUsdc && mainnetCfg.on && !mainnetCfg.publicRpc && (env.CHECKOUT_RPC_PROXY ?? "").trim() !== "0" ? new RpcProxy({ url: mainnetCfg.rpcUrl }) : undefined;
+console.log(`[garuda-checkout] browser rpc proxy ${rpcProxy ? "ON" : "off"}`);
 const squireSale = new SquireSale(saleConfig, slotStore, Boolean(mainnetUsdc));
+const pixelKnightSale = new SquireSale(pixelKnightSaleConfig(saleConfig), slotStore, Boolean(mainnetUsdc));
 const tierWaitlist = new TierWaitlist(waitlistStore, saleConfig.waitlistTiers);
 
 // Admin API (approve, reject and retry payouts). Off (routes answer 404) unless GARUDA_ADMIN_TOKEN is set.
@@ -292,7 +337,10 @@ if (adminToken && adminToken.length < MIN_ADMIN_TOKEN_LENGTH) {
 let router: PhoenixRouter | undefined;
 const liveHolder: { current?: FundedLiveRouter } = {};
 
+// Garuda Points (docs/prd/points.md): 10% back on paid challenge orders, a pass + funded bonus, spend at checkout.
+const points = new PointsService(pointsStore);
 const service = new ChallengeService({
+  onMilestone: (m) => points.creditMilestone(m).then(() => undefined),
   fundedLive: () => liveHolder.current,
   // A live funded fill is already the Phoenix order. Do not also copy it through the A-book router.
   onFills: (ev) => {
@@ -380,8 +428,10 @@ if (liveHolder.current?.mode === "live") {
     }, ms);
   }
 }
-const claimCodes = new ClaimCodeService(claimStore, service);
-const payouts = payoutExecutor ? new PayoutService({ service, executor: payoutExecutor, store: payoutStore }) : undefined;
+// Free Squire codes mint the knight in a transaction the user signs and pays the fee for (docs/prd/claim-knight-mint.md).
+const claimKnights = mainnetKnights ?? knights;
+const claimCodes = new ClaimCodeService(claimStore, service, Date.now, claimKnights ? { knights: claimKnights, cluster: mainnetKnights ? "mainnet-beta" : "devnet" } : {});
+const payouts = payoutExecutor ? new PayoutService({ service, executor: payoutExecutor, store: payoutStore, ...(integrity ? { review: (id, wallet) => integrity!.reasons(id, wallet) } : {}) }) : undefined;
 const referrals = new ReferralService({ store: referralStore });
 const onFulfilled = async (o: { id: string; wallet: string; kind: string; amountUsd: number }) => {
   try {
@@ -391,15 +441,63 @@ const onFulfilled = async (o: { id: string; wallet: string; kind: string; amount
   }
 };
 const purchases = usdc
-  ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled })
+  ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled, claimCodes, points })
   : mainnetUsdc
-    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale }, onFulfilled, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
+    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale, pixelKnight: pixelKnightSale }, onFulfilled, claimCodes, points, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
     : undefined;
+// Checkout SOL fee cover. OFF unless CHECKOUT_FEE_SPONSOR=true. Privy sponsor:true is preferred on the client.
+// The server fee payer is a dedicated key, never the treasury/platform/receiver. A bad key keeps the server path off.
+let checkoutFeeSponsor: { enabled: boolean; privy: boolean; sponsor?: SolanaCheckoutFeeSponsor } | undefined;
+if (checkoutFeeSponsorEnabled(env) && purchases) {
+  checkoutFeeSponsor = { enabled: true, privy: true };
+  try {
+    const feeKey = loadFeePayerKeypair(env);
+    if (feeKey) {
+      const forbidden = [usdc?.treasury, mainnetUsdc?.treasury, env.GARUDA_PAYMENT_RECEIVER?.trim()].filter((x): x is string => Boolean(x));
+      try {
+        const platform = loadKeypairFile(env.GARUDA_KEYPAIR_PATH ?? ".keys/platform.json");
+        forbidden.push(String(platform.publicKey));
+      } catch {
+        /* platform key may be absent on mainnet receive-only checkout */
+      }
+      const rpcUrl = mainnetUsdc
+        ? (env.CHECKOUT_RPC_URL?.trim() || "https://api.mainnet-beta.solana.com")
+        : (env.GARUDA_SOLANA_RPC_URL?.trim() || "https://api.devnet.solana.com");
+      checkoutFeeSponsor.sponsor = new SolanaCheckoutFeeSponsor({
+        keypair: feeKey,
+        rpcUrl,
+        cluster: purchases.cluster,
+        forbiddenPayers: forbidden,
+      });
+      console.log(`[garuda-checkout] fee sponsor on | server fee payer ${checkoutFeeSponsor.sponsor.feePayer} | cluster ${purchases.cluster}`);
+    } else {
+      console.log("[garuda-checkout] fee sponsor on | Privy sponsor:true only (no CHECKOUT_FEE_PAYER_KEYPAIR)");
+    }
+  } catch (e) {
+    console.error(`[garuda-checkout] server fee payer rejected, Privy sponsorship can still run: ${e instanceof Error ? e.message : e}`);
+  }
+} else if (checkoutFeeSponsorEnabled(env) && !purchases) {
+  console.error("[garuda-checkout] CHECKOUT_FEE_SPONSOR is true but checkout is off; fee sponsorship stays off");
+}
+// One shared Squire count: free claims take slots from the same cap as paid checkout, and close with it.
+squireSale.useClaims(claimCodes);
+claimCodes.useCapacity({ squireLeft: async () => (await squireSale.status()).left });
 const sale0 = await squireSale.status().catch(() => undefined);
 console.log(
-  `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} display ${saleConfig.displayCap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
+  `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} display ${saleConfig.displayCap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | pixel knight cap ${pixelKnightSale.config.cap} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
 );
 const devnetFaucet = usdc ? { mint: usdc.mint, airdrop: (wallet: string, amountBaseUnits: bigint) => usdc!.airdropTest(wallet, amountBaseUnits) } : undefined;
+
+// Points bonuses a crash dropped between a pass (or an approved claim) and its credit. Idempotent per challenge and step.
+const reconcilePoints = () =>
+  service
+    .milestones()
+    .then((ms) => points.reconcileMilestones(ms))
+    .then((n) => { if (n) console.log("[garuda-points] reconcile credited " + n + " bonuses"); })
+    .catch((e) => console.error("[garuda-points] reconcile failed:", e instanceof Error ? e.message : e));
+void reconcilePoints();
+const pointsReconciler = setInterval(() => void reconcilePoints(), Number(env.GARUDA_POINTS_RECONCILE_MS ?? 600_000));
+pointsReconciler.unref?.();
 
 // Heal anything an RPC outage left half done: knights whose onchain state lags, paid orders not fulfilled, refunds owed.
 const reconcileEveryMs = Number(env.GARUDA_RECONCILE_MS ?? 30_000);
@@ -444,7 +542,15 @@ if (chainOn) {
   }
 }
 
-const feed = new PollingFeed({ provider: market, intervalMs: Number(env.GARUDA_POLL_MS ?? 1000) });
+// The worker reads Phoenix books straight from the WebSocket stream (no rate limit, so it can poll often) and falls
+// back to the shared cache only when the stream book is stale or rejected, and for Polymarket symbols.
+const streamed = phoenix instanceof PhoenixSdkProvider && env.PHOENIX_STREAM !== "off";
+const workerMarket: MarketDataProvider = streamed
+  ? new StreamFirstProvider({ stream: phoenix as PhoenixSdkProvider, fallback: market, isStreamSymbol: (s) => !isPolymarketEvalSymbol(s) })
+  : market;
+const pollMs = streamed ? Number(env.GARUDA_STREAM_POLL_MS ?? 250) : Number(env.GARUDA_POLL_MS ?? 1000);
+console.log(`[garuda] risk feed: ${workerMarket.name}, every ${pollMs}ms`);
+const feed = new PollingFeed({ provider: workerMarket, intervalMs: pollMs });
 const worker = new RiskWorker({
   service,
   feed,
@@ -457,6 +563,8 @@ const worker = new RiskWorker({
 if (env.GARUDA_WORKER !== "off") await worker.start();
 
 const trading = new TradingService({ store: tradingStore, market, challenges: service, env });
+const agents = new AgentService(agentStore, trading, service, Date.now, env.GARUDA_PUBLIC_URL ?? "https://garuda.markets");
+trading.onKeyUsed = (key) => agents.markKeyUsed(key);
 // Sandbox strategy chat. Without OPENROUTER_API_KEY the chat stays off and /sandbox shows 'coming soon'.
 const chatConfig = chatConfigFromEnv(env);
 const chatKey = openRouterKey(env);
@@ -483,19 +591,28 @@ if (tape.enabled) {
 
 const app = buildApp({
   trading,
+  agents,
   chat,
   referrals,
+  traffic: new TrafficService({ store: trafficStore, secret: env.GARUDA_TRAFFIC_SECRET }),
+  journeys: new JourneyService({ store: journeyStore, traffic: trafficStore }),
+  ...(integrity ? { integrity } : {}),
+  ...(actions ? { actions, onActionLogError: (e: unknown) => console.error("[action-log]", e instanceof Error ? e.message : e) } : {}),
   traders: traderStore,
   notifications: notificationStore,
+  social: { store: socialStore },
+  walletProfiles: walletProfileStore,
   miniapp: { origin: miniappOrigin(env, `http://localhost:${port}`) },
   service,
   purchases,
-  launch: { sale: squireSale, waitlist: tierWaitlist, blockhash: mainnetUsdc ? () => mainnetUsdc!.latestBlockhash() : undefined },
+  launch: { sale: squireSale, pixelKnight: pixelKnightSale, waitlist: tierWaitlist, blockhash: mainnetUsdc ? () => mainnetUsdc!.latestBlockhash() : undefined },
+  rpcProxy,
   devnetFaucet,
   payouts,
   adminToken,
   adminWallets: (env.GARUDA_ADMIN_WALLETS ?? "").split(",").map((s) => s.trim()).filter(Boolean),
   claimCodes,
+  points,
   fundedLive: liveHolder.current,
   reserve: {
     address: env.GARUDA_RESERVE_ADDRESS?.trim() || undefined,
@@ -509,6 +626,8 @@ const app = buildApp({
   uploads: uploadStore,
   builderCodeConfigured: Boolean(env.PHOENIX_BUILDER_CODE),
   auth: authOff ? undefined : new AuthService({ store: authStore, domain: env.GARUDA_AUTH_DOMAIN ?? "garuda", allowedOrigins: env.GARUDA_CORS_ORIGIN === "*" ? "*" : (env.GARUDA_CORS_ORIGIN ?? "").split(",").map((o) => o.trim()).filter(Boolean), privy }),
+  privyAppId: privyAppId || undefined,
+  checkoutFeeSponsor,
   trustProxy: env.GARUDA_TRUST_PROXY === "1",
   corsOrigins: env.GARUDA_CORS_ORIGIN === "*" ? "*" : env.GARUDA_CORS_ORIGIN?.split(",").map((o) => o.trim()).filter(Boolean),
   health: () => ({

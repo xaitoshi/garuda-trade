@@ -77,6 +77,16 @@ export class CachedProvider implements MarketDataProvider {
     return this.inner.close();
   }
 
+  invalidate(symbol: string): void {
+    this.snaps.delete(symbol);
+    this.inner.invalidate?.(symbol);
+  }
+
+  candlesRange(symbol: string, timeframe: string, start: number, end: number) {
+    const inner = this.inner as MarketDataProvider & { candlesRange?: (s: string, tf: string, start: number, end: number) => Promise<unknown> };
+    return inner.candlesRange?.(symbol, timeframe, start, end);
+  }
+
   private get<T>(map: Map<string, Entry<T>>, key: string, load: () => Promise<T>, ttl: number, stale: number): Promise<T> {
     const t = this.now();
     let e = map.get(key);

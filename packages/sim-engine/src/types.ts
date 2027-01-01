@@ -13,8 +13,10 @@ export interface L2Book {
   bids: Level[];
   /** Best ask first (ascending price). */
   asks: Level[];
-  /** ms epoch the book was observed. */
+  /** ms epoch the book was accepted locally. Ordering uses this, so it stays monotonic. */
   ts: number;
+  /** Venue timestamp in ms, when the feed sent one. Fill age uses the older of this and `ts`. */
+  exchangeTs?: number;
 }
 
 export interface FeeSchedule {
@@ -100,6 +102,8 @@ export interface OrderRequest {
   triggerPrice?: number;
   reduceOnly?: boolean;
   postOnly?: boolean;
+  /** Copied onto the order before it fills, so an add that carries its own stop does not resize the old stop. */
+  stopLoss?: number;
 }
 
 export interface OrderResult {
@@ -118,9 +122,13 @@ export interface OrderResult {
  */
 export interface BalanceAdjustment {
   id: string;
-  kind: "payout_sweep" | "payout_reversal" | "level_up";
+  kind: "payout_sweep" | "payout_reversal" | "level_up" | "trade_correction";
   amount: number;
-  /** What caused it (the payout id). */
+  /** What caused it (a payout id, or the order id a trade correction refers to). */
   ref: string;
   ts: number;
+  /** Set on `trade_correction`: the sentence written to the combat log. */
+  reason?: string;
+  /** Set on `trade_correction`: UTC day YYYY-MM-DD the PnL belongs to. */
+  day?: string;
 }

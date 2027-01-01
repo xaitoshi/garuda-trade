@@ -3,6 +3,8 @@ import type { Db } from "@garuda/db";
 export interface ChatThread {
   id: string;
   owner: string;
+  /** Display title, usually the first prompt. */
+  title?: string;
   /** JSON of the last parsed strategy spec. */
   spec?: string;
   lastBacktestId?: string;
@@ -35,7 +37,9 @@ export interface ChatStore {
   createThread(t: ChatThread): Promise<void>;
   getThread(id: string): Promise<ChatThread | undefined>;
   latestThread(owner: string, since: number): Promise<ChatThread | undefined>;
-  updateThread(id: string, patch: { spec?: string; lastBacktestId?: string; updatedAt: number }): Promise<void>;
+  listThreads(owner: string, since: number, limit: number): Promise<ChatThread[]>;
+  updateThread(id: string, patch: { spec?: string; lastBacktestId?: string; title?: string; updatedAt: number }): Promise<void>;
+  deleteThread(id: string): Promise<void>;
   addMessage(m: ChatMessage): Promise<void>;
   messages(threadId: string): Promise<ChatMessage[]>;
   /** Delete threads (and their messages) last touched before `olderThan`. Returns the thread count. */
@@ -61,12 +65,20 @@ export class MemoryChatStore implements ChatStore {
   async latestThread(owner: string, since: number) {
     return [...this.threads.values()].filter((t) => t.owner === owner && t.updatedAt >= since).sort((a, b) => b.updatedAt - a.updatedAt)[0];
   }
-  async updateThread(id: string, patch: { spec?: string; lastBacktestId?: string; updatedAt: number }) {
+  async listThreads(owner: string, since: number, limit: number) {
+    return [...this.threads.values()].filter((t) => t.owner === owner && t.updatedAt >= since).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, limit);
+  }
+  async updateThread(id: string, patch: { spec?: string; lastBacktestId?: string; title?: string; updatedAt: number }) {
     const t = this.threads.get(id);
     if (!t) return;
     if (patch.spec !== undefined) t.spec = patch.spec;
     if (patch.lastBacktestId !== undefined) t.lastBacktestId = patch.lastBacktestId;
+    if (patch.title !== undefined) t.title = patch.title;
     t.updatedAt = patch.updatedAt;
+  }
+  async deleteThread(id: string) {
+    this.threads.delete(id);
+    this.msgs = this.msgs.filter((m) => m.threadId !== id);
   }
   async addMessage(m: ChatMessage) {
     this.msgs.push({ ...m });
@@ -98,6 +110,7 @@ function threadFrom(row: Record<string, unknown>): ChatThread {
   return {
     id: String(row.id),
     owner: String(row.owner),
+    title: row.title == null || row.title === "" ? undefined : String(row.title),
     spec: row.spec == null ? undefined : String(row.spec),
     lastBacktestId: row.last_backtest_id == null ? undefined : String(row.last_backtest_id),
     createdAt: Number(row.created_at),
@@ -110,8 +123,8 @@ export class PgChatStore implements ChatStore {
 
   async createThread(t: ChatThread) {
     await this.db.query(
-      "INSERT INTO sandbox_chat_threads (id, owner, spec, last_backtest_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6)",
-      [t.id, t.owner, t.spec ?? null, t.lastBacktestId ?? null, t.createdAt, t.updatedAt],
+      "INSERT INTO sandbox_chat_threads (id, owner, title, spec, last_backtest_id, created_at, updated_at) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+      [t.id, t.owner, t.title ?? null, t.spec ?? null, t.lastBacktestId ?? null, t.createdAt, t.updatedAt],
     );
   }
   async getThread(id: string) {
@@ -125,11 +138,22 @@ export class PgChatStore implements ChatStore {
     );
     return r.rows[0] ? threadFrom(r.rows[0]) : undefined;
   }
-  async updateThread(id: string, patch: { spec?: string; lastBacktestId?: string; updatedAt: number }) {
-    await this.db.query(
-      "UPDATE sandbox_chat_threads SET spec = COALESCE($1, spec), last_backtest_id = COALESCE($2, last_backtest_id), updated_at = $3 WHERE id = $4",
-      [patch.spec ?? null, patch.lastBacktestId ?? null, patch.updatedAt, id],
+  async listThreads(owner: string, since: number, limit: number) {
+    const r = await this.db.query<Record<string, unknown>>(
+      "SELECT * FROM sandbox_chat_threads WHERE owner = $1 AND updated_at >= $2 ORDER BY updated_at DESC LIMIT $3",
+      [owner, since, limit],
     );
+    return r.rows.map(threadFrom);
+  }
+  async updateThread(id: string, patch: { spec?: string; lastBacktestId?: string; title?: string; updatedAt: number }) {
+    await this.db.query(
+      "UPDATE sandbox_chat_threads SET spec = COALESCE($1, spec), last_backtest_id = COALESCE($2, last_backtest_id), title = COALESCE($3, title), updated_at = $4 WHERE id = $5",
+      [patch.spec ?? null, patch.lastBacktestId ?? null, patch.title ?? null, patch.updatedAt, id],
+    );
+  }
+  async deleteThread(id: string) {
+    await this.db.query("DELETE FROM sandbox_chat_messages WHERE thread_id = $1", [id]);
+    await this.db.query("DELETE FROM sandbox_chat_threads WHERE id = $1", [id]);
   }
   async addMessage(m: ChatMessage) {
     await this.db.query(

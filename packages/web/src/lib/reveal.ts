@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from "react";
+import { useLayoutEffect, type RefObject } from "react";
 
 /**
  * Scroll reveal for a page: every element matching `selector` inside `root` gets `.in` the first time it is well
@@ -6,7 +6,8 @@ import { useEffect, type RefObject } from "react";
  * `.reveal-ready` only once this runs, so without JavaScript, or with reduced motion, nothing is ever hidden.
  */
 export function useReveal(root: RefObject<HTMLElement | null>, selector: string) {
-  useEffect(() => {
+  // before the first paint: otherwise the page shows, hides and rises in again
+  useLayoutEffect(() => {
     const el = root.current;
     if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches || !("IntersectionObserver" in window)) return;
     const items = [...el.querySelectorAll<HTMLElement>(selector)];
