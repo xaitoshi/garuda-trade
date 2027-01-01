@@ -7,7 +7,7 @@ import { pct, px, usd } from "../../lib/format";
 import { useSession } from "../../lib/session";
 import { Facts, Questions, stepsOf } from "./copy";
 import { field } from "./field";
-import { Dots } from "./Fighter";
+import { CLASH, Dots } from "./Fighter";
 import { equityAt, RUN_ASPECT, runY } from "./shapes";
 import { DotBar, Go, Rise, shapeOfTier } from "./kit";
 
@@ -127,23 +127,24 @@ const TRADES = [0, -0.2, 0.1, 0.4, 0.75, 1];
 function Boss() {
   const { rules } = useSession(), c = rules?.common ?? COMMON_RULES, ex = (rules?.tiers ?? TIERS).squire;
   const ref = useRef<HTMLDivElement>(null), seen = useSeen(ref, "-25% 0px");
-  const [at, setAt] = useState(0), [blow, setBlow] = useState(false), [gone, setGone] = useState(false);
-  const end = at === TRADES.length - 1;
+  const [at, setAt] = useState(0), [blow, setBlow] = useState(false);
   useEffect(() => {
     if (!seen || field.reduce) return;
-    const ts = end
-      ? [setTimeout(() => setBlow(true), 500), setTimeout(() => setGone(true), 950), setTimeout(() => setBlow(false), 1900), setTimeout(() => { setGone(false); setAt(0); }, 3200)]
-      : [setTimeout(() => setAt(at + 1), at ? 1300 : 1900)];
-    return () => { ts.forEach(clearTimeout); if (end) { setBlow(false); setGone(false); } };
-  }, [seen, at, end]);
+    // the last trade is the blow itself: the bar falls when the sword lands and fills when the Phoenix rises
+    const s = (v: number) => v * 1000;
+    const ts = blow
+      ? [setTimeout(() => setAt(TRADES.length - 1), s(CLASH.hit)), setTimeout(() => setAt(0), s(CLASH.rise + 0.5)), setTimeout(() => setBlow(false), s(CLASH.end))]
+      : [setTimeout(() => (at === TRADES.length - 2 ? setBlow(true) : setAt(at + 1)), at ? 1100 : 1600)];
+    return () => ts.forEach(clearTimeout);
+  }, [seen, blow, blow ? -1 : at]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!seen) { setBlow(false); setAt(0); } }, [seen]);
   const closed = TRADES[at]!, goal = ex.accountSize * c.profitTargetPct, room = ex.accountSize * c.maxDrawdownPct;
   return (
     <section id="boss">
       <Rise>{"Your PnL\nis *the *sword."}</Rise>
       <p className="al-lead">Profit chips the boss. Losses hurt your knight.</p>
       <div className={`ph-boss ${blow ? "blow" : ""}`} ref={ref}>
-        <Dots className="ph-dots" shape="phoenix" n={4200} gather lite gone={gone} hit={closed > 0 ? at : 0} label="The Phoenix" />
-        <img src="/art/worlds/fusion/still-strike.webp?v=4" alt="" loading="lazy" decoding="async" />
+        <Dots className="ph-dots" shape="clash" n={9000} gather lite strike={blow} hit={!blow && closed > 0 ? at : 0} label="The knight strikes the Phoenix" />
       </div>
       <div className="al-hp">
         <div><b>The Phoenix</b><span>{usd(goal * (1 - closed))} to go</span></div>

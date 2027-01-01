@@ -81,16 +81,8 @@ vec3 bird(vec3 p, float s1, float s2, inout float light){
 }
 `;
 
-const UPDATE = `#version 300 es
-precision highp float;
-in vec2 aPos; in vec2 aVel; in vec2 aLook; in vec3 aA; in vec3 aAl; in vec3 aB; in vec3 aBl;
-uniform vec2 uView; uniform float uT, uDt, uMix, uReveal, uSnap, uAlive;
-uniform vec4 uBoxA, uBoxB; // x, y, h, turn
-uniform vec2 uTilt, uHead, uHp, uShift; uniform vec4 uPtr; uniform float uPtrOn; uniform vec4 uWave; uniform float uEye, uBossX, uRaise, uLunge, uShat, uMarch;
-out vec2 vPos; out vec2 vVel; out vec2 vLook;
-float hash(float n){ return fract(sin(n*12.9898)*43758.5453); }
-float gid;
-${BIRD}const vec2 HIT = vec2(${HIT.x.toFixed(3)},${HIT.y.toFixed(3)});
+/** How it breaks under the sword. The small fight of the phone uses the same. Needs BIRD and uShat. */
+export const CRACK = `const vec2 HIT = vec2(${HIT.x.toFixed(3)},${HIT.y.toFixed(3)});
 // The blow: the crack runs out from the sword, pieces fly, slow down and rain.
 vec3 crack(vec3 p, float s1, float s2, inout float light, inout float gly){
   vec2 d = p.xy-HIT; float r = length(d), k = clamp(uShat*1.3-r*.3,0.,1.);
@@ -103,7 +95,18 @@ vec3 crack(vec3 p, float s1, float s2, inout float light, inout float gly){
   if(s1 > .5 && k > .02) gly = 33.+floor(hash(s1*31.+s2*7.+floor(uT*(1.+3.*s2)))*32.);
   return p;
 }
-vec4 place(vec3 p, vec3 l, vec4 box, float tilt, float s1, float s2, out float heat, out float gly){
+`;
+
+const UPDATE = `#version 300 es
+precision highp float;
+in vec2 aPos; in vec2 aVel; in vec2 aLook; in vec3 aA; in vec3 aAl; in vec3 aB; in vec3 aBl;
+uniform vec2 uView; uniform float uT, uDt, uMix, uReveal, uSnap, uAlive;
+uniform vec4 uBoxA, uBoxB; // x, y, h, turn
+uniform vec2 uTilt, uHead, uHp, uShift; uniform vec4 uPtr; uniform float uPtrOn; uniform vec4 uWave; uniform float uEye, uBossX, uRaise, uLunge, uShat, uMarch;
+out vec2 vPos; out vec2 vVel; out vec2 vLook;
+float hash(float n){ return fract(sin(n*12.9898)*43758.5453); }
+float gid;
+${BIRD}${CRACK}vec4 place(vec3 p, vec3 l, vec4 box, float tilt, float s1, float s2, out float heat, out float gly){
   gly = 0.;
   float light = l.x, kind = l.z; heat = l.y < 0. ? -l.y*uEye : l.y;
   float fine = kind > 9.5 ? 1.+(kind-10.)*2. : kind > 7.5 ? .6 : 1.; if(kind > 9.5) kind = 3.; else if(kind > 7.5) kind -= 4.;

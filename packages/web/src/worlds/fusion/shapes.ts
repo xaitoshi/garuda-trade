@@ -227,6 +227,7 @@ export async function build(key: string, n: number, candles: Candle[] | null, fa
     ];
     return pack(n, cells, kn.pitch * 0.86, 200);
   }
+  if (name === "clash") return clash(max);
   if (name === "fight") return fight(n, max, small, candles);
   const boss = name === "phoenix", r = sample(await sheet(SHEETS[name] ?? "hero"), max, boss ? BOSS : KNIGHT, !boss, small ? 112 : boss ? 158 : 176, !boss && name !== "pixel");
   return pack(n, r.cells, r.pitch, 420);
@@ -260,6 +261,15 @@ async function fight(n: number, max: number, small: boolean, candles: Candle[] |
     }
   });
   return pack(n, thin(cells, max), bo.pitch, small ? 160 : 320);
+}
+
+/** The fight on a phone: only the two of them, the Phoenix first, so that the knight is drawn over it. */
+async function clash(max: number): Promise<Shape> {
+  const [b, k] = await Promise.all([sheet("phoenix"), sheet("strike")]), scale = 0.64;
+  const bo = sample(b, max * 0.47, BOSS, false, 112), kn = sample(k, max * 0.53, STRIKE, true, 110, true), pitch = kn.pitch * scale;
+  const tipX = kn.cells.reduce((m, c) => Math.max(m, c.x), -9), tip = kn.cells.filter((c) => c.x > tipX - 0.05), tipY = tip.reduce((a, c) => a + c.y, 0) / Math.max(1, tip.length), big = BIG + (Math.max(1, bo.pitch / pitch) - 1) / 2;
+  const cells = [...bo.cells.map((c) => ({ ...c, k: big })), ...kn.cells.map((c) => ({ ...c, x: (c.x - tipX) * scale + HIT.x + 0.1, y: (c.y - tipY) * scale + HIT.y, z: 0 }))];
+  return { data: Float32Array.from(cells.flatMap((c) => [c.x, c.y, c.z, c.l, c.h, c.k])), pitch, ready: true };
 }
 
 /** Small characters for the field: 32 words (prices of the last hours, tickers), then 32 single signs. Red is the letter, green a dark edge round it. */

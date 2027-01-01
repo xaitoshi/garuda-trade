@@ -483,10 +483,10 @@ background:#000;
   & .ph-pages button::before{content:"";width:8px;height:8px;border-radius:50%;background:#3b3c42;transition:background .2s}
   & .ph-pages button.on::before{background:var(--o)}
 
-  & .ph-boss{position:relative;flex:1 1 160px;min-height:160px;margin:14px -20px 0;overflow:hidden}
+  & .ph-boss{position:relative;flex:1 1 160px;min-height:160px;margin:14px -20px 0;overflow-x:clip}
+  & #boss>:not(.ph-boss){position:relative;z-index:1}
   & .ph-boss>.ph-dots{position:absolute;inset:0}
-  & .ph-boss>img{position:absolute;left:-6%;top:0;width:96%;height:100%;object-fit:contain;mix-blend-mode:screen;opacity:0;transform:translateX(-70%);transition:transform .45s cubic-bezier(.5,0,.1,1),opacity .2s}
-  & .ph-boss.blow>img{opacity:1;transform:none}
+  & .ph-boss>.ph-dots canvas{inset:-70px 0;height:calc(100% + 140px);pointer-events:none}
   & .pocket .al-hp{margin-top:18px}
   & .pocket .al-hp .al-dots i{height:14px}
   & .pocket .al-qa{margin-top:14px}
