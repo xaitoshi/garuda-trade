@@ -52,7 +52,7 @@ export function TopBar({ landing }: { landing: boolean }) {
 }
 
 /** One header control. Signed in, it is the wallet pill and it opens Account. Signed out, it is Sign in (Privy) or Connect wallet. */
-function HeaderAccount() {
+export function HeaderAccount() {
   const { signedIn, restoring, wallet, via } = useSession();
   const privy = usePrivyState();
   const [open, setOpen] = useState(false);

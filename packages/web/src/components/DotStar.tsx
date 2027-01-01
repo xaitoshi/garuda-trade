@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { useWorld } from "../worlds/world";
 
 /**
  * Garuda Points mark: a dot-matrix tapered cross (lit orange dots on a dim dot grid) drawn on a canvas.
@@ -70,6 +71,7 @@ const UNLIT = "rgba(255,255,255,0.075)";
 
 export function DotStar({ size, cols = 11, burst, pulse, dim, className, ...rest }: DotStarProps) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const led = Boolean(useWorld()?.led);
   const ev = useRef({ born: 0, burstAt: -1e9, big: false, pulseAt: -1e9 });
   const reduced = useRef(false);
   const kick = useRef<() => void>(() => {});
@@ -106,7 +108,7 @@ export function DotStar({ size, cols = 11, burst, pulse, dim, className, ...rest
     c.height = Math.round(full * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const pitch = size / cols;
-    const rDot = pitch * 0.36;
+    const rDot = pitch * (led ? 0.46 : 0.36);
     const cx = pad + size / 2;
     const cy = pad + size / 2;
     const half = (cols - 1) / 2;
@@ -116,6 +118,7 @@ export function DotStar({ size, cols = 11, burst, pulse, dim, className, ...rest
     })();
     ev.current.born = performance.now();
     let raf = 0;
+    let nap = 0;
     let visible = true;
 
     const draw = (now: number) => {
@@ -154,8 +157,20 @@ export function DotStar({ size, cols = 11, burst, pulse, dim, className, ...rest
         }
         if (pOn) b += 0.5 * Math.max(0, 1 - Math.abs(d.d - tp / 0.5) * 3);
         if (bOn) b += (e.big ? 0.7 : 0.4) * (1 - tb / bDur);
-        if (dim) b *= 0.45;
+        if (dim) b *= led ? 0.8 : 0.45;
         b = Math.min(1.35, b);
+        if (led) {
+          const r = rDot * (0.9 + 0.1 * k), core = Math.max(0, Math.min(1, (b - 0.66) * 2.6));
+          ctx.globalAlpha = k * Math.max(0.35, Math.min(1, b));
+          ctx.fillStyle = "rgb(255,105,13)";
+          ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+          if (core > 0.03) {
+            ctx.globalAlpha *= core;
+            ctx.fillStyle = "rgb(255,227,168)";
+            ctx.beginPath(); ctx.arc(x, y, r * 0.66, 0, Math.PI * 2); ctx.fill();
+          }
+          continue;
+        }
         const w = Math.max(0, Math.min(1, b - 0.85) * 2.5);
         const col = LIT.map((g, i) => Math.round(g + (HOT[i]! - g) * w));
         ctx.globalAlpha = k * Math.min(1, b);
@@ -201,17 +216,21 @@ export function DotStar({ size, cols = 11, burst, pulse, dim, className, ...rest
       draw(now);
       raf = 0;
       if (reduced.current || !visible || document.hidden) return;
-      raf = requestAnimationFrame(loop);
+      // Between two passes nothing moves, so the star sleeps until the next one (or until a burst or a pulse wakes it).
+      const e = ev.current, ta = (now - e.born) / 1000, into = (ta - 1.2) % 5.5;
+      const busy = ta < 1.3 || into <= 1.15 || now - e.burstAt < 1900 || now - e.pulseAt < 800;
+      if (busy) raf = requestAnimationFrame(loop);
+      else nap = window.setTimeout(kick.current, (5.5 - into) * 1000);
     };
-    kick.current = () => { if (!raf) raf = requestAnimationFrame(loop); };
+    kick.current = () => { clearTimeout(nap); if (!raf) raf = requestAnimationFrame(loop); };
     const io = typeof IntersectionObserver === "function" ? new IntersectionObserver((es) => { visible = es.some((x) => x.isIntersecting); if (visible) kick.current(); }) : undefined;
     io?.observe(c);
     const onVis = () => { if (!document.hidden) kick.current(); };
     document.addEventListener("visibilitychange", onVis);
     draw(performance.now());
     kick.current();
-    return () => { cancelAnimationFrame(raf); io?.disconnect(); document.removeEventListener("visibilitychange", onVis); kick.current = () => {}; };
-  }, [size, cols, dim]);
+    return () => { cancelAnimationFrame(raf); clearTimeout(nap); io?.disconnect(); document.removeEventListener("visibilitychange", onVis); kick.current = () => {}; };
+  }, [size, cols, dim, led]);
 
   const pad = size * 1.6;
   return (

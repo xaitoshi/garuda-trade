@@ -23,12 +23,18 @@ import "./trade.css";
 import "./funnel.css";
 import { App } from "./App";
 import { installSlidingIndicators } from "./lib/slide";
+import { css, world } from "./worlds/fusion";
+import { WorldContext } from "./worlds/world";
+
+// The design of the site. Its stylesheet goes last, over the base ones, and before the first paint.
+document.documentElement.dataset.world = "fusion";
+document.head.append(Object.assign(document.createElement("style"), { id: "world-css", textContent: css }));
 
 function Root() {
   return (
-    <>
+    <WorldContext.Provider value={world}>
       <App />
-    </>
+    </WorldContext.Provider>
   );
 }
 

@@ -1,6 +1,7 @@
 import { createPortal } from "react-dom";
-import type { FormEvent, ReactNode } from "react";
-import { useEffect, useRef, useState } from "react";
+import type { FormEvent, ReactElement, ReactNode, Ref } from "react";
+import { Children, useEffect, useRef, useState } from "react";
+import { useWorld, type TierCardProps } from "../worlds/world";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useConnection } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
@@ -25,7 +26,7 @@ import { squireLaunch } from "../lib/squire";
 import { MAX_PER_CHECKOUT, clampQuantity, maxQuantity, quantityLabel, totalUsd } from "../lib/quantity";
 import { checkoutPayError, checkoutQuantity, codeBoxFor, codeErrorText, discountSummary, isDiscountCode, isWalletAlreadyClaimed, normaliseCode, type CodeCheck } from "../lib/claimCode";
 import { CONFIRMING_LABEL, checkoutExplorerUrl, checkoutNetworkLabel, knightMintLabel, showConfirmingSpinner, type KnightMintStatus } from "../lib/checkoutTransition";
-import type { Health, PaymentInstructions, PurchaseAllowance, Rules, TierId, TierSpec } from "../lib/types";
+import type { Health, PaymentInstructions, PurchaseAllowance, TierId, TierSpec } from "../lib/types";
 import { Icon, type IconName } from "../components/Icon";
 import { Check, KnightImg, Lock, Logo } from "../components/Art";
 import { CheckoutTransition, ConfirmDots } from "../components/CheckoutTransition";
@@ -55,6 +56,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   const wanted = (params.get("tier") as TierId | null) ?? null;
   const [sel, setSelState] = useState<TierId | null>(wanted);
   const setSel = (t: TierId | null) => setParams((p) => { const n = new URLSearchParams(p); if (t) n.set("tier", t); else n.delete("tier"); return n; }, { replace: t === null });
+  const W = useWorld();
   const [openTier, setOpenTier] = useState<TierId | null>(null);
   const [wlOpen, setWlOpen] = useState<TierId | null>(null);
   // Refetch when the session wallet appears, so an allowlisted wallet picks up testSlot without waiting on the interval.
@@ -289,7 +291,8 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
           })}
         </div>
       )}
-      {!mini && (
+      {!mini && W?.ChallengesIntro && <W.ChallengesIntro />}
+      {!mini && !W?.ChallengesIntro && (
         <header className="ch-intro">
           <h1 className="pt">Get a funded account</h1>
           <ol data-testid="how-it-works">
@@ -329,7 +332,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
           )}
         </div>
       ) : (
-        <div className="cards" ref={cardsRef}>
+        <TierCards rowRef={cardsRef}>
           <TierCard
             id="demo"
             spec={tiers.demo}
@@ -381,7 +384,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
                 />
               );
             })}
-        </div>
+        </TierCards>
       ))}
       {!mini && tab === "challenges" && !wl.has("ascended") && (
         <button className="promo" onClick={() => { setTab("challenges"); choose("ascended"); }} data-testid="promo-ascended">
@@ -446,7 +449,14 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
   );
 }
 
-function TierCard({ id, spec, rules, pill, note, btn, locked, selected, onPick, disabled, children }: { id: TierId; spec: TierSpec; rules: Rules; pill: { kind: string; text: string }; note: string; btn: string; locked?: boolean; selected?: boolean; onPick?: () => void; disabled?: boolean; children?: ReactNode }) {
+/** The row of cards, or the current design's own way to choose: it gets the same cards as data. */
+function TierCards({ rowRef, children }: { rowRef: Ref<HTMLDivElement>; children: ReactNode }) {
+  const W = useWorld();
+  if (W?.Tiers) return <W.Tiers cards={Children.toArray(children).map((c) => (c as ReactElement<TierCardProps>).props)} />;
+  return <div className="cards" ref={rowRef}>{children}</div>;
+}
+
+function TierCard({ id, spec, rules, pill, note, btn, locked, selected, onPick, disabled, children }: TierCardProps) {
   const c = rules.common;
   const demo = id === "demo";
   return (

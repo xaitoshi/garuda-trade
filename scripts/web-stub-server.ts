@@ -112,6 +112,7 @@ await worker.start();
 
 const trafficStore = new InMemoryTrafficStore();
 const app = buildApp({
+  rateLimits: false, // screen runs open every page many times over
   traffic: new TrafficService({ store: trafficStore }),
   journeys: new JourneyService({ store: new InMemoryJourneyStore(), traffic: trafficStore }),
   service,

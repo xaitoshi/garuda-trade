@@ -50,6 +50,7 @@ import { SignInDialog } from "./components/SignInDialog";
 import { BackLink } from "./components/BackLink";
 import { PageSkeleton } from "./components/Skeleton";
 import { SectionNav } from "./components/SectionNav";
+import { useWorld } from "./worlds/world";
 
 // Its own chart library, needed on this page only.
 const CalledIt = lazy(async () => ({ default: (await import("./pages/CalledIt")).CalledIt }));
@@ -87,6 +88,7 @@ const ProgressRoute = () => { const { id = "" } = useParams(); return <MiniProgr
 
 function Shell() {
   const { pathname } = useLocation();
+  const W = useWorld();
   const landing = pathname === "/";
   // /early is a standalone waitlist page: no app nav, no footer. The centered logo links home.
   const bare = pathname.replace(/\/+$/, "") === "/early";
@@ -117,11 +119,10 @@ function Shell() {
       <EmailPrompt />
       <SignInDialog />
       {!bare && !mini && <ReferralCapture />}
-      {!bare && !mini && <TopBar landing={landing} />}
-      {!bare && !mini && <SectionNav />}
-      {!bare && !mini && <BackLink />}
+      {W?.Backdrop && !bare && !mini && <W.Backdrop pathname={pathname} />}
+      {!bare && !mini && (W?.Top ? <W.Top landing={landing} /> : <><TopBar landing={landing} /><SectionNav /><BackLink /></>)}
       <Routes>
-        <Route path="/" element={<Landing />} />
+        <Route path="/" element={W?.Landing ? <W.Landing /> : <Landing />} />
         <Route path="/challenges/rules" element={<ChallengeRules />} />
         <Route path="/challenges/markets" element={<ChallengeMarkets />} />
         <Route path="/challenges/faq" element={<ChallengeFaq />} />
@@ -130,10 +131,10 @@ function Shell() {
         <Route path="/demo" element={<Navigate to="/challenges" replace />} />
         <Route path="/terminal" element={<Terminal />} />
         <Route path="/terminal/:id" element={<Terminal />} />
-        <Route path="/barracks" element={<Barracks />} />
-        <Route path="/barracks/:id" element={<Barracks />} />
+        <Route path="/barracks" element={W?.Accounts ? <W.Accounts /> : <Barracks />} />
+        <Route path="/barracks/:id" element={W?.Accounts ? <W.Accounts /> : <Barracks />} />
         <Route path="/revive/:id" element={<Revive />} />
-        <Route path="/leaderboard" element={<Leaderboard />} />
+        <Route path="/leaderboard" element={W?.Leaderboard ? <W.Leaderboard /> : <Leaderboard />} />
         <Route path="/verify" element={<Verify />} />
         <Route path="/stats" element={<Stats />} />
         {/* Internal calculator. Intentionally absent from TopBar and MobileNav. */}
@@ -143,7 +144,7 @@ function Shell() {
         <Route path="/admin" element={<Admin />} />
         <Route path="/admin/accounts/:id" element={<AdminAccount />} />
         <Route path="/preview/level-up" element={<LevelPreview />} />
-        <Route path="/payouts" element={<Payouts />} />
+        <Route path="/payouts" element={W?.Payouts ? <W.Payouts /> : <Payouts />} />
         <Route path="/settings" element={<Settings />} />
         <Route path="/wallet" element={<Wallet />} />
         <Route path="/terms" element={<Terms />} />
@@ -172,7 +173,7 @@ function Shell() {
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-      {!bare && !mini && !socialPage && <MobileNav />}
+      {!bare && !mini && !socialPage && (W?.MobileNav ? <W.MobileNav /> : <MobileNav />)}
     </>
   );
 }
