@@ -18,7 +18,7 @@ import {
   type FundedLiveOrder,
 } from "../src/funded-live.js";
 
-const cfg = fundedLiveConfigFromEnv({ FUNDED_LIVE_ROUTING: "true", FUNDED_LIVE_DRY_RUN: "false", FUNDED_LIVE_API_URL: "https://perp-api.devnet.phoenix.trade" });
+const cfg = { ...fundedLiveConfigFromEnv({ FUNDED_LIVE_ROUTING: "true", FUNDED_LIVE_DRY_RUN: "false", FUNDED_LIVE_API_URL: "https://perp-api.devnet.phoenix.trade", FUNDED_LIVE_ACCOUNT_MODE: "subaccount" }), accountMode: "subaccount" as const };
 
 function order(over: Partial<FundedLiveOrder> = {}): FundedLiveOrder {
   return {
@@ -59,6 +59,9 @@ describe("funded live routing", () => {
     expect(offCfg.allowMainnet).toBe(false);
     expect(offCfg.killSwitch).toBe(false);
     expect(offCfg.autoCorrect).toBe(false);
+    expect(offCfg.accountMode).toBe("main");
+    expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_ACCOUNT_MODE: "subaccount" }).accountMode).toBe("subaccount");
+    expect(() => fundedLiveConfigFromEnv({ FUNDED_LIVE_ACCOUNT_MODE: "isolated" })).toThrow(/ACCOUNT_MODE/);
     expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_AUTO_CORRECT: "true" }).autoCorrect).toBe(true);
     expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_AUTO_CORRECT: "1" }).autoCorrect).toBe(false);
     expect(fundedLiveConfigFromEnv({ FUNDED_LIVE_AUTO_CORRECT: "yes" }).autoCorrect).toBe(false);
@@ -455,6 +458,51 @@ describe("funded live routing", () => {
     );
     expect(missing.mode).toBe("disabled");
     expect(missing.healthLabel()).toBe("disabled");
+  });
+
+  it("main mode trades subaccount 0, activates without a deposit, and refuses a second holder of the same market", async () => {
+    const venue = new MockFundedVenue();
+    const logs: string[] = [];
+    const mainCfg = { ...cfg, accountMode: "main" as const };
+    const r = new FundedLiveRouter({ config: mainCfg, store: new InMemoryFundedLiveStore(), venue, log: (m) => logs.push(m) });
+    const a = await r.assign({ challengeId: "ch_a", accountSizeUsd: 5_000 });
+    const b = await r.assign({ challengeId: "ch_b", accountSizeUsd: 5_000 });
+    expect(a.subaccountIndex).toBe(0);
+    expect(b.subaccountIndex).toBe(0);
+    expect(a.status).toBe("awaiting_activation");
+    expect(venue.registers).toEqual([]);
+    expect(await r.submit(order({ challengeId: "ch_a", accountSizeUsd: 5_000, size: 1, refPrice: 1 }))).toMatchObject({ ok: false, reason: "funded_not_activated" });
+    await r.activateAccount("ch_a", "anthony");
+    await r.activateAccount("ch_b", "anthony");
+    const first = await r.submit(order({ challengeId: "ch_a", clientOrderId: "a1", accountSizeUsd: 5_000, size: 10, refPrice: 1 }));
+    expect(first).toMatchObject({ ok: true, subaccountIndex: 0 });
+    expect(venue.calls[0]?.subaccountIndex).toBe(0);
+    const secondMarket = await r.submit(order({ challengeId: "ch_a", clientOrderId: "a2", symbol: "GBPUSD", accountSizeUsd: 5_000, size: 1, refPrice: 1 }));
+    expect(secondMarket.ok).toBe(true);
+    const clash = await r.submit(order({ challengeId: "ch_b", clientOrderId: "b1", accountSizeUsd: 5_000, size: 2, refPrice: 1 }));
+    expect(clash).toMatchObject({ ok: false, reason: "market_occupied" });
+    expect(logs.some((line) => line.includes("market occupied") && line.includes("EURUSD"))).toBe(true);
+    expect((await r.status()).marketConflicts).toEqual([]);
+    expect((await r.account("ch_b"))?.error).toBe("market_occupied:EURUSD");
+    const flat = await r.submit(order({ challengeId: "ch_a", clientOrderId: "aflat", side: "sell", size: 10, reduceOnly: true, positionSize: 10, refPrice: 1, accountSizeUsd: 5_000 }));
+    expect(flat.ok).toBe(true);
+    const after = await r.submit(order({ challengeId: "ch_b", clientOrderId: "b2", accountSizeUsd: 5_000, size: 2, refPrice: 1 }));
+    expect(after.ok).toBe(true);
+    expect(venue.funds).toHaveLength(0);
+  });
+
+  it("main mode stores two funded accounts on subaccount 0", async () => {
+    const t = await createTestDb();
+    try {
+      const store = new PgFundedLiveStore(t.db);
+      const r = new FundedLiveRouter({ config: { ...cfg, accountMode: "main" }, store, venue: new MockFundedVenue() });
+      await r.assign({ challengeId: "ch_one", accountSizeUsd: 1_000 });
+      await r.assign({ challengeId: "ch_two", accountSizeUsd: 1_000 });
+      const rows = await store.listSubaccounts();
+      expect(rows.map((row) => row.subaccountIndex)).toEqual([0, 0]);
+    } finally {
+      await t.close();
+    }
   });
 
   it("daily loss blocks the next increase", async () => {

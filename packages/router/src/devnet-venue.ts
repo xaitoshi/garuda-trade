@@ -38,6 +38,7 @@ export class DevnetPhoenixVenue implements FundedVenue {
     private readonly signer?: KeyPairSigner,
     private readonly rpc?: ReturnType<typeof createSolanaRpc>,
     private readonly send?: ReturnType<typeof sendAndConfirmTransactionFactory>,
+    private readonly crossAccount = false,
   ) {
     this.name = previewOnly ? "phoenix-preview" : "phoenix";
   }
@@ -53,6 +54,8 @@ export class DevnetPhoenixVenue implements FundedVenue {
     /** Build orders only. No signer, no send. */
     previewOnly?: boolean;
     builder?: { authority: string; pdaIndex?: number; subaccountIndex?: number };
+    /** Trade the cross account (subaccount 0). Default false keeps the isolated-child guard. */
+    crossAccount?: boolean;
   }): Promise<DevnetPhoenixVenue> {
     assertFundedLiveEndpoint(o.apiUrl, { allowMainnet: o.allowMainnet });
     assertFundedLiveEndpoint(o.rpcUrl, { allowMainnet: o.allowMainnet });
@@ -65,13 +68,13 @@ export class DevnetPhoenixVenue implements FundedVenue {
         ? { flight: { builderAuthority: o.builder.authority as never, builderPdaIndex: o.builder.pdaIndex ?? 0, builderSubaccountIndex: o.builder.subaccountIndex ?? 0 } }
         : {}),
     });
-    if (o.previewOnly) return new DevnetPhoenixVenue(px, o.firmAuthority, true);
+    if (o.previewOnly) return new DevnetPhoenixVenue(px, o.firmAuthority, true, undefined, undefined, undefined, Boolean(o.crossAccount));
     if (!o.delegateSecret || o.delegateSecret.length !== 64) throw new Error("FUNDED_FIRM_SIGNER_KEYPAIR must be 64 bytes");
     const signer = await createKeyPairSignerFromBytes(o.delegateSecret);
     const rpc = createSolanaRpc(o.rpcUrl);
     const subs = createSolanaRpcSubscriptions(o.wsUrl ?? o.rpcUrl.replace(/^http/, "ws"));
     const send = sendAndConfirmTransactionFactory({ rpc: rpc as never, rpcSubscriptions: subs as never });
-    return new DevnetPhoenixVenue(px, o.firmAuthority, false, signer, rpc, send);
+    return new DevnetPhoenixVenue(px, o.firmAuthority, false, signer, rpc, send, Boolean(o.crossAccount));
   }
 
   async preview(order: VenueOrder): Promise<VenueOrder> {
@@ -81,6 +84,7 @@ export class DevnetPhoenixVenue implements FundedVenue {
   }
 
   async registerSubaccount(index: number): Promise<{ signature: string }> {
+    if (this.crossAccount) throw new VenueError("main account mode does not register a subaccount", false);
     if (!(index > 0)) throw new VenueError("refusing subaccount 0 (platform treasury)", false);
     const authority = this.authority();
     const snap = await this.px.api.traders().getTraderStateSnapshot(authority, { traderPdaIndex: 0 });
@@ -143,7 +147,9 @@ export class DevnetPhoenixVenue implements FundedVenue {
   }
 
   private async buildOrderIxs(order: VenueOrder): Promise<Instruction[]> {
-    if (!(order.subaccountIndex > 0)) throw new VenueError("refusing order on subaccount 0", false);
+    if (this.crossAccount ? order.subaccountIndex !== 0 : !(order.subaccountIndex > 0)) {
+      throw new VenueError(this.crossAccount ? "main account mode places orders on subaccount 0" : "refusing order on subaccount 0", false);
+    }
     await this.px.exchange.ready();
     const side = order.side === "buy" ? Side.Bid : Side.Ask;
     const flags = order.reduceOnly ? OrderFlags.ReduceOnly : OrderFlags.None;

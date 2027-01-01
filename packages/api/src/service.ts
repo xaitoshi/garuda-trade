@@ -225,6 +225,7 @@ const shortWallet = (wallet: string): string => (wallet.length < 10 ? "•••
 const orderMessage = (reason: string): string | undefined => {
   if (reason === "funded_not_activated") return "Your funded account is being set up";
   if (reason === "funded_paused") return "This funded account is paused. You can still close a position.";
+  if (reason === "market_occupied") return "Another funded account already holds this market. Close that position first.";
   return undefined;
 };
 
@@ -1176,8 +1177,8 @@ export class ChallengeService {
       for (const o of ch.account.openOrders()) this.engine.cancel(ch.account, o.id, t);
     }
     if (events.some((e) => e.type === "daily_lock" || e.type === "breach")) {
-      const forced = events.some((e) => e.type === "breach")
-        ? await this.closeBook(ch, t, "breach")
+      const forced = events.some((e) => e.type === "breach") || this.fundedPhase(ch) === "live"
+        ? await this.closeBook(ch, t, events.some((e) => e.type === "breach") ? "breach" : "daily_lock")
         : this.engine.closeAll(ch.account, this.booksForClose(ch, t), t);
       combat.push(...this.logFills(ch, forced));
       ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
@@ -1381,7 +1382,7 @@ export class ChallengeService {
    * Flatten one funded book. Live mode sends a reduce-only market, retries once on a new key,
    * then halts. It does not invent a simulator fill. Dry run audits, then the simulator closes.
    */
-  private async closeBook(ch: Challenge, t: number, source: "breach" | "archive"): Promise<Fill[]> {
+  private async closeBook(ch: Challenge, t: number, source: "breach" | "archive" | "daily_lock"): Promise<Fill[]> {
     const phase = this.fundedPhase(ch);
     if (phase !== "live") {
       if (phase === "dry_run") await this.auditClose(ch, source);
@@ -1430,7 +1431,7 @@ export class ChallengeService {
     return fills;
   }
 
-  private async auditClose(ch: Challenge, source: "breach" | "archive"): Promise<void> {
+  private async auditClose(ch: Challenge, source: "breach" | "archive" | "daily_lock"): Promise<void> {
     const live = this.fundedLive?.();
     if (!live) return;
     for (const pos of ch.account.positions.values()) {

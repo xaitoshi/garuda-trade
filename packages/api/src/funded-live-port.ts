@@ -17,7 +17,7 @@ export interface FundedLiveOrder {
   /** Market IOC price cap. Triggered limits pass the trader's limit here. */
   priceLimit?: number;
   /** Which path built the order. Logged only. */
-  source?: "place" | "trigger" | "breach" | "archive" | "flatten" | "correct";
+  source?: "place" | "trigger" | "breach" | "archive" | "daily_lock" | "flatten" | "correct";
 }
 
 export interface FundedSubaccountView {
@@ -63,6 +63,8 @@ export interface FundedLivePort {
     mainnet?: boolean;
     killSwitch?: boolean;
     autoCorrect?: boolean;
+    accountMode?: "main" | "subaccount";
+    marketConflicts?: { symbol: string; challengeIds: string[] }[];
     cluster?: string;
     caps?: { maxOrderNotionalUsd: number; maxAccountNotionalUsd: number; maxGlobalNotionalUsd: number; maxLeverage: number };
     accounts?: FundedSubaccountView[];

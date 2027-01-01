@@ -222,7 +222,8 @@ describe("funded fills go through Phoenix from every path", () => {
     const rig = makeRig({ fundedLive: () => ok.port });
     const funded = await rig.svc.create({ tier: "squire", stage: "funded", wallet: "w" });
     await rig.svc.placeOrder(funded.id, { symbol: "SOL", side: "buy", size: 20, type: "market" });
-    rig.market.setMove("SOL", -0.1);
+    // 20 SOL through a 25% drop is past the 6% static floor on a 5,000 account. A 10% drop only daily-locks.
+    rig.market.setMove("SOL", -0.25);
     const st = await rig.svc.tick(funded.id);
     expect(st.status).toBe("wounded");
     expect(st.positions).toHaveLength(0);
@@ -244,7 +245,7 @@ describe("funded fills go through Phoenix from every path", () => {
     const rig2 = makeRig({ fundedLive: () => down.port });
     const f2 = await rig2.svc.create({ tier: "squire", stage: "funded", wallet: "w2" });
     await rig2.svc.placeOrder(f2.id, { symbol: "SOL", side: "buy", size: 20, type: "market" });
-    rig2.market.setMove("SOL", -0.1);
+    rig2.market.setMove("SOL", -0.25);
     const wounded = await rig2.svc.tick(f2.id);
     expect(wounded.status).toBe("wounded");
     expect(wounded.positions).toHaveLength(1);
@@ -305,7 +306,7 @@ describe("funded fills go through Phoenix from every path", () => {
     rig.market.setMove("SOL", 0);
     const f2 = await rig.svc.create({ tier: "squire", stage: "funded", wallet: "w2" });
     await rig.svc.placeOrder(f2.id, { symbol: "SOL", side: "buy", size: 20, type: "market" });
-    rig.market.setMove("SOL", -0.1);
+    rig.market.setMove("SOL", -0.25);
     const wounded = await rig.svc.tick(f2.id);
     expect(wounded.status).toBe("wounded");
     expect(wounded.positions).toHaveLength(0);

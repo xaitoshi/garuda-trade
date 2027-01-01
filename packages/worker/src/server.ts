@@ -398,6 +398,7 @@ try {
         firmAuthority: env.FUNDED_FIRM_AUTHORITY?.trim() || "",
         delegateSecret: secret,
         allowMainnet: cfg.allowMainnet,
+        crossAccount: cfg.accountMode !== "subaccount",
         ...(builderAuthority ? { builder: { authority: builderAuthority, pdaIndex: Number(env.PHOENIX_BUILDER_PDA_INDEX ?? 0), subaccountIndex: Number(env.PHOENIX_BUILDER_SUBACCOUNT_INDEX ?? 0) } } : {}),
       });
     },
@@ -411,6 +412,7 @@ try {
         firmAuthority: authority,
         allowMainnet: cfg.allowMainnet,
         previewOnly: true,
+        crossAccount: cfg.accountMode !== "subaccount",
         ...(builderAuthority ? { builder: { authority: builderAuthority, pdaIndex: Number(env.PHOENIX_BUILDER_PDA_INDEX ?? 0), subaccountIndex: Number(env.PHOENIX_BUILDER_SUBACCOUNT_INDEX ?? 0) } } : {}),
       });
     },

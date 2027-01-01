@@ -88,6 +88,8 @@ type Overview = {
     fundingEnabled?: boolean;
     mainnet?: boolean;
     killSwitch?: boolean;
+    accountMode?: "main" | "subaccount";
+    marketConflicts?: { symbol: string; challengeIds: string[] }[];
     cluster?: string;
     caps?: { maxOrderNotionalUsd: number; maxAccountNotionalUsd: number; maxGlobalNotionalUsd: number; maxLeverage: number };
     accounts?: FundedAccount[];
@@ -122,24 +124,32 @@ function FundedDesk({ token, live, onDone, onError }: { token: string; live: Ove
         Cluster {live?.cluster ?? "—"}. Dry run {live?.dryRun === false ? "off" : "on"}. Funding {live?.fundingEnabled ? "on" : "off"}. Mainnet {live?.mainnet ? "allowed" : "off"}. Kill switch {live?.killSwitch ? "on" : "off"}.
         {caps ? ` Caps: ${usd(caps.maxOrderNotionalUsd)} per order, ${usd(caps.maxAccountNotionalUsd)} per account, ${usd(caps.maxGlobalNotionalUsd)} total, ${caps.maxLeverage}x.` : ""}
       </p>
-      <p className="mute">Each row is one Phoenix isolated subaccount. Send the required USDC to the deposit address yourself. A confirmed deposit does not turn trading on. Activate does. Pause blocks new orders and still allows a reduce-only close.</p>
-      {accounts.length === 0 && <p className="empty-note" data-testid="funded-empty">No funded subaccounts yet. Approving a graduation reserves one.</p>}
+      <p className="mute">{live?.accountMode === "subaccount"
+        ? "Each row is one Phoenix isolated subaccount. Send the required USDC to the deposit address yourself. A confirmed deposit does not turn trading on. Activate does. Pause blocks new orders and still allows a reduce-only close."
+        : "Funded trades go to the firm Phoenix cross account (portfolio 0, subaccount 0). No subaccount registration, sync, or collateral transfer. Activate turns trading on after approval. Two funded accounts cannot hold the same market at once."}</p>
+      {(live?.marketConflicts ?? []).length > 0 && (
+        <p className="dn" data-testid="funded-market-conflict">
+          Same market held by more than one funded account: {(live?.marketConflicts ?? []).map((c) => `${c.symbol} (${c.challengeIds.map((id) => id.slice(0, 8)).join(", ")})`).join("; ")}. New orders on that market are refused.
+        </p>
+      )}
+      {accounts.length === 0 && <p className="empty-note" data-testid="funded-empty">No funded accounts yet. Approving a graduation creates one.</p>}
       {note && <p className="dn" data-testid="funded-note">{note}</p>}
       {accounts.length > 0 && (
         <div data-testid="funded-accounts">
           {accounts.map((a) => (
             <div key={a.challengeId} data-testid={`funded-${a.challengeId}`} className="panel" style={{ padding: 12, margin: "8px 0", display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: 8 }}>
               <div><span className="mute">Account</span><div>{a.challengeId.slice(0, 8)}</div></div>
-              <div><span className="mute">Subaccount</span><div>{a.subaccountIndex}{a.onchain ? "" : " · not on chain"}</div></div>
+              <div><span className="mute">{live?.accountMode === "subaccount" ? "Subaccount" : "Phoenix account"}</span><div>{live?.accountMode === "subaccount" ? `${a.subaccountIndex}${a.onchain ? "" : " · not on chain"}` : "cross · subaccount 0"}</div></div>
               <div><span className="mute">Status</span><div data-testid={`funded-status-${a.challengeId}`}>{a.status}{a.halted ? " · halted" : ""}{a.error ? ` · ${a.error}` : ""}</div></div>
               <div><span className="mute">Required</span><div>{usd(a.accountSizeUsd)}</div></div>
               <div><span className="mute">Collateral</span><div>{usd(a.collateralUsd)}</div></div>
-              <div><span className="mute">Deposit address</span><div className="mono" style={{ wordBreak: "break-all" }}>{a.depositAddress ?? "—"}</div></div>
+              <div><span className="mute">{live?.accountMode === "subaccount" ? "Deposit address" : "Shared account"}</span><div className="mono" style={{ wordBreak: "break-all" }}>{live?.accountMode === "subaccount" ? (a.depositAddress ?? "—") : (a.depositAddress ?? "firm cross account")}</div></div>
               <div><span className="mute">Positions</span><div>{a.positions.length === 0 ? "flat" : a.positions.map((p) => `${p.symbol} ${p.size > 0 ? "+" : ""}${p.size}`).join(", ")}</div></div>
               <div><span className="mute">Reconcile</span><div>{when(a.lastReconcileAt)}</div></div>
               <div><span className="mute">Drift</span><div>{a.drift ? a.driftDetail ?? "drift" : "—"}</div></div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "end" }}>
-                {a.status === "deposit_confirmed" && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-activate-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/activate`)}>Activate funded account</button>}
+                {(a.status === "deposit_confirmed" || a.status === "awaiting_activation") && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-activate-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/activate`)}>Activate funded account</button>}
+                {a.error?.startsWith("market_occupied:") && <span className="dn" data-testid={`funded-occupied-${a.challengeId}`}>{a.error}</span>}
                 {a.status === "funded" && <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-pause-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/pause`)}>Deactivate / pause</button>}
                 {a.status === "paused" && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-unpause-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/unpause`)}>Resume trading</button>}
                 {a.halted

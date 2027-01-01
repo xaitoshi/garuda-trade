@@ -8,7 +8,16 @@ Locked product rule: a funded trader's fill is a fill on a live public Phoenix b
 
 ## 1. Goal
 
-When funded routing is `live`, every fill on a funded account, from every path, is a Phoenix order on that account's isolated subaccount. A send that fails does not fall back to a simulated fill.
+When funded routing is `live`, every fill on a funded account, from every path, is a Phoenix order. The default account mode is `FUNDED_LIVE_ACCOUNT_MODE=main`: orders go to the firm cross account (portfolio 0, subaccount 0), which the delegate can already sign. `subaccount` keeps the isolated-child path. A send that fails does not fall back to a simulated fill.
+
+## Main account mode (default)
+
+- No subaccount registration, parent-to-child sync, or collateral transfer. The server never asks for the owner key.
+- After approval the row is `awaiting_activation`. Activate in `/admin` turns trading on. Deposit confirmation is not part of this mode.
+- Cross market and limit orders use `buildPlaceMarketOrder` / `buildPlaceLimitOrder` with `traderSubaccountIndex: 0` and `positionAuthority` set to the delegate. The instruction signer is `positionAuthority ?? authority`.
+- One Phoenix position per market is shared. If another funded account already holds that market, the new order is refused with `market_occupied`, logged, and shown in `/admin`. Positions are not netted.
+- Reduce-only closes, breach closes, daily-lock closes, and engine-triggered stops still send.
+- `FUNDED_LIVE_ACCOUNT_MODE=subaccount` restores isolated children, manual deposits, and the deposit-confirmed gate.
 
 When the mode is `dry_run`, every one of those paths writes an audit row for the order that live mode would send, then simulates as it does today. Nothing is signed.
 
@@ -233,7 +242,7 @@ Carried from `docs/prd/funded-subaccount-mirror.md` section 12. Nobody but Antho
 3. Set a paid mainnet RPC on `FUNDED_LIVE_RPC_URL`. That variable is the trading RPC. If it is unset on mainnet, the process falls back to the public mainnet RPC and logs a loud warning. Public RPC drops transactions.
 4. Choose the four caps. The defaults (10k per order, 50k per account, 250k total, 5x) will reject a full-size 25x FX order. Raise them on purpose.
 5. Turn on `FUNDED_LIVE_ROUTING=true` and `GARUDA_FUNDED_MAINNET=true` with `FUNDED_LIVE_CLUSTER=mainnet` and `FUNDED_LIVE_API_URL=https://perp-api.phoenix.trade`. Leave `FUNDED_LIVE_DRY_RUN` unset so it stays a dry run. Leave `FUNDED_LIVE_AUTO_CORRECT` unset. Read the `[funded-live] dry_run … sub=` lines, including stops, brackets, and a scripted breach on a devnet account before any mainnet send.
-6. Approve a claim yourself from `/admin` after the review hours. The subaccount registers and shows `awaiting_deposit`, the required USD, and the deposit address. Send that much USDC onto that subaccount yourself. Reconcile (or wait for the timer) until the row says `deposit_confirmed`. Click Activate. Trading stays off until that click. Pause later from the same row if you need to stop new orders without closing the position.
+6. Approve a claim yourself from `/admin` after the review hours. In main mode the row shows `awaiting_activation` on the firm cross account. Click Activate. No subaccount deposit is required. In subaccount mode the row shows `awaiting_deposit` until reconcile confirms the manual deposit, then Activate. Trading stays off until that click. Pause later from the same row if you need to stop new orders without closing the position.
 7. Set `FUNDED_LIVE_DRY_RUN=false` and restart. Watch the first signatures and per-account drift. A breach, an archive, a stop, and a take-profit must show a Phoenix signature. A simulator fill on a funded account in this mode is a bug.
 8. To stop: `POST /admin/funded-live/halt`, or `FUNDED_LIVE_KILL=true` and restart. Flatten only by clicking Flatten. To stop the process from sending at all, unset `FUNDED_LIVE_ROUTING` and restart. Close anything still open on Phoenix with the platform wallet if the process is gone.
 9. Auto-correct stays off until Anthony has watched real drift. Turning it on only cuts excess venue size. It does not add exposure and it does not resume a halted account.

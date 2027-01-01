@@ -11,7 +11,9 @@ const PUBLIC_MAINNET_RPC = "https://api.mainnet-beta.solana.com";
 
 export type FundedLiveMode = "disabled" | "dry_run" | "live";
 export type FundedCluster = "devnet" | "mainnet";
-export type FundedSubaccountStatus = "awaiting_registration" | "awaiting_deposit" | "deposit_confirmed" | "funded" | "paused";
+/** `main` trades the firm's cross account (subaccount 0). `subaccount` keeps one isolated child per funded account. */
+export type FundedAccountMode = "main" | "subaccount";
+export type FundedSubaccountStatus = "awaiting_registration" | "awaiting_deposit" | "deposit_confirmed" | "awaiting_activation" | "funded" | "paused";
 
 export interface FundedLiveConfig {
   enabled: boolean;
@@ -33,6 +35,8 @@ export interface FundedLiveConfig {
    * Default false. Exact string `true` only. Never adds exposure.
    */
   autoCorrect: boolean;
+  /** Default `main`. `subaccount` is the isolated-child path. */
+  accountMode: FundedAccountMode;
   cluster: FundedCluster;
   markets: string[];
   maxOrderNotionalUsd: number;
@@ -67,7 +71,7 @@ export interface FundedLiveOrder {
    */
   priceLimit?: number;
   /** Which gateway path built this order. Logged only. Not a secret. */
-  source?: "place" | "trigger" | "breach" | "archive" | "flatten" | "correct";
+  source?: "place" | "trigger" | "breach" | "archive" | "daily_lock" | "flatten" | "correct";
 }
 
 export interface FundedLiveFill {
@@ -181,6 +185,8 @@ export function fundedLiveConfigFromEnv(env: Record<string, string | undefined> 
   assertFundedLiveEndpoint(rpcUrl, { allowMainnet });
   const apiUrl = env.FUNDED_LIVE_API_URL?.trim() || undefined;
   if (apiUrl) assertFundedLiveEndpoint(apiUrl, { allowMainnet });
+  const modeRaw = (env.FUNDED_LIVE_ACCOUNT_MODE ?? "main").trim().toLowerCase();
+  if (modeRaw !== "main" && modeRaw !== "subaccount") throw new Error(`FUNDED_LIVE_ACCOUNT_MODE must be main or subaccount (got "${modeRaw}")`);
   const markets = (env.FUNDED_LIVE_MARKETS?.trim() || FUNDED_LIVE_MARKETS.join(","))
     .split(",")
     .map((s) => s.trim().toUpperCase().replace(/-?PERP$/, ""))
@@ -193,6 +199,7 @@ export function fundedLiveConfigFromEnv(env: Record<string, string | undefined> 
     allowMainnet,
     killSwitch: exactTrue(env.FUNDED_LIVE_KILL),
     autoCorrect: exactTrue(env.FUNDED_LIVE_AUTO_CORRECT),
+    accountMode: modeRaw,
     cluster,
     markets,
     maxOrderNotionalUsd: num(env, "FUNDED_LIVE_MAX_ORDER_NOTIONAL_USD", 10_000),
@@ -293,7 +300,7 @@ export class InMemoryFundedLiveStore implements FundedLiveStore {
     return this.subs.slice();
   }
   async saveSubaccount(row: FundedSubaccount) {
-    const clash = this.subs.find((s) => s.traderPdaIndex === row.traderPdaIndex && s.subaccountIndex === row.subaccountIndex && s.challengeId !== row.challengeId);
+    const clash = row.subaccountIndex > 0 && this.subs.find((s) => s.traderPdaIndex === row.traderPdaIndex && s.subaccountIndex === row.subaccountIndex && s.challengeId !== row.challengeId);
     if (clash) throw new Error("subaccount index taken");
     const i = this.subs.findIndex((s) => s.challengeId === row.challengeId);
     if (i >= 0) this.subs[i] = row;
@@ -382,7 +389,10 @@ export interface FundedLiveStatus {
   mainnet: boolean;
   killSwitch: boolean;
   autoCorrect: boolean;
+  accountMode: FundedAccountMode;
   markets: string[];
+  /** Markets held by more than one funded account. Main mode refuses a second holder. */
+  marketConflicts: { symbol: string; challengeIds: string[] }[];
   cluster: FundedCluster;
   delegateKeyLoaded: boolean;
   exposureUsd: number;
@@ -519,7 +529,9 @@ export class FundedLiveRouter {
       mainnet: this.config.allowMainnet,
       killSwitch: this.config.killSwitch,
       autoCorrect: this.config.autoCorrect,
+      accountMode: this.config.accountMode,
       markets: this.config.markets,
+      marketConflicts: this.marketConflicts(),
       cluster: this.config.cluster,
       delegateKeyLoaded: Boolean(this.venue) && this.mode === "live",
       exposureUsd: this.exposure(),
@@ -546,6 +558,31 @@ export class FundedLiveRouter {
     return Promise.all([...this.accounts.values()].map((row) => this.withAddress(row)));
   }
 
+  private marketConflicts(): { symbol: string; challengeIds: string[] }[] {
+    if (this.config.accountMode !== "main") return [];
+    const holders = new Map<string, string[]>();
+    for (const [challengeId, book] of this.positions) {
+      for (const [symbol, p] of book) {
+        if (Math.abs(p.size) < 1e-9) continue;
+        const ids = holders.get(symbol) ?? [];
+        ids.push(challengeId);
+        holders.set(symbol, ids);
+      }
+    }
+    return [...holders.entries()].filter(([, ids]) => ids.length > 1).map(([symbol, challengeIds]) => ({ symbol, challengeIds }));
+  }
+
+  /** Another funded account already holds this market on the shared cross account. */
+  private occupant(challengeId: string, symbol: string): string | undefined {
+    if (this.config.accountMode !== "main") return undefined;
+    for (const [id, book] of this.positions) {
+      if (id === challengeId) continue;
+      const size = book.get(symbol)?.size ?? 0;
+      if (Math.abs(size) > 1e-9) return id;
+    }
+    return undefined;
+  }
+
   private async withAddress(row: FundedSubaccount): Promise<FundedSubaccount> {
     if (!this.config.authority) return { ...row };
     try {
@@ -564,7 +601,8 @@ export class FundedLiveRouter {
     await this.init();
     const row = this.accounts.get(challengeId) ?? (await this.store.getSubaccount(challengeId));
     if (!row) throw new Error("subaccount_missing");
-    if (row.status !== "deposit_confirmed") throw new Error("deposit_not_confirmed");
+    const ready = this.config.accountMode === "main" ? row.status === "awaiting_activation" || row.status === "deposit_confirmed" : row.status === "deposit_confirmed";
+    if (!ready) throw new Error(this.config.accountMode === "main" ? "not_ready_to_activate" : "deposit_not_confirmed");
     row.status = "funded";
     row.activatedAt = this.now();
     row.activatedBy = actor.replace(/[^\w .@-]/g, "").slice(0, 64) || "admin";
@@ -640,14 +678,15 @@ export class FundedLiveRouter {
       return this.finish(existing);
     }
     for (let attempt = 0; attempt < 3; attempt++) {
-      const subaccountIndex = await this.store.nextSubaccountIndex();
+      const main = this.config.accountMode === "main";
+      const subaccountIndex = main ? 0 : await this.store.nextSubaccountIndex();
       const now = this.now();
       const row: FundedSubaccount = {
         challengeId: input.challengeId,
         subaccountIndex,
         traderPdaIndex: 0,
-        status: "awaiting_registration",
-        onchain: false,
+        status: main ? "awaiting_activation" : "awaiting_registration",
+        onchain: main,
         accountSizeUsd: input.accountSizeUsd,
         collateralUsd: 0,
         halted: false,
@@ -681,6 +720,7 @@ export class FundedLiveRouter {
   }
 
   private async finish(row: FundedSubaccount): Promise<FundedSubaccount> {
+    if (this.config.accountMode === "main") return row;
     if (this.mode !== "live" || !this.venue) return row;
     try {
       if (!row.onchain && this.venue.registerSubaccount) {
@@ -828,6 +868,15 @@ export class FundedLiveRouter {
     if (increasing && this.haltCache) return { ok: false, reason: "funded_live_halted" };
     if (increasing && row.halted) return { ok: false, reason: "account_halted" };
     if (increasing) {
+      const holder = this.occupant(order.challengeId, order.symbol);
+      if (holder) {
+        row.error = `market_occupied:${order.symbol}`;
+        await this.persist(row);
+        this.log(`market occupied challenge=${order.challengeId} symbol=${order.symbol} holder=${holder}`);
+        return { ok: false, reason: "market_occupied" };
+      }
+    }
+    if (increasing && this.config.accountMode === "subaccount") {
       const book = this.positions.get(order.challengeId);
       if (book) {
         for (const [sym, p] of book) {
@@ -952,21 +1001,28 @@ export class FundedLiveRouter {
     const byIndex = new Map(snap.map((s) => [s.subaccountIndex, s]));
     const drift: { challengeId: string; symbol: string; expected: number; actual: number }[] = [];
     const corrected: { challengeId: string; symbol: string; side?: "buy" | "sell"; size: number; ok: boolean; reason?: string }[] = [];
+    const main = this.config.accountMode === "main";
+    const summed = new Map<string, number>();
+    if (main) {
+      for (const book of this.positions.values()) {
+        for (const [symbol, p] of book) summed.set(symbol, (summed.get(symbol) ?? 0) + p.size);
+      }
+    }
     for (const row of this.accounts.values()) {
-      const actual = byIndex.get(row.subaccountIndex)?.positions ?? {};
-      const expected = this.positions.get(row.challengeId);
-      const symbols = new Set<string>([...(expected ? expected.keys() : []), ...Object.keys(actual)]);
+      const actual = main ? (byIndex.get(0)?.positions ?? {}) : (byIndex.get(row.subaccountIndex)?.positions ?? {});
+      const expected = main ? undefined : this.positions.get(row.challengeId);
+      const symbols = new Set<string>(main ? [...summed.keys(), ...Object.keys(actual)] : [...(expected ? expected.keys() : []), ...Object.keys(actual)]);
       const diffs: { symbol: string; expected: number; actual: number }[] = [];
       for (const symbol of symbols) {
-        const e = expected?.get(symbol)?.size ?? 0;
+        const e = main ? (summed.get(symbol) ?? 0) : (expected?.get(symbol)?.size ?? 0);
         const a = actual[symbol] ?? 0;
         if (Math.abs(e - a) > 1e-8) diffs.push({ symbol, expected: e, actual: a });
       }
-      const col = byIndex.get(row.subaccountIndex)?.collateralUsd;
+      const col = byIndex.get(main ? 0 : row.subaccountIndex)?.collateralUsd;
       if (col !== undefined && Number.isFinite(col)) {
         row.collateralUsd = col;
         const need = row.accountSizeUsd;
-        if (need > 0 && col + DEPOSIT_TOLERANCE_USD >= need && (row.status === "awaiting_deposit" || row.status === "awaiting_registration")) {
+        if (!main && need > 0 && col + DEPOSIT_TOLERANCE_USD >= need && (row.status === "awaiting_deposit" || row.status === "awaiting_registration")) {
           row.status = "deposit_confirmed";
           this.log(`deposit_confirmed challenge=${row.challengeId} sub=${row.subaccountIndex} collateral=${col} required=${need}`);
         }
@@ -978,7 +1034,7 @@ export class FundedLiveRouter {
         row.driftDetail = JSON.stringify(diffs);
         for (const d of diffs) drift.push({ challengeId: row.challengeId, ...d });
         this.log(`drift challenge=${row.challengeId} sub=${row.subaccountIndex} ${row.driftDetail}`);
-        if (this.config.autoCorrect) {
+        if (this.config.autoCorrect && !main) {
           for (const d of diffs) {
             const cut = this.excessCut(d.expected, d.actual);
             if (!cut) {

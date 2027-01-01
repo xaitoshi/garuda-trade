@@ -84,6 +84,6 @@ export function triggerClientOrderId(orderId: string, remaining: number): string
   return `trig_${orderId}_${Math.round(remaining * 1e6)}`;
 }
 
-export function closeClientOrderId(source: "breach" | "archive", challengeId: string, symbol: string, leg: "a" | "esc"): string {
+export function closeClientOrderId(source: "breach" | "archive" | "daily_lock", challengeId: string, symbol: string, leg: "a" | "esc"): string {
   return `${source}_${challengeId}_${symbol}_${leg}`;
 }

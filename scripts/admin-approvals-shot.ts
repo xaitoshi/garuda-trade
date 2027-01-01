@@ -4,7 +4,7 @@
  */
 import { ClaimCodeService, InMemoryClaimStore, buildApp } from "@garuda/api";
 import { FundedLiveRouter, InMemoryFundedLiveStore, MockFundedVenue, fundedLiveConfigFromEnv } from "@garuda/router";
-import { makeRig, passEvaluation } from "../packages/api/test/helpers.ts";
+import { makeRig, passEvaluation } from "../packages/api/test/helpers.js";
 
 const TOKEN = "admin-token-for-tests-0123456789abcdef";
 const DAY = 86_400_000;

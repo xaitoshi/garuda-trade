@@ -150,7 +150,7 @@ export class PgFundedLiveStore implements FundedLiveStore {
 function normalizeStatus(raw: unknown): FundedSubaccount["status"] {
   const status = String(raw);
   if (status === "awaiting_funding") return "awaiting_deposit";
-  if (status === "awaiting_registration" || status === "awaiting_deposit" || status === "deposit_confirmed" || status === "funded" || status === "paused") return status;
+  if (status === "awaiting_registration" || status === "awaiting_deposit" || status === "deposit_confirmed" || status === "awaiting_activation" || status === "funded" || status === "paused") return status;
   return "awaiting_deposit";
 }
 
