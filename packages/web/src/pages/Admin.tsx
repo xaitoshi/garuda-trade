@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
+import { canActivateFunded, fundedDeskError, fundedReasonText, showFundButton, showHaltControls, showPauseButton, showUnpauseButton } from "../lib/fundedDesk";
 import { AffiliateDesk } from "../components/AffiliateDesk";
 import { AdminAccounts } from "../components/AdminAccounts";
 import { AdminShareStats } from "../components/AdminShareStats";
@@ -96,10 +97,15 @@ type Overview = {
   };
 };
 
-function FundedDesk({ token, live, onDone, onError }: { token: string; live: Overview["fundedLive"]; onDone: () => void; onError: (m: string) => void }) {
+export function FundedDesk({ token, live, onDone, onError }: { token: string; live: Overview["fundedLive"]; onDone: () => void; onError: (m: string) => void }) {
   const accounts = live?.accounts ?? [];
   const caps = live?.caps;
+  const accountMode = live?.accountMode;
   const [note, setNote] = useState<string | null>(null);
+  const fail = (msg: string) => {
+    setNote(msg);
+    onError(msg);
+  };
   const act = async (path: string) => {
     setNote(null);
     onError("");
@@ -107,16 +113,14 @@ function FundedDesk({ token, live, onDone, onError }: { token: string; live: Ove
       const out = await api.admin(token, path, "POST", {});
       onDone();
       const fund = out.fund as { ok?: boolean; reason?: string } | undefined;
-      if (fund && fund.ok === false) {
-        const msg = "This desk does not move USDC. Send the deposit yourself, then activate the account.";
-        setNote(msg);
-        onError(msg);
-      }
+      if (fund && fund.ok === false) fail(fundedReasonText(fund.reason ?? "funding_manual"));
     } catch (e) {
-      const msg = errorText(e);
-      setNote(msg);
-      onError(msg);
+      fail(fundedDeskError(e));
     }
+  };
+  const activate = (challengeId: string) => {
+    if (!window.confirm("Activate this funded account? Trading turns on. The app does not move USDC.")) return;
+    void act(`/admin/funded-live/accounts/${challengeId}/activate`);
   };
   return (
     <section data-testid="funded-desk" style={{ paddingBottom: 24 }}>
@@ -148,13 +152,14 @@ function FundedDesk({ token, live, onDone, onError }: { token: string; live: Ove
               <div><span className="mute">Reconcile</span><div>{when(a.lastReconcileAt)}</div></div>
               <div><span className="mute">Drift</span><div>{a.drift ? a.driftDetail ?? "drift" : "—"}</div></div>
               <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "end" }}>
-                {(a.status === "deposit_confirmed" || a.status === "awaiting_activation") && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-activate-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/activate`)}>Activate funded account</button>}
+                {canActivateFunded(a.status, accountMode) && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-activate-${a.challengeId}`} onClick={() => activate(a.challengeId)}>Activate</button>}
+                {showFundButton(accountMode) && <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-fund-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/fund`)}>Fund</button>}
                 {a.error?.startsWith("market_occupied:") && <span className="dn" data-testid={`funded-occupied-${a.challengeId}`}>{a.error}</span>}
-                {a.status === "funded" && <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-pause-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/pause`)}>Deactivate / pause</button>}
-                {a.status === "paused" && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-unpause-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/unpause`)}>Resume trading</button>}
-                {a.halted
+                {showPauseButton(a.status) && <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-pause-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/pause`)}>Deactivate / pause</button>}
+                {showUnpauseButton(a.status) && <button className="btn btn-fire btn-sm" type="button" data-testid={`funded-unpause-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/unpause`)}>Resume trading</button>}
+                {showHaltControls(a.status) && (a.halted
                   ? <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-resume-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/resume`)}>Resume</button>
-                  : <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-halt-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/halt`)}>Halt</button>}
+                  : <button className="btn btn-ghost btn-sm" type="button" data-testid={`funded-halt-${a.challengeId}`} onClick={() => void act(`/admin/funded-live/accounts/${a.challengeId}/halt`)}>Halt</button>)}
               </div>
             </div>
           ))}

@@ -1625,6 +1625,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
         return { account: await opts.fundedLive.activateAccount(req.params.id, actorOf(req)), ...(await opts.fundedLive.status()) };
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
+        if (msg === "not_ready_to_activate") throw new ServiceError(409, "not_ready_to_activate", "This account is not ready to activate");
         if (msg === "deposit_not_confirmed") throw new ServiceError(409, "deposit_not_confirmed", "Activate is available after the deposit is confirmed");
         if (msg === "subaccount_missing") throw new ServiceError(404, "subaccount_missing", "No subaccount for this account");
         throw new ServiceError(409, "activate_failed", msg);
