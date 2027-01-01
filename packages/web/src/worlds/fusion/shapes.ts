@@ -188,12 +188,17 @@ async function markCells(max: number, rows: number): Promise<{ cells: Cell[]; pi
   c.width = W; c.height = H;
   const g = c.getContext("2d", { willReadFrequently: true })!;
   g.drawImage(img, 0, 0, W, H);
-  const d = g.getImageData(0, 0, W, H).data, s = H / rows, cells: Cell[] = [];
-  for (let r = 0; r < rows; r++) for (let q = 0; q * s < W - s; q++) {
-    const a = d[(Math.floor((r + 0.5) * s) * W + Math.floor((q + 0.5) * s)) * 4 + 3]! / 255;
-    if (a > 0.3) for (let z = 0; z < 4 && cells.length < max; z++) cells.push({ x: (q * s - W / 2) / H, y: 0.5 - (r + 0.5) / rows, z: 0.05 - z * 0.035, l: z ? 0.4 - z * 0.07 : 0.9, h: 0, k: BODY });
+  const d = g.getImageData(0, 0, W, H).data;
+  for (; ; rows = Math.floor(rows * 0.94)) {
+    const s = H / rows, flat: [number, number][] = [];
+    for (let r = 0; r < rows; r++) for (let q = 0; q * s < W - s; q++) if (d[(Math.floor((r + 0.5) * s) * W + Math.floor((q + 0.5) * s)) * 4 + 3]! / 255 > 0.3) flat.push([r, q]);
+    // few dots: the mark gets thinner, then coarser, but is never cut off
+    const deep = Math.min(4, Math.floor(max / Math.max(1, flat.length)));
+    if (deep < 1 && rows > 20) continue;
+    const cells: Cell[] = [];
+    for (const [r, q] of flat) for (let z = 0; z < deep; z++) cells.push({ x: (q * s - W / 2) / H, y: 0.5 - (r + 0.5) / rows, z: 0.05 - z * 0.035, l: z ? 0.4 - z * 0.07 : 0.9, h: 0, k: BODY });
+    return { cells, pitch: 1 / rows };
   }
-  return { cells, pitch: 1 / rows };
 }
 
 export interface Facts { target: number; floor: number; split: number }
