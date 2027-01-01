@@ -485,7 +485,7 @@ class Field {
     }
     gl.useProgram(this.dr.p);
     const D = this.dr.u, pa = A.pitch * f.a.h, pb = B.pitch * b.h;
-    gl.uniform2f(D.uView!, W, H); gl.uniform1f(D.uLight!, f.light ?? 1); gl.uniform1f(D.uDpr!, this.dpr); gl.uniform1f(D.uWord!, seen.k.startsWith("duel") ? Math.min(1, Math.max(0.5, seen.h / 560)) : 1);
+    gl.uniform2f(D.uView!, W, H); gl.uniform1f(D.uLight!, f.light ?? 1); gl.uniform1f(D.uDpr!, this.dpr); gl.uniform1f(D.uWord!, seen.k.startsWith("duel") ? Math.min(1, Math.max(0.5, seen.h / 560)) : W < 821 ? 0.76 : 1);
     gl.uniform2f(D.uShake!, Math.sin(this.t * 91) * jolt, Math.cos(this.t * 77) * jolt); gl.uniform4f(D.uFlash!, fl.x, fl.y, fl.p, fl.size);
     gl.uniform1f(D.uSize!, Math.min(13, Math.max(1.6, (pa + (pb - pa) * mix) * 0.98)) * this.dpr);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.state[next]!); st(0, 2, 0); st(1, 2, 8); st(2, 2, 16); gl.bindBuffer(gl.ARRAY_BUFFER, null);

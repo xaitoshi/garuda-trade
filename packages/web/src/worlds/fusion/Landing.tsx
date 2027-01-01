@@ -26,9 +26,30 @@ const TRADES: [number, number][] = [[0, 0], [0.06, 0], [0.12, -0.2], [0.24, -0.2
 const closedAt = (v: number) => { let i = 1; while (i < TRADES.length - 1 && TRADES[i]![0] < v) i++; const [a, p] = TRADES[i - 1]!, [b, q] = TRADES[i]!; return p + (q - p) * smooth(a, b, v); };
 
 /** Where a scene's picture sits in the window. */
+/** On a phone: the free band of each scene, from the header down to its words. Measured, so a picture never meets the text on any screen. */
+const ROOM: [words: string, from: number][] = [[".al-copy", 64], [".al-copy", 104], [".al-steps", 84], [".al-pick>div", 94], [".al-copy", 66], [".al-copy", 66], ["", 0], [".al-copy", 66]];
+let rooms: { top: number; h: number }[] = [];
+
 function placeOf(i: number, W: number, H: number, tier: string): Place {
   const m = small(W);
   const at = (shape: string, x: number, y: number, h: number, turn = 0, tilt = 0): Place => ({ shape, x: x * W, y: y * H, h, turn, tilt });
+  const free = m ? rooms[i] : undefined;
+  if (free && i !== 6) {
+    /** As large as the band and the width allow, in the middle of the band or not further than `gap` from the words. */
+    const fit = (shape: string, most: number, fill = 1, turn = 0, tilt = 0, x = 0.5, gap = 999): Place => {
+      const h = Math.max(60, Math.min(free.h * fill, most));
+      return at(shape, x, (free.top + free.h - h / 2 - Math.min(gap, (free.h - h) / 2)) / H, h, turn, tilt);
+    };
+    switch (i) {
+      case 0: return fit("hero", W * 1.1, 1.06);
+      case 1: return fit("candles", W * 0.43, 0.95, -0.4, 0.14, 0.48);
+      case 2: return fit("run", (W * 0.86) / RUN_ASPECT, 0.86);
+      case 3: return fit(shapeOfTier(tier), W * (tier === "pixel_knight" ? 1.05 : tier === "paladin" ? 0.88 : 0.95), 0.98);
+      case 4: return fit("fight", W * 0.62, 0.92);
+      case 5: return fit("split", W * 0.4, 0.9, -0.1, 0, 0.49);
+      default: return fit("duel:hero", W * 0.4, 0.86, 0, 0, 0.48, 18);
+    }
+  }
   switch (i) {
     case 0: return m ? at("hero", 0.5, 0.275, Math.min(H * 0.385, W * 0.98)) : at("hero", 0.715, 0.565, Math.min(H * 0.99, W * 0.52), -0.1);
     case 1: return m ? at("candles", 0.48, 0.32, W * 0.43, -0.4, 0.14) : at("candles", 0.65, 0.46, Math.min(H * 0.62, W * 0.3), -0.46, 0.14);
@@ -67,17 +88,27 @@ export function Landing() {
 
   useEffect(() => {
     const secs = [...root.current!.querySelectorAll<HTMLElement>("[data-scene]")];
-    let tops: number[] = [], sizes: number[] = [];
-    const measure = () => { tops = secs.map((s) => s.offsetTop); sizes = secs.map((s) => s.offsetHeight); };
+    let tops: number[] = [], sizes: number[] = [], view = 0;
+    const pin = root.current!.querySelector<HTMLElement>(".al-pin")!;
+    const measure = () => {
+      tops = secs.map((s) => s.offsetTop); sizes = secs.map((s) => s.offsetHeight);
+      // a phone's canvas is taller than what is seen while the address bar shows: scenes are laid out in the seen part
+      view = pin.offsetHeight;
+      rooms = secs.map((s, k) => {
+        const [words, top] = ROOM[k]!, e = words ? s.querySelector(words) : null, box = s.querySelector(".al-pin");
+        return { top, h: e && box ? e.getBoundingClientRect().top - box.getBoundingClientRect().top - top - 8 : 0 };
+      });
+    };
     measure();
     const ro = new ResizeObserver(measure);
-    ro.observe(root.current!);
+    ro.observe(root.current!); ro.observe(pin); root.current!.querySelectorAll(".al-copy").forEach((e) => ro.observe(e));
+    void document.fonts?.ready.then(measure);
     const warm = window.setTimeout(() => ["candles", "run", "fight", "pixel", "squire", "knight", "paladin", "ascended", "split", "mark", "duel:hero"].forEach((s, i) => window.setTimeout(() => field.want(s, small(innerWidth) ? 200 : 700), i * 260)), 1300);
     let lastTier = 0, lastAt = 0, lastStep = 0, lastClosed = 0, beat = 0, clock = 0;
 
     const tiersAt = (y: number, H: number) => clamp((y - tops[3]!) / Math.max(1, sizes[3]! - H)) * (N - 0.001);
-    const undrive = field.drive((W, H): Frame => {
-      const y = scrollY;
+    const undrive = field.drive((W, full): Frame => {
+      const y = scrollY, H = view || full;
       let i = 0;
       while (i < tops.length - 1 && y >= tops[i + 1]! - 1) i++;
       const left = i < tops.length - 1 ? tops[i + 1]! - y : Infinity;
@@ -128,6 +159,8 @@ export function Landing() {
         return { a, b: placeOf(3, W, H, names[whole + 1]!), mix: m };
       }
       const a = i === 4 ? war : lift(placeOf(i, W, H, i === 3 ? names[N - 1]! : names[0]!), left - H);
+      // past the end of the last scene its words move up, and the pair goes with them
+      if (i === secs.length - 1) a.y -= Math.max(0, y - (tops[i]! + sizes[i]! - H));
       const gain = i === 2 || (mix > 0.5 && i === 1) ? 0.06 : i === 4 ? 0.6 : 1, more = i === 4 || (i === 3 && mix) ? duel : {};
       const fire = i === 7 ? 1 : i === 6 ? mix : 0;
       if (!mix) return { a, reveal: run, gain, light: 1, fire, ...more };
@@ -138,7 +171,7 @@ export function Landing() {
 
   const goTier = (i: number) => {
     const s = document.getElementById("knights")!;
-    scrollTo({ top: s.offsetTop + ((i + 0.3) / N) * (s.offsetHeight - innerHeight), behavior: field.reduce ? "auto" : "smooth" });
+    scrollTo({ top: s.offsetTop + ((i + 0.3) / N) * (s.offsetHeight - s.querySelector<HTMLElement>(".al-pin")!.offsetHeight), behavior: field.reduce ? "auto" : "smooth" });
   };
   const id = PAID_TIER_ORDER[tier]!, spec = t[id];
   const row = (rules?.scaling?.table ?? fallbackScalingTable()).find((r) => r.tier === id);
