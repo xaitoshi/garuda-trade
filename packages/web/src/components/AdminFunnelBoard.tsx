@@ -4,6 +4,7 @@ import {
   activityStats,
   countText,
   pctText,
+  projectGoalRevenue,
   rangeSum,
   shortDate,
   stageFill,
@@ -133,32 +134,76 @@ function AreaDashes({
   );
 }
 
-function GoalDashes({ daily, goal, growth }: { daily: AdminFunnel["revenue"]["daily"]; goal: number; growth: number }) {
-  const cols = Math.max(daily.length, 8);
+const PROJECTED = "rgba(244,244,245,.38)";
+
+function GoalDashes({
+  daily,
+  goal,
+  growth,
+  windowFrom,
+  windowTo,
+}: {
+  daily: AdminFunnel["revenue"]["daily"];
+  goal: number;
+  growth: number;
+  windowFrom: string;
+  windowTo: string;
+}) {
+  const projection = projectGoalRevenue({ daily, goalUsd: goal, growthPct: growth, windowFrom, windowTo });
+  const cols = 56;
   const rows = 16;
-  const last = daily[daily.length - 1]?.cumulativeUsd ?? 0;
-  const projected = daily.map((d) => d.cumulativeUsd * (1 + growth / 100));
-  const peak = Math.max(last, ...projected, 1);
-  const goalShare = Math.max(0, Math.min(1, last / goal));
+  const peak = projection.scaleUsd;
+  const goalRow = Math.max(0, Math.min(rows - 1, rows - Math.round((goal / peak) * rows)));
+  const actualShare = Math.max(0, Math.min(1, projection.actualUsd / goal));
+  const projectedShare = Math.max(actualShare, Math.min(1, projection.projectedEndUsd / goal));
+  const pct = Math.round((projection.projectedEndUsd / goal) * 1000) / 10;
   return (
     <div>
       <svg className="fb-chart" viewBox="0 0 560 180" data-testid="funnel-goal-chart" aria-label="Revenue versus goal">
         {Array.from({ length: cols }, (_, c) => {
-          const idx = daily.length ? Math.min(daily.length - 1, Math.floor((c / Math.max(1, cols - 1)) * (daily.length - 1))) : 0;
-          const value = daily.length ? (projected[idx] ?? 0) : 0;
+          const idx = projection.series.length ? Math.min(projection.series.length - 1, Math.round((c / Math.max(1, cols - 1)) * (projection.series.length - 1))) : 0;
+          const point = projection.series[idx];
+          const value = point?.cumulativeUsd ?? 0;
           const lit = Math.round((value / peak) * rows);
+          const projected = point?.kind === "projected";
           return Array.from({ length: rows }, (_, r) => {
             const on = rows - 1 - r < lit;
-            return <circle key={`${c}-${r}`} cx={10 + c * (540 / cols) + Math.max(3, 540 / cols - 3) / 2} cy={8 + r * 9.2 + 3} r={2.3} fill={on ? ON : DIM} opacity={on ? 0.95 : 0.55} />;
+            return (
+              <circle
+                key={`${c}-${r}`}
+                cx={10 + c * (540 / cols) + Math.max(3, 540 / cols - 3) / 2}
+                cy={8 + r * 9.2 + 3}
+                r={2.3}
+                fill={on ? (projected ? PROJECTED : ON) : DIM}
+                opacity={on ? (projected ? 0.8 : 0.95) : 0.55}
+              />
+            );
           });
         })}
+        <line x1={10} x2={550} y1={8 + goalRow * 9.2 + 3} y2={8 + goalRow * 9.2 + 3} stroke="rgba(244,244,245,.28)" strokeWidth="1" data-testid="funnel-goal-line" />
+        {[windowFrom, projection.series.find((p) => p.kind === "projected")?.date ?? windowTo, windowTo]
+          .filter((lb, i, all) => all.indexOf(lb) === i)
+          .map((lb) => {
+            const i = Math.max(0, projection.series.findIndex((p) => p.date === lb));
+            const x = 10 + (projection.series.length <= 1 ? 0 : (i / (projection.series.length - 1)) * 540);
+            return (
+              <text key={lb} x={x} y={172} fill="#6d6f76" fontSize="10">
+                {shortDate(lb)}
+              </text>
+            );
+          })}
       </svg>
       <div className="fb-goalbar" data-testid="funnel-goal-bar" aria-label="Progress to the $100K goal">
-        {Array.from({ length: 40 }, (_, i) => (
-          <i key={i} style={{ background: i / 40 < goalShare ? ON : DIM }} />
-        ))}
+        {Array.from({ length: 40 }, (_, i) => {
+          const t = i / 40;
+          const background = t < actualShare ? ON : t < projectedShare ? PROJECTED : DIM;
+          return <i key={i} style={{ background }} />;
+        })}
       </div>
-      <p className="fb-sub">{Math.round(goalShare * 1000) / 10}% of the $100K goal</p>
+      <p className="fb-sub" data-testid="funnel-goal-projection">
+        Projected by 31 Mar: {usdText(projection.projectedEndUsd)} ({pct}% of goal)
+        {projection.hitDate ? ` · hits $100K on ${shortDate(projection.hitDate)}` : ""}
+      </p>
     </div>
   );
 }
@@ -389,9 +434,9 @@ export function AdminFunnelBoard({ token }: { token: string }) {
                 Goal {usdText(data.revenue.goalUsd)}
                 {data.revenue.paceUsd !== null ? ` · pace ${usdText(data.revenue.paceUsd)}` : ""}
               </p>
-              {data.revenue.tracked ? <GoalDashes daily={data.revenue.daily} goal={data.revenue.goalUsd} growth={growth} /> : <p className="fb-sub">Revenue is untracked on this server.</p>}
+              {data.revenue.tracked ? <GoalDashes daily={data.revenue.daily} goal={data.revenue.goalUsd} growth={growth} windowFrom={data.revenue.windowFrom} windowTo={data.revenue.windowTo} /> : <p className="fb-sub">Revenue is untracked on this server.</p>}
               <label className="fb-sub" style={{ display: "block", marginTop: 10 }}>
-                Projection {growth}% 
+                Projection +{growth}%/week
                 <input className="fb-slider" type="range" min={0} max={40} value={growth} data-testid="funnel-growth" onChange={(e) => setGrowth(Number(e.target.value))} />
               </label>
             </div>
