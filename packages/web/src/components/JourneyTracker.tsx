@@ -41,7 +41,7 @@ export function JourneyTracker() {
     const active = () => j.activity();
     const click = (e: MouseEvent) => {
       const el = (e.target as Element | null)?.closest?.(CLICKABLE);
-      if (el) j.click(labelOf(el));
+      if (el) j.click(labelOf(el), el instanceof HTMLAnchorElement && el.host !== location.host);
     };
     const visibility = () => (document.hidden ? j.hide() : j.show());
     const hide = () => j.hide();

@@ -71,3 +71,32 @@ export function trafficTiles(t: AdminTraffic): TrafficTile[] {
 }
 
 export const deviceLabel = (d: string): string => (d === "unknown" ? "Unknown" : d.charAt(0).toUpperCase() + d.slice(1));
+
+export type LandingLayout = "all" | "pc" | "phone";
+
+/** GET /admin/landing: how far people get on the home page. Every number counts people, not visits. */
+export type AdminLanding = {
+  days: number;
+  totals: { people: number; visits: number; medianSeconds: number; left: number; wentOn: number; here: number };
+  blocks: { key: string; label: string; reached: number; reachedPct: number; left: number; wentOn: number; medianSeconds: number }[];
+  next: { path: string; people: number }[];
+  people: {
+    id: string; source: string; visits: number; lastAt: number; layout: "pc" | "phone"; seconds: number; deepest: string; reached: number; of: number; returns: number;
+    exit: { kind: "left" | "next" | "here"; label: string; path?: string; via?: string };
+  }[];
+};
+
+export const spentText = (s: number): string => (s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`);
+
+/** Where one person left the home page, in words. */
+export function exitText(e: AdminLanding["people"][number]["exit"]): string {
+  if (e.kind === "here") return `On the page now, at ${e.label}`;
+  const by = e.via ? `, pressed "${e.via}"` : "";
+  return e.kind === "next" ? `Went on to ${e.path} from ${e.label}${by}` : `Left the site at ${e.label}${by}`;
+}
+
+export const landingRows = (l: AdminLanding): string[][] =>
+  l.blocks.map((b) => [b.label, `${count(b.reached)} · ${b.reachedPct}%`, count(b.left), count(b.wentOn), spentText(b.medianSeconds)]);
+
+export const landingPeopleRows = (l: AdminLanding, when: (ts: number) => string): string[][] =>
+  l.people.map((p) => [when(p.lastAt), p.source, p.layout === "phone" ? "Phone" : "PC", count(p.visits), `${p.deepest} (${p.reached} of ${p.of})`, spentText(p.seconds), exitText(p.exit)]);

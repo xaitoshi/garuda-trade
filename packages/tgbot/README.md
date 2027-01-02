@@ -10,7 +10,7 @@ Telegram Mini App дашборд. **Нічого не змінює, крім к�
 |---|---|
 | Алерти | 💰 продаж (тир, сума, код знижки) · ⚠️ потрібне повернення (`refund_pending/failed/due`) · ⚔️ пройшов оцінку · 💀 злив (6% DD; funded окремо) · 🔒 funded у денному локу · 🏆 funded відкрито · 🎟 челендж за кодом / revive · 📝 заявка на funded · 🔔 виплата чекає схвалення · ✅ виплата відправлена · ❌ виплата не пройшла · 🎉 мілстоуни гаманців · 📝 вейтліст · 🔴/🟢 API · 🟠 фід застарів / halt |
 | Дайджест | щодня о `DIGEST_HOUR` (`TZ_NAME`, за замовч. 9:00 Київ): зведення за 24 год |
-| Команди | `/stats [day\|week\|month\|all]` `/today` `/week` `/month` `/all` `/money` `/funnel` `/risk` `/accounts` `/a <id>` `/payouts` `/codes` `/code` `/refs` `/health` `/dash` `/mute` `/unmute` `/help` |
+| Команди | `/stats [day\|week\|month\|all]` `/today` `/week` `/month` `/all` `/money` `/funnel` `/landing` `/risk` `/accounts` `/a <id>` `/payouts` `/codes` `/code` `/refs` `/health` `/dash` `/mute` `/unmute` `/help` |
 | Mini App | вкладки Огляд (KPI зі стрілками до попереднього періоду, графіки 30 днів), Акаунти (сортування: біля зливу, денний ліміт, PnL…), Виплати + винні повернення, Трафік (воронка, джерела, сторінки), Події (стрічка алертів) |
 
 Демо-акаунти не алертять (`ALERT_DEMO=1` вмикає). Доступ: `/start <START_CODE>` або chat id в `ALLOW`.
@@ -65,6 +65,13 @@ Codes are made and revoked only through `POST /admin/claim-codes` and `/admin/cl
 "Telegram bot" in Admin. This needs `GARUDA_ADMIN_TOKEN`: the bot takes it from the environment, then `packages/tgbot/.env`,
 then the repo `.env` (`/opt/garuda/.env` on the server, where the API keeps it). There is nothing new to set. Everyone who has
 unlocked the bot can create codes, and in an unlocked group so can every member.
+
+## Landing
+
+`/landing [week|month] [pc|phone]` (or the Landing button) shows, for each block of the home page, how many unique people
+reached it, how many left the site there and the median time on it, plus the pages people went on to. Each visitor lists
+people one by one: how far they got, how long they stayed and where they left. A trader's card has the same line when that
+person visited the home page in the last 90 days. The dashboard has it under Paths. Data: `GET /admin/landing`.
 
 ## Traders
 

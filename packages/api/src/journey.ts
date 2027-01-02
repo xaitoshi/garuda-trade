@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Db } from "@garuda/db";
+import { buildLanding, landingBySession, parseLanding, pgLandings, pgSaveLanding, type LandingFilter, type LandingProgress, type LandingReport, type LandingVisit } from "./landing.js";
 import { TRAFFIC_RANGES, isBotUserAgent, normalizePath, peopleBySession, trafficSince, type Device, type PageView, type TrafficRange, type TrafficStore } from "./traffic.js";
 
 /**
@@ -38,18 +39,33 @@ export interface JourneyStore {
   insert(events: JourneyEvent[]): Promise<void>;
   /** Events with ts >= sinceMs, oldest first. */
   since(sinceMs: number): Promise<JourneyEvent[]>;
+  /** One home page visit. The same id again updates it, if the copy is newer. */
+  saveLanding(v: LandingVisit): Promise<void>;
+  /** Home page visits that began at or after sinceMs, oldest first. */
+  landings(sinceMs: number): Promise<LandingVisit[]>;
+  /** Delete events and home page visits older than beforeMs. Returns how many events went. */
   prune(beforeMs: number): Promise<number>;
 }
 
 export class InMemoryJourneyStore implements JourneyStore {
   rows: JourneyEvent[] = [];
+  readonly visits = new Map<string, LandingVisit>();
   async insert(events: JourneyEvent[]) {
     this.rows.push(...events.map((e) => ({ ...e })));
   }
   async since(sinceMs: number) {
     return this.rows.filter((r) => r.ts >= sinceMs).sort((a, b) => a.ts - b.ts).map((r) => ({ ...r }));
   }
+  async saveLanding(v: LandingVisit) {
+    const was = this.visits.get(v.id);
+    if (was && (was.sessionId !== v.sessionId || was.seq >= v.seq)) return;
+    this.visits.set(v.id, { ...v, startedAt: was?.startedAt ?? v.startedAt });
+  }
+  async landings(sinceMs: number) {
+    return [...this.visits.values()].filter((v) => v.startedAt >= sinceMs).sort((a, b) => a.startedAt - b.startedAt).map((v) => ({ ...v }));
+  }
   async prune(beforeMs: number) {
+    for (const v of this.visits.values()) if (v.startedAt < beforeMs) this.visits.delete(v.id);
     const n = this.rows.length;
     this.rows = this.rows.filter((r) => r.ts >= beforeMs);
     return n - this.rows.length;
@@ -80,7 +96,14 @@ export class PgJourneyStore implements JourneyStore {
       path: String(row.path), target: s(row.target), detail: s(row.detail), seconds: n(row.seconds), depth: n(row.depth),
     }));
   }
+  saveLanding(v: LandingVisit) {
+    return pgSaveLanding(this.db, v);
+  }
+  landings(sinceMs: number) {
+    return pgLandings(this.db, sinceMs, MAX_REPORT_ROWS);
+  }
   async prune(beforeMs: number) {
+    await this.db.query("DELETE FROM landing_visits WHERE started_at < $1", [beforeMs]);
     return (await this.db.query("DELETE FROM journey_events WHERE ts < $1", [beforeMs])).rowCount ?? 0;
   }
 }
@@ -109,18 +132,31 @@ const int = (v: unknown, max: number): number | null => (typeof v === "number" &
 /** A tab that slept can report late. Older than this is clamped, so a wrong clock cannot rewrite history. */
 const MAX_LAG_MS = 30 * 60_000;
 
-export function parseJourneyBody(body: unknown, now: number): JourneyEvent[] {
+/** The checked envelope of a beacon, or null. */
+function openBody(body: unknown): { session: string; now: number; events: unknown[]; landing?: unknown } | null {
   let o: unknown = body;
   if (typeof body === "string") {
     try {
       o = JSON.parse(body);
     } catch {
-      return [];
+      return null;
     }
   }
-  if (!o || typeof o !== "object") return [];
-  const b = o as { session?: unknown; now?: unknown; events?: unknown };
-  if (typeof b.session !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(b.session) || typeof b.now !== "number" || !Array.isArray(b.events)) return [];
+  if (!o || typeof o !== "object") return null;
+  const b = o as { session?: unknown; now?: unknown; events?: unknown; landing?: unknown };
+  if (typeof b.session !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(b.session) || typeof b.now !== "number" || !Array.isArray(b.events)) return null;
+  return b as { session: string; now: number; events: unknown[]; landing?: unknown };
+}
+
+/** The home page visit inside a beacon, or null. */
+export function parseLandingBody(body: unknown, now: number): LandingVisit | null {
+  const b = openBody(body);
+  return b && b.landing !== undefined ? parseLanding(b.landing, b.session, b.now, now, cleanLabel) : null;
+}
+
+export function parseJourneyBody(body: unknown, now: number): JourneyEvent[] {
+  const b = openBody(body);
+  if (!b) return [];
   const out: JourneyEvent[] = [];
   for (const raw of b.events.slice(0, JOURNEY_MAX_EVENTS)) {
     if (!raw || typeof raw !== "object") continue;
@@ -148,18 +184,20 @@ export class JourneyService {
   private now() {
     return (this.o.now ?? Date.now)();
   }
-  /** Never throws: tracking must not break a page. Returns how many events were kept. */
+  /** Never throws: tracking must not break a page. Returns how many events were kept, a home page visit included. */
   async record(body: unknown, ua: string | undefined): Promise<number> {
     try {
       if (isBotUserAgent(ua)) return 0;
       const ts = this.now();
       const events = parseJourneyBody(body, ts);
       await this.o.store.insert(events);
+      const landing = parseLandingBody(body, ts);
+      if (landing) await this.o.store.saveLanding(landing);
       if (ts - this.lastPrune > 6 * 3_600_000) {
         this.lastPrune = ts;
         void this.o.store.prune(ts - JOURNEY_RETENTION_DAYS * DAY_MS).catch(() => undefined);
       }
-      return events.length;
+      return events.length + (landing ? 1 : 0);
     } catch {
       return 0;
     }
@@ -167,8 +205,15 @@ export class JourneyService {
   async report(range: TrafficRange): Promise<JourneyReport> {
     const now = this.now();
     const start = trafficSince(now, range);
-    const [events, views] = await Promise.all([this.o.store.since(start), this.o.traffic.since(start)]);
-    return buildJourneys({ now, range, events, views });
+    const [events, views, landings] = await Promise.all([this.o.store.since(start), this.o.traffic.since(start), this.o.store.landings(start).catch(() => [])]);
+    return buildJourneys({ now, range, events, views, landings });
+  }
+  /** How far people got on the home page. With a trader, that one person over all the time that is kept. */
+  async landing(range: TrafficRange, layout: LandingFilter, trader?: string): Promise<LandingReport> {
+    const now = this.now();
+    const start = trader ? now - JOURNEY_RETENTION_DAYS * DAY_MS : trafficSince(now, range);
+    const [visits, views] = await Promise.all([this.o.store.landings(start), this.o.traffic.since(start)]);
+    return buildLanding({ now, range, layout, visits, views, ...(trader ? { trader } : {}) });
   }
 }
 
@@ -198,6 +243,8 @@ export interface JourneyReport {
     signedIn: boolean;
     paid: boolean;
     lastPath: string;
+    /** How far they got on the home page, when they were there. */
+    landing?: LandingProgress;
     events: { at: number; kind: JourneyKind; path: string; target?: string; detail?: string; seconds?: number; depth?: number }[];
   }[];
 }
@@ -212,7 +259,8 @@ const pct = (n: number, d: number) => (d ? Math.round((n / d) * 100) : 0);
 const MAX_JOURNEYS = 40;
 const MAX_JOURNEY_EVENTS = 80;
 
-export function buildJourneys(i: { now: number; range: TrafficRange; events: JourneyEvent[]; views: PageView[] }): JourneyReport {
+export function buildJourneys(i: { now: number; range: TrafficRange; events: JourneyEvent[]; views: PageView[]; landings?: LandingVisit[] }): JourneyReport {
+  const landing = landingBySession(i.landings ?? [], i.views, i.now);
   const sessions = new Map<string, JourneyEvent[]>();
   for (const e of i.events) {
     const l = sessions.get(e.sessionId);
@@ -326,6 +374,7 @@ export function buildJourneys(i: { now: number; range: TrafficRange; events: Jou
     const t0 = list[0]!.ts;
     journeys.push({
       id: sid.slice(-6), startedAt: t0, seconds, device: m.device, source: m.source, signedIn, paid, lastPath: last.path,
+      ...(landing.has(sid) ? { landing: landing.get(sid)! } : {}),
       // A stop is reported when it ends: show it at the moment it began.
       events: list.slice(0, MAX_JOURNEY_EVENTS).map((e) => ({
         at: Math.max(0, Math.round((e.ts - t0) / 1000) - (e.kind === "stop" ? e.seconds ?? 0 : 0)), kind: e.kind, path: e.path,

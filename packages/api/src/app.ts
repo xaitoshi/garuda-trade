@@ -26,6 +26,7 @@ import { TRACK_LIMIT, TRAFFIC_RANGES, clientIp, sgtDay, type TrafficService } fr
 import type { IntegrityService } from "./integrity.js";
 import { registerActionLog, type ActionStore } from "./action-log.js";
 import type { JourneyService } from "./journey.js";
+import { LANDING_LAYOUTS } from "./landing.js";
 import { SGT_OFFSET_MS, buildAdminStats, dailySince } from "./admin-stats.js";
 import { FUNNEL_DEVICES, FUNNEL_RANGES, FunnelCache, buildAdminFunnel, funnelSince, type FunnelDevice, type FunnelRange } from "./admin-funnel.js";
 import type { PointsService } from "./points.js";
@@ -1200,6 +1201,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     });
     const journeyQuery = z.object({ range: z.enum(Object.keys(TRAFFIC_RANGES) as [keyof typeof TRAFFIC_RANGES, ...(keyof typeof TRAFFIC_RANGES)[]]).default("7d") });
     app.get("/admin/journeys", async (req) => journeys.report(journeyQuery.parse(req.query ?? {}).range));
+    // How far each person got on the home page. trader: the bot's id of a wallet, for one person's card.
+    const landingQuery = journeyQuery.extend({ layout: z.enum(LANDING_LAYOUTS).default("all"), trader: z.string().regex(/^[0-9a-f]{8}$/).optional() });
+    app.get("/admin/landing", async (req) => {
+      const q = landingQuery.parse(req.query ?? {});
+      return journeys.landing(q.range, q.layout, q.trader);
+    });
   }
 
   if (opts.integrity) {

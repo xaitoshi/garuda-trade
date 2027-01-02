@@ -78,6 +78,7 @@ export function createJourney(env: JourneyEnv) {
   let visible = true;
   let lastTick = env.now();
   let lastActivity = env.now();
+  let lastClick: { label: string; at: number; out: boolean } | null = null;
   const mem = new Map<string, string>();
 
   const read = (k: string) => {
@@ -159,10 +160,15 @@ export function createJourney(env: JourneyEnv) {
       }
       if (stop) stop.ms += dt;
     },
-    click(label: string): void {
+    /** out: the control leads away from the site. */
+    click(label: string, out = false): void {
       const target = cleanLabel(label);
-      if (target) push({ kind: "click", target });
+      if (!target) return;
+      lastClick = { label: target, at: env.now(), out };
+      push({ kind: "click", target });
     },
+    lastClick: () => lastClick,
+    lastActivity: () => lastActivity,
     step(name: JourneyStep, detail?: string): void {
       if (name === "signin_open" || name === "signin_window") write(SIGNIN_KEY, "1");
       if (name === "signin_done") {
@@ -193,6 +199,8 @@ let active: Journey | undefined;
 export const setActiveJourney = (j: Journey | undefined): void => {
   active = j;
 };
+/** The running tracker. Undefined while tracking is off. */
+export const activeJourney = (): Journey | undefined => active;
 /** Report a sign-in or checkout step from anywhere in the app. Does nothing when tracking is off. */
 export const journeyStep = (name: JourneyStep, detail?: string): void => active?.step(name, detail);
 

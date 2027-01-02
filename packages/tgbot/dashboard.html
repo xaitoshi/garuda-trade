@@ -191,6 +191,11 @@ nav.tabs button.on span { filter: none; opacity: 1; }
 		<div class="seg" id="jrRange"><button data-v="7d" class="on">7D</button><button data-v="30d">30D</button></div>
 		<div class="kpis" id="jrK" style="margin-top:12px"></div>
 		<div class="card"><h2>Path to purchase <span class="r">people</span></h2><div class="funnel" id="jrF"></div></div>
+		<div class="card"><h2>Landing <span class="r" id="ldR">people</span></h2>
+			<div class="seg" id="ldLayout" style="margin-top:0"><button data-v="all" class="on">All</button><button data-v="pc">PC</button><button data-v="phone">Phone</button></div>
+			<div class="scroll"><table id="ldT"></table></div><div id="ldN"></div>
+		</div>
+		<div class="card"><h2>Landing visitors <span class="r">tap for time per block</span></h2><div id="ldL"></div></div>
 		<div class="grid2">
 			<div class="card"><h2>Card payments</h2><div id="jrC"></div></div>
 			<div class="card"><h2>Why payments fail <span class="r">people</span></h2><div id="jrX"></div></div>
@@ -445,6 +450,7 @@ async function loadTrader() {
 	$("trD").innerHTML = `<div class="card"><h2>${esc(t.names[0] || "Trader")} <span class="r">${d.watching ? "👁 watching" : ""}</span></h2><code class="wal">${esc(t.wallet)}</code>
 		<div class="kpis" style="margin-top:12px">${kpi("Realized", sgn(t.realizedUsd), null, null, t.realizedUsd >= 0 ? "pos" : "neg")}${kpi("Win rate", pct(t.winRate))}${kpi("Trades", n0(t.trades))}${kpi("Volume", big(t.volumeUsd))}${kpi("Spent", usd(t.spentUsd))}${kpi("Paid out", usd(t.paidOutUsd))}</div>
 		<div class="muted" style="font-size:12px;margin-top:10px">${t.accounts} accounts: ${t.live} live, ${t.passed} passed, ${t.failed} failed · ${t.demos} demos · first seen ${t.firstSeen ? ago(t.firstSeen) + " ago" : "—"}<br>${d.watching ? `Stop messages: /unwatch_${esc(t.id)}` : `Get a message on every trade: send the bot /watch_${esc(t.id)}`}</div></div>
+		${d.landing ? `<div class="card"><h2>Landing <span class="r">${d.landing.visits} ${d.landing.visits === 1 ? "visit" : "visits"} · ${dur(d.landing.seconds)} · ${ago(d.landing.lastAt)} ago</span></h2><div>${d.landing.layout === "phone" ? "📱" : "🖥"} ${landed(d.landing)}</div></div>` : ""}
 		${d.flags.length ? `<div class="card"><h2>Suspicious</h2>${d.flags.map((f) => `<div class="li"><div class="ic">${f.severity === "high" ? "🚨" : f.severity === "medium" ? "⚠️" : "🔗"}</div><div class="grow"><div>${esc(f.text)}</div><div class="s">${ago(f.lastAt)} ago</div></div></div>`).join("")}</div>` : ""}
 		${d.liveAccounts.map(liveCard).join("") || '<div class="card"><h2>Live accounts</h2><div class="empty">None</div></div>'}
 		<div class="card"><h2>Trades <span class="r">${d.fills.length === 300 ? "last 300" : d.fills.length}</span></h2>${d.fills.slice(0, fillsShown).map((f) => li(f.side === "buy" ? "🟢" : "🔴", `${esc(f.side)} ${esc(f.symbol)} ${usd(f.notional)}${f.forced ? ' <span class="pill neg">forced</span>' : ""}`, `${when(f.ts)} · @ ${px(f.price)} · ${esc(TIER[f.tier] || f.tier || "")}`, f.closedSize > 0 ? sgn(f.realizedPnl) : "open", f.closedSize > 0 ? tone(f.realizedPnl) : "muted")).join("") || none}${d.fills.length > fillsShown ? '<button class="more" id="fillsMore">Show more</button>' : ""}</div>
@@ -540,8 +546,25 @@ function eventRow(e) {
 	return `<li class="step ${e.target === "paid" ? "ok" : e.target === "pay_failed" ? "bad" : ""}">${t}<span>${esc(STEP[e.target] || e.target)}${detail}</span></li>`;
 }
 const barRow = (l, sub, v, max, val) => `<div class="li" style="padding:7px 0"><div class="grow"><div class="wrap" style="overflow-wrap:anywhere">${l}</div>${sub ? `<div class="s">${sub}</div>` : ""}</div><div class="meter" style="width:54px"><i style="width:${(v / Math.max(1, max)) * 100}%"></i></div><b style="min-width:46px;text-align:right">${val}</b></div>`;
-let jrRange = "7d", opened = new Set();
+/** How far one person got on the landing and where they left. */
+const landed = (p) => { const e = p.exit, by = e.via ? `, pressed “${esc(e.via)}”` : ""; return `reached ${esc(p.deepest)} (${p.reached} of ${p.of}) · ${e.kind === "here" ? `on the page now, at ${esc(e.label)}` : e.kind === "next" ? `went on to ${esc(e.path)} from ${esc(e.label)}${by}` : `left the site at ${esc(e.label)}${by}`}${p.returns ? ` · came back to the tab ${p.returns}×` : ""}`; };
+let jrRange = "7d", opened = new Set(), ldLayout = "all", ldShown = 20, ld = null;
+function drawLanding() {
+	const none = '<div class="empty">Nothing in this range yet</div>';
+	if (!ld) { $("ldT").innerHTML = ""; $("ldN").innerHTML = ""; $("ldL").innerHTML = none; return; }
+	$("ldR").textContent = `${n0(ld.totals.people)} people · ${n0(ld.totals.left)} left · ${n0(ld.totals.wentOn)} went on`;
+	$("ldT").innerHTML = "<tr><th>Block</th><th>Reached</th><th></th><th>Left here</th><th>Time</th></tr>" + ld.blocks.map((b) => `<tr><td>${esc(b.label)}</td><td>${n0(b.reached)} · ${b.reachedPct}%</td><td><div class="meter" style="width:54px"><i style="width:${b.reachedPct}%"></i></div></td><td>${n0(b.left)}</td><td>${dur(b.medianSeconds)}</td></tr>`).join("");
+	$("ldN").innerHTML = ld.next.length ? `<div class="muted" style="font-size:12px;margin-top:8px">Went on to ${ld.next.map((x) => `${esc(x.path)} ${n0(x.people)}`).join(" · ")}</div>` : "";
+	$("ldL").innerHTML = ld.people.slice(0, ldShown).map((p) => `<details class="jr" data-k="l${esc(p.id)}"${opened.has("l" + p.id) ? " open" : ""}><summary><div class="ic">${p.layout === "phone" ? "📱" : "🖥"}</div><div class="grow"><div class="t">${esc(p.source)}${p.traders.length ? ' <span class="pill fire">signed in</span>' : ""}</div><div class="s">${ago(p.lastAt)} ago${p.visits > 1 ? ` · ${p.visits} visits` : ""} · ${landed(p)}</div></div><div class="amt">${dur(p.seconds)}</div></summary><ol>${p.blocks.map((b) => `<li><time>${dur(b.seconds)}</time><span>${esc(b.label)}</span></li>`).join("")}</ol></details>`).join("") + (ld.people.length > ldShown ? '<button class="bk" id="ldMore">Show more</button>' : "") || none;
+}
+async function loadLanding() {
+	const range = jrRange, layout = ldLayout, r = await get(`landing?range=${range}&layout=${layout}`).catch((e) => { if (/404/.test(e.message)) return null; throw e; });
+	if (range === jrRange && layout === ldLayout) { ld = r; drawLanding(); }
+}
+$("ldL").addEventListener("click", (e) => { if (e.target.id === "ldMore") { ldShown += 50; drawLanding(); } });
+$("ldL").addEventListener("toggle", (e) => { const k = e.target.dataset && e.target.dataset.k; if (k) opened[e.target.open ? "add" : "delete"](k); }, true);
 async function loadPath() {
+	loadLanding().catch(showErr);
 	const j = await get("journeys?range=" + jrRange).catch((e) => { if (/404/.test(e.message)) return null; throw e; });
 	if (!j) { $("jrK").innerHTML = '<div class="empty">No path data yet. It starts after the site update that adds it.</div>'; return; }
 	const T = j.totals, none = '<div class="empty">Nothing in this range yet</div>';
@@ -555,7 +578,7 @@ async function loadPath() {
 	const sm = Math.max(1, ...j.stops.map((s) => s.medianSeconds)), cm = Math.max(1, ...j.clicks.map((c) => c.clicks));
 	$("jrS").innerHTML = j.stops.slice(0, 12).map((s) => barRow(esc(s.section), `${esc(s.path)} · ${n0(s.people)} people`, s.medianSeconds, sm, dur(s.medianSeconds))).join("") || none;
 	$("jrB").innerHTML = j.clicks.slice(0, 15).map((c) => barRow(esc(c.label), `${esc(c.path)} · ${n0(c.people)} people`, c.clicks, cm, n0(c.clicks))).join("") || none;
-	$("jrL").innerHTML = j.journeys.map((v) => `<details class="jr" data-k="${esc(v.id)}"${opened.has(v.id) ? " open" : ""}><summary><div class="ic">${v.device === "mobile" ? "📱" : v.device === "tablet" ? "📲" : "🖥"}</div><div class="grow"><div class="t">${esc(v.source)}${v.paid ? ' <span class="pill pos">paid</span>' : v.signedIn ? ' <span class="pill fire">signed in</span>' : ""}</div><div class="s">${ago(v.startedAt)} ago · last page ${esc(v.lastPath)}</div></div><div class="amt">${dur(v.seconds)}</div></summary><ol>${v.events.map(eventRow).join("")}</ol></details>`).join("") || none;
+	$("jrL").innerHTML = j.journeys.map((v) => `<details class="jr" data-k="${esc(v.id)}"${opened.has(v.id) ? " open" : ""}><summary><div class="ic">${v.device === "mobile" ? "📱" : v.device === "tablet" ? "📲" : "🖥"}</div><div class="grow"><div class="t">${esc(v.source)}${v.paid ? ' <span class="pill pos">paid</span>' : v.signedIn ? ' <span class="pill fire">signed in</span>' : ""}</div><div class="s">${ago(v.startedAt)} ago · last page ${esc(v.lastPath)}${v.landing ? `<br>Landing: ${landed(v.landing)}` : ""}</div></div><div class="amt">${dur(v.seconds)}</div></summary><ol>${v.events.map(eventRow).join("")}</ol></details>`).join("") || none;
 }
 $("jrL").addEventListener("toggle", (e) => { const k = e.target.dataset && e.target.dataset.k; if (k) opened[e.target.open ? "add" : "delete"](k); }, true);
 
@@ -578,6 +601,7 @@ seg("accScope", (v) => { accScope = v; loadAccTable().catch(showErr); });
 seg("trdSort", (v) => { trdSort = v; loadTraders().catch(showErr); });
 seg("trRange", (v) => { trRange = v; loadTraf().catch(showErr); });
 seg("jrRange", (v) => { jrRange = v; loadPath().catch(showErr); });
+seg("ldLayout", (v) => { ldLayout = v; loadLanding().catch(showErr); });
 if (tg && tg.BackButton) tg.BackButton.onClick(() => go("acc"));
 const asked = /^#trader-([0-9a-f]{8})/.exec(location.hash);
 if (asked) showTrader(asked[1]);

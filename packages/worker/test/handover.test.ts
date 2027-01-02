@@ -28,9 +28,11 @@ describe("Gate", () => {
 
   it("drains: the answer under way finishes, new connections are refused", async () => {
     const { g, url } = await start();
-    g.open((_req, res) => void setTimeout(() => res.end("late"), 80));
+    let arrived!: () => void;
+    const inside = new Promise<void>((ok) => (arrived = ok));
+    g.open((_req, res) => { arrived(); setTimeout(() => res.end("late"), 300); });
     const slow = fetch(url).then((r) => r.text());
-    await wait(20);
+    await inside;
     const left = g.drain(1000);
     await wait(10);
     await expect(fetch(url)).rejects.toThrow();
@@ -40,9 +42,11 @@ describe("Gate", () => {
 
   it("gives up on an answer that never comes, and tells how many", async () => {
     const { g, url } = await start();
-    g.open(() => {});
+    let arrived!: () => void;
+    const inside = new Promise<void>((ok) => (arrived = ok));
+    g.open(() => arrived());
     const r = fetch(url).catch(() => "cut");
-    await wait(20);
+    await inside;
     expect(await g.drain(50)).toBe(1);
     expect(await r).toBe("cut");
   });

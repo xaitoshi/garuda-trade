@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, errorText } from "../lib/api";
 import { count, shortDate } from "../lib/adminStats";
-import { chartBars, deviceLabel, historyBars, pctText, trafficTiles, type AdminTraffic as Traffic, type TrafficRange } from "../lib/adminTraffic";
+import { chartBars, deviceLabel, historyBars, landingPeopleRows, landingRows, pctText, spentText, trafficTiles, type AdminLanding, type AdminTraffic as Traffic, type LandingLayout, type TrafficRange } from "../lib/adminTraffic";
 
 /** Estimated traffic from the server logs before the first-party counter went live. Kept separate from the exact counts. */
 function TrafficHistoryBlock({ history }: { history: Traffic["history"] }) {
@@ -86,11 +86,52 @@ function Table({ title, head, rows, empty, testId }: { title: string; head: stri
         <table className="verify-table" style={{ marginTop: 6 }}>
           <thead><tr>{head.map((h, i) => <th key={h} style={i ? { textAlign: "right" } : undefined}>{h}</th>)}</tr></thead>
           <tbody>
-            {rows.map((r) => (
-              <tr key={r[0]}>{r.map((c, i) => <td key={i} style={i ? { textAlign: "right", whiteSpace: "nowrap" } : { whiteSpace: "nowrap" }}>{c}</td>)}</tr>
+            {rows.map((r, n) => (
+              <tr key={`${r[0]} ${n}`}>{r.map((c, i) => <td key={i} style={i ? { textAlign: "right", whiteSpace: "nowrap" } : { whiteSpace: "nowrap" }}>{c}</td>)}</tr>
             ))}
           </tbody>
         </table>
+      )}
+    </div>
+  );
+}
+
+const PEOPLE_SHOWN = 25;
+const when = (ts: number) => new Date(ts).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** The home page: how many people reached each block, how many left there, and each visitor on their own row. */
+function LandingBlock({ token, range, stamp }: { token: string; range: TrafficRange; stamp: number | undefined }) {
+  const [layout, setLayout] = useState<LandingLayout>("all");
+  const [data, setData] = useState<AdminLanding | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
+  useEffect(() => {
+    let live = true;
+    api.admin(token, `/admin/landing?range=${range}&layout=${layout}`).then(
+      (d) => { if (live) { setData(d as unknown as AdminLanding); setErr(null); } },
+      (e) => { if (live) setErr(errorText(e)); },
+    );
+    return () => { live = false; };
+  }, [token, range, layout, stamp]);
+  return (
+    <div data-testid="traffic-landing" style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid var(--line2)" }}>
+      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 8 }}>
+        <b style={{ marginRight: "auto" }}>Landing page</b>
+        {([["all", "All"], ["pc", "PC"], ["phone", "Phone"]] as const).map(([k, label]) => (
+          <button key={k} type="button" className={seg(layout === k)} aria-pressed={layout === k} data-testid={`landing-${k}`} onClick={() => setLayout(k)}>{label}</button>
+        ))}
+      </div>
+      {err && <p className="dn">{err}</p>}
+      {data && (
+        <>
+          <p className="mute" style={{ margin: "0 0 10px", fontSize: 13 }}>
+            {count(data.totals.people)} unique visitors, {count(data.totals.visits)} visits, median {spentText(data.totals.medianSeconds)}. {count(data.totals.left)} left the site, {count(data.totals.wentOn)} went on{data.next.length ? `: ${data.next.map((n) => `${n.path} ${count(n.people)}`).join(", ")}` : ""}.
+          </p>
+          <Table testId="landing-blocks" title="By block" head={["Block", "Reached", "Left here", "Went on", "Median time"]} empty="No visits yet." rows={data.totals.people ? landingRows(data) : []} />
+          <div style={{ height: 14 }} />
+          <Table testId="landing-people" title="Each visitor" head={["Last seen", "Source", "Layout", "Visits", "Got to", "Time", "Where they left"]} empty="No visits yet." rows={landingPeopleRows(data, when).slice(0, all ? undefined : PEOPLE_SHOWN)} />
+          {!all && data.people.length > PEOPLE_SHOWN && <button type="button" className="btn btn-ghost btn-sm" style={{ marginTop: 8 }} onClick={() => setAll(true)}>Show all {count(data.people.length)}</button>}
+        </>
       )}
     </div>
   );
@@ -171,6 +212,7 @@ export function AdminTraffic({ token }: { token: string }) {
             <Table testId="traffic-utm" title="UTM sources" head={["Source", "Sessions"]} empty="No tagged links used yet." rows={data.topUtmSources.map((u) => [u.source, count(u.sessions)])} />
             <Table testId="traffic-devices" title="Devices" head={["Device", "Sessions"]} empty="No sessions yet." rows={data.devices.map((d) => [deviceLabel(d.device), `${count(d.sessions)} · ${pctText(d.sharePct)}`])} />
           </div>
+          <LandingBlock token={token} range={range} stamp={data.generatedAt} />
           <TrafficHistoryBlock history={data.history} />
         </>
       )}

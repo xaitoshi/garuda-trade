@@ -6,6 +6,7 @@ import { usePoll } from "../../lib/hooks";
 import { fallbackScalingTable } from "../../lib/knight";
 import { pct, px, usd } from "../../lib/format";
 import { useSession } from "../../lib/session";
+import { useLandingVisit } from "../../lib/landingVisit";
 import { field, type Frame, type Place } from "./field";
 import { equityAt, HIT, RUN_ASPECT, runY } from "./shapes";
 import { DotBar, Figure, Go, Rise, Still, Ticker, shapeOfTier, usePhone } from "./kit";
@@ -42,7 +43,9 @@ function placeOf(i: number, W: number, H: number, tier: string): Place {
 }
 
 export function Landing() {
-  return usePhone() ? <Pocket /> : <Wide />;
+  const phone = usePhone();
+  useLandingVisit(phone ? "phone" : "pc");
+  return phone ? <Pocket /> : <Wide />;
 }
 
 function Wide() {

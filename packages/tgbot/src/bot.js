@@ -4,7 +4,7 @@
 //   alerts: purchases, refunds owed, passes, breaches, funded daily locks, funded accounts, funded claims, payouts
 //           (awaiting approval / paid / failed), wallet milestones, waitlist joins, API down, market feed stale
 //   commands: /stats [day|week|month|all] /today /week /month /all /money /funnel /accounts /risk /payouts /health
-//             /refs /a <account id> /dash /mute /unmute /help
+//             /landing /refs /a <account id> /dash /mute /unmute /help
 //             /codes /code free|10usd|25% [uses] [24h|7d]
 //             /traders /t <id, wallet or name> /positions, and /watch_<id> for a message on every trade of one person
 // Config (env or packages/tgbot/.env, then the repo .env for DATABASE_URL / GARUDA_ADMIN_TOKEN / PORT):
@@ -21,6 +21,7 @@ import {
 	DAY, PERIODS, PERIOD_LABEL, loadEnvFiles, makeApi, makeDb, readOrders, readChallenges, readRiskEvents, readPayouts, readWallets, readClaims,
 	readWaitlist, readActiveTraders, readFillStats, readFills, buildTraders, sortTraders, findTraders, traderId, positionExtras, cols, readActions, actionText, windowStats, liveStats, dailySeries, breakdowns, originOf, shortWallet, OPEN_PAYOUTS, REVENUE_STATUSES,
 } from "./data.js";
+import { landingArgs, landingKeyboard, landingText, parseLanding, peopleText, progressText } from "./landing.js";
 import { makeCodes } from "./codes.js";
 
 const DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -78,8 +79,8 @@ async function broadcast(text, extra) {
 	for (const chat of state.subs) if (!state.muted.includes(chat)) await sendTo(chat, text, extra);
 }
 const dashKeyboard = (label = "📊 Open dashboard", hash = "") => ({ reply_markup: { inline_keyboard: [[{ text: label, web_app: { url: DASH_URL + hash } }]] } });
-/** Dashboard and Codes. Telegram allows web_app buttons only in private chats, so a group gets Codes alone. */
-const menuKeyboard = (chat) => ({ reply_markup: { inline_keyboard: [...(chat < 0 ? [] : dashKeyboard().reply_markup.inline_keyboard), [{ text: "🎟 Codes", callback_data: "c:home" }]] } });
+/** Dashboard, Codes and Landing. Telegram allows web_app buttons only in private chats, so a group goes without the dashboard. */
+const menuKeyboard = (chat) => ({ reply_markup: { inline_keyboard: [...(chat < 0 ? [] : dashKeyboard().reply_markup.inline_keyboard), [{ text: "🎟 Codes", callback_data: "c:home" }, { text: "🏠 Landing", callback_data: "l:7d:all" }]] } });
 
 const REFRESH = "🔄 Refresh";
 const positionsKeyboard = () => ({ reply_markup: { inline_keyboard: [[{ text: REFRESH, callback_data: "positions" }, { text: "📌 Dashboard", web_app: { url: `${DASH_URL}#traders` } }]] } });
@@ -252,6 +253,12 @@ async function pathsText(range) {
 	return L.join("\n\n");
 }
 
+/** s: range, layout, and page for the list of people (null: the blocks). */
+async function landingScreen(chat, s) {
+	const r = await api.landing(s.range, s.layout);
+	return { text: s.page == null ? landingText(r, s) : peopleText(r, s), keys: landingKeyboard(r, s, chat < 0 ? null : `${DASH_URL}#paths`) };
+}
+
 async function accountsText(kind) {
 	const q = kind === "risk" ? { scope: "live", sort: "drawdownUsedPct", dir: "desc", pageSize: "12" } : { scope: "live", sort: "pnlPct", dir: "desc", pageSize: "12" };
 	const r = await api.accounts(q);
@@ -293,6 +300,16 @@ async function traders() {
 async function inChunks(list, size, fn) { const out = []; for (let i = 0; i < list.length; i += size) out.push(...await Promise.all(list.slice(i, i + size).map(fn))); return out; }
 const isLive = (c) => c.status === "active" && c.lifecycle === "active";
 
+const landingCache = new Map();
+/** A trader's visits to the home page. Kept for a minute: an open trader page asks again every 15 seconds. */
+async function landingOf(id) {
+	const hit = landingCache.get(id);
+	if (hit && Date.now() - hit.at < 60_000) return hit.v;
+	const r = await api.landing("30d", "all", id), v = (r && r.people && r.people[0]) || null;
+	if (landingCache.size > 200) landingCache.clear();
+	landingCache.set(id, { at: Date.now(), v });
+	return v;
+}
 /** Everything known about one trader: live accounts with positions and orders, ended accounts, trades, money, events. */
 async function traderDetail(id) {
 	const t = (await traders()).find((x) => x.id === id);
@@ -301,10 +318,11 @@ async function traderDetail(id) {
 	const mine = (snap.challenges || []).filter((c) => c.wallet === t.wallet).sort((a, b) => b.createdAt - a.createdAt);
 	const live = mine.filter(isLive).slice(0, 24);
 	const ids = new Set(mine.map((c) => c.id));
-	const [found, acts, details, fills] = await Promise.all([flags(), readActions(db, { wallet: t.wallet, limit: 100 }), inChunks(live, 6, (c) => api.account(c.id)), readFills(db, [...ids], 0, 300)]);
+	const [home, found, acts, details, fills] = await Promise.all([landingOf(id), flags(), readActions(db, { wallet: t.wallet, limit: 100 }), inChunks(live, 6, (c) => api.account(c.id)), readFills(db, [...ids], 0, 300)]);
 	const label = new Map(mine.map((c) => [c.id, { tier: c.tier, stage: c.stage, knight: c.knight }]));
 	return {
 		trader: t,
+		landing: home && { ...home, text: progressText(home) },
 		actions: (acts || []).map((a) => ({ ts: a.ts, ok: a.ok, text: actionText(a), reason: a.ok ? null : a.reason || String(a.status) })),
 		flags: (found || []).filter((f) => f.wallets.includes(t.wallet)).map((f) => ({ severity: f.severity, text: f.text, lastAt: f.lastAt })),
 		liveAccounts: live.map((c, i) => ({ id: c.id, tier: c.tier, stage: c.stage, knight: c.knight, createdAt: c.createdAt, detail: details[i] && { ...details[i], positions: details[i].positions.map((p) => ({ ...p, ...positionExtras(p, details[i].openOrders, details[i].risk.bufferRemaining) })) } })),
@@ -386,6 +404,7 @@ async function traderText(text) {
 	}
 	if (d.flags.length) out.splice(1, 0, d.flags.slice(0, 5).map((f) => `${FLAG[f.severity]} ${esc(f.text)}`).join("\n"));
 	if (!d.liveAccounts.length) out.push("No live accounts");
+	if (d.landing) out.push(`🏠 Landing, ${agoText(d.landing.lastAt)}${d.landing.visits > 1 ? `, ${d.landing.visits} visits` : ""}\n${esc(d.landing.text)}`);
 	if (d.fills.length) out.push(`Last trades\n${mono(d.fills.slice(0, 6).flatMap(tradeRow))}`);
 	out.push(`All time\n${mono([
 		cols("Trades", n0(t.trades)), cols("Win rate", pct(t.winRate)), cols("Realized", plus(t.realizedUsd)), cols("Volume", big(t.volumeUsd)), RULER,
@@ -507,6 +526,7 @@ const HELP = [
 	"/money — revenue by day and tier, codes, refunds owed",
 	"/funnel — 30-day funnel: traffic → wallet → challenge → funded → payout",
 	"/paths [week|month] — where visitors go, stop, click and drop off",
+	"/landing [week|month] [pc|phone] — how far people scroll the home page, and where they leave",
 	"/risk — live accounts closest to breach · /accounts — top PnL",
 	"/traders — everyone, last to trade first · /positions — all open positions",
 	"/t &lt;name or wallet&gt; — one trader: accounts, positions, orders, trades",
@@ -629,7 +649,7 @@ async function digest() {
 // ------------------------------------------------------------------ commands (long polling)
 const CMDS = [
 	["stats", "Summary: /stats day|week|month|all"], ["today", "Last 24 hours"], ["week", "Last 7 days"], ["month", "Last 30 days"],
-	["money", "Revenue, codes and refunds"], ["funnel", "30-day funnel"], ["risk", "Accounts closest to breach"], ["traders", "All traders"], ["positions", "Open positions now"], ["suspicious", "Hedging and linked accounts"], ["log", "What people did"], ["accounts", "Top PnL"], ["payouts", "Payouts"], ["codes", "Challenge codes: list and create"], ["code", "New code: /code free, 10usd, 25% 5"],
+	["money", "Revenue, codes and refunds"], ["funnel", "30-day funnel"], ["landing", "Home page: how far people get"], ["risk", "Accounts closest to breach"], ["traders", "All traders"], ["positions", "Open positions now"], ["suspicious", "Hedging and linked accounts"], ["log", "What people did"], ["accounts", "Top PnL"], ["payouts", "Payouts"], ["codes", "Challenge codes: list and create"], ["code", "New code: /code free, 10usd, 25% 5"],
 	["health", "API and feed status"], ["refs", "Referrals"], ["dash", "Open the dashboard"], ["mute", "Mute alerts"], ["unmute", "Unmute alerts"], ["help", "Help"],
 ];
 async function runCommand(chat, raw) {
@@ -653,6 +673,7 @@ async function runCommand(chat, raw) {
 		case "/money": return sendTo(chat, await moneyText(), dashKeyboard("💰 Revenue charts"));
 		case "/funnel": return sendTo(chat, await funnelText());
 		case "/paths": return sendTo(chat, await pathsText(args[0] === "month" ? "30d" : "7d"), dashKeyboard("🧭 Open visitor paths", "#paths"));
+		case "/landing": { const v = await landingScreen(chat, landingArgs(args)); return sendTo(chat, v.text, v.keys); }
 		case "/risk": return sendTo(chat, await accountsText("risk"));
 		case "/accounts": case "/top": return sendTo(chat, await accountsText("top"));
 		case "/a": return sendTo(chat, await accountText(args[0]));
@@ -668,6 +689,15 @@ async function runCommand(chat, raw) {
 		default: return sendTo(chat, HELP, menuKeyboard(chat));
 	}
 }
+/** A button of the Landing screens: the same message, redrawn. */
+async function landingTap(q) {
+	const chat = q.message && q.message.chat.id;
+	await tg("answerCallbackQuery", { callback_query_id: q.id });
+	if (!state.subs.includes(chat)) return;
+	const v = await landingScreen(chat, parseLanding(q.data));
+	const r = await tg("editMessageText", { chat_id: chat, message_id: q.message.message_id, text: v.text, parse_mode: "HTML", disable_web_page_preview: true, ...v.keys });
+	if ((!r || !r.ok) && !/not modified/.test((r && r.description) || "")) await sendTo(chat, v.text, v.keys);
+}
 /** The Refresh button under a trader or the positions list: the same message with fresh numbers. */
 async function refresh(q) {
 	const chat = q.message && q.message.chat.id, ok = state.subs.includes(chat), id = /^t_([0-9a-f]{8})$/.exec(q.data || "");
@@ -681,7 +711,7 @@ async function refresh(q) {
 export async function handleUpdate(u) {
 	state.offset = u.update_id + 1;
 	const q = u.callback_query;
-	if (q) return (String(q.data).startsWith("c:") ? codes.tap(q) : refresh(q)).catch((e) => console.log("button failed", e && e.message));
+	if (q) return (String(q.data).startsWith("c:") ? codes.tap(q) : String(q.data).startsWith("l:") ? landingTap(q) : refresh(q)).catch((e) => console.log("button failed", e && e.message));
 	const m = u.message;
 	if (!m || !m.text) return;
 	const chat = m.chat.id, text = m.text.trim();
@@ -779,6 +809,7 @@ function dashServer() {
 				if (u.pathname === "/api/payouts") return json(await payoutsJSON());
 				if (u.pathname === "/api/traffic") return json(await api.traffic(String(sp.get("range") || "7d")));
 				if (u.pathname === "/api/journeys") return json(await api.journeys(String(sp.get("range") || "7d")));
+				if (u.pathname === "/api/landing") return json(await api.landing(String(sp.get("range") || "7d"), String(sp.get("layout") || "all")));
 				if (u.pathname === "/api/accounts") {
 					const q = { scope: sp.get("scope") === "all" ? "all" : "live", sort: String(sp.get("sort") || "drawdownUsedPct").replace(/[^a-zA-Z]/g, ""), dir: sp.get("dir") === "asc" ? "asc" : "desc", pageSize: "50", page: String(Math.max(1, Number(sp.get("page")) || 1)) };
 					for (const k of ["stage", "status", "tier"]) if (sp.get(k)) q[k] = String(sp.get(k)).replace(/[^a-z_]/g, "");

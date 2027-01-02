@@ -62,6 +62,7 @@ export function makeApi(base, adminToken) {
 		traffic: (range = "7d") => get(`/admin/traffic?range=${range === "30d" ? "30d" : "7d"}`, true),
 		integrity: () => get("/admin/integrity", true),
 		journeys: (range = "7d") => get(`/admin/journeys?range=${range === "30d" ? "30d" : "7d"}`, true),
+		landing: (range, layout, trader) => get(`/admin/landing?range=${range === "30d" ? "30d" : "7d"}&layout=${layout === "pc" || layout === "phone" ? layout : "all"}${trader ? `&trader=${encodeURIComponent(trader)}` : ""}`, true),
 		launch: () => get("/admin/launch", true),
 		referrals: () => get("/admin/referrals", true),
 		fundedLive: () => get("/admin/funded-live", true),

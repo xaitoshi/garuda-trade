@@ -55,6 +55,7 @@ export * from "./social/index.js";
 export * from "./points.js";
 export * from "./traffic.js";
 export * from "./journey.js";
+export * from "./landing.js";
 export * from "./integrity.js";
 export * from "./action-log.js";
 export * from "./wallet-profile.js";
