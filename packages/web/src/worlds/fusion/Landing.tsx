@@ -35,7 +35,7 @@ function placeOf(i: number, W: number, H: number, tier: string): Place {
     case 2: return at("run", 0.655, 0.53, Math.min(H * 0.62, (W * 0.54) / RUN_ASPECT));
     case 3: return at(shapeOfTier(tier), 0.52, 0.55, Math.min(H * 0.84, W * 0.42));
     case 4: return at("fight", 0.755, 0.545, Math.min(H * 0.96, W * 0.5));
-    case 5: return at("split", 0.5, 0.36, Math.min(H * 0.62, W * 0.36), -0.12);
+    case 5: return at("split", 0.5, 0.36, Math.min(H * 0.62, W * 0.36, Math.max(200, H - 345)), -0.12); // the words under it need 345px
     case 6: return at("mark", 0.19, 0.69, H * 0.42, 0.35);
     default: return at("duel:hero", 0.485, 0.37, Math.min(H * 0.55, W * 0.36));
   }

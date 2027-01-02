@@ -509,6 +509,7 @@ background:#000;
 }
 @media(max-width:345px){
   & .pocket .cta-x{display:none}
+  & .ph-boss{margin-top:22px}
   & .al-offer{grid-template-columns:minmax(0,1fr) auto 104px}
   & .al-o-n b,& .al-o-p b{font-size:17px}
   & .al-offer .al-btn{font-size:13px}
@@ -528,7 +529,7 @@ background:#000;
   & .ph-knight{grid-row:3/5;height:250px}
   & .ph-row{margin:14px 0 0;padding:0 14px}
   & .ph-chart,& .ph-split{flex-basis:190px}
-  & .ph-boss{flex-basis:calc(100svh - 70px)}
+  & .ph-boss{flex-basis:calc(100svh - 70px);margin-top:56px}
 }
 }
 @keyframes al-in{from{opacity:0}}
