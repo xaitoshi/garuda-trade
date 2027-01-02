@@ -9,8 +9,13 @@ export interface CachedProviderOptions {
   candlesStaleMs?: number;
   tradesTtlMs?: number;
   tradesStaleMs?: number;
+  pingTtlMs?: number;
+  pingStaleMs?: number;
   now?: () => number;
 }
+
+/** Charts ask for 28, 200, 320... bars. One request for the next of these sizes answers them all. */
+const CANDLE_SIZES = [500, 1_000, 2_000];
 
 interface Entry<T> {
   at: number;
@@ -28,6 +33,7 @@ export class CachedProvider implements MarketDataProvider {
   private readonly snaps = new Map<string, Entry<MarketSnapshot>>();
   private readonly candleCache = new Map<string, Entry<Awaited<ReturnType<NonNullable<MarketDataProvider["candles"]>>>>>();
   private readonly tradeCache = new Map<string, Entry<Awaited<ReturnType<NonNullable<MarketDataProvider["recentTrades"]>>>>>();
+  private readonly pings = new Map<string, Entry<boolean>>();
   private readonly o: Required<Omit<CachedProviderOptions, "now">>;
   private readonly now: () => number;
   candles?: MarketDataProvider["candles"];
@@ -44,12 +50,24 @@ export class CachedProvider implements MarketDataProvider {
       candlesStaleMs: opts.candlesStaleMs ?? 5 * 60_000,
       tradesTtlMs: opts.tradesTtlMs ?? 5_000,
       tradesStaleMs: opts.tradesStaleMs ?? 30_000,
+      pingTtlMs: opts.pingTtlMs ?? 15_000,
+      pingStaleMs: opts.pingStaleMs ?? 120_000,
     };
     this.now = opts.now ?? Date.now;
     if (inner.candles) {
       const f = inner.candles.bind(inner);
-      this.candles = (symbol: string, tf: CandleTimeframe, limit: number) =>
-        this.get(this.candleCache, `${symbol}:${tf}:${limit}`, () => f(symbol, tf, limit), this.o.candlesTtlMs, this.o.candlesStaleMs);
+      this.candles = async (symbol: string, tf: CandleTimeframe, limit: number) => {
+        const sizes = CANDLE_SIZES.filter((n) => n >= limit);
+        const key = (n: number) => `${symbol}:${tf}:${n}`;
+        // a longer answer that is already here (someone scrolled back) also covers a shorter one
+        const ready = sizes.find((n) => {
+          const e = this.candleCache.get(key(n));
+          return e?.value !== undefined && this.now() - e.at < this.o.candlesStaleMs;
+        });
+        const size = ready ?? sizes[0] ?? limit;
+        const r = await this.get(this.candleCache, key(size), () => f(symbol, tf, size), this.o.candlesTtlMs, this.o.candlesStaleMs);
+        return r.candles.length > limit ? { ...r, candles: r.candles.slice(-limit) } : r;
+      };
     }
     if (inner.recentTrades) {
       const f = inner.recentTrades.bind(inner);
@@ -69,8 +87,9 @@ export class CachedProvider implements MarketDataProvider {
     return this.inner.listMarkets();
   }
 
+  /** Asks the exchanges at most every 15 s; the last answer is given at once while it is under two minutes old. */
   ping(): Promise<boolean> {
-    return this.inner.ping();
+    return this.get(this.pings, "ping", () => this.inner.ping(), this.o.pingTtlMs, this.o.pingStaleMs);
   }
 
   close(): Promise<void> {

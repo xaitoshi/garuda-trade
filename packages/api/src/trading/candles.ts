@@ -82,6 +82,20 @@ function merge(base: CandleBar[], overlay: CandleBar[]): CandleBar[] {
   return [...m.values()].sort((a, b) => a.time - b.time);
 }
 
+/** A window that ends now is fetched in one of these lengths (in bars, Phoenix gives at most 2500), so callers share it. */
+const LIVE_SIZES = [300, 600, 1_200, 2_400];
+/** Younger than this it is served as is; up to LIVE_STALE_MS it is served while a newer copy is fetched. */
+const LIVE_FRESH_MS = 15_000;
+const LIVE_STALE_MS = 60_000;
+const MAX_CACHED = 300;
+
+interface LiveWindow {
+  from: number;
+  at: number;
+  bars?: CandleBar[];
+  inflight?: Promise<CandleBar[]>;
+}
+
 /** CoinGecko OHLC range is available from 9 Feb 2018. */
 export const COINGECKO_OHLC_FROM = Date.UTC(2018, 1, 9);
 
@@ -125,6 +139,7 @@ export class CandleHub {
   private readonly phoenixBase: string;
   private readonly budget: CgBudget;
   private readonly memory = new Map<string, { expires: number; body: string }>();
+  private readonly live = new Map<string, LiveWindow>();
 
   constructor(private readonly opts: CandleHubOptions = {}) {
     this.fetchImpl = opts.fetchImpl ?? fetch;
@@ -135,20 +150,71 @@ export class CandleHub {
     this.budget = new CgBudget(Number.isFinite(rpm) && rpm > 0 ? rpm : 30, this.now);
   }
 
-  private async cached(key: string, ttlMs: number, load: () => Promise<string | undefined>): Promise<string | undefined> {
+  private remember(key: string, expires: number, body: string): void {
+    const t = this.now();
+    for (const [k, v] of this.memory) if (v.expires <= t) this.memory.delete(k);
+    while (this.memory.size >= MAX_CACHED) this.memory.delete(this.memory.keys().next().value!);
+    this.memory.set(key, { expires, body });
+  }
+
+  private async fetchPhoenix(sym: string, timeframe: Timeframe, start: number, end: number): Promise<string> {
+    const res = await this.fetchImpl(phoenixUrl(this.phoenixBase, sym, timeframe, start, end), { signal: AbortSignal.timeout(15_000) });
+    if (!res.ok) throw new Error(`phoenix_http_${res.status}`);
+    return await res.text();
+  }
+
+  /**
+   * Phoenix bars for a window that ends now. Every caller sends its own start and end, to the millisecond, so a cache
+   * by exact range never hits: one shared window per market, timeframe and length answers all of them.
+   */
+  private async liveBars(sym: string, timeframe: Timeframe, start: number, end: number): Promise<{ bars: CandleBar[]; at: number } | undefined> {
+    const tf = TF_MS[timeframe], t = this.now();
+    const size = LIVE_SIZES.find((n) => n >= Math.ceil((end - start) / tf) + 2);
+    if (size === undefined) return undefined;
+    const key = `${sym}:${timeframe}:${size}`;
+    let w = this.live.get(key);
+    if (w?.bars && t - w.at < LIVE_FRESH_MS) return { bars: w.bars, at: w.at };
+    if (!w) {
+      while (this.live.size >= MAX_CACHED) this.live.delete(this.live.keys().next().value!);
+      this.live.set(key, (w = { from: 0, at: 0 }));
+    }
+    const entry = w;
+    if (!entry.inflight) {
+      const from = Math.floor(end / tf) * tf - size * tf;
+      entry.inflight = this.fetchPhoenix(sym, timeframe, from, end).then(
+        (raw) => {
+          entry.bars = parsePhoenixCandles(JSON.parse(raw));
+          entry.at = t;
+          entry.inflight = undefined;
+          return entry.bars;
+        },
+        (e) => {
+          entry.inflight = undefined;
+          if (!entry.bars && this.live.get(key) === entry) this.live.delete(key);
+          throw e;
+        },
+      );
+      entry.inflight.catch(() => {}); // a refresh in the background fails quietly
+    }
+    if (entry.bars && t - entry.at < LIVE_STALE_MS) return { bars: entry.bars, at: entry.at };
+    return { bars: await entry.inflight, at: entry.at };
+  }
+
+  /** keep: also in the database, for windows of the past that do not change. */
+  private async cached(key: string, ttlMs: number, keep: boolean, load: () => Promise<string | undefined>): Promise<string | undefined> {
     const t = this.now();
     const mem = this.memory.get(key);
     if (mem && mem.expires > t) return mem.body;
-    const row = await this.opts.store?.getCache(key, t);
+    const row = keep ? await this.opts.store?.getCache(key, t) : undefined;
     if (row) {
-      this.memory.set(key, { expires: t + ttlMs, body: row });
+      this.remember(key, t + ttlMs, row);
       return row;
     }
     const body = await load();
     if (body === undefined) return undefined;
     const expires = t + ttlMs;
-    this.memory.set(key, { expires, body });
-    await this.opts.store?.putCache(key, body, expires, t);
+    this.remember(key, expires, body);
+    if (keep) await this.opts.store?.putCache(key, body, expires, t);
     return body;
   }
 
@@ -161,16 +227,21 @@ export class CandleHub {
     const start = Math.min(startIn, end);
     if (isPolymarketEvalSymbol(sym)) return this.computeSeries(sym, timeframe, start, end);
     const phoenixKey = `phoenix:${sym}:${timeframe}:${start}:${end}`;
-    const ttl = end < this.now() - 86_400_000 ? 6 * 3_600_000 : 60_000;
+    const past = end < this.now() - 86_400_000;
+    const ttl = past ? 6 * 3_600_000 : 60_000;
+    // bars newer than the copy we hold are not a gap in history
+    let knownTo = end;
     let phoenix: CandleBar[] = [];
     let phoenixError: string | undefined;
     try {
-      const raw = await this.cached(phoenixKey, ttl, async () => {
-        const res = await this.fetchImpl(phoenixUrl(this.phoenixBase, sym, timeframe, start, end));
-        if (!res.ok) throw new Error(`phoenix_http_${res.status}`);
-        return await res.text();
-      });
-      phoenix = raw ? parsePhoenixCandles(JSON.parse(raw)) : [];
+      const live = end === nowMin ? await this.liveBars(sym, timeframe, start, end) : undefined;
+      if (live) {
+        phoenix = live.bars.filter((b) => b.time >= start);
+        knownTo = Math.min(end, live.at);
+      } else {
+        const raw = await this.cached(phoenixKey, ttl, past, () => this.fetchPhoenix(sym, timeframe, start, end));
+        phoenix = raw ? parsePhoenixCandles(JSON.parse(raw)) : [];
+      }
     } catch (e) {
       phoenixError = e instanceof Error ? e.message : "phoenix_unavailable";
     }
@@ -181,11 +252,11 @@ export class CandleHub {
     let cg: CandleBar[] = [];
     let cgError: string | undefined;
     // CoinGecko only fills what Phoenix does not have. A complete Phoenix window never calls it.
-    const needCg = Boolean(coin) && phoenixHasGaps(phoenix, start, end, timeframe);
+    const needCg = Boolean(coin) && phoenixHasGaps(phoenix, start, knownTo, timeframe);
     if (needCg && key) {
       try {
         const cgKey = `coingecko:${sym}:${timeframe}:${start}:${end}`;
-        const raw = await this.cached(cgKey, ttl, async () => {
+        const raw = await this.cached(cgKey, ttl, past, async () => {
           const got = await fetchCoingeckoBars({
             symbol: sym,
             timeframe,

@@ -59,7 +59,41 @@ describe("CachedProvider", () => {
     const r = rig();
     await r.p.candles!("SOL", "1h", 200);
     await r.p.candles!("SOL", "1h", 200);
-    await r.p.candles!("SOL", "1h", 500);
-    expect(r.calls()).toBe(2);
+    await r.p.candles!("SOL", "1h", 500); // the same request answers both lengths
+    expect(r.calls()).toBe(1);
+    await r.p.candles!("SOL", "1h", 900);
+    await r.p.candles!("SOL", "4h", 200);
+    expect(r.calls()).toBe(3);
+  });
+
+  it("gives each caller the number of newest bars it asked for", async () => {
+    const bar = (time: number) => ({ time, open: 1, high: 1, low: 1, close: 1, volume: 1 });
+    const asked: number[] = [];
+    const inner = {
+      name: "fake", snapshot: async () => snap(1), listMarkets: async () => [], ping: async () => true, close: async () => {},
+      candles: async (_s: string, _tf: string, limit: number) => (asked.push(limit), { candles: Array.from({ length: limit }, (_, i) => bar(i)), source: "phoenix-live" as const }),
+    } as MarketDataProvider;
+    const p = new CachedProvider(inner, { now: () => 0 });
+    expect((await p.candles!("SOL", "1h", 1_500)).candles).toHaveLength(1_500);
+    const few = (await p.candles!("SOL", "1h", 28)).candles;
+    expect([few.length, few[0]!.time, few[27]!.time]).toEqual([28, 1_972, 1_999]);
+    expect((await p.candles!("SOL", "1h", 4_000)).candles).toHaveLength(4_000);
+    expect(asked).toEqual([2_000, 4_000]);
+  });
+
+  it("pings the exchanges once for everyone, and answers at once while it asks again", async () => {
+    let t = 0, pings = 0, up = true;
+    const inner = { name: "fake", snapshot: async () => snap(1), listMarkets: async () => [], close: async () => {}, ping: async () => (pings++, up) } as MarketDataProvider;
+    const p = new CachedProvider(inner, { now: () => t });
+    expect(await Promise.all([p.ping(), p.ping()])).toEqual([true, true]);
+    expect(pings).toBe(1);
+    up = false;
+    t = 20_000;
+    expect(await p.ping()).toBe(true); // the last answer, while the new one is on its way
+    expect(await p.ping()).toBe(false);
+    expect(pings).toBe(2);
+    up = true;
+    t = 200_000;
+    expect(await p.ping()).toBe(true); // too old: waits
   });
 });

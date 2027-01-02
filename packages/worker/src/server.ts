@@ -616,6 +616,9 @@ const app = buildApp({
 
 await app.ready();
 
+// What everyone opens first is always ready: the reachability shown by /health, and the charts of the main markets.
+const keepReady = () => Promise.allSettled([market.ping(), ...["SOL", "BTC", "ETH"].flatMap((s) => (["5m", "15m", "1h"] as const).map((tf) => market.candles?.(s, tf, 200)))]);
+
 // Load what the first orders need (the market list, the books of the markets in play) before the old server is asked
 // to stop. A throwaway service reads the accounts only to learn which markets those are.
 if (handover) {
@@ -628,6 +631,7 @@ if (handover) {
     if (left === 1) console.warn(`[garuda] warm-up: ${got.filter((g) => g.status === "rejected").length} of ${got.length} requests still fail`);
     else await new Promise((r) => setTimeout(r, 1_000));
   }
+  await Promise.race([keepReady(), new Promise((r) => setTimeout(r, 10_000))]);
 }
 built = true;
 
@@ -684,6 +688,7 @@ if (liveHolder.current?.mode === "live" || liveHolder.current?.mode === "dry_run
   if (Number.isFinite(ms) && ms > 0) jobs.every(ms, "funded reconcile", () => service.closeLeftovers().then(() => liveHolder.current?.reconcile()));
 }
 void jobs.run("points reconcile", reconcilePoints);
+jobs.every(60_000, "keep ready", keepReady);
 jobs.every(Number(env.GARUDA_POINTS_RECONCILE_MS ?? 600_000), "points reconcile", reconcilePoints);
 // Heal anything an RPC outage left half done: knights whose onchain state lags, paid orders not fulfilled, refunds owed.
 const reconcileEveryMs = Number(env.GARUDA_RECONCILE_MS ?? 30_000);
