@@ -71,8 +71,15 @@ export function dayLabel(ts: number): string {
 
 export const clamp = (n: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, n));
 
-/** Milliseconds until the next 00:00 UTC (the daily-loss reset). */
-export function msToUtcReset(now: number): number {
-  const d = new Date(now);
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1) - now;
+/** Milliseconds until an ISO timestamp. Zero when the timestamp is missing or already past. */
+export function msUntil(iso: string | null | undefined, now: number): number {
+  if (!iso) return 0;
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? Math.max(0, at - now) : 0;
+}
+
+/** Countdown target: unlock time while locked, otherwise the end of the current 24h window. */
+export function dailyCountdownMs(c: { dailyLocked?: boolean; dailyLockedUntil?: string | null; nextDailyResetAt?: string }, now: number): number {
+  if (c.dailyLocked && c.dailyLockedUntil) return msUntil(c.dailyLockedUntil, now);
+  return msUntil(c.nextDailyResetAt, now);
 }

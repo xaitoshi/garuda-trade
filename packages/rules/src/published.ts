@@ -4,7 +4,7 @@
  * Source: docs/trading-rules.md. A change here is a changelog entry below.
  */
 
-export const RULES_VERSION = "1.8.0";
+export const RULES_VERSION = "1.9.0";
 
 export const SOURCE_URL = "https://github.com/xaitoshi/garuda-trade/blob/main/packages/rules/src/published.ts";
 
@@ -35,9 +35,9 @@ export interface TierSpec {
 
 /** Targets, drawdowns, daily loss, split. One-step, static drawdown. */
 export const COMMON_RULES = {
-  /** 3% of start-of-day balance, measured on equity, resets 00:00 UTC. Soft daily lock: flatten, cancel rests, pause opens until 00:00 UTC. The account stays alive. */
+  /** 3% of the balance at the start of the current rolling 24h window, measured on equity. Soft lock: flatten, cancel rests, pause opens for 24 hours from the hit. The account stays alive. */
   dailyLossPct: 0.03,
-  /** Hitting the daily floor locks trading until 00:00 UTC. It does not fail the account. */
+  /** Hitting the daily floor locks trading for 24 hours from the hit. It does not fail the account. */
   dailyLossSoftLock: true,
   /** Static, from the current account size, never trails. Sole hard breach: the account is wounded. */
   maxDrawdownPct: 0.06,
@@ -49,7 +49,8 @@ export const COMMON_RULES = {
   profitSplit: 0.8,
   minPayoutUsd: 20,
   warningLevels: [0.5, 0.8] as const,
-  resetHourUtc: 0,
+  /** Lock length after a daily-loss hit. There is no fixed daily reset clock. */
+  dailyLockHours: 24,
 } as const;
 
 /**
@@ -173,6 +174,14 @@ export function isPolymarketEvalMarket(symbol: string): boolean {
 }
 
 export const RULES_CHANGELOG: readonly { date: string; version: string; changes: readonly string[] }[] = [
+  {
+    date: "2027-01-02",
+    version: "1.9.0",
+    changes: [
+      "Daily loss is measured on a rolling 24-hour window that starts at the first trade. There is no fixed daily reset time.",
+      "Hitting the 3% daily floor flattens positions and locks new opens for 24 hours from the moment of the hit. The account stays alive. The terminal shows a live countdown to unlock.",
+    ],
+  },
   {
     date: "2026-12-22",
     version: "1.8.0",

@@ -1545,6 +1545,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       if (!detail) throw new ServiceError(404, "not_found", "No account with that id");
       return detail;
     });
+    // Arms lock-on-flat. Does not take a clock time, does not close positions, and does not move funds.
+    app.post<{ Params: { id: string } }>("/admin/accounts/:id/lock-on-flat", async (req) => svc.armLockOnFlat(req.params.id));
     app.post("/admin/claim-codes", async (req, reply) => {
       const body = z
         .object({

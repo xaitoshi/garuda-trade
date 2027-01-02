@@ -179,7 +179,7 @@ export function ChallengeRules() {
       <ScalingTable table={scaling.table} />
       <h2>The two limits</h2>
       <ul>
-        <li>Daily loss is {daily} of your start of day balance, reset at 00:00 UTC, and checked against equity. Hitting it flattens open positions and locks new opens until 00:00 UTC. The account stays alive.</li>
+        <li>Daily loss is {daily} of your balance at the start of the current 24-hour window, checked against equity. The window starts at your first trade. There is no fixed daily reset time. Hitting the limit flattens open positions and locks new opens for 24 hours from that moment. The account stays alive.</li>
         <li>Max drawdown is {dd} of the starting balance. It is static and never trails. Hitting it is the hard breach: positions close and the knight becomes Wounded.</li>
         <li>You never owe trading losses. A max-drawdown breach only ends that account.</li>
       </ul>
@@ -270,6 +270,10 @@ export function ChallengeFaq() {
     [
       "How do challenges work?",
       `You pick a tier, pay the fee in USDC, and trade a simulated account against the live Phoenix book. There is no time limit. Stay inside the ${pct(common.dailyLossPct, 0)} daily loss and ${pct(common.maxDrawdownPct, 0)} static drawdown, and pass by meeting the Path to Funded rules.`,
+    ],
+    [
+      "What happens if I hit the daily loss?",
+      `Hitting the ${pct(common.dailyLossPct, 0)} daily loss flattens open positions and locks new opens for 24 hours from that moment. There is no fixed daily reset time. The account stays alive. The terminal shows a countdown to unlock. Closing and reducing orders still work while you are locked.`,
     ],
     [
       "When do I get a funded account?",

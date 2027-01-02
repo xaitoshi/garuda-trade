@@ -66,7 +66,7 @@ export function Verify() {
             <p className="mute">{doc.entity?.venue}. Version {doc.version}.</p>
             <ul>
               <li>Profit target {pct(doc.rules?.common?.profitTargetPct)}</li>
-              <li>Daily loss {pct(doc.rules?.common?.dailyLossPct)} — soft daily lock: flatten and pause until 00:00 UTC. The account stays alive.</li>
+              <li>Daily loss {pct(doc.rules?.common?.dailyLossPct)} — soft daily lock: flatten and pause new opens for 24 hours from the hit. The account stays alive.</li>
               <li>Max drawdown {pct(doc.rules?.common?.maxDrawdownPct)} static — hard breach. The account is wounded.</li>
               <li>Split {pct(doc.rules?.common?.profitSplit)}</li>
               <li>Funded live markets {(doc.rules?.fundedLiveMarkets ?? []).join(", ") || "none"}</li>

@@ -13,7 +13,7 @@ describe("activity", () => {
   it("puts risk events in plain words", () => {
     expect(ev({ type: "warning", rule: "daily_loss", level: 0.8, remaining: 30 })).toMatchObject({ tone: "warn", title: "80% of the daily loss limit used", detail: "$30 left" });
     expect(ev({ type: "breach", rule: "max_drawdown", equity: 4690, floor: 4700 })).toMatchObject({ tone: "bad", title: "Account failed: total loss limit", detail: "Equity fell to $4,690, the limit was $4,700" });
-    expect(ev({ type: "daily_lock", equity: 4849, floor: 4850 })?.title).toBe("Locked until 00:00 UTC: daily loss limit");
+    expect(ev({ type: "daily_lock", equity: 4849, floor: 4850 })?.title).toBe("Locked for 24 hours: daily loss limit");
     expect(ev({ type: "pass", equity: 5510, balance: 5510, targetEquity: 5500 })).toMatchObject({ tone: "good", title: "Challenge passed" });
     expect(ev({ type: "day_reset", wasDailyLocked: true, dailyLossLimit: 150, dailyFloor: 4700 })?.title).toBe("Unlocked, you can trade again");
     expect(ev({ type: "day_reset", wasDailyLocked: false, dailyLossLimit: 150, dailyFloor: 4700 })).toBeUndefined();

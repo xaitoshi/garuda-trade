@@ -254,6 +254,7 @@ function consider(w: Working, ts: number, price: number): "ok" | "breach" | "pas
   });
   if (!w.targetAt && progress.targetMet) w.targetAt = ts;
   if (!w.thirdDayAt && progress.daysMet) w.thirdDayAt = ts;
+  if (w.fills.length) w.risk.startWindow(w.fills[0]!.ts);
   const events = w.risk.evaluate({
     balance: w.balance,
     equity: equityAt(w, price),
@@ -518,7 +519,7 @@ function finish(w: Working, input: { symbol: string; tier: TierId }, cost: CostM
       label: "3% daily loss",
       passed: !dailyFailed,
       at: dailyFailed ? (w.dailyLockedAt ?? breach?.ts) : undefined,
-      detail: dailyFailed ? `Equity touched the daily floor${w.dailyLockedAt ? ` at ${new Date(w.dailyLockedAt).toISOString()}` : ""}. Positions flatten and trading pauses until 00:00 UTC.` : "Equity stayed above the daily floor.",
+      detail: dailyFailed ? `Equity touched the daily floor${w.dailyLockedAt ? ` at ${new Date(w.dailyLockedAt).toISOString()}` : ""}. Positions flatten and new opens pause for 24 hours from the hit.` : "Equity stayed above the daily floor.",
     },
     {
       id: "max_drawdown",

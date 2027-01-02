@@ -310,7 +310,12 @@ export class TradingService {
       fundingAccruedTo: parsed.fundingAccruedTo,
       seq: parsed.seq,
     });
-    const risk = new RiskMonitor({ limits: limitsForTier(tier, "evaluation", parsed.startingBalance), createdAt, restore: parsed.risk });
+    const risk = new RiskMonitor({
+      limits: limitsForTier(tier, "evaluation", parsed.startingBalance),
+      createdAt,
+      restore: parsed.risk,
+      migrate: { traded: (parsed.fills ?? []).length > 0 },
+    });
     const books = new Map<string, L2Book>(Object.entries(parsed.books ?? {}));
     return { id, wallet, tier, createdAt, account, risk, books };
   }
@@ -518,7 +523,7 @@ export class TradingService {
     rt.risk.syncDay(this.now());
     if (!(order.reduceOnly ?? false) && rt.risk.dailyLocked) {
       const unlockAt = new Date(rt.risk.dailyLockedUntil(this.now()) ?? this.now()).toISOString();
-      throw new ServiceError(403, "DAILY_LOSS_LOCKED", `Daily loss limit hit. Trading unlocks at 00:00 UTC (${unlockAt}).`, { unlockAt });
+      throw new ServiceError(403, "DAILY_LOSS_LOCKED", "Daily loss lock is on. New opens and increases are paused for 24 hours from the lock. Closing and reducing orders still work.", { unlockAt });
     }
     const symbol = normalizeSymbol(order.symbol);
     if (!isWhitelisted(symbol) && !order.reduceOnly) throw new ServiceError(422, "market_not_whitelisted", `${symbol} is not on the Garuda list`);
@@ -596,6 +601,7 @@ export class TradingService {
       ledger,
       bestDayMaxShare: rt.risk.limits.bestDayMaxShare,
     });
+    if (rt.account.fills.length) rt.risk.startWindow(rt.account.fills[0]!.ts);
     const events = rt.risk.evaluate({
       balance: rt.account.balance,
       equity,

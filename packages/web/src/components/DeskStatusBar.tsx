@@ -2,12 +2,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
 import { compactSize, deskMeters, deskPhase, limitTone, shortChallengeId, type MeterTone } from "../lib/deskMeters";
-import { hms, msToUtcReset, pct, usd } from "../lib/format";
+import { dailyCountdownMs, hms, pct, usd } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import type { ChallengeState } from "../lib/types";
 
 const DAILY_RESET_TIP =
-  "Daily loss resets at 00:00 UTC. Hitting the 3% daily floor flattens open positions and locks trading until 00:00 UTC — your account stays alive unless you hit the 6% Max Drawdown.";
+  "Daily loss uses a rolling 24 hour window. Hitting the 3% daily floor flattens open positions and locks new opens for 24 hours from that moment. Your account stays alive unless you hit the 6% Max Drawdown.";
 
 function Bar({ fraction, tone }: { fraction: number; tone: MeterTone }) {
   return (
@@ -49,8 +49,9 @@ export function DeskStatusBar({ c }: { c: ChallengeState }) {
   const ddTone = limitTone(m.drawdownPct, m.breached);
   const p = c.pathToFunded;
   const now = useNow(1000);
-  const reset = hms(msToUtcReset(now));
+  const reset = hms(dailyCountdownMs(c, now));
   const locked = Boolean(c.dailyLocked || c.risk.dailyLocked);
+  const closingOut = Boolean(c.lockOnFlatArmed) && !locked;
 
   useEffect(() => {
     if (!picker) return;
@@ -85,7 +86,7 @@ export function DeskStatusBar({ c }: { c: ChallengeState }) {
           <span>Daily</span>
           <Bar fraction={m.dailyPct} tone={dailyTone} />
           <b>{pair(m.dailyUsed, m.dailyLimit)}</b>
-          <span className="desk-reset" data-testid="desk-daily-reset">{locked ? `Unlock ${reset}` : `Reset ${reset}`}</span>
+          <span className="desk-reset" data-testid="desk-daily-reset">{locked ? `Unlock ${reset}` : closingOut ? "Close only" : `Window ${reset}`}</span>
         </div>
         <button type="button" className="desk-stats" data-testid="desk-stats-open" onClick={() => setStats(true)}>Stats</button>
       </div>
@@ -121,7 +122,7 @@ export function DeskStatusBar({ c }: { c: ChallengeState }) {
             <b>{pair(m.dailyUsed, m.dailyLimit)}</b>
           </div>
           <div className="desk-row"><span>Daily buffer</span><b>{usd(Math.max(0, m.dailyLimit - m.dailyUsed), 0)}</b></div>
-          <div className="desk-row" title={DAILY_RESET_TIP}><span>Daily reset</span><b data-testid="desk-stats-reset">{reset} · 00:00 UTC</b></div>
+          <div className="desk-row" title={DAILY_RESET_TIP}><span>{locked ? "Unlocks in" : "Window ends in"}</span><b data-testid="desk-stats-reset">{reset}</b></div>
           <div className="desk-row"><span>Drawdown buffer</span><b>{usd(Math.max(0, m.drawdownLimit - m.drawdownUsed), 0)}</b></div>
           {p && (
             <>

@@ -14,9 +14,10 @@ export function accountStatus(c: ChallengeState): AccountStatus {
   const r = c.risk, p = c.pathToFunded;
   if (c.status === "wounded") return { title: "Account failed", note: "It hit a loss limit. Revive it to keep trading.", tone: "bad" };
   if (c.status === "passed") return { title: "Challenge passed", note: "Claim your funded account.", tone: "good" };
-  if (r.dailyLocked) return { title: "Locked for today", note: "The daily loss limit was hit. Trading opens again at 00:00 UTC.", tone: "warn" };
+  if (c.lockOnFlatArmed && !r.dailyLocked) return { title: "Closing out", note: "New opens are paused until the position is flat. Closing and reducing still work.", tone: "warn" };
+  if (r.dailyLocked) return { title: "Daily lock", note: "The daily loss limit was hit. New opens pause for 24 hours from that moment.", tone: "warn" };
   if (r.drawdownUsedPct >= 0.7) return { title: "Close to the limit", note: `Only ${money(r.drawdownRemaining)} left before the account fails.`, tone: "bad" };
-  if (r.dailyUsedPct >= 0.7) return { title: "Careful today", note: `${money(r.dailyRemaining)} left before trading locks until 00:00 UTC.`, tone: "warn" };
+  if (r.dailyUsedPct >= 0.7) return { title: "Careful", note: `${money(r.dailyRemaining)} left before new opens pause for 24 hours.`, tone: "warn" };
   if (c.stage === "funded") {
     const profit = r.equity - r.startingBalance;
     return profit > 0 ? { title: "Funded and in profit", note: `You are up ${money(profit)}. Request a payout in Payouts.`, tone: "good" } : { title: "Funded", note: "Make a profit, then request a payout.", tone: "plain" };

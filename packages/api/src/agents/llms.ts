@@ -17,7 +17,7 @@ Crypto and FX perpetuals on the Garuda whitelist, including BTC, ETH, SOL, EURUS
 Pixel Knight is a $1,000 evaluation. Fee $10. Same percentages as Squire:
 
 - 10% profit target on closed balance, flat book, no time limit
-- 3% daily loss versus start-of-day equity (00:00 UTC): soft lock, flatten and pause until reset
+- 3% daily loss versus the window-start balance: soft lock, flatten and pause new opens for 24 hours from the hit
 - 6% static drawdown versus starting balance (floor $940): hard breach
 - At least 3 UTC trading days
 - No best-day consistency rule

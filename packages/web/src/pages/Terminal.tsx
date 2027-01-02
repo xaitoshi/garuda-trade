@@ -11,7 +11,7 @@ import { chartBracket } from "../lib/bracketPnl";
 import { bracketRejectMessage, entryAnchor, entryBracketSideOk, parsePendingId, pendingLines, positionBracketPriceOk } from "../lib/dragBracket";
 import { EVAL_TARGET_LABEL, evalPassTargetForAccount, evalTargetAccountFromChallenge, evalTargetTitle } from "../lib/evalPassTarget";
 import { applyTick, breachPrice, changePct } from "../lib/trade";
-import { closedText, hms, msToUtcReset, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
+import { closedText, dailyCountdownMs, hms, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
 import { knightView, tierDisplayName } from "../lib/knight";
 import { CANDLE_TF, TF_MS, TF_BARS } from "../lib/timeframes";
 import type { Candle, ChallengeState } from "../lib/types";
@@ -189,9 +189,10 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   const phone = useMedia("(max-width:820px)");
   const mobile = phone || desk;
   const locked = Boolean(c.dailyLocked || c.risk.dailyLocked);
+  const closingOut = Boolean(c.lockOnFlatArmed) && !locked;
   // Only the unlock countdown needs seconds. Without it the whole page redrew once a second for nothing.
   const now = useNow(locked ? 1000 : 60_000);
-  const unlockMs = msToUtcReset(now);
+  const unlockMs = dailyCountdownMs(c, now);
   useEffect(() => {
     if (!locked) return;
     if (unlockMs > 0) return;
@@ -511,10 +512,15 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
       )}
       <LevelUpCelebration c={c} />
       {locked && (
-        <div className="banner" data-testid="daily-lock-banner" title="Daily loss resets at 00:00 UTC. Hitting the 3% daily floor flattens open positions and locks trading until 00:00 UTC — your account stays alive unless you hit the 6% Max Drawdown.">
+        <div className="banner" data-testid="daily-lock-banner" title="Hitting the 3% daily floor flattens open positions and locks new opens for 24 hours from that moment. Your account stays alive unless you hit the 6% Max Drawdown.">
           <span>
-            Daily loss limit hit — trading unlocks in <b className="mono">{hms(unlockMs)}</b> (00:00 UTC)
+            Daily loss limit hit — trading unlocks in <b className="mono">{hms(unlockMs)}</b>
           </span>
+        </div>
+      )}
+      {closingOut && (
+        <div className="banner" data-testid="lock-on-flat-banner">
+          <span>Closing out — new opens and increases are paused until the position is flat. Closing and reducing orders still work.</span>
         </div>
       )}
       {desk && <DeskStatusBar c={c} />}

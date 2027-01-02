@@ -28,7 +28,7 @@ export function Terms() {
       <h2>3. Passing and failing</h2>
       <ul>
         <li>To pass: {pct(c.profitTargetPct, 0)} profit on closed trades, at least {c.minTradingDays ?? 3} trading days, no open positions, and the best-day rule where it applies. The full list is in the <Link to="/challenges/rules">rules</Link>, which are part of these terms.</li>
-        <li>Losing {pct(c.dailyLossPct, 0)} in a day pauses trading until 00:00 UTC. Losing {pct(c.maxDrawdownPct, 0)} in total ends the account. You never owe us for trading losses.</li>
+        <li>Losing {pct(c.dailyLossPct, 0)} in the current 24-hour window pauses new opens for 24 hours from that moment. Losing {pct(c.maxDrawdownPct, 0)} in total ends the account. You never owe us for trading losses.</li>
         <li>After you pass, we review the account before opening the funded one. This takes about one business day.</li>
       </ul>
 

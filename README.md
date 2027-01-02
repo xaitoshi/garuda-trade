@@ -73,7 +73,7 @@ Deterministic and network-free: callers pass in an `L2Book` and a timestamp.
 
 ### `@garuda/risk-engine`
 - `RiskMonitor.evaluate({balance, equity, now})` returns events: `day_reset`, `warning` (50% / 80% of either buffer, with hysteresis so each fires once per cycle), `breach` (equity at or below the effective floor, no grace; reports the binding rule and whether both broke), `pass` (CLOSED balance at or above target, flat book, and the caller's Path to Funded soft gates met: 3 trading days and the best-day rule, see `path-to-funded.ts`). Breach is checked before pass; both are terminal.
-- Floors: `daily = SOD balance × 0.97` (SOD snapshotted from the last evaluated **balance** at 00:00 UTC, measured on **equity**); `static DD = start × 0.94`, never trails; effective floor = the higher one.
+- Floors: `daily = window-start balance × 0.97` (the window is a rolling 24h from the first trade, measured on **equity**); `static DD = start × 0.94`, never trails; effective floor = the higher one. A daily-loss hit locks new opens for 24h from the hit.
 - `snapshot()` gives the dashboard numbers: HP (daily buffer left), armor (DD buffer left), boss HP (distance to target), seconds to reset.
 - Leverage (rulebook §12): required margin = Σ notional at mark ÷ class cap; an order that raises it above equity is rejected; reducing orders always allowed. Caps: BTC/ETH/SOL 10x, other crypto 2x, stocks 4x, SPY/QQQ 10x, TLT 5x, GOLD/SILVER/WTIOIL 8x, COPPER 5x. 46-market whitelist.
 - `fillsToCombat` / `riskEventToCombat` produce the combat log (`Sir Pudding strikes for +$312 (SOL long closed)`), aggregated per order.
@@ -275,7 +275,7 @@ Environment: `GARUDA_CHAIN=devnet`, `GARUDA_SOLANA_RPC_URL` (default public devn
 ## Decisions and assumptions to review
 
 - Floors and targets are rounded to cents.
-- The SOD snapshot uses the last **evaluated** balance, so the service must evaluate regularly (the API evaluates on every tick, order and state read). A worker should tick active challenges at least once around 00:00 UTC.
+- The window-start snapshot uses the last **evaluated** balance, so the service must evaluate regularly (the API evaluates on every tick, order and state read). A lock lifts 24h after the hit even if no tick landed at that instant, on the next read or tick.
 - A breach closes the book at the live L2 book. A pass never closes anything: it needs a flat book.
 - A resting limit order is leverage-checked at placement and again at fill time (trim, never reject silently).
 - Maker fills assume the whole crossing size is available to us (`makerFillRatio` = 1, optimistic). Tune toward queue-position modelling before real money depends on it.

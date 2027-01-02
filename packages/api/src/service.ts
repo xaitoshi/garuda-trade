@@ -320,12 +320,16 @@ export interface ChallengeState {
   demo: boolean;
   wallet?: string;
   status: RiskSnapshot["status"];
-  /** True while the 3% daily floor has been hit for the current UTC day. */
+  /** True while the daily-loss lock, or an admin lock, is still in force. */
   dailyLocked: boolean;
-  /** ISO timestamp of the next 00:00 UTC while daily-locked; otherwise null. */
+  /** ISO unlock timestamp while daily-locked; otherwise null. */
   dailyLockedUntil: string | null;
-  /** ISO timestamp of the next 00:00 UTC daily reset. Always present. */
+  /** ISO timestamp of the current window end, or the unlock time while locked. */
   nextDailyResetAt: string;
+  /** Epoch ms when the current 24h loss window started. Null until the first trade. */
+  windowStartedAt: number | null;
+  /** True while an admin lock-on-flat is armed and the 24h lock has not started. */
+  lockOnFlatArmed: boolean;
   /** Funded accounts only: active, dormant (90 days idle) or archived (365 days dormant). */
   lifecycle: Lifecycle;
   lastActivityAt: number;
@@ -1065,9 +1069,63 @@ export class ChallengeService {
    * trimmed to the largest size that fits; the unfilled rest is cancelled with reason `leverage_cap_exceeded`.
    * Reduce-only orders always fill.
    */
+  /** True when this order would open, flip, or increase a position. Reduce-only never increases. */
+  private increasesExposure(ch: Challenge, symbol: string, side: "buy" | "sell", size: number, reduceOnly: boolean): boolean {
+    if (reduceOnly) return false;
+    const pos = ch.account.positionSize(symbol);
+    if (Math.abs(pos) < 1e-12) return true;
+    const next = pos + (side === "buy" ? size : -size);
+    if (Math.abs(next) < 1e-12) return false;
+    if (Math.sign(next) !== Math.sign(pos)) return true;
+    return Math.abs(next) > Math.abs(pos) + 1e-9;
+  }
+
+  private opensPaused(ch: Challenge): boolean {
+    return ch.risk.dailyLocked || ch.risk.lockOnFlatArmed;
+  }
+
+  private pauseError(ch: Challenge): ServiceError {
+    const unlockAt = ch.risk.dailyLockedUntil(this.now());
+    if (ch.risk.lockOnFlatArmed && !ch.risk.dailyLocked) {
+      return new ServiceError(403, "LOCK_ON_FLAT", "Account is closing out. New opens and increases are paused until the position is flat. Closing and reducing orders still work.");
+    }
+    return new ServiceError(403, "DAILY_LOSS_LOCKED", "Daily loss lock is on. New opens and increases are paused for 24 hours from the lock. Closing and reducing orders still work.", {
+      unlockAt: unlockAt == null ? null : new Date(unlockAt).toISOString(),
+    });
+  }
+
+  /**
+   * Arm lock-on-flat. Positions stay open. Resting orders that would open or increase are cancelled.
+   * If the account is already flat, the 24h lock starts now. Does not move funds.
+   */
+  async armLockOnFlat(id: string): Promise<ChallengeState> {
+    const ch = await this.get(id);
+    return this.mutate(ch, async () => {
+      if (ch.risk.status !== "active") throw new ServiceError(409, "challenge_not_active", `challenge is ${ch.risk.status}`);
+      const t = this.now();
+      const flat = ch.account.positions.size === 0;
+      const events = ch.risk.armLockOnFlat(t, flat);
+      for (const o of ch.account.openOrders()) {
+        if (o.reduceOnly) continue;
+        if (this.increasesExposure(ch, o.symbol, o.side, o.remaining, false)) this.engine.cancel(ch.account, o.id, t);
+      }
+      if (events.length) {
+        const ctx = { knight: ch.knight, startingBalance: ch.account.startingBalance };
+        for (const e of events) {
+          ch.riskEvents.push(e);
+          ch.combatLog.push(riskEventToCombat(ctx, e));
+        }
+      } else {
+        ch.combatLog.push({ ts: t, kind: "lock", text: `${ch.knight} can only close or reduce until the position is flat. A 24 hour lock starts then` });
+      }
+      return this.view(ch);
+    });
+  }
+
   private fillGate(ch: Challenge, t: number): RestingFillGate {
     return (order, size, price) => {
       if (order.reduceOnly) return { size };
+      if (this.opensPaused(ch) && this.increasesExposure(ch, order.symbol, order.side, size, false)) return { size: 0, reason: "opens_paused" };
       const mark = ch.account.markOf(order.symbol);
       if (mark === undefined) return { size };
       const positions = this.legs(ch);
@@ -1180,7 +1238,11 @@ export class ChallengeService {
       const p = this.progressOf(ch);
       gatesMet = p.daysMet && p.bestDay.ok;
     }
+    const firstFill = ch.account.fills[0];
+    if (firstFill) ch.risk.startWindow(firstFill.ts);
     const events = ch.risk.evaluate({ balance: ch.account.balance, equity: ch.account.equity(), now: t, flat, gatesMet });
+    const flatLock = ch.risk.lockIfFlat(t, ch.account.positions.size === 0, ch.account.equity());
+    events.push(...flatLock);
     const ctx = { knight: ch.knight, startingBalance: ch.account.startingBalance };
     const combat: CombatLogEntry[] = [];
     for (const e of events) combat.push(riskEventToCombat(ctx, e));
@@ -1194,9 +1256,13 @@ export class ChallengeService {
       // the challenge is over: resting orders can never fill now, so they are cancelled rather than left hanging
       for (const o of ch.account.openOrders()) this.engine.cancel(ch.account, o.id, t);
     }
-    if (events.some((e) => e.type === "daily_lock" || e.type === "breach")) {
-      const forced = events.some((e) => e.type === "breach") || this.fundedPhase(ch) === "live"
-        ? await this.closeBook(ch, t, events.some((e) => e.type === "breach") ? "breach" : "daily_lock")
+    // A daily-loss hit flattens. A lock-on-flat starts only once the book is already flat, so this close is a no-op there.
+    const dailyFloorHit = ch.risk.status === "active" && ch.account.equity() <= ch.risk.dailyFloor + 1e-9;
+    const hitLock = events.some((e) => e.type === "daily_lock") && dailyFloorHit;
+    if (events.some((e) => e.type === "breach") || hitLock || (dailyFloorHit && ch.account.positions.size > 0)) {
+      const breach = events.some((e) => e.type === "breach") || ch.risk.status === "wounded";
+      const forced = breach || this.fundedPhase(ch) === "live"
+        ? await this.closeBook(ch, t, breach ? "breach" : "daily_lock")
         : this.engine.closeAll(ch.account, this.booksForClose(ch, t), t);
       combat.push(...this.logFills(ch, forced));
       ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
@@ -1316,6 +1382,13 @@ export class ChallengeService {
     for (let n = 0; n < 20; n++) {
       const plan = nextTrigger(ch.account.openOrders(book.symbol), book, ch.account.positionSize(book.symbol), this.fillGate(ch, t), skip);
       if (!plan) break;
+      if (this.opensPaused(ch) && this.increasesExposure(ch, plan.order.symbol, plan.order.side, plan.size, plan.order.reduceOnly)) {
+        plan.order.status = "cancelled";
+        plan.order.rejectReason = "opens_paused";
+        plan.order.remaining = 0;
+        plan.order.updatedAt = t;
+        continue;
+      }
       if (plan.size <= 1e-12) {
         plan.order.status = "cancelled";
         plan.order.rejectReason = plan.reason ?? "cancelled";
@@ -1566,9 +1639,8 @@ export class ChallengeService {
     if (ch.risk.status !== "active") {
       throw new ServiceError(409, "challenge_not_active", `challenge became ${ch.risk.status} before the order`);
     }
-    if (!reduceOnly && ch.risk.dailyLocked) {
-      const unlockAt = new Date(ch.risk.dailyLockedUntil(this.now()) ?? this.now()).toISOString();
-      throw new ServiceError(403, "DAILY_LOSS_LOCKED", `Daily loss limit hit. Trading unlocks at 00:00 UTC (${unlockAt}).`, { unlockAt });
+    if (this.opensPaused(ch) && this.increasesExposure(ch, symbol, input.side, input.size, reduceOnly)) {
+      throw this.pauseError(ch);
     }
 
     // Any order attempt is activity; a Dormant account wakes for free (rulebook section 18).
@@ -2503,8 +2575,9 @@ export class ChallengeService {
     const equity = a.equity();
     const gross = a.grossNotional();
     const snapNow = this.now();
-    // Unlock at 00:00 UTC even if no tick has landed yet, then snapshot.
+    // Lift an expired lock even if no tick has landed yet, then snapshot.
     const rolled = ch.risk.syncDay(snapNow);
+    rolled.push(...ch.risk.lockIfFlat(snapNow, ch.account.positions.size === 0, ch.account.equity()));
     if (rolled.length) {
       const ctx = { knight: ch.knight, startingBalance: ch.account.startingBalance };
       for (const e of rolled) ch.combatLog.push(riskEventToCombat(ctx, e));
@@ -2526,6 +2599,8 @@ export class ChallengeService {
       dailyLocked: risk.dailyLocked,
       dailyLockedUntil: risk.dailyLockedUntil === null ? null : new Date(risk.dailyLockedUntil).toISOString(),
       nextDailyResetAt: new Date(risk.nextDailyResetAt).toISOString(),
+      windowStartedAt: risk.windowStartedAt,
+      lockOnFlatArmed: risk.lockOnFlatArmed,
       lifecycle: ch.lifecycle,
       lastActivityAt: ch.lastActivityAt,
       dormantSince: ch.dormantSince,

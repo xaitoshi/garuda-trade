@@ -21,8 +21,8 @@ describe("account status line", () => {
   });
   it("danger comes before progress", () => {
     expect(say({ drawdownUsedPct: 0.8, drawdownRemaining: 60 }, { closedProfit: 420, tradingDays: 2 })).toBe("Close to the limit | Only $60 left before the account fails.");
-    expect(say({ dailyUsedPct: 0.9, dailyRemaining: 15 })).toContain("Careful today");
-    expect(say({ dailyLocked: true, drawdownUsedPct: 0.9 })).toContain("Locked for today");
+    expect(say({ dailyUsedPct: 0.9, dailyRemaining: 15 })).toContain("Careful");
+    expect(say({ dailyLocked: true, drawdownUsedPct: 0.9 })).toContain("Daily lock");
     expect(say({ dailyLocked: true }, {}, { status: "wounded" })).toContain("Account failed");
   });
   it("a funded account talks about payouts", () => {

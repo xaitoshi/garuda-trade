@@ -67,7 +67,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
   const slip = m && size > 0 && tab === "market" ? estSlippagePct(m, side, size) : 0;
   const long = side === "buy";
   const live = c.status === "active" && c.lifecycle === "active";
-  const dailyLocked = Boolean(c.dailyLocked || c.risk.dailyLocked);
+  const dailyLocked = Boolean(c.dailyLocked || c.risk.dailyLocked || c.lockOnFlatArmed);
   const dead = !live;
   const untradable = m ? !m.tradable : false;
 
@@ -375,7 +375,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
         <button type="button" className="btn btn-fire tk-submit" disabled={!canSubmit} onClick={() => void submit()} data-testid="submit-order">
           {busy ? "Placing..." : dead ? "Challenge is not live" : dailyLocked && !reduceOnly ? "Daily loss locked" : untradable ? "Market closed" : tooBig ? `Too big: max ${usd(maxNotional, 0)} at ${leverage}×` : `${label} ${symbol}`}
         </button>
-        {dailyLocked && <div className="mute note" data-testid="ticket-daily-lock">Daily loss limit hit. New opens pause until 00:00 UTC. Reduce-only closes still work.</div>}
+        {dailyLocked && <div className="mute note" data-testid="ticket-daily-lock">{c.lockOnFlatArmed && !(c.dailyLocked || c.risk.dailyLocked) ? "Closing out. New opens and increases are paused until the position is flat. Closing and reducing orders still work." : "Daily loss lock is on. New opens pause for 24 hours from the lock. Closing and reducing orders still work."}</div>}
         {untradable && m?.tradableReason && <div className="mute note">{closedText(m.tradableReason)}</div>}
         {msg && (
           <div className={`note ${msg.ok ? "up" : "dn"}`} role="status" data-testid="order-msg">
@@ -383,7 +383,7 @@ export function OrderTicket({ c, m, symbol, rules, onState, preset, sidePreset, 
           </div>
         )}
         <div className="est">
-          <div title={locksFirst ? "At this price the daily loss limit is reached: positions close and trading opens again at 00:00 UTC" : "At this price the total loss limit is reached and the account fails"}>
+          <div title={locksFirst ? "At this price the daily loss limit is reached: positions close and new opens pause for 24 hours" : "At this price the total loss limit is reached and the account fails"}>
             <span>{locksFirst ? "Trading locks at ≈" : "Account fails at ≈"}</span>
             <b>{breach ? px(breach, symbol) : "—"}</b>
           </div>

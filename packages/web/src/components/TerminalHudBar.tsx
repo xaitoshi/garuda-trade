@@ -1,5 +1,5 @@
 import { artState, bossState, knightView } from "../lib/knight";
-import { hms, msToUtcReset, usd } from "../lib/format";
+import { dailyCountdownMs, hms, usd } from "../lib/format";
 import { useNow } from "../lib/hooks";
 import { compactHud, pairUsd } from "../lib/terminalHud";
 import type { ChallengeState } from "../lib/types";
@@ -64,7 +64,7 @@ export function TerminalHudBar({
   const k = knightView(c);
   const m = compactHud(c);
   const now = useNow(1000);
-  const reset = msToUtcReset(now);
+  const reset = dailyCountdownMs(c, now);
   const kLow = m.knightHp < 25;
   return (
     <div className={`term-hud${m.locked ? " is-locked" : ""}${kLow ? " k-low" : ""}`} data-testid="terminal-hud">
@@ -130,7 +130,7 @@ export function TerminalHudBar({
 export function TerminalStatsChrome({ c, onToggle }: { c: ChallengeState; onToggle: () => void }) {
   const locked = Boolean(c.dailyLocked || c.risk.dailyLocked);
   const now = useNow(1000);
-  const reset = msToUtcReset(now);
+  const reset = dailyCountdownMs(c, now);
   return (
     <div className="term-stats-chrome" data-testid="terminal-stats-chrome">
       {locked && (

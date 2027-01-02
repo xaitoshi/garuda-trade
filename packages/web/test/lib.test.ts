@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { breachPrice, estSlippagePct, roundSize, sizeForPct, sizeStep, walkBook, applyTick } from "../src/lib/trade";
-import { clamp, hms, msToUtcReset, pct, pctSigned, shortAddr, usd, usdSigned } from "../src/lib/format";
+import { clamp, hms, msUntil, pct, pctSigned, shortAddr, usd, usdSigned } from "../src/lib/format";
 import { artState, displayName, fallbackScalingTable, knightView, tierLevelLabel, tierOfLevel, uiStatus } from "../src/lib/knight";
 import { buildBreachSeries } from "../src/lib/breach";
 import { groupKnights, matches, summary } from "../src/lib/barracks";
@@ -85,10 +85,10 @@ describe("format", () => {
     expect(clamp(5, 0, 3)).toBe(3);
   });
 
-  it("counts down to the UTC reset and formats durations", () => {
+  it("counts down to an unlock timestamp and formats durations", () => {
     expect(hms(3_725_000)).toBe("01:02:05");
     const noon = Date.UTC(2026, 10, 4, 12, 0, 0);
-    expect(msToUtcReset(noon)).toBe(12 * 3_600_000);
+    expect(msUntil(new Date(noon + 3_600_000).toISOString(), noon)).toBe(3_600_000);
   });
 });
 

@@ -194,14 +194,15 @@ describe("rule engine through the API", () => {
     st = (await app.inject({ method: "POST", url: `/challenges/${c.id}/tick` })).json();
     expect(st.status).toBe("active");
     expect(st.dailyLocked).toBe(true);
-    expect(st.dailyLockedUntil).toMatch(/T00:00:00.000Z$/);
-    expect(st.nextDailyResetAt).toMatch(/T00:00:00.000Z$/);
+    expect(st.dailyLockedUntil).toBe(new Date(T0 + 24 * HOUR).toISOString());
+    expect(st.nextDailyResetAt).toBe(st.dailyLockedUntil);
     expect(st.positions).toHaveLength(0);
-    expect(st.combatLog.some((e: any) => /locked for the day/.test(e.text))).toBe(true);
+    expect(st.combatLog.some((e: any) => /24 hours/.test(e.text))).toBe(true);
     const blocked = await order(c.id, { symbol: "SOL", side: "buy", size: 1, type: "market" });
     expect(blocked.status).toBe(403);
     expect(blocked.body.error).toBe("DAILY_LOSS_LOCKED");
-    expect(blocked.body.detail.unlockAt).toMatch(/T00:00:00.000Z$/);
+    expect(blocked.body.detail.unlockAt).toBe(new Date(T0 + 24 * HOUR).toISOString());
+    expect(blocked.body.message).toMatch(/24 hours/);
   });
 
   it("a daily lock caught by the pre-order refresh rejects the open (403) and keeps the account active", async () => {
@@ -222,16 +223,20 @@ describe("rule engine through the API", () => {
     market.setFunding("SOL", 0.0001); // 1 bp/h, longs pay
     await order(c.id, { symbol: "SOL", side: "buy", size: 500, type: "market" });
     const before = (await state(c.id)).account.balance;
-    clock = T0 + 20 * HOUR; // 2026-11-05 02:00 UTC: crossed midnight
+    clock = T0 + 20 * HOUR; // still inside the 24h window that started at the first trade
     const st = await state(c.id);
-    expect(st.risk.dayKey).toBe("2026-11-05");
     const expectedFunding = 500 * st.positions[0].markPrice * 0.0001 * 20;
     expect(st.account.fundingPaid).toBeGreaterThan(expectedFunding * 0.99);
     expect(st.account.fundingPaid).toBeLessThan(expectedFunding * 1.01);
     expect(st.account.balance).toBeLessThan(before);
-    // new SOD = last evaluated balance (after funding accrual is realised at this tick's evaluate)
-    expect(st.risk.startOfDayBalance).toBeCloseTo(before, 2);
-    expect(st.combatLog.some((e: any) => e.kind === "dawn")).toBe(true);
+    // The window has not ended, so the baseline is still the balance from before the first trade's later funding.
+    expect(st.risk.startOfDayBalance).toBeCloseTo(c.account.startingBalance, 2);
+    const atTwenty = st.account.balance;
+    clock = T0 + 24 * HOUR;
+    const rolled = await state(c.id);
+    // Roll snapshots the last evaluated balance, then this tick accrues more funding.
+    expect(rolled.risk.startOfDayBalance).toBeCloseTo(atTwenty, 2);
+    expect(rolled.combatLog.some((e: any) => e.kind === "dawn")).toBe(true);
   });
 });
 

@@ -7,7 +7,11 @@ const ev = (e: RiskEvent[], t: RiskEvent["type"]) => e.filter((x) => x.type === 
 
 const knightLimits = { ...limitsForTier("knight"), startingBalance: 25_000 };
 const knightFundedLimits = { ...limitsForTier("knight", "funded"), startingBalance: 25_000 };
-const knightAt25k = () => new RiskMonitor({ limits: knightLimits, createdAt: D1 });
+const knightAt25k = () => {
+  const m = new RiskMonitor({ limits: knightLimits, createdAt: D1 });
+  m.startWindow(D1);
+  return m;
+};
 
 describe("limits from the tier table", () => {
   it("derives floors and target from each account size", () => {
@@ -44,19 +48,20 @@ describe("daily loss", () => {
     expect(e[0]).toMatchObject({ type: "daily_lock", floor: 24_250, equity: 24_250, dayKey: "2026-11-04" });
     expect(m.status).toBe("active");
     expect(m.dailyLocked).toBe(true);
-    expect(m.snapshot(D1 + 1000).dailyLockedUntil).toBe(Date.UTC(2026, 10, 5));
+    expect(m.snapshot(D1 + 1000).dailyLockedUntil).toBe(D1 + 1000 + 24 * 3_600_000);
     expect(m.evaluate({ balance: 25_000, equity: 24_200, now: D1 + 2000 }).every((e) => e.type !== "daily_lock" && e.type !== "breach")).toBe(true);
     expect(m.status).toBe("active");
     expect(m.dailyLocked).toBe(true);
   });
 
-  it("unlocks at the next 00:00 UTC, snapshots a new start-of-day balance, and can lock again", () => {
+  it("stays locked 23h59m after the hit and unlocks at 24h with a new baseline", () => {
     const m = knight();
     m.evaluate({ balance: 25_000, equity: 24_250, now: D1 });
     expect(m.dailyLocked).toBe(true);
     m.evaluate({ balance: 24_250, equity: 24_250, now: D1 + 1 }); // flatten realized the loss
-    const next = Date.UTC(2026, 10, 5, 0, 0, 0);
-    const e = m.evaluate({ balance: 24_250, equity: 24_250, now: next });
+    m.syncDay(D1 + 24 * 3_600_000 - 60_000);
+    expect(m.dailyLocked).toBe(true);
+    const e = m.evaluate({ balance: 24_250, equity: 24_250, now: D1 + 24 * 3_600_000 });
     expect(ev(e, "day_reset")[0]).toMatchObject({ startOfDayBalance: 24_250, wasDailyLocked: true });
     expect(m.dailyLocked).toBe(false);
     expect(m.status).toBe("active");
@@ -69,15 +74,14 @@ describe("daily loss", () => {
     const restored = new RiskMonitor({ limits: knightLimits, createdAt: D1, restore: structuredClone(m.state) as never });
     expect(restored.dailyLocked).toBe(true);
     expect(restored.status).toBe("active");
-    restored.syncDay(Date.UTC(2026, 10, 5, 0, 0, 1));
+    restored.syncDay(D1 + 24 * 3_600_000);
     expect(restored.dailyLocked).toBe(false);
   });
 
-  it("start-of-day basis is the BALANCE: it rolls at 00:00 UTC from the last evaluated balance", () => {
+  it("window-start basis is the BALANCE: it rolls 24h after the window start from the last evaluated balance", () => {
     const m = knight();
     m.evaluate({ balance: 26_000, equity: 26_000, now: D1 + 3_600_000 }); // banked +1000
-    // Next UTC day: limit = 3% of 26,000 = 780, floor 25,220 (rulebook example)
-    const next = Date.UTC(2026, 10, 5, 0, 0, 1);
+    const next = D1 + 24 * 3_600_000;
     const e = m.evaluate({ balance: 26_000, equity: 26_000, now: next });
     expect(ev(e, "day_reset")[0]).toMatchObject({ startOfDayBalance: 26_000, dailyLossLimit: 780, dailyFloor: 25_220 });
     expect(m.dailyFloor).toBeCloseTo(25_220, 8);
@@ -95,10 +99,10 @@ describe("daily loss", () => {
     expect(m.status).toBe("active");
   });
 
-  it("does not reset within the same UTC day and resets exactly at 00:00", () => {
+  it("does not reset before the window ends and resets exactly 24h after it started", () => {
     const m = knight();
-    expect(m.evaluate({ balance: 25_000, equity: 25_000, now: Date.UTC(2026, 10, 4, 23, 59, 59) })).toHaveLength(0);
-    const e = m.evaluate({ balance: 25_000, equity: 25_000, now: Date.UTC(2026, 10, 5, 0, 0, 0) });
+    expect(m.evaluate({ balance: 25_000, equity: 25_000, now: D1 + 24 * 3_600_000 - 1 })).toHaveLength(0);
+    const e = m.evaluate({ balance: 25_000, equity: 25_000, now: D1 + 24 * 3_600_000 });
     expect(ev(e, "day_reset")).toHaveLength(1);
     expect(utcDayKey(Date.UTC(2026, 10, 5, 0, 0, 0))).toBe("2026-11-05");
     expect(msUntilNextReset(Date.UTC(2026, 10, 4, 23, 0, 0))).toBe(3_600_000);
@@ -109,7 +113,7 @@ describe("daily loss", () => {
     m.evaluate({ balance: 24_700, equity: 24_600, now: D1 }); // 53% used -> 50% warning
     expect(m.state.warned.daily_loss).toBe(0.5);
     // Next day: balance 24,700 => SOD 24,700, floor 23,959 (but DD floor 23,500 is lower, so 23,959 binds)
-    const e = m.evaluate({ balance: 24_700, equity: 24_600, now: Date.UTC(2026, 10, 5, 1, 0, 0) });
+    const e = m.evaluate({ balance: 24_700, equity: 24_600, now: D1 + 24 * 3_600_000 });
     expect(ev(e, "day_reset")).toHaveLength(1);
     expect(ev(e, "warning")).toHaveLength(0); // 13% used of the new buffer
     expect(m.state.warned.daily_loss).toBe(0);
@@ -130,7 +134,8 @@ describe("static max drawdown", () => {
     m.evaluate({ balance: 27_000, equity: 27_000, now: D1 });
     expect(m.ddFloor).toBe(23_500);
     // next day: daily floor = 27,000*0.97 = 26,190 binds; DD floor still 23,500
-    m.evaluate({ balance: 27_000, equity: 27_000, now: Date.UTC(2026, 10, 5, 0, 0, 5) });
+    m.startWindow(D1);
+    m.evaluate({ balance: 27_000, equity: 27_000, now: D1 + 24 * 3_600_000 });
     expect(m.ddFloor).toBe(23_500);
     expect(m.effectiveFloor).toBeCloseTo(26_190, 8);
   });
@@ -268,6 +273,7 @@ describe("snapshot (HP / armor / boss bars)", () => {
 describe("payout rebase (rulebook section 11: the balance resets after a payout)", () => {
   it("a sweep is not a daily loss: the start-of-day balance drops by the swept amount", () => {
     const m = new RiskMonitor({ limits: knightFundedLimits, createdAt: D1 });
+    m.startWindow(D1);
     // day 1 closes at a $28,000 balance, day 2 opens from it (floor 27,160)
     m.evaluate({ balance: 28_000, equity: 28_000, now: D1 });
     const day2 = D1 + 24 * 3_600_000;

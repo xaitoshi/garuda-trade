@@ -148,7 +148,7 @@ export function riskEventToCombat(ctx: CombatContext, ev: RiskEvent): CombatLogE
       return {
         ts: ev.ts,
         kind: "lock",
-        text: `${ctx.knight} is locked for the day: Daily Loss hit at equity ${usd(ev.equity)} (floor ${usd(ev.floor)}). Positions flattened. Trading resumes at 00:00 UTC`,
+        text: `${ctx.knight} is locked: Daily Loss at equity ${usd(ev.equity)} (floor ${usd(ev.floor)}). New opens pause for 24 hours from this moment`,
       };
     case "pass":
       return {
@@ -161,8 +161,8 @@ export function riskEventToCombat(ctx: CombatContext, ev: RiskEvent): CombatLogE
         ts: ev.ts,
         kind: "dawn",
         text: ev.wasDailyLocked
-          ? `A new day dawns for ${ctx.knight}: daily lock lifted, HP restored, daily limit ${usd(ev.dailyLossLimit)} (floor ${usd(ev.dailyFloor)})`
-          : `A new day dawns for ${ctx.knight}: HP restored, daily limit ${usd(ev.dailyLossLimit)} (floor ${usd(ev.dailyFloor)})`,
+          ? `The daily lock lifted for ${ctx.knight}: HP restored, daily limit ${usd(ev.dailyLossLimit)} (floor ${usd(ev.dailyFloor)})`
+          : `The daily window rolled for ${ctx.knight}: HP restored, daily limit ${usd(ev.dailyLossLimit)} (floor ${usd(ev.dailyFloor)})`,
       };
   }
 }

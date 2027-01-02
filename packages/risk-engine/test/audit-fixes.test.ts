@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import { RiskMonitor, limitsForTier } from "../src/index.js";
 
 const D1 = Date.UTC(2026, 10, 4, 9, 0, 0);
-const funded = () => new RiskMonitor({ limits: { ...limitsForTier("knight", "funded"), startingBalance: 25_000 }, createdAt: D1 });
+const funded = () => {
+  const m = new RiskMonitor({ limits: { ...limitsForTier("knight", "funded"), startingBalance: 25_000 }, createdAt: D1 });
+  m.startWindow(D1);
+  return m;
+};
 
 describe("a payout sweep keeps today's losses", () => {
   it("moves the daily baseline down by the swept amount, not to the post-payout balance", () => {

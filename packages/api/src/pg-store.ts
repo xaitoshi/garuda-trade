@@ -327,7 +327,15 @@ export class PgChallengeStore implements ChallengeStore {
       reviveFeeUsd: optNum(row.revive_fee_usd),
       paymentRef: optStr(row.payment_ref),
       account,
-      risk: new RiskMonitor({ limits: limitsForTier(tier, stage, num(row.starting_balance)), createdAt: num(row.created_at), restore: state.risk }),
+      risk: new RiskMonitor({
+        limits: limitsForTier(tier, stage, num(row.starting_balance)),
+        createdAt: num(row.created_at),
+        restore: state.risk,
+        migrate: {
+          hitAt: [...ledger.risk].reverse().find((e) => e.type === "daily_lock")?.ts,
+          traded: ledger.fills.length > 0,
+        },
+      }),
       combatLog: ledger.combat,
       riskEvents: ledger.risk,
       books: new Map(),

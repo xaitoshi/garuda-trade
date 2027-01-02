@@ -18,7 +18,8 @@ const RULES: Rule[] = [
   [/^rides out with ([\d,.]+) simulated USDC/, (m) => ({ tone: "plain", title: "Account opened", detail: `$${m[1]} to trade with` })],
   [new RegExp(`(\\d+)% of the (Daily Loss|Max Drawdown) buffer is gone, ${MONEY} left`), (m) => ({ tone: "warn", title: `${m[1]}% of the ${LIMIT[m[2]!]} used`, detail: `${m[3]} left` })],
   [new RegExp(`^falls, Wounded! (Daily Loss|Max Drawdown) limit breached at equity ${MONEY} \\(limit ${MONEY}\\)`), (m) => ({ tone: "bad", title: `Account failed: ${LIMIT[m[1]!]}`, detail: `Equity fell to ${m[2]}, the limit was ${m[3]}` })],
-  [new RegExp(`^is locked for the day: Daily Loss hit at equity ${MONEY} \\(floor ${MONEY}\\)`), (m) => ({ tone: "bad", title: "Locked until 00:00 UTC: daily loss limit", detail: `Equity fell to ${m[1]}, the limit was ${m[2]}. Positions were closed` })],
+  [new RegExp(`^is locked: Daily Loss at equity ${MONEY} \\(floor ${MONEY}\\)`), (m) => ({ tone: "bad", title: "Locked for 24 hours: daily loss limit", detail: `Equity fell to ${m[1]}, the limit was ${m[2]}. New opens pause for 24 hours from the hit` })],
+  [/^can only close or reduce until the position is flat/, () => ({ tone: "warn", title: "Closing out", detail: "New opens pause until the position is flat. A 24 hour lock starts then" })],
   [new RegExp(`^slays the boss! Closed balance ${MONEY}`), (m) => ({ tone: "good", title: "Challenge passed", detail: `Balance ${m[1]}. Claim your funded account` })],
   [/daily lock lifted/, () => ({ tone: "good", title: "Unlocked, you can trade again" })],
   [/^resting (buy|sell) for (\S+) (\S+) is (cancelled|trimmed to (\S+)): leverage cap/, (m) => ({ tone: "warn", title: m[5] ? `Order made smaller: ${m[1]} ${m[3]}` : `Order cancelled: ${m[1]} ${m[3]}`, detail: m[5] ? `${m[2]} became ${m[5]}, over the leverage limit` : "Over the leverage limit" })],
@@ -42,7 +43,7 @@ export function activityLines(entries: CombatEntry[], knight: string): ActivityL
     if (TRADES.has(e.kind)) continue;
     const text = knight && e.text.startsWith(knight) ? e.text.slice(knight.length).replace(/^'s/, "").trim() : e.text;
     // The limit resets every day at midnight. Only the end of a lock is news.
-    if (e.kind === "dawn" && e.text.startsWith("A new day dawns") && !e.text.includes("daily lock lifted")) continue;
+    if (e.kind === "dawn" && e.text.startsWith("The daily window rolled") && !e.text.includes("daily lock lifted")) continue;
     let line: Omit<ActivityLine, "ts"> | undefined;
     for (const [re, make] of RULES) {
       const m = re.exec(text);

@@ -64,16 +64,22 @@ export interface RiskSnapshot {
   targetProgressPct: number | null;
   profitLoss: number;
   msUntilReset: number;
-  /** True while this UTC day's 3% daily floor has been hit. Cleared at the next 00:00 UTC. */
+  /** True while the 3% daily floor lock (or an admin lock) is still in force. */
   dailyLocked: boolean;
-  /** Next 00:00 UTC while daily-locked; otherwise null. */
+  /** Unlock timestamp while daily-locked; otherwise null. */
   dailyLockedUntil: number | null;
-  /** Next 00:00 UTC. Always present. */
+  /** End of the current 24h window, or the unlock time while locked. */
   nextDailyResetAt: number;
+  /** Start of the current rolling window. Null until the first trade. */
+  windowStartedAt: number | null;
+  /** True while an admin lock-on-flat is armed and the 24h lock has not started yet. */
+  lockOnFlatArmed: boolean;
   breach?: Extract<RiskEvent, { type: "breach" }>;
 }
 
 export const EPS = 1e-9;
+/** Rolling daily-loss window and lock length. */
+export const DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export function utcDayKey(ts: number): string {
   return new Date(ts).toISOString().slice(0, 10);
@@ -95,6 +101,12 @@ export interface RiskMonitorInit {
   createdAt: number;
   /** Restore support for persisted state. */
   restore?: Partial<RiskMonitorState>;
+  /**
+   * Load-time migration for state written before the rolling window.
+   * `hitAt` is the daily_lock event timestamp when the ledger has one.
+   * `traded` is true when the account already has a fill.
+   */
+  migrate?: { hitAt?: number; traded?: boolean };
 }
 
 export interface RiskMonitorState {
@@ -106,8 +118,16 @@ export interface RiskMonitorState {
   lastTs: number;
   /** Highest warning level already emitted per rule for the current "armed" cycle. */
   warned: Record<RuleId, number>;
-  /** UTC day key this account is daily-locked for. Null when unlocked. Survives restarts inside persisted monitor JSON. */
+  /** UTC day key this account was daily-locked for under rules v1.8. Null when unlocked. Kept so old rows still load. */
   dailyLockedDayKey: string | null;
+  /** Start of the current 24h loss window. Null until the first trade. */
+  windowStartedAt: number | null;
+  /** Hit timestamp of the active lock. */
+  dailyLockedAt: number | null;
+  /** Unlock timestamp. The lock lasts until this instant. */
+  dailyLockedUntil: number | null;
+  /** Admin armed a lock that starts when the account next goes flat. */
+  lockOnFlatArmed: boolean;
   breach?: Extract<RiskEvent, { type: "breach" }>;
 }
 
@@ -115,12 +135,12 @@ export interface RiskMonitorState {
  * Pure rule evaluator. Feed it (balance, equity, now) every time either changes; it returns the
  * events produced. It does not know about orders, markets or time sources.
  *
- * Rules (Garuda rulebook):
- *  - daily floor  = start-of-day BALANCE x (1 - dailyLossPct); snapshot at 00:00 UTC from the last
- *    evaluated balance; measured against EQUITY.
+ * Rules (Garuda rulebook v1.9):
+ *  - daily floor  = window-start BALANCE x (1 - dailyLossPct); the window is a rolling 24h that
+ *    begins at the first trade; measured against EQUITY.
  *  - static floor = starting balance x (1 - maxDrawdownPct); never moves.
  *  - max drawdown: equity <= static floor => hard breach (`wounded`). Checked first, even if daily loss also hit.
- *  - daily loss: equity <= daily floor => soft lock for the rest of the UTC day. Status stays `active`.
+ *  - daily loss: equity <= daily floor => soft lock for 24h from the hit. Status stays `active`.
  *  - pass (evaluation only), Path to Funded: CLOSED balance >= target AND flat book AND the caller's soft gates
  *    (minimum trading days, best-day rule) are met. Open profit never passes. Hard breach is checked first.
  *  - warnings at 50% / 80% of either buffer; re-armed once the buffer recovers below the level.
@@ -141,9 +161,18 @@ export class RiskMonitor {
       lastTs: init.createdAt,
       warned: { daily_loss: 0, max_drawdown: 0 },
       dailyLockedDayKey: null,
+      windowStartedAt: null,
+      dailyLockedAt: null,
+      dailyLockedUntil: null,
+      lockOnFlatArmed: false,
       ...init.restore,
     };
     if (this.s.dailyLockedDayKey === undefined) this.s.dailyLockedDayKey = null;
+    if (this.s.windowStartedAt === undefined) this.s.windowStartedAt = null;
+    if (this.s.dailyLockedAt === undefined) this.s.dailyLockedAt = null;
+    if (this.s.dailyLockedUntil === undefined) this.s.dailyLockedUntil = null;
+    if (this.s.lockOnFlatArmed === undefined) this.s.lockOnFlatArmed = false;
+    if (init.restore) this.migrateLegacy(init.migrate);
   }
 
   get status(): ChallengeStatus {
@@ -172,26 +201,78 @@ export class RiskMonitor {
   }
 
   get dailyLocked(): boolean {
-    return this.s.status === "active" && this.s.dailyLockedDayKey === this.s.dayKey;
+    return this.lockedAt(this.s.lastTs);
+  }
+
+  get lockOnFlatArmed(): boolean {
+    return this.s.status === "active" && this.s.lockOnFlatArmed && !this.lockedAt(this.s.lastTs);
+  }
+
+  /** True while new opens and increases must be refused: a 24h lock, or an armed lock-on-flat. */
+  get opensPaused(): boolean {
+    return this.dailyLocked || this.lockOnFlatArmed;
   }
 
   dailyLockedUntil(now: number = this.s.lastTs): number | null {
-    return this.dailyLocked ? nextUtcMidnightMs(now) : null;
+    return this.lockedAt(now) ? this.s.dailyLockedUntil : null;
   }
 
   nextDailyResetAt(now: number = this.s.lastTs): number {
-    return nextUtcMidnightMs(now);
+    if (this.lockedAt(now) && this.s.dailyLockedUntil != null) return this.s.dailyLockedUntil;
+    if (this.s.windowStartedAt != null) {
+      const end = this.s.windowStartedAt + DAILY_WINDOW_MS;
+      if (now < end) return end;
+      const periods = Math.floor((now - this.s.windowStartedAt) / DAILY_WINDOW_MS);
+      return this.s.windowStartedAt + (periods + 1) * DAILY_WINDOW_MS;
+    }
+    return now + DAILY_WINDOW_MS;
   }
 
   /**
-   * Roll the UTC day if needed so a lock expires at 00:00 UTC even before the next risk tick.
+   * Start the loss window at the first trade. The baseline stays the balance from before that trade,
+   * so the opening fee still counts. Later calls do nothing.
+   */
+  startWindow(ts: number): void {
+    if (this.s.status !== "active") return;
+    if (this.s.windowStartedAt != null) return;
+    if (this.lockedAt(ts)) return;
+    this.s.windowStartedAt = ts;
+    this.s.dayKey = utcDayKey(ts);
+  }
+
+  /**
+   * Lift an expired lock, or roll a finished window, even before the next risk tick.
    * Does not evaluate floors. Callers that persist should save afterwards.
    */
   syncDay(now: number): RiskEvent[] {
     const out: RiskEvent[] = [];
     if (this.s.status !== "active") return out;
-    this.rollDay(now, out);
+    this.rollWindow(now, out);
     return out;
+  }
+
+  /**
+   * Arm lock-on-flat. Does not close positions. If the account is already flat, the 24h lock starts at `now`.
+   * Returns the daily_lock event when the lock starts immediately.
+   */
+  armLockOnFlat(now: number, flat: boolean): RiskEvent[] {
+    if (this.s.status !== "active") return [];
+    this.rollWindow(now, []);
+    if (this.lockedAt(now)) return [];
+    this.s.lockOnFlatArmed = true;
+    this.s.lastTs = now;
+    return flat ? this.beginLock(now, this.s.lastEquity, this.dailyFloor) : [];
+  }
+
+  /** If lock-on-flat is armed and the book is flat, start the 24h lock at `now`. */
+  lockIfFlat(now: number, flat: boolean, equity: number): RiskEvent[] {
+    if (!this.s.lockOnFlatArmed || !flat || this.s.status !== "active") return [];
+    this.rollWindow(now, []);
+    if (this.lockedAt(now)) {
+      this.s.lockOnFlatArmed = false;
+      return [];
+    }
+    return this.beginLock(now, equity, this.dailyFloor);
   }
 
   get target(): number | null {
@@ -200,25 +281,103 @@ export class RiskMonitor {
       : targetEquity(this.limits.startingBalance, this.limits.profitTargetPct);
   }
 
-  /** Roll the daily snapshot if `ts` is on a new UTC day. Uses the last evaluated balance. */
-  private rollDay(ts: number, out: RiskEvent[]): void {
-    const key = utcDayKey(ts);
-    if (key === this.s.dayKey) return;
-    const wasDailyLocked = this.s.dailyLockedDayKey === this.s.dayKey;
-    this.s.dayKey = key;
-    this.s.startOfDayBalance = this.s.lastBalance;
+  /** True when `ts` falls inside the window that is current at `now`, after any roll. */
+  inCurrentWindow(ts: number, now: number): boolean {
+    this.rollWindow(now, []);
+    const start = this.s.windowStartedAt;
+    if (start == null) return true;
+    return ts >= start && ts < start + DAILY_WINDOW_MS;
+  }
+
+  private lockedAt(now: number): boolean {
+    return this.s.status === "active" && this.s.dailyLockedUntil != null && now < this.s.dailyLockedUntil;
+  }
+
+  private clearLock(): void {
     this.s.dailyLockedDayKey = null;
-    // New day = fresh daily buffer: re-arm daily warnings and lift yesterday's lock.
+    this.s.dailyLockedAt = null;
+    this.s.dailyLockedUntil = null;
+    this.s.lockOnFlatArmed = false;
+  }
+
+  private beginLock(now: number, equity: number, floor: number): RiskEvent[] {
+    this.s.dailyLockedAt = now;
+    this.s.dailyLockedUntil = now + DAILY_WINDOW_MS;
+    this.s.dailyLockedDayKey = this.s.dayKey;
+    this.s.lockOnFlatArmed = false;
+    this.s.lastTs = now;
+    return [{
+      type: "daily_lock",
+      ts: now,
+      dayKey: this.s.dayKey,
+      equity,
+      floor,
+      unlockAt: this.s.dailyLockedUntil,
+    }];
+  }
+
+  private openWindow(start: number, balance: number): void {
+    this.s.windowStartedAt = start;
+    this.s.dayKey = utcDayKey(start);
+    this.s.startOfDayBalance = balance;
     this.s.warned.daily_loss = 0;
-    out.push({
+  }
+
+  /**
+   * Old rows stored a UTC day key and no lock-until.
+   * Known hit time: lock until hit + 24h. Unknown hit time: unlock at the next 00:00 UTC, as before.
+   * An unlocked account that has traded keeps its baseline, and the window starts at the last evaluation.
+   */
+  private migrateLegacy(migrate?: { hitAt?: number; traded?: boolean }): void {
+    if (this.s.dailyLockedUntil == null && this.s.dailyLockedDayKey) {
+      const hit = migrate?.hitAt ?? this.s.dailyLockedAt ?? undefined;
+      if (hit != null && Number.isFinite(hit)) {
+        this.s.dailyLockedAt = hit;
+        this.s.dailyLockedUntil = hit + DAILY_WINDOW_MS;
+      } else {
+        this.s.dailyLockedAt = this.s.lastTs;
+        this.s.dailyLockedUntil = nextUtcMidnightMs(this.s.lastTs);
+      }
+    }
+    if (this.s.windowStartedAt == null && migrate?.traded && this.s.dailyLockedUntil == null) {
+      this.s.windowStartedAt = this.s.lastTs;
+    }
+  }
+
+  /** Roll the window or lift an expired lock. Uses the last evaluated balance. */
+  private rollWindow(ts: number, out: RiskEvent[]): void {
+    if (this.lockedAt(ts)) return;
+
+    let wasDailyLocked = false;
+    if (this.s.dailyLockedUntil != null && ts >= this.s.dailyLockedUntil) {
+      wasDailyLocked = true;
+      const unlockAt = this.s.dailyLockedUntil;
+      this.clearLock();
+      this.openWindow(unlockAt, this.s.lastBalance);
+      out.push(this.resetEvent(ts, true));
+    }
+
+    if (this.s.windowStartedAt == null) return;
+    if (ts < this.s.windowStartedAt + DAILY_WINDOW_MS) return;
+
+    const periods = Math.floor((ts - this.s.windowStartedAt) / DAILY_WINDOW_MS);
+    const nextStart = this.s.windowStartedAt + periods * DAILY_WINDOW_MS;
+    this.openWindow(nextStart, this.s.lastBalance);
+    // Unlock already emitted a reset. A later window roll in the same call still needs its own baseline,
+    // but one event is enough for the combat log.
+    if (!wasDailyLocked) out.push(this.resetEvent(ts, false));
+  }
+
+  private resetEvent(ts: number, wasDailyLocked: boolean): RiskEvent {
+    return {
       type: "day_reset",
       ts,
-      dayKey: key,
+      dayKey: this.s.dayKey,
       startOfDayBalance: this.s.startOfDayBalance,
       dailyLossLimit: this.dailyLossLimit,
       dailyFloor: this.dailyFloor,
       wasDailyLocked,
-    });
+    };
   }
 
   usedPct(equity: number): { daily: number; drawdown: number } {
@@ -243,7 +402,7 @@ export class RiskMonitor {
     const out: RiskEvent[] = [];
     if (this.s.status !== "active") return out; // terminal
 
-    this.rollDay(now, out);
+    this.rollWindow(now, out);
 
     // --- max drawdown hard breach first (wins even if daily loss is also hit on this tick)
     const dailyHit = equity <= this.dailyFloor + EPS;
@@ -267,24 +426,16 @@ export class RiskMonitor {
     }
 
     // --- daily loss soft lock: flatten happens in the service; the account stays active
-    if (dailyHit && this.s.dailyLockedDayKey !== this.s.dayKey) {
-      this.s.dailyLockedDayKey = this.s.dayKey;
+    if (dailyHit && !this.lockedAt(now)) {
       this.record(balance, equity, now);
-      out.push({
-        type: "daily_lock",
-        ts: now,
-        dayKey: this.s.dayKey,
-        equity,
-        floor: this.dailyFloor,
-        unlockAt: nextUtcMidnightMs(now),
-      });
+      out.push(...this.beginLock(now, equity, this.dailyFloor));
       return out;
     }
 
-    // --- pass (not while daily-locked: opens are paused until 00:00 UTC)
+    // --- pass (not while daily-locked: opens stay paused until the lock ends)
     const target = this.target;
     const flat = input.flat ?? Math.abs(equity - balance) < 1e-6;
-    if (!this.dailyLocked && target !== null && balance >= target - EPS && flat && (input.gatesMet ?? true)) {
+    if (!this.lockedAt(now) && target !== null && balance >= target - EPS && flat && (input.gatesMet ?? true)) {
       this.s.status = "passed";
       this.record(balance, equity, now);
       out.push({ type: "pass", ts: now, equity, targetEquity: target, balance });
@@ -319,15 +470,15 @@ export class RiskMonitor {
 
   /**
    * A payout swept profit out of the balance (rulebook section 11: the balance resets to the starting balance). The
-   * sweep is not a trading loss, and it must not change today's allowance either way:
-   * - a loss already taken today stays counted: the baseline drops by the swept amount, not to the post-payout balance
+   * sweep is not a trading loss, and it must not change this window's allowance either way:
+   * - a loss already taken in the window stays counted: the baseline drops by the swept amount, not to the post-payout balance
    *   (that would forgive the loss);
-   * - profit made today and then paid out is gone, so it is no longer a cushion: the baseline is never below the
+   * - profit made in the window and then paid out is gone, so it is no longer a cushion: the baseline is never below the
    *   post-payout balance (otherwise the trader could lose the paid-out profit again, out of the firm's money).
-   * So: max(start of day - sweep, post-payout balance). The static drawdown floor never moves. On a flat book.
+   * So: max(window baseline - sweep, post-payout balance). The static drawdown floor never moves. On a flat book.
    */
   rebaseAfterPayout(balance: number, equity: number, now: number, sweepUsd: number): void {
-    this.rollDayQuiet(now);
+    this.rollWindow(now, []);
     this.s.startOfDayBalance = cents(Math.max(this.s.startOfDayBalance - sweepUsd, balance));
     this.s.warned = { daily_loss: 0, max_drawdown: 0 };
     this.record(balance, equity, now);
@@ -335,14 +486,14 @@ export class RiskMonitor {
 
   /**
    * Funded scaling: the account moved to a new level size. The 6% static floor and the 3% daily limit are measured
-   * from the NEW size from now on: the starting balance becomes `newSize` and today's start-of-day balance resets to
-   * the current balance (the level-up adds the size step to the balance, so it is newSize plus any unswept profit).
+   * from the NEW size from now on: the starting balance becomes `newSize` and the window baseline moves by the size step
+   * (the level-up adds the size step to the balance, so it is newSize plus any unswept profit).
    * Warnings re-arm. Call on a flat book.
    */
   rescale(newSize: number, balance: number, equity: number, now: number): void {
-    this.rollDayQuiet(now);
+    this.rollWindow(now, []);
     // the level-up adds the size step to the balance; the baseline moves by the same step, so a loss already taken
-    // today still counts (resetting it to the balance would forgive it)
+    // in this window still counts (resetting it to the balance would forgive it)
     const step = newSize - this.limits.startingBalance;
     this.limits = { ...this.limits, startingBalance: newSize };
     this.s.startOfDayBalance = cents(this.s.startOfDayBalance + step);
@@ -351,19 +502,16 @@ export class RiskMonitor {
   }
 
   /**
-   * A payout was declined and its sweep returned to the balance. When the sweep happened today the baseline moved down
-   * with it, so it moves back up by the same amount (on a day that was up this can end slightly above the original
-   * baseline: stricter, never looser); a sweep from an earlier day is already part of today's baseline.
+   * A payout was declined and its sweep returned to the balance. When the sweep happened in the current window the
+   * baseline moved down with it, so it moves back up by the same amount; a sweep from an earlier window is already
+   * part of this window's baseline.
    */
   restoreAfterReversal(balance: number, equity: number, now: number, sweepUsd: number, sweptAt: number): void {
-    this.rollDayQuiet(now);
-    if (utcDayKey(sweptAt) === this.s.dayKey) this.s.startOfDayBalance = cents(this.s.startOfDayBalance + sweepUsd);
+    this.rollWindow(now, []);
+    const start = this.s.windowStartedAt;
+    const sameWindow = start == null || (sweptAt >= start && sweptAt < start + DAILY_WINDOW_MS);
+    if (sameWindow) this.s.startOfDayBalance = cents(this.s.startOfDayBalance + sweepUsd);
     this.record(balance, equity, now);
-  }
-
-  /** Roll the day if needed without emitting events (used by ledger adjustments that land on a new day). */
-  private rollDayQuiet(ts: number): void {
-    this.rollDay(ts, []);
   }
 
   /** Record the latest balance/equity without evaluating rules (used after forced close-outs). Works in any state. */
@@ -382,6 +530,8 @@ export class RiskMonitor {
     const used = this.usedPct(equity);
     const target = this.target;
     const start = this.limits.startingBalance;
+    const locked = this.lockedAt(now);
+    const resetAt = this.nextDailyResetAt(now);
     return {
       status: this.s.status,
       ts: now,
@@ -402,10 +552,12 @@ export class RiskMonitor {
       targetEquity: target,
       targetProgressPct: target === null ? null : Math.max(0, Math.min(1, (this.s.lastBalance - start) / (target - start))),
       profitLoss: equity - start,
-      msUntilReset: msUntilNextReset(now),
-      dailyLocked: this.dailyLocked,
-      dailyLockedUntil: this.dailyLockedUntil(now),
-      nextDailyResetAt: this.nextDailyResetAt(now),
+      msUntilReset: Math.max(0, resetAt - now),
+      dailyLocked: locked,
+      dailyLockedUntil: locked ? this.s.dailyLockedUntil : null,
+      nextDailyResetAt: resetAt,
+      windowStartedAt: this.s.windowStartedAt,
+      lockOnFlatArmed: this.lockOnFlatArmed,
       breach: this.s.breach,
     };
   }

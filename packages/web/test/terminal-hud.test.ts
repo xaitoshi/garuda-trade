@@ -104,7 +104,7 @@ describe("compact terminal HUD", () => {
     expect(compactHud(ch({ demo: false, stage: "funded", account: { startingBalance: 10_000, equity: 10_000 } })).badge).toBe("FUNDED · $10K");
   });
 
-  it("reads the Rules v1.8.0 daily lock from the challenge or the risk block", () => {
+  it("reads the Rules v1.9.0 daily lock from the challenge or the risk block", () => {
     expect(dailyLocked(ch())).toBe(false);
     expect(dailyLocked(ch({ dailyLocked: true }))).toBe(true);
     expect(dailyLocked(ch({ risk: { ...ch().risk, dailyLocked: true } }))).toBe(true);
