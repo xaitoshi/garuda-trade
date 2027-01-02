@@ -38,7 +38,7 @@ describe("the landing screen", () => {
 		expect(t).toContain("Unique visitors <b>23</b> · 30 visits · median 42s");
 		const rows = /<pre>([\s\S]+)<\/pre>/.exec(t)[1].split("\n");
 		expect(rows).toEqual(["Start          ██████████ 100%", "  23 reached, 9 left       12s", "How it works   ████░░░░░░  43%", "  10 reached, 6 left    1m 15s"]);
-		expect(t).toContain("• /challenges: 7");
+		expect(t).toContain("• <code>/challenges</code>: 7");
 		expect(t).not.toContain("—");
 	});
 	it("says so when there is nothing or no API", () => {
@@ -49,7 +49,7 @@ describe("the landing screen", () => {
 	it("lists every person: how far, how long, where they left", () => {
 		const s = parseLanding("l:30d:phone:p0"), t = peopleText(report, s);
 		expect(t).toContain("LANDING VISITORS · 30 DAYS</b> · Phone");
-		expect(t).toContain('📱 <b>&lt;b&gt;x.com</b> · 10m ago · 3 visits · /t_ab12cd34\nReached Payouts (6 of 8) · 1m 20s · went on to /challenges from Start, pressed "Start your challenge" · came back to the tab 2×');
+		expect(t).toContain('📱 <b>&lt;b&gt;x.com</b> · 10m ago · 3 visits · /t_ab12cd34\nReached Payouts (6 of 8) · 1m 20s · went on to <code>/challenges</code> from Start, pressed "Start your challenge" · came back to the tab 2×');
 		expect(t).toContain("left the site at The boss");
 		expect(t).toContain("Page 1 of 3");
 		expect(peopleText(report, { ...s, page: 99 })).toContain("Page 3 of 3");

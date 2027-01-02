@@ -31,6 +31,8 @@ export function exitText(e) {
 }
 /** How far, how long and where they left: the line on a person's card. Plain text. */
 export const progressText = (p) => `Reached ${p.deepest} (${p.reached} of ${p.of}) · ${dur(p.seconds)} · ${exitText(p.exit)}${p.returns ? ` · came back to the tab ${p.returns}×` : ""}`;
+/** The same line for a Telegram message. Our page goes in <code>: a bare /challenges would become a command that a tap sends. */
+export const progressHtml = (p) => { const t = esc(progressText(p)), to = `went on to ${esc(p.exit.path)}`; return p.exit.kind === "next" ? t.replace(to, () => `went on to <code>${esc(p.exit.path)}</code>`) : t; };
 
 export function landingText(r, s) {
 	const L = [head(s, "LANDING")];
@@ -39,7 +41,7 @@ export function landingText(r, s) {
 	if (!t.people) return L.concat("No visits recorded yet.").join("\n\n");
 	L.push(`Unique visitors <b>${n0(t.people)}</b> · ${n0(t.visits)} visits · median ${dur(t.medianSeconds)}\nLeft the site <b>${n0(t.left)}</b> · went on <b>${n0(t.wentOn)}</b>${t.here ? ` · there now ${n0(t.here)}` : ""}`);
 	L.push(`<pre>${esc(r.blocks.map((b) => `${cols(b.label, `${bar(b.reachedPct)} ${String(b.reachedPct).padStart(3)}%`, WIDTH)}\n${cols(`  ${n0(b.reached)} reached, ${n0(b.left)} left`, dur(b.medianSeconds), WIDTH)}`).join("\n"))}</pre>`);
-	if (r.next.length) L.push(`<b>Went on to</b>\n${r.next.slice(0, 6).map((x) => `• ${esc(x.path)}: ${n0(x.people)}`).join("\n")}`);
+	if (r.next.length) L.push(`<b>Went on to</b>\n${r.next.slice(0, 6).map((x) => `• <code>${esc(x.path)}</code>: ${n0(x.people)}`).join("\n")}`);
 	L.push("<i>People, each counted once. Left: the block on screen on their latest visit. Time: median per person.</i>");
 	return L.join("\n\n");
 }
@@ -50,7 +52,7 @@ export function peopleText(r, s) {
 	if (!r.people.length) return L.concat("No visits recorded yet.").join("\n\n");
 	const pages = Math.ceil(r.people.length / PER_PAGE), page = Math.min(s.page || 0, pages - 1);
 	for (const p of r.people.slice(page * PER_PAGE, (page + 1) * PER_PAGE)) {
-		L.push(`${p.layout === "phone" ? "📱" : "🖥"} <b>${esc(p.source)}</b> · ${ago(p.lastAt, r.generatedAt)}${p.visits > 1 ? ` · ${p.visits} visits` : ""}${p.traders.slice(0, 2).map((id) => ` · /t_${id}`).join("")}\n${esc(progressText(p))}`);
+		L.push(`${p.layout === "phone" ? "📱" : "🖥"} <b>${esc(p.source)}</b> · ${ago(p.lastAt, r.generatedAt)}${p.visits > 1 ? ` · ${p.visits} visits` : ""}${p.traders.slice(0, 2).map((id) => ` · /t_${id}`).join("")}\n${progressHtml(p)}`);
 	}
 	L.push(`Page ${page + 1} of ${pages}${r.totals.people > r.people.length ? ` · the latest ${n0(r.people.length)} of ${n0(r.totals.people)}` : ""}`);
 	return L.join("\n\n");

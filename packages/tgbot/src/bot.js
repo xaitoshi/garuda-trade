@@ -21,7 +21,7 @@ import {
 	DAY, PERIODS, PERIOD_LABEL, loadEnvFiles, makeApi, makeDb, readOrders, readChallenges, readRiskEvents, readPayouts, readWallets, readClaims,
 	readWaitlist, readActiveTraders, readFillStats, readFills, buildTraders, sortTraders, findTraders, traderId, positionExtras, cols, readActions, actionText, windowStats, liveStats, dailySeries, breakdowns, originOf, shortWallet, OPEN_PAYOUTS, REVENUE_STATUSES,
 } from "./data.js";
-import { landingArgs, landingKeyboard, landingText, parseLanding, peopleText, progressText } from "./landing.js";
+import { landingArgs, landingKeyboard, landingText, parseLanding, peopleText, progressHtml, progressText } from "./landing.js";
 import { makeCodes } from "./codes.js";
 
 const DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
@@ -404,7 +404,7 @@ async function traderText(text) {
 	}
 	if (d.flags.length) out.splice(1, 0, d.flags.slice(0, 5).map((f) => `${FLAG[f.severity]} ${esc(f.text)}`).join("\n"));
 	if (!d.liveAccounts.length) out.push("No live accounts");
-	if (d.landing) out.push(`🏠 Landing, ${agoText(d.landing.lastAt)}${d.landing.visits > 1 ? `, ${d.landing.visits} visits` : ""}\n${esc(d.landing.text)}`);
+	if (d.landing) out.push(`🏠 Landing, ${agoText(d.landing.lastAt)}${d.landing.visits > 1 ? `, ${d.landing.visits} visits` : ""}\n${progressHtml(d.landing)}`);
 	if (d.fills.length) out.push(`Last trades\n${mono(d.fills.slice(0, 6).flatMap(tradeRow))}`);
 	out.push(`All time\n${mono([
 		cols("Trades", n0(t.trades)), cols("Win rate", pct(t.winRate)), cols("Realized", plus(t.realizedUsd)), cols("Volume", big(t.volumeUsd)), RULER,
