@@ -605,7 +605,8 @@ seg("ldLayout", (v) => { ldLayout = v; loadLanding().catch(showErr); });
 if (tg && tg.BackButton) tg.BackButton.onClick(() => go("acc"));
 const asked = /^#trader-([0-9a-f]{8})/.exec(location.hash);
 if (asked) showTrader(asked[1]);
-else go(location.hash === "#traders" || location.hash === "#log" ? "acc" : location.hash === "#payouts" ? "pay" : location.hash === "#revenue" ? "rev" : location.hash === "#paths" ? "path" : "over");
+// Telegram adds its own data to the address: "#paths&tgWebAppData=..." or "#paths?tgWebAppData=..."
+else go({ traders: "acc", log: "acc", payouts: "pay", revenue: "rev", paths: "path" }[location.hash.slice(1).split(/[?&]/)[0]] || "over");
 setInterval(() => { if (!document.hidden) { S = null; loaders[tab]().catch(() => {}); } }, 60000);
 setInterval(() => { if (!document.hidden && (tab === "acc" || tab === "trader")) (tab === "acc" ? Promise.all([loadPositions(), loadLog()]) : loadTrader()).catch(() => {}); }, 15000);
 let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (S && tab === "rev") renderRev(); if (S && tab === "over") renderOver(); }, 200); });
