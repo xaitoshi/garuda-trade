@@ -1,3 +1,4 @@
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { FakeKnights, FakeUsdc, usdToBaseUnits } from "@garuda/chain";
 import { TIERS } from "@garuda/risk-engine";
@@ -288,7 +289,7 @@ describe("PgOrderStore", () => {
 describe("HTTP", () => {
   async function api() {
     const s = shop();
-    const app = buildApp({ service: s.svc, purchases: s.purchases, auth: undefined, rateLimits: false, nft: { baseUrl: "http://localhost:8787", artDir: new URL("../../../art/knights", import.meta.url).pathname } });
+    const app = buildApp({ service: s.svc, purchases: s.purchases, auth: undefined, rateLimits: false, nft: { baseUrl: "http://localhost:8787", artDir: fileURLToPath(new URL("../../../art/knights", import.meta.url)) } });
     return { s, app };
   }
 
