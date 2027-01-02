@@ -17,7 +17,7 @@ function setup() {
   const store = new InMemoryClaimStore();
   const codes = new ClaimCodeService(store, rig.svc, () => rig.clock.t, { knights, cluster: "mainnet-beta" });
   const app = buildApp({ service: rig.svc, claimCodes: codes, rateLimits: false, now: () => rig.clock.t });
-  const prepare = (code: string, wallet = WALLET) => app.inject({ method: "POST", url: "/claim/prepare", payload: { code, wallet, knight: "Pip", tier: "squire" } });
+  const prepare = (code: string, wallet = WALLET, knight = "Pip") => app.inject({ method: "POST", url: "/claim/prepare", payload: { code, wallet, knight, tier: "squire" } });
   const submit = (code: string, transaction: string, ticket: string, wallet = WALLET) => app.inject({ method: "POST", url: "/claim/submit", payload: { code, wallet, transaction, ticket } });
   const redeem = (code: string, wallet = WALLET) => app.inject({ method: "POST", url: "/claim/redeem", payload: { code, wallet } });
   return { rig, knights, store, codes, app, prepare, submit, redeem };
@@ -82,7 +82,7 @@ describe("free claim: the wallet signs first, the server co-signs and sends", ()
     const { knights, codes, prepare, submit } = setup();
     const [code] = await codes.generate({ actor: "ops", maxUses: 2 });
     const p = (await prepare(code!.code)).json();
-    const q = (await prepare(code!.code, OTHER)).json();
+    const q = (await prepare(code!.code, OTHER, "Pip Two")).json();
     // the message changed after signing (decoded, edited, re-encoded)
     const t = JSON.parse(Buffer.from(fakeSignUserMint(p.transaction, WALLET), "base64").toString());
     t.message = t.message.replace(WALLET, OTHER);

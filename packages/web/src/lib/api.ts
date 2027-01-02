@@ -136,6 +136,9 @@ export const api = {
 
   quoteChallenge: (tier: TierId, knightName?: string, knightAsset?: string, quantity?: number, code?: string, usePoints?: boolean) =>
     post<PaymentInstructions>("/purchases/challenge", { tier, knightName, knightAsset, ...(quantity && quantity > 1 ? { quantity } : {}), ...(code ? { code } : {}), ...(usePoints ? { usePoints: true } : {}) }),
+  /** One unused knight name, held for this checkout. */
+  suggestKnightName: (holder: string) => call<{ name: string; expiresAt: number }>(`/knights/suggest-name?holder=${encodeURIComponent(holder)}`, { auth: false }),
+  knightNameAvailable: (name: string, holder: string) => call<{ name: string; available: boolean; alternative?: string }>(`/knights/name-available?name=${encodeURIComponent(name)}&holder=${encodeURIComponent(holder)}`, { auth: false }),
   /** Garuda Points for the signed-in wallet (docs/prd/points.md). */
   points: () => call<import("./points").PointsView>("/points"),
   /** How many accounts of a tier the signed-in wallet may still buy. */

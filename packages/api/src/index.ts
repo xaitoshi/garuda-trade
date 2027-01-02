@@ -5,6 +5,7 @@ export * from "./payments.js";
 export * from "./purchases.js";
 export * from "./fee-sponsor.js";
 export * from "./knight-backfill.js";
+export * from "./knight-names.js";
 export * from "./payouts.js";
 export * from "./auth.js";
 export * from "./base58.js";

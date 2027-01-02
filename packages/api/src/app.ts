@@ -29,6 +29,7 @@ import type { JourneyService } from "./journey.js";
 import { SGT_OFFSET_MS, buildAdminStats, dailySince } from "./admin-stats.js";
 import { FUNNEL_DEVICES, FUNNEL_RANGES, FunnelCache, buildAdminFunnel, funnelSince, type FunnelDevice, type FunnelRange } from "./admin-funnel.js";
 import type { PointsService } from "./points.js";
+import { KnightNameService } from "./knight-names.js";
 import type { FundedLivePort } from "./funded-live-port.js";
 import { leaderboard, payoutCsv, publicAccount, publicPayout, readReserveBalance, readTreasuryBalance, statsDocument, verifyDocument, accountsByTier, challengeCounts } from "./transparency.js";
 import { CANDLE_TIMEFRAMES, type CandleTimeframe, type MarketSnapshot } from "@garuda/market-data";
@@ -288,6 +289,8 @@ export interface AppOptions {
   social?: { store?: SocialStore; limits?: SocialLimits };
   /** Wallet contact email (docs/prd/wallet-profile-email.md). Defaults to memory. */
   walletProfiles?: WalletProfileStore;
+  /** Unique knight name suggestions for checkout and claim (docs/prd/unique-knight-names.md). */
+  knightNames?: KnightNameService;
   /** Public Privy app id. Safe to send to the browser. Never the app secret. */
   privyAppId?: string;
   /**
@@ -307,6 +310,17 @@ export function miniappTradingEnabled(env: NodeJS.ProcessEnv = process.env): boo
 export function buildApp(opts: AppOptions): FastifyInstance {
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: opts.trustProxy ?? false });
   const svc = opts.service;
+  const knightNameService =
+    opts.knightNames ??
+    svc.knightNameService ??
+    new KnightNameService({
+      listAccountNames: () => svc.store.knightNames(),
+      listOrderNames: (except) => opts.purchases?.reservedKnightNames(except) ?? Promise.resolve([]),
+      now: opts.now,
+    });
+  svc.useKnightNames(knightNameService);
+  opts.purchases?.useKnightNames(knightNameService);
+  opts.claimCodes?.useKnightNames(knightNameService);
   const miniappTrading = opts.miniapp?.trading ?? miniappTradingEnabled();
   /** Replay of an accepted desk order so the same Idempotency-Key cannot fill twice. The terminal does not send the header. */
   const orderReplay = new Map<string, { status: number; body: unknown }>();
@@ -400,7 +414,8 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("preHandler", async (req, reply) => {
     if (!auth) return;
     const path = req.url.split("?")[0]!;
-    const isAccountRoute = path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/claim/prepare" || path === "/claim/submit" || path === "/claim/confirm" || path === "/points" || path === "/account" || path.startsWith("/account/");
+    const knightNamePublic = path === "/knights/suggest-name" || path === "/knights/name-available";
+    const isAccountRoute = !knightNamePublic && (path === "/challenges" || path.startsWith("/challenges/") || path === "/purchases" || path.startsWith("/purchases/") || path === "/payouts" || path.startsWith("/payouts/") || path === "/knights" || path.startsWith("/knights/") || path === "/auth/me" || path === "/auth/logout" || path === "/claim/redeem" || path === "/claim/check" || path === "/claim/prepare" || path === "/claim/submit" || path === "/claim/confirm" || path === "/points" || path === "/account" || path.startsWith("/account/"));
     if (!isAccountRoute) return;
     const header = req.headers.authorization;
     const token = header?.startsWith("Bearer ") ? header.slice(7).trim() : undefined;
@@ -1111,6 +1126,18 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   });
 
   // --------------------------------------------------------------- M3: knights
+
+  const knightNames = (): KnightNameService => knightNameService;
+
+  app.get("/knights/suggest-name", async (req) => {
+    const q = z.object({ holder: z.string().trim().min(1).max(80).optional() }).parse(req.query);
+    return knightNames().suggest(q.holder || req.ip);
+  });
+
+  app.get("/knights/name-available", async (req) => {
+    const q = z.object({ name: z.string().max(40), holder: z.string().trim().min(1).max(80).optional() }).parse(req.query);
+    return knightNames().check(q.name, q.holder || req.ip);
+  });
 
   app.get("/knights", async (req) => {
     if (!svc.knights) throw new ServiceError(404, "nft_disabled", "Knight NFTs are not configured on this server");

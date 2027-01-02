@@ -18,7 +18,7 @@ import { useUsdcBalance } from "../lib/wallet";
 import { Deposit } from "../components/Deposit";
 import { usePrivyState } from "../lib/privyState";
 import { eligibilityFor } from "../lib/eligibility";
-import { artKey, levelName, levelOfTier, randomKnightName, type ArtKey } from "../lib/knight";
+import { artKey, knightNameHolder, levelName, levelOfTier, randomKnightName, type ArtKey } from "../lib/knight";
 import { PAID_TIER_ORDER, bestDayMaxShareForTier } from "@garuda/rules";
 import { maxPublishedLeverage, tierFacts, tierHeadlines } from "../lib/tierFacts";
 import { pct, shortAddr, usd } from "../lib/format";
@@ -77,6 +77,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     }
   }, [sel, launch]); // eslint-disable-line react-hooks/exhaustive-deps
   const [name, setName] = useState(() => randomKnightName());
+  const [nameTaken, setNameTaken] = useState<string | null>(null);
   const [agree, setAgree] = useState(false);
   const [minted, setMinted] = useState<Minted | null>(null);
   const [qty, setQty] = useState(1);
@@ -158,13 +159,50 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
     setQty(1);
     setAppliedCode(null);
     setClaimErr(null);
+    setNameTaken(null);
     held.current = false;
     setSel(t);
   }
 
+  async function rollKnightName() {
+    try {
+      const s = await api.suggestKnightName(knightNameHolder());
+      setName(s.name);
+      setNameTaken(null);
+    } catch {
+      setName(randomKnightName());
+    }
+  }
+
+  useEffect(() => {
+    if (!sel || sel === "demo") return;
+    void rollKnightName();
+  }, [sel]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!sel || sel === "demo" || minted) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setNameTaken(null);
+      return;
+    }
+    let live = true;
+    const t = window.setTimeout(() => {
+      void api.knightNameAvailable(trimmed, knightNameHolder()).then((r) => {
+        if (!live) return;
+        setNameTaken(r.available ? null : (r.alternative ?? ""));
+      }, () => undefined);
+    }, 250);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [name, sel, minted]);
+
   /** One path for USDC and card. `fund` runs between the quote and the payment, so both end in the same receipt and account. */
   async function pay(fund?: FundStep) {
     if (!chosen || !elig) return;
+    if (nameTaken !== null) return;
     setClaimErr(null);
     const knightName = name.trim().slice(0, 24) || undefined;
     journeyStep(fund ? "pay_card" : "pay_usdc", chosen.id);
@@ -181,7 +219,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
       setPaid({ amountUsd: order.amountUsd, signature: order.signature, cluster: quoteBox.current?.cluster, knightMint: order.knightMint, quantity: count, discountCode: quoteBox.current?.discountCode, discountUsd: quoteBox.current?.discountUsd, pointsUsed: quoteBox.current?.pointsUsed, pointsUsd: quoteBox.current?.pointsUsd, pointsEarned: earnFor(order.amountUsd) });
       setUsePts(false);
       void pts.refresh();
-      setMinted({ challengeId: order.challengeId ?? "", tier: chosen.id, name: knightName ?? "Sir Unnamed", count });
+      setMinted({ challengeId: order.challengeId ?? "", tier: chosen.id, name: knightName ?? name, count });
     } catch {
       /* buy.error shows it */
     }
@@ -207,6 +245,7 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
       setClaimErr(CLAIM_FAILED_FALLBACK);
       return;
     }
+    if (nameTaken !== null) return;
     const knightName = name.trim().slice(0, 24) || undefined;
     setClaimBusy(true);
     setClaimErr(null);
@@ -408,6 +447,9 @@ export function Challenges({ surface = "page" }: { surface?: "page" | "mini" } =
           chosen={chosen}
           name={name}
           setName={setName}
+          nameTaken={nameTaken}
+          onRoll={() => void rollKnightName()}
+          onUseAlternative={(alt) => { setName(alt); setNameTaken(null); }}
           agree={agree}
           setAgree={setAgree}
           onPay={() => void (codeApplied ? claimWithCode() : pay())}
@@ -743,9 +785,9 @@ const STEPS = ["Knight", "Order", "Pay"] as const;
 /** Puts the USDC in the wallet for this quote. Returns the quote to pay: the same one, or a fresh one if it expired. */
 type FundStep = (quote: PaymentInstructions, requote: () => Promise<PaymentInstructions>) => Promise<PaymentInstructions>;
 
-function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAgree, onPay, onPayCard, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName, quantity, maxQuantity: maxQty, setQuantity, code, points }: {
+function PayPanel({ onClose, paying, minted, chosen, name, setName, nameTaken, onRoll, onUseAlternative, agree, setAgree, onPay, onPayCard, buy, done, walletName, address, signedIn, chain, mainnet, paid, tierName, knightName, quantity, maxQuantity: maxQty, setQuantity, code, points }: {
   onClose: () => void; paying: boolean; minted: Minted | null;
-  chosen: TierSpec | undefined; name: string; setName: (s: string) => void; agree: boolean; setAgree: (b: boolean) => void; onPay: () => void; onPayCard: (fund: FundStep) => Promise<void>;
+  chosen: TierSpec | undefined; name: string; setName: (s: string) => void; nameTaken: string | null; onRoll: () => void; onUseAlternative: (alt: string) => void; agree: boolean; setAgree: (b: boolean) => void; onPay: () => void; onPayCard: (fund: FundStep) => Promise<void>;
   buy: ReturnType<typeof usePurchase>; done: boolean; walletName?: string; address?: string; signedIn: boolean; chain: unknown; mainnet?: boolean;
   paid: PaidCheckout | null; tierName?: string; knightName: string; quantity: number; maxQuantity: number; setQuantity: (n: number) => void;
   code: CodeProps;
@@ -782,7 +824,7 @@ function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAg
   const [pulse, setPulse] = useState(0);
   const lockQty = done || buy.busy || codeApplied || code.busy;
   const lockAll = done || buy.busy || code.busy;
-  const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done && !code.busy;
+  const can = Boolean(chosen) && agree && signedIn && !buy.busy && !done && !code.busy && nameTaken === null;
   const confirming = showConfirmingSpinner(buy.step, done, revealed);
   const { health, paySigner, restoring } = useSession();
   const privy = usePrivyState();
@@ -880,8 +922,13 @@ function PayPanel({ onClose, paying, minted, chosen, name, setName, agree, setAg
                 <span className="lbl">Name your knight</span>
                 <span className="nm-row">
                   <input value={name} maxLength={24} onChange={(e) => setName(e.target.value)} disabled={lockAll} data-testid="knight-name" />
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setName(randomKnightName())} disabled={lockAll} aria-label="Random name">Roll</button>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={onRoll} disabled={lockAll} aria-label="Random name">Roll</button>
                 </span>
+                {nameTaken !== null && (
+                  <span className="nm-taken" data-testid="knight-name-taken">
+                    That name is taken.{nameTaken ? <> Try <button type="button" className="btn btn-ghost btn-sm" onClick={() => onUseAlternative(nameTaken)} data-testid="knight-name-alt">{nameTaken}</button></> : null}
+                  </span>
+                )}
               </label>
               <div className="line qty-line" data-testid="qty-line">
                 <span>Accounts <span className="mute" style={{ fontSize: 12 }}>{codeApplied ? "(a code opens 1 account)" : `(max ${maxQty < MAX_PER_CHECKOUT ? `${maxQty} for you` : MAX_PER_CHECKOUT})`}</span></span>

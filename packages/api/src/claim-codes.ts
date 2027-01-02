@@ -3,6 +3,7 @@ import type { Db } from "@garuda/db";
 import { CHALLENGE_FEES_USD, UserMintError, type KnightNft, type UserPaidKnightMint } from "@garuda/chain";
 import { TIERS } from "@garuda/risk-engine";
 import { ServiceError, type ChallengeService } from "./service.js";
+import type { KnightNameService } from "./knight-names.js";
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -162,6 +163,7 @@ export interface ClaimMintOptions {
   cluster?: "devnet" | "mainnet-beta";
   /** How long a prepared claim holds its use of the code. Default 10 minutes. */
   mintTtlMs?: number;
+  knightNames?: KnightNameService;
 }
 
 export const CLAIM_MINT_TTL_MS = 10 * 60_000;
@@ -196,6 +198,22 @@ export class ClaimCodeService {
   /** Free claims share the Squire cap with paid checkout: once it reads 0, new claims get sold_out. Set once at startup. */
   useCapacity(capacity: SquireCapacity): void {
     this.capacity = capacity;
+  }
+
+  useKnightNames(names: KnightNameService): void {
+    this.mint.knightNames = names;
+  }
+
+  /** Custom name that is taken is refused. A missing name becomes a unique suggestion. */
+  private async resolveClaimKnight(wallet: string, knight?: string): Promise<string> {
+    const names = this.mint.knightNames ?? this.challenges.knightNameService;
+    const trimmed = knight?.trim();
+    if (!names) return trimmed || "Squire";
+    if (!trimmed) return (await names.heldName(wallet)) ?? (await names.suggest(wallet)).name;
+    const check = await names.check(trimmed, wallet);
+    if (!check.available) throw new ClaimError(409, "knight_name_taken", `The name ${check.name} is taken`, undefined, { alternative: check.alternative, name: check.name });
+    await names.reserve(trimmed, wallet);
+    return trimmed.slice(0, 24);
   }
 
   /** Free-code Squires that count against the cap (accounts opened, claims being minted). */
@@ -389,9 +407,10 @@ export class ClaimCodeService {
       }
       assertRedeemable(row, wallet, now);
       await this.assertSquireLeft(row.redemptions.some((r) => r.wallet === wallet && isLiveReservation(r, now)));
-      await this.challenges.assertCanCreate({ tier: "squire", wallet, knight: knight?.trim() || "Squire" });
+      const claimed = await this.resolveClaimKnight(wallet, knight);
+      await this.challenges.assertCanCreate({ tier: "squire", wallet, knight: claimed });
       const id = challengeIdForClaim(row.code, wallet);
-      const name = ("Knight " + (knight?.trim().slice(0, 24) || "Squire")).slice(0, 32);
+      const name = ("Knight " + claimed.slice(0, 24)).slice(0, 32);
       let tx: Awaited<ReturnType<typeof knights.buildUserMint>>;
       try {
         // Unsigned: the wallet signs first, the server co-signs in submitMint (docs/prd/claim-user-signs-first.md).
@@ -514,7 +533,7 @@ export class ClaimCodeService {
       await this.assertSquireLeft();
       const id = challengeIdForClaim(row.code, wallet);
       const state = await this.challenges.create(
-        { tier: "squire", stage: "evaluation", wallet, knight: knight?.trim() || "Squire" },
+        { tier: "squire", stage: "evaluation", wallet, knight: await this.resolveClaimKnight(wallet, knight) },
         { id, claimCode: row.code },
       );
       row.uses += 1;

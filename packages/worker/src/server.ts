@@ -8,6 +8,10 @@ import {
   ChallengeService,
   InMemoryAuthStore,
   InMemoryChallengeStore,
+  InMemoryKnightNameHoldStore,
+  KnightNameService,
+  PgKnightNameHoldStore,
+  type KnightNameHoldStore,
   InMemoryOrderStore,
   PaymentRequiredProvider,
   PgAuthStore,
@@ -124,6 +128,7 @@ if (!(await polymarket.ping())) {
 let market: MarketDataProvider = new CachedProvider(new CompositeMarketDataProvider({ phoenix, polymarket }));
 
 let store: ChallengeStore = new InMemoryChallengeStore();
+let knightNameHolds: KnightNameHoldStore = new InMemoryKnightNameHoldStore();
 let authStore: AuthStore = new InMemoryAuthStore();
 let orderStore: OrderStore = new InMemoryOrderStore();
 let payoutStore: PayoutStore = new InMemoryPayoutStore();
@@ -154,6 +159,7 @@ if (env.DATABASE_URL) {
   const db = await openDb(env.DATABASE_URL);
   // per-tick fields (marks, funding clock, last equity) are written at most every 5s; ledger and status changes at once
   store = new PgChallengeStore(db, { volatileSaveMs: Number(env.GARUDA_VOLATILE_SAVE_MS ?? VOLATILE_SAVE_MS) });
+  knightNameHolds = new PgKnightNameHoldStore(db);
   authStore = new PgAuthStore(db);
   orderStore = new PgOrderStore(db);
   payoutStore = new PgPayoutStore(db);
@@ -339,7 +345,14 @@ const liveHolder: { current?: FundedLiveRouter } = {};
 
 // Garuda Points (docs/prd/points.md): 10% back on paid challenge orders, a pass + funded bonus, spend at checkout.
 const points = new PointsService(pointsStore);
+const purchasesHolder: { current?: PurchaseService } = {};
+const knightNames = new KnightNameService({
+  holds: knightNameHolds,
+  listAccountNames: () => store.knightNames(),
+  listOrderNames: (except) => purchasesHolder.current?.reservedKnightNames(except) ?? Promise.resolve([]),
+});
 const service = new ChallengeService({
+  knightNames,
   onMilestone: (m) => points.creditMilestone(m).then(() => undefined),
   fundedLive: () => liveHolder.current,
   // A live funded fill is already the Phoenix order. Do not also copy it through the A-book router.
@@ -444,10 +457,11 @@ const onFulfilled = async (o: { id: string; wallet: string; kind: string; amount
   }
 };
 const purchases = usdc
-  ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled, claimCodes, points })
+  ? new PurchaseService({ service, usdc, store: orderStore, onFulfilled, claimCodes, points, knightNames })
   : mainnetUsdc
-    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale, pixelKnight: pixelKnightSale }, onFulfilled, claimCodes, points, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
+    ? new PurchaseService({ service, usdc: mainnetUsdc, store: orderStore, mainnet: { sale: squireSale, pixelKnight: pixelKnightSale }, onFulfilled, claimCodes, points, knightNames, ...(mainnetKnights ? { bestEffortKnightMint: true } : {}) })
     : undefined;
+if (purchases) purchasesHolder.current = purchases;
 // Checkout SOL fee cover. OFF unless CHECKOUT_FEE_SPONSOR=true. Privy sponsor:true is preferred on the client.
 // The server fee payer is a dedicated key, never the treasury/platform/receiver. A bad key keeps the server path off.
 let checkoutFeeSponsor: { enabled: boolean; privy: boolean; sponsor?: SolanaCheckoutFeeSponsor } | undefined;
@@ -608,6 +622,7 @@ const app = buildApp({
   miniapp: { origin: miniappOrigin(env, `http://localhost:${port}`) },
   service,
   purchases,
+  knightNames,
   launch: { sale: squireSale, pixelKnight: pixelKnightSale, waitlist: tierWaitlist, blockhash: mainnetUsdc ? () => mainnetUsdc!.latestBlockhash() : undefined },
   rpcProxy,
   devnetFaucet,

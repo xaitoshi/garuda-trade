@@ -125,6 +125,20 @@ export function bossState(c: Pick<ChallengeState, "status" | "risk">): BossState
   return hp > 0.66 ? "full" : hp > 0.33 ? "hurt" : "low";
 }
 
-/** Cosmetic names offered by the "Name" button on the reveal screen. */
-export const KNIGHT_NAMES = ["Sir Pudding", "Lady Ember", "Sir Rook", "Bramble", "Pip", "Tiny", "Dame Ash", "Sir Lag", "Moonpaw", "Nightowl"] as const;
+/** Offline fallback if the suggestion route is down. Checkout prefers the server, which skips names already in use. */
+export const KNIGHT_NAMES = ["Sir Pudding", "Lady Ember", "Sir Rook", "Bramble", "Pip", "Tiny", "Dame Ash", "Sir Lag", "Moonpaw", "Nightowl", "Amber Owl", "Quiet Fox", "Silver Wren", "Bold Hawk", "Lady Cedar"] as const;
 export const randomKnightName = (seed = Math.random()): string => KNIGHT_NAMES[Math.floor(seed * KNIGHT_NAMES.length) % KNIGHT_NAMES.length]!;
+
+const HOLDER_KEY = "garuda-knight-holder";
+/** Stable id so a re-roll can release this browser's previous suggestion. */
+export function knightNameHolder(): string {
+  try {
+    const cur = sessionStorage.getItem(HOLDER_KEY);
+    if (cur) return cur;
+    const next = `web-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+    sessionStorage.setItem(HOLDER_KEY, next);
+    return next;
+  } catch {
+    return `web-${Date.now().toString(36)}`;
+  }
+}

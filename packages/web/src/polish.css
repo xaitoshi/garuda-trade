@@ -134,6 +134,8 @@
 .ck-body .nm-row{display:flex;gap:8px}
 .ck-body .nm-row input{flex:1;min-width:0;min-height:46px;padding:0 14px;box-sizing:border-box;border:1px solid #ffffff1c;border-radius:12px;background:#0b0b0c;color:#f4f4f5}
 .ck-body .nm-row .btn{min-height:46px}
+.ck-body .nm-taken{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:13px;color:#f0a8a8;max-width:100%}
+.ck-body .nm-taken .btn{min-height:32px}
 .ck-body .line{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;font-size:14px}
 .ck-body .line.tot{margin-top:4px;padding-top:14px;border-top:1px solid #ffffff12;font-size:16px}
 .ck-body .line.tot b{font:600 20px Inter,sans-serif;letter-spacing:-.02em}

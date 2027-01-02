@@ -8,6 +8,7 @@ import type { PaymentProvider, PaymentReceipt, PaymentRequest } from "./payments
 import type { SquireSale } from "./squire-sale.js";
 import { ClaimError, claimServiceError, normaliseClaimCode, type ClaimCodeService, type DiscountQuote } from "./claim-codes.js";
 import type { PointsService } from "./points.js";
+import type { KnightNameService } from "./knight-names.js";
 
 export type OrderKind = "challenge" | "revive";
 /**
@@ -241,6 +242,8 @@ export interface PurchaseOptions {
   claimCodes?: ClaimCodeService;
   /** Garuda Points: earn on fulfilled challenge orders, spend at checkout. Without it usePoints is ignored. */
   points?: PointsService;
+  /** Unique knight names. When set, a taken custom name is refused at quote and re-rolled at fulfillment. */
+  knightNames?: KnightNameService;
 }
 
 /** Mainnet receivers can look up a payment by the order's reference key (Solana Pay), without the buyer's signature. */
@@ -283,10 +286,12 @@ export class PurchaseService {
   private readonly bestEffortKnightMint: boolean;
   private readonly codes?: ClaimCodeService;
   private readonly points?: PointsService;
+  knightNameService?: KnightNameService;
 
   constructor(o: PurchaseOptions) {
     this.codes = o.claimCodes;
     this.points = o.points;
+    this.knightNameService = o.knightNames;
     this.svc = o.service;
     this.usdc = o.usdc;
     this.store = o.store ?? new InMemoryOrderStore();
@@ -300,6 +305,49 @@ export class PurchaseService {
 
   get cluster(): "devnet" | "mainnet-beta" {
     return this.sale ? "mainnet-beta" : "devnet";
+  }
+
+  useKnightNames(names: KnightNameService): void {
+    this.knightNameService = names;
+  }
+
+  /** Names held by live checkout quotes, so a suggestion cannot collide with a name already on an unpaid order. */
+  async reservedKnightNames(exceptWallet?: string): Promise<string[]> {
+    const out: string[] = [];
+    for (const o of await this.store.list({ status: ["pending", "paid"] })) {
+      if (exceptWallet && o.wallet === exceptWallet) continue;
+      if (!o.knightName) continue;
+      const q = orderQuantity(o);
+      for (let i = 0; i < q; i++) {
+        const n = unitKnightName(o.knightName, i);
+        if (n) out.push(n);
+      }
+    }
+    return out;
+  }
+
+  /** Quote name: keep a free custom name, refuse a taken one, or assign a unique suggestion when none was sent. */
+  private async resolveQuoteName(wallet: string, raw: string | undefined, quantity: number): Promise<string | undefined> {
+    const trimmed = raw?.trim().slice(0, 24) || undefined;
+    if (!this.knightNameService) return trimmed;
+    if (!trimmed) return (await this.knightNameService.suggest(wallet)).name;
+    for (let i = 0; i < quantity; i++) {
+      const unit = unitKnightName(trimmed, i)!;
+      const check = await this.knightNameService.check(unit, wallet);
+      if (!check.available) {
+        throw new ServiceError(409, "knight_name_taken", `The name ${unit} is taken`, { alternative: check.alternative, name: unit });
+      }
+    }
+    await this.knightNameService.reserve(trimmed, wallet);
+    for (let i = 1; i < quantity; i++) await this.knightNameService.reserve(unitKnightName(trimmed, i)!, wallet);
+    return trimmed;
+  }
+
+  /** After payment: keep the quoted name when it is still free, otherwise pick a new unique name. */
+  private async resolveOpenName(wallet: string, raw: string | undefined, index: number): Promise<string | undefined> {
+    const unit = unitKnightName(raw, index);
+    if (!this.knightNameService) return unit;
+    return this.knightNameService.allocateForOpen(unit, wallet, true);
   }
 
   /** The capped sale this challenge order draws a slot from. Undefined off mainnet, and for a waitlisted tier. */
@@ -486,8 +534,9 @@ export class PurchaseService {
       throw new ServiceError(409, "wallet_limit", `Each wallet can hold up to ${MAX_ACCOUNTS_PER_WALLET_TIER} ${TIERS[a.tier].name} accounts${left ? `: you can buy ${left} more` : ""}`, { limit: MAX_ACCOUNTS_PER_WALLET_TIER, owned: held, left });
     }
     await this.svc.assertCanCreate({ tier: a.tier, wallet: a.wallet, knightAsset: a.knightAsset }, quantity);
+    const knightName = await this.resolveQuoteName(a.wallet, a.knightName, quantity);
     const fee = CHALLENGE_FEES_USD[a.tier];
-    const base = { kind: "challenge" as const, wallet: a.wallet, tier: a.tier, knightAsset: a.knightAsset, knightName: a.knightName?.trim().slice(0, 24) || undefined, listUsd: fee };
+    const base = { kind: "challenge" as const, wallet: a.wallet, tier: a.tier, knightAsset: a.knightAsset, knightName, listUsd: fee };
     if (!wantCode && !usePoints) return this.instructions(await this.newOrder({ ...base, discountPct: 0, amountUsd: fee }, quantity));
     // Discount code: one use is reserved for this order (and given back if the quote expires or is replaced). The price
     // comes from the code row on the server, never from the client.
@@ -755,8 +804,9 @@ export class PurchaseService {
     }
     try {
       if (o.kind === "challenge") {
+        const knight = await this.resolveOpenName(o.wallet, o.knightName, 0);
         const st = await this.svc.create(
-          { tier: o.tier, wallet: o.wallet, knightAsset: o.knightAsset, knight: o.knightName, stage: "evaluation" },
+          { tier: o.tier, wallet: o.wallet, knightAsset: o.knightAsset, knight, stage: "evaluation" },
           { id: orderChallengeId(o.id), paid: { orderId: o.id, ref: o.signature!, amountUsd: o.amountUsd } },
         );
         const patch: Partial<PaymentOrder> = { status: "fulfilled", challengeId: st.id, knightId: st.knightId, failure: undefined };
@@ -806,8 +856,9 @@ export class PurchaseService {
       for (let i = 0; i < units.length; i++) {
         const u = units[i]!;
         if (u.challengeId) continue;
+        const knight = await this.resolveOpenName(o.wallet, o.knightName, i);
         const st = await this.svc.create(
-          { tier: o.tier, wallet: o.wallet, knight: unitKnightName(o.knightName, i), stage: "evaluation" },
+          { tier: o.tier, wallet: o.wallet, knight, stage: "evaluation" },
           { id: orderChallengeId(u.key), paid: { orderId: u.key, ref: o.signature!, amountUsd: unitUsd } },
         );
         u.challengeId = st.id;

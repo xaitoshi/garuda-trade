@@ -108,6 +108,10 @@ export class PgChallengeStore implements ChallengeStore {
     return out;
   }
 
+  async knightNames(): Promise<string[]> {
+    return (await this.db.query<Row>("SELECT knight FROM challenges")).rows.map((r) => String(r.knight));
+  }
+
   async summaries(filter: SummaryFilter = {}): Promise<ChallengeSummary[]> {
     const where: string[] = [];
     const params: unknown[] = [];

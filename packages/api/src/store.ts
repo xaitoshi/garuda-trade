@@ -224,6 +224,8 @@ export interface ChallengeStore {
   get(id: string): Promise<Challenge | undefined>;
   list(filter?: { wallet?: string }): Promise<Challenge[]>;
   summaries(filter?: SummaryFilter): Promise<ChallengeSummary[]>;
+  /** Knight names on every stored challenge, for unique suggestions. */
+  knightNames(): Promise<string[]>;
   save(c: Challenge): Promise<void>;
   findReviveRequest(idempotencyKey: string): Promise<ReviveRequestRecord | undefined>;
   saveReviveRequest(r: ReviveRequestRecord): Promise<void>;
@@ -271,6 +273,9 @@ export class InMemoryChallengeStore implements ChallengeStore {
   }
   async summaries(filter: SummaryFilter = {}) {
     return [...this.m.values()].map(summarize).filter((s) => matchesFilter(s, filter));
+  }
+  async knightNames() {
+    return [...this.m.values()].map((c) => c.knight);
   }
   async findReviveRequest(key: string) {
     return this.revives.get(key);

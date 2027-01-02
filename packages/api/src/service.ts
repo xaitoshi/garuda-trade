@@ -83,6 +83,7 @@ import {
   type FundedScaling,
   type LevelUpRecord,
 } from "./store.js";
+import { isBlankKnightName, knightNameKey, KNIGHT_NAME_POOL, type KnightNameService } from "./knight-names.js";
 
 export type { Challenge, ChallengeStore } from "./store.js";
 export { InMemoryChallengeStore } from "./store.js";
@@ -183,6 +184,8 @@ export interface ServiceDeps {
    * A getter so the server can attach the router after the service exists.
    */
   fundedLive?: () => FundedLivePort | undefined;
+  /** Unique knight names for new accounts that arrive with no name (docs/prd/unique-knight-names.md). */
+  knightNames?: KnightNameService;
 }
 
 /** Simulated fills on one account plus its signed position per filled symbol afterwards (the routing hook's input). */
@@ -465,6 +468,7 @@ export class ChallengeService {
   private readonly onFills?: (ev: FillsEvent) => void;
   private readonly onMilestone?: (m: ChallengeMilestone) => void | Promise<void>;
   private readonly fundedLive?: () => FundedLivePort | undefined;
+  knightNameService?: KnightNameService;
 
   constructor(deps: ServiceDeps) {
     this.onMilestone = deps.onMilestone;
@@ -483,6 +487,21 @@ export class ChallengeService {
     this.payoutPolicy = deps.payoutPolicy ?? DEFAULT_PAYOUT_POLICY;
     this.fundedReview = deps.fundedReview ?? "auto";
     this.reviewStore = deps.reviewSettings;
+    this.knightNameService = deps.knightNames;
+  }
+
+  /** Late wiring when the name service needs the challenge store that this service owns. */
+  useKnightNames(names: KnightNameService): void {
+    this.knightNameService = names;
+  }
+
+  /** Explicit names stay as given. A missing or `Sir Unnamed` name becomes a unique generated name. */
+  async resolveNewKnightName(raw: string | undefined, holder: string): Promise<string> {
+    if (!isBlankKnightName(raw)) return raw!.trim();
+    if (this.knightNameService) return (await this.knightNameService.suggest(holder)).name;
+    const taken = new Set((await this.store.knightNames()).map((n) => knightNameKey(n)));
+    for (const name of KNIGHT_NAME_POOL) if (!taken.has(name.toLowerCase())) return name;
+    return KNIGHT_NAME_POOL[0]!;
   }
 
   /** Notify the milestone listener without ever failing the caller. */
@@ -538,10 +557,11 @@ export class ChallengeService {
         if (existing) return this.view(existing); // an order retry: the account is already open
       }
       await this.assertCanOpen({ tier: input.tier, stage, wallet: input.wallet });
+      const knight = await this.resolveNewKnightName(input.knight, input.wallet ?? opts.id ?? `create:${this.now()}`);
       const ch = this.build({
         tier: input.tier,
         stage,
-        knight: input.knight,
+        knight,
         wallet: input.wallet,
         knightId: isDemo || this.knights ? undefined : `kn_${randomUUID().slice(0, 8)}`,
         id: opts.id,
@@ -808,7 +828,7 @@ export class ChallengeService {
       id,
       tier: a.tier,
       stage: a.stage,
-      knight: a.knight?.trim() || "Sir Unnamed",
+      knight: a.knight?.trim() || "Knight",
       knightId: a.knightId,
       wallet: a.wallet,
       createdAt: t,
