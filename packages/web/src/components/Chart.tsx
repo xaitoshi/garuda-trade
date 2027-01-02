@@ -6,7 +6,8 @@ import { asciiHeaderParts, formatAsciiHover, paintAscii, paintDotted, sizeCanvas
 import { bracketDragPreview, bracketRejectMessage, entryBracketSideOk, positionBracketPriceOk, type BracketKind } from "../lib/dragBracket";
 import { evalTargetPlacement } from "../lib/evalPassTarget";
 import { autoPrecision, barChanges, chartDate, onlyLastBarMoved, periodOf } from "../lib/chartData";
-import { INDICATORS, readDrawings, useChartTools, writeDrawings, type DrawTool, type Drawing } from "../lib/chartTools";
+import { INDICATORS, readDrawings, setHoverBar, useChartTools, writeDrawings, type DrawTool, type Drawing } from "../lib/chartTools";
+import { countdown } from "../lib/timeframes";
 import type { Candle } from "../lib/types";
 import { ChartRail } from "./ChartTools";
 
@@ -21,6 +22,10 @@ const VOL_SHARE = 0.18;
 const NO_LEGEND = () => ({ name: "", calcParamsText: "", features: [], legends: [] });
 /** Bars on screen when a market opens. */
 const OPEN_BARS = 120;
+/** Under this width a candle has no body, only a line. A narrow screen opens with fewer bars instead. */
+const MIN_OPEN_SPACE = 6;
+/** The chart library shows the crosshair after a finger has rested for 500 ms. */
+const HOLD_MS = 480;
 
 export interface PriceMark {
   price: number;
@@ -96,7 +101,7 @@ registerOverlay<{ title: string; color: string; dashed: boolean; text: string }>
  * `onNeedMore` is called when the user scrolls close to the oldest bar; when the parent then supplies a longer history
  * (older bars prepended) the view stays where it was instead of jumping.
  */
-export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], guides = [], position, onCancelOrder, onMoveOrder, onPlacePositionBracket, onClosePosition, onReversePosition, positionAction = null, onSetEntryBracket, onBracketReject, fmt = (p: number) => p.toFixed(2), precision, fontFamily = "Inter, system-ui, sans-serif", fontSize = 11, symbol, mark, change }: {
+export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore, orders = [], guides = [], position, onCancelOrder, onMoveOrder, onPlacePositionBracket, onClosePosition, onReversePosition, positionAction = null, onSetEntryBracket, onBracketReject, fmt = (p: number) => p.toFixed(2), precision, fontFamily = "Inter, system-ui, sans-serif", fontSize = 11, symbol, mark, change, barMs }: {
   candles: Candle[];
   marks: PriceMark[];
   resetKey: string;
@@ -131,6 +136,8 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   symbol?: string;
   mark?: number;
   change?: number;
+  /** Length of one bar, for the time left under the live price. */
+  barMs?: number;
 }) {
   const theme = useChartTheme();
   const host = useRef<HTMLDivElement>(null);
@@ -139,12 +146,17 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
   /** Pushes a live bar into the chart, and hands over older bars once the chart asks for them. */
   const push = useRef<((k: KLineData) => void) | null>(null);
   const wantOlder = useRef<DataLoaderGetBarsParams["callback"] | null>(null);
-  const { indicators, drawing } = useChartTools();
+  const { indicators, drawing, type, magnet } = useChartTools();
   const [tool, setTool] = useState<DrawTool | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [drawings, setDrawings] = useState(0);
   /** The price scale was stretched by hand and no longer follows the bars. */
   const [stretched, setStretched] = useState(false);
+  /** The newest bar is scrolled out of sight. */
+  const [away, setAway] = useState(false);
+  const clock = useRef<HTMLSpanElement>(null);
+  const barMsRef = useRef(barMs);
+  barMsRef.current = barMs;
   const toolRef = useRef(tool);
   toolRef.current = tool;
   const symbolRef = useRef(symbol ?? "");
@@ -187,6 +199,20 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
           ordersBox.current.style.width = `${plot.width}px`;
         }
         setStretched(!autoScaled(s)); // no re-render while it stays the same
+        const all = chart.current?.getDataList() ?? [];
+        const newest = all[all.length - 1];
+        setAway(all.length > 0 && (chart.current?.getVisibleRange().realTo ?? 0) < all.length);
+        if (clock.current && plot) {
+          const left = newest && barMsRef.current ? newest.timestamp + barMsRef.current - Date.now() : -1;
+          const y = newest ? yAt(s, newest.close) : null;
+          const show = left > 0 && y !== null && y > 0 && y < plot.height - 24;
+          clock.current.style.visibility = show ? "visible" : "hidden";
+          if (show) {
+            const text = countdown(left);
+            if (clock.current.textContent !== text) clock.current.textContent = text;
+            clock.current.style.transform = `translate(${plot.width}px,${Math.round(y) + 9}px)`;
+          }
+        }
         const place = (id: string, price: number) => {
           const el = tags.current.get(id);
           if (!el) return;
@@ -403,7 +429,11 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       });
       c.subscribeAction("onCrosshairChange", (data) => {
         const at = data as Crosshair | undefined;
-        const bar = at?.kLineData;
+        // the library reports only the place, not the bar
+        const all = c.getDataList();
+        const i = at?.x === undefined ? undefined : (c.convertFromPixel([{ x: at.x }], { paneId: PANE }) as { dataIndex?: number }[])[0]?.dataIndex;
+        const bar = i === undefined ? undefined : all[Math.min(all.length - 1, Math.max(0, i))];
+        setHoverBar(bar && i !== undefined ? { bar, prevClose: all[i - 1]?.close } : null);
         if (themeRef.current !== "ascii" || !bar || at?.x === undefined || at.y === undefined || at.paneId !== PANE) {
           if (hoverRef.current) {
             hoverRef.current = null;
@@ -435,6 +465,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     return () => {
       removed = true;
       ro.disconnect();
+      setHoverBar(null);
       if (chart.current) dispose(el);
       chart.current = push.current = wantOlder.current = drawn.current = null;
     };
@@ -450,7 +481,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     if (!was || was.resetKey !== resetKey || was.chartEpoch !== chartEpoch) {
       drawn.current = { candles, resetKey, chartEpoch };
       const plot = c.getSize(PANE, "main")?.width ?? 600;
-      c.setBarSpace(Math.min(24, Math.max(2, plot / (Math.min(n, OPEN_BARS) + 4))));
+      c.setBarSpace(Math.min(24, Math.max(MIN_OPEN_SPACE, plot / (Math.min(n, OPEN_BARS) + 4))));
       c.setOffsetRightDistance(Math.min(40, plot * 0.04));
       wantOlder.current = null;
       resetScale();
@@ -552,6 +583,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     name,
     groupId: DRAW_GROUP,
     paneId: PANE,
+    mode: magnet ? "weak_magnet" : "normal",
     ...(points ? { points } : {}),
     onDrawEnd: () => { setTool(null); setTimeout(save, 0); },
     onPressedMoveEnd: () => { setTimeout(save, 0); },
@@ -567,6 +599,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     for (const d of list) c.createOverlay(overlay(d.name, d.points));
     setDrawings(list.length);
   }, [resetKey, hasBars, chartEpoch]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { chart.current?.overrideOverlay({ groupId: DRAW_GROUP, mode: magnet ? "weak_magnet" : "normal" }); }, [magnet]);
   const pending = useRef<string | null>(null);
   const pickTool = (next: DrawTool | null) => {
     const c = chart.current;
@@ -592,11 +625,11 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     if (!selected && !tool) return;
     const key = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest?.("input,textarea,select,[contenteditable]")) return;
-      if (e.key === "Escape" && tool) pickTool(null);
+      if (e.key === "Escape" && tool) { e.preventDefault(); pickTool(null); }
       if ((e.key === "Delete" || e.key === "Backspace") && selected) { e.preventDefault(); removeSelected(); }
     };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
   });
 
   // A finger moving up or down scrolls the page, sideways it moves the chart. Otherwise a phone gets stuck on the chart.
@@ -607,23 +640,47 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     let at: { x: number; y: number } | null = null;
     let vertical: boolean | null = null;
     let free = false;
+    let held = false; // a resting finger brought up the crosshair: it follows the finger every way
+    let hold: ReturnType<typeof setTimeout> | undefined;
+    // the library says nothing when the crosshair goes away
+    const gone = () => { setHoverBar(null); hoverRef.current = null; setAsciiHover(null); };
     const start = (e: TouchEvent) => {
+      gone();
       at = e.touches.length === 1 ? { x: e.touches[0]!.clientX, y: e.touches[0]!.clientY } : null;
       vertical = null;
+      held = false;
+      clearTimeout(hold);
+      if (at && !toolRef.current) hold = setTimeout(() => { held = vertical === null; }, HOLD_MS);
       const axis = priceAxis();
       free = Boolean(at && ((e.target as HTMLElement).closest?.(".ch-axis") || (axis && !autoScaled(axis))));
     };
     const move = (e: TouchEvent) => {
+      if (held) {
+        if (e.cancelable) e.preventDefault();
+        return;
+      }
       if (!at || free || toolRef.current || e.touches.length !== 1) return;
       const dx = Math.abs(e.touches[0]!.clientX - at.x), dy = Math.abs(e.touches[0]!.clientY - at.y);
       if (vertical === null && Math.max(dx, dy) > 3) vertical = dy > dx;
       if (vertical !== false) e.stopPropagation();
     };
     el.addEventListener("touchstart", start, { capture: true, passive: true });
-    el.addEventListener("touchmove", move, { capture: true, passive: true });
+    const stop = () => clearTimeout(hold);
+    // a double click on the price scale fits the prices again, like the Auto button
+    const fit = (e: MouseEvent) => { if ((e.target as HTMLElement).closest?.(".ch-axis")) resetScale(); };
+    el.addEventListener("touchmove", move, { capture: true, passive: false });
+    el.addEventListener("touchend", stop, { capture: true, passive: true });
+    el.addEventListener("touchcancel", stop, { capture: true, passive: true });
+    el.addEventListener("dblclick", fit);
+    el.addEventListener("mouseleave", gone);
     return () => {
       el.removeEventListener("touchstart", start, { capture: true });
+      stop();
       el.removeEventListener("touchmove", move, { capture: true });
+      el.removeEventListener("touchend", stop, { capture: true });
+      el.removeEventListener("touchcancel", stop, { capture: true });
+      el.removeEventListener("dblclick", fit);
+      el.removeEventListener("mouseleave", gone);
     };
   }, []);
 
@@ -633,6 +690,8 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     chart.current?.setStyles({
       grid: { horizontal: { show: !hide } },
       candle: {
+        type: hide ? "candle_solid" : type,
+        area: { lineColor: "#f4f4f5", lineSize: 1.5, value: "close", smooth: false, backgroundColor: [{ offset: 0, color: "rgba(244,244,245,.14)" }, { offset: 1, color: "rgba(244,244,245,0)" }], point: { show: false } },
         bar: { upColor: up, downColor: down, noChangeColor: up, upBorderColor: up, downBorderColor: down, noChangeBorderColor: up, upWickColor: up, downWickColor: down, noChangeWickColor: up },
         priceMark: { last: { line: { show: !hide } } },
       },
@@ -641,7 +700,7 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
       hoverRef.current = null;
       setAsciiHover(null);
     }
-  }, [theme, chartEpoch]);
+  }, [theme, type, chartEpoch]);
 
   const armButton = (spec: Omit<ArmDrag, "kind" | "pointer" | "startY" | "price" | "moved">, testId: string) => (
     <button
@@ -666,6 +725,8 @@ export function PriceChart({ candles, marks, resetKey, height = 440, onNeedMore,
     {theme === "default" && <ChartRail tool={tool} onTool={pickTool} selected={selected !== null} any={drawings > 0} onDelete={removeSelected} onClear={clearDrawings} />}
     <div className="chart-wrap" style={{ position: "relative" }} data-chart-theme={theme}>
       <div ref={host} className="chart-host" data-testid="price-chart" />
+      <span ref={clock} className="ch-clock" aria-hidden data-testid="chart-clock" />
+      {away && <button type="button" className="ch-now" aria-label="Go to the newest bar" title="Go to the newest bar" data-testid="chart-now" onClick={() => chart.current?.scrollToRealTime(200)}><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M3 4l4 4-4 4M8.500 4l4 4-4 4" /></svg></button>}
       {stretched && <button type="button" className="ch-auto" title="Fit the prices to the screen again" data-testid="chart-auto" onClick={resetScale}>Auto</button>}
       <canvas ref={layer} className="chart-theme-layer" data-testid="chart-theme-layer" aria-hidden />
       {header && (

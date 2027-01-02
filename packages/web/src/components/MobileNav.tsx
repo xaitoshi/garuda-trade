@@ -8,7 +8,7 @@ import { pageOf } from "../lib/nav";
  */
 const I = { width: 24, height: 24, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.7, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
-const ITEMS = [
+export const NAV_ITEMS = [
   // The order a trader meets them: pick a challenge, see the account, trade it, get paid.
   ["/challenges", "Challenges", <svg {...I} key="c"><path className="ni-pole" d="M5 21V4" /><path className="ni-flag" d="M5 4h12l-2.5 4L17 12H5" /></svg>],
   ["/barracks", "Accounts", <svg {...I} key="b"><path className="ni-shield" d="M12 3 4.5 6v6c0 4.4 3.2 7.8 7.5 9 4.3-1.2 7.5-4.6 7.5-9V6Z" /><path className="ni-cross" d="M9 11h6M12 8v7" /></svg>],
@@ -21,7 +21,7 @@ export function MobileNav() {
   const here = pageOf(useLocation().pathname)?.section.pages[0]![0];
   return (
     <nav className="mnav" aria-label="Main">
-      {ITEMS.map(([to, label, icon]) => (
+      {NAV_ITEMS.map(([to, label, icon]) => (
         <Link key={to} to={to} className={to === here ? "on" : ""} aria-current={to === here ? "true" : undefined}>
           {icon}
           <span>{label}</span>

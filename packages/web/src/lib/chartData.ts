@@ -17,6 +17,10 @@ const sameBar = (x: Candle, y: Candle) =>
 export function barChanges(drawn: Candle[], next: Candle[]): { older: Candle[]; newer: Candle[] } | null {
   const head = drawn[0], last = drawn[drawn.length - 1];
   if (!head || !last) return null;
+  // The server sends the newest N bars, so each new bar pushes the oldest one out of the answer. Keep the ones drawn.
+  const lost = next[0] && next[0].time > head.time ? drawn.findIndex((k) => k.time === next[0]!.time) : 0;
+  if (lost < 0) return null;
+  if (lost > 0) return barChanges(drawn.slice(lost), next);
   const from = next.findIndex((k) => k.time === head.time);
   const to = from + drawn.length - 1;
   if (from < 0 || next[to]?.time !== last.time) return null;

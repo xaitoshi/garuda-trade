@@ -13,7 +13,7 @@ import { EVAL_TARGET_LABEL, evalPassTargetForAccount, evalTargetAccountFromChall
 import { applyTick, breachPrice, changePct } from "../lib/trade";
 import { closedText, dailyCountdownMs, hms, num, priceDecimals, px, pctSigned, usd } from "../lib/format";
 import { knightView, tierDisplayName } from "../lib/knight";
-import { CANDLE_TF, TF_MS, TF_BARS } from "../lib/timeframes";
+import { CANDLE_TF, TF_MS, TF_BARS, readTf, writeTf } from "../lib/timeframes";
 import type { Candle, ChallengeState } from "../lib/types";
 import { Gate, Notice } from "../components/Gate";
 import { HudTiles } from "../components/Hud";
@@ -25,8 +25,8 @@ import { LevelUpCelebration } from "../components/LevelUp";
 import { PriceChart, type ChartGuide, type ChartOrder, type ChartPosition, type PriceMark } from "../components/Chart";
 import { protectionOf } from "../components/ProtectPosition";
 import { closeNotice, reverseNotice } from "../lib/positionActions";
-import { ChartMenu } from "../components/ChartTools";
-import { paneCount, useChartTools } from "../lib/chartTools";
+import { BarLegend, ChartMenu } from "../components/ChartTools";
+import { paneCount, setFull, useChartTools } from "../lib/chartTools";
 import { ChartLoader } from "../components/ChartLoader";
 import { OrderTicket } from "../components/OrderTicket";
 import { MarketButton, MarketPicker } from "../components/MarketPicker";
@@ -202,7 +202,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
   const [view, setView] = useState<"chart" | BookView>("chart");
   const [bookView, setBookView] = useState<BookView>("book");
   const [picking, setPicking] = useState(false);
-  const [tf, setTf] = useState<(typeof CANDLE_TF)[number]>("1h");
+  const [tf, setTf] = useState<(typeof CANDLE_TF)[number]>(readTf);
   const [reviving, setReviving] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [echoesOpen, setEchoesOpen] = useState(false);
@@ -268,6 +268,15 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
 
   const pos = c.positions.find((p) => p.symbol === symbol);
   const chartTools = useChartTools();
+  const full = chartTools.full && !desk && (!mobile || view === "chart");
+  useEffect(() => () => setFull(false), []);
+  useEffect(() => {
+    if (!full) return;
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape" && !e.defaultPrevented && !document.querySelector("[role=dialog]")) setFull(false); };
+    document.documentElement.classList.add("chart-full");
+    window.addEventListener("keydown", key);
+    return () => { document.documentElement.classList.remove("chart-full"); window.removeEventListener("keydown", key); };
+  }, [full]);
   const marks = useMemo<PriceMark[]>(() => {
     const out: PriceMark[] = [];
     if (pos) {
@@ -476,7 +485,6 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     if (mobile) setSheet(true);
   }, [symbol, mobile]);
 
-  const last = live[live.length - 1];
   const chg = m && live.length ? changePct(live, m.mark, TF_BARS[tf]) : undefined;
   const k = knightView(c);
 
@@ -540,7 +548,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
         </div>
       )}
       <div className={`t-grid${bookCollapsed && !mobile ? " book-collapsed" : ""}`} data-book={sideBook ? "open" : "closed"}>
-        <div className="panel cc" data-view={view} style={{ ["--panes" as string]: paneCount(chartTools.indicators) }}>
+        <div className={`panel cc${full ? " full" : ""}`} data-view={view} style={{ ["--panes" as string]: paneCount(chartTools.indicators) }}>
           <div className="cc-strip">
             <div className="ch-h">
               <MarketFavorites symbol={symbol} markets={(rules?.markets ?? []).map((x) => x.symbol)} onPick={setSymbol} />
@@ -571,12 +579,10 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
               <>
                 <div className="ch-bar">
                   <div className="tf">
-                    {CANDLE_TF.map((t) => <button key={t} className={`chip ${t === tf ? "on" : ""}`} onClick={() => setTf(t)}>{t}</button>)}
+                    {CANDLE_TF.map((t) => <button key={t} className={`chip ${t === tf ? "on" : ""}`} onClick={() => { setTf(t); writeTf(t); }}>{t}</button>)}
                   </div>
-                  <ChartMenu />
-                  <div className="ohlc">
-                    {last && <><span>O <b>{px(last.open, symbol)}</b></span><span>H <b>{px(last.high, symbol)}</b></span><span>L <b>{px(last.low, symbol)}</b></span><span>C <b>{px(last.close, symbol)}</b></span></>}
-                  </div>
+                  <ChartMenu canFill={!desk} />
+                  <BarLegend bars={live} fmt={(n) => px(n, symbol)} />
                 </div>
                 {toast && <div className={`chart-toast${toast.ok ? " ok" : ""}`} role="status" data-testid="chart-toast">{toast.text}</div>}
                 {orderErr && !toast && <div className="chart-err" role="alert">{orderErr}</div>}
@@ -584,7 +590,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
                   {candleFailed && <div className="chart-empty" role="alert" data-testid="chart-error">Candles did not load.</div>}
                   {got && live.length === 0 && !candleFailed && <div className="chart-empty" data-testid="chart-empty">No candles for this market.</div>}
                   {!got && !candleFailed && <ChartLoader loading />}
-                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} guides={evalGuides} position={chartPosition} positionAction={positionAction} onClosePosition={c.status === "active" && c.lifecycle === "active" ? () => void closeChartPosition() : undefined} onReversePosition={c.status === "active" && c.lifecycle === "active" ? () => void reverseChartPosition() : undefined} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} onPlacePositionBracket={(kind, price) => void placePositionBracket(kind, price)} onSetEntryBracket={(orderId, kind, price) => void attachEntryBracket(orderId, kind, price)} onBracketReject={setOrderErr} fmt={(n) => px(n, symbol)} precision={priceDecimals(symbol)} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} symbol={symbol} mark={m?.mark} change={chg} />
+                  <PriceChart candles={live} marks={marks} resetKey={histKey} height={desk ? 280 : undefined} onNeedMore={needMore} orders={chartOrders} guides={evalGuides} position={chartPosition} positionAction={positionAction} onClosePosition={c.status === "active" && c.lifecycle === "active" ? () => void closeChartPosition() : undefined} onReversePosition={c.status === "active" && c.lifecycle === "active" ? () => void reverseChartPosition() : undefined} onCancelOrder={(id) => void cancelOrder(id)} onMoveOrder={(id, p) => void moveOrder(id, p)} onPlacePositionBracket={(kind, price) => void placePositionBracket(kind, price)} onSetEntryBracket={(orderId, kind, price) => void attachEntryBracket(orderId, kind, price)} onBracketReject={setOrderErr} fmt={(n) => px(n, symbol)} precision={priceDecimals(symbol)} fontFamily={desk ? "\"Geist Pixel Circle\", ui-monospace, monospace" : undefined} fontSize={desk ? 12 : undefined} symbol={symbol} mark={m?.mark} change={chg} barMs={TF_MS[tf]} />
                 </div>
               </>
             )}

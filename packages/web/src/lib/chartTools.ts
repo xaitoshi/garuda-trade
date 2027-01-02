@@ -27,7 +27,19 @@ export const DRAW_TOOLS = [
 ] as const;
 export type DrawTool = (typeof DRAW_TOOLS)[number]["id"];
 
+/** How the price is drawn. */
+export const CHART_TYPES = [
+  { id: "candle_solid", label: "Candles" },
+  { id: "candle_up_stroke", label: "Hollow candles" },
+  { id: "ohlc", label: "Bars" },
+  { id: "area", label: "Line" },
+] as const;
+export type ChartType = (typeof CHART_TYPES)[number]["id"];
+export const chartTypeFromStored = (raw: string | null | undefined): ChartType => CHART_TYPES.find((x) => x.id === raw)?.id ?? "candle_solid";
+
 const KEY = "garuda.chartIndicators";
+const TYPE_KEY = "garuda.chartType";
+const MAGNET_KEY = "garuda.chartMagnet";
 /** Panes under the candles: more would leave no room for the price. */
 export const MAX_PANES = 2;
 const DEFAULT: IndicatorId[] = ["VOL", "MA"];
@@ -56,15 +68,32 @@ const store = {
   get(key: string): string | null { try { return globalThis.localStorage?.getItem(key) ?? null; } catch { return null; } },
   set(key: string, v: string): void { try { globalThis.localStorage?.setItem(key, v); } catch { /* private mode */ } },
 };
-interface State { indicators: IndicatorId[]; drawing: boolean }
+interface State { indicators: IndicatorId[]; drawing: boolean; type: ChartType; magnet: boolean; full: boolean }
 let state: State | null = null;
 const subs = new Set<() => void>();
-const get = (): State => (state ??= { indicators: indicatorsFromStored(store.get(KEY)), drawing: false });
+const get = (): State => (state ??= { indicators: indicatorsFromStored(store.get(KEY)), drawing: false, type: chartTypeFromStored(store.get(TYPE_KEY)), magnet: store.get(MAGNET_KEY) === "1", full: false });
 const put = (next: Partial<State>) => { state = { ...get(), ...next }; for (const f of subs) f(); };
 export const toggleIndicator = (id: IndicatorId): void => { const indicators = toggled(get().indicators, id); store.set(KEY, JSON.stringify(indicators)); put({ indicators }); };
 /** Phones hide the drawing tools until they are asked for. */
 export const setDrawing = (drawing: boolean): void => put({ drawing });
+export const setChartType = (type: ChartType): void => { store.set(TYPE_KEY, type); put({ type }); };
+/** Drawing points stick to the nearest open, high, low or close. */
+export const setMagnet = (magnet: boolean): void => { store.set(MAGNET_KEY, magnet ? "1" : "0"); put({ magnet }); };
+/** The chart over the whole screen. */
+export const setFull = (full: boolean): void => put({ full });
 export const useChartTools = (): State => useSyncExternalStore((f) => { subs.add(f); return () => void subs.delete(f); }, get, get);
+
+/** The bar under the crosshair and the one before it. */
+export interface HoverBar { bar: { timestamp: number; open: number; high: number; low: number; close: number; volume?: number }; prevClose?: number }
+let hover: HoverBar | null = null;
+const hoverSubs = new Set<() => void>();
+export const setHoverBar = (next: HoverBar | null): void => {
+  if (next === hover || (next && hover && next.bar.timestamp === hover.bar.timestamp && next.bar.close === hover.bar.close)) return;
+  hover = next;
+  for (const f of hoverSubs) f();
+};
+const getHover = () => hover;
+export const useHoverBar = (): HoverBar | null => useSyncExternalStore((f) => { hoverSubs.add(f); return () => void hoverSubs.delete(f); }, getHover, getHover);
 
 export interface Drawing { name: DrawTool; points: { timestamp: number; value: number }[] }
 const drawingsKey = (symbol: string) => `garuda.drawings.${symbol}`;

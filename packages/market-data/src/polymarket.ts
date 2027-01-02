@@ -5,7 +5,9 @@ import { TIMEFRAME_MS, type Candle, type CandleTimeframe, type MarketDataProvide
 
 export const POLYMARKET_PERPS_API = "https://api.perpetuals.polymarket.com";
 
-const INTERVAL: Record<CandleTimeframe, string> = {
+/** 30m has no interval of its own: candlesRange joins two 15m bars. */
+const INTERVAL: Record<Exclude<CandleTimeframe, "30m">, string> = {
+  "1m": PerpsKlineInterval.OneMinute,
   "5m": PerpsKlineInterval.FiveMinutes,
   "15m": PerpsKlineInterval.FifteenMinutes,
   "1h": PerpsKlineInterval.OneHour,
@@ -168,7 +170,7 @@ export class PolymarketPerpsProvider implements MarketDataProvider {
       const raw = await this.candlesRange(symbol, "15m", start, end);
       return aggregate(raw, 1_800_000);
     }
-    const interval = timeframe === "1m" ? PerpsKlineInterval.OneMinute : INTERVAL[timeframe];
+    const interval = INTERVAL[timeframe];
     const pager = this.client.listPerpsCandles({ instrumentId: spec.instrumentId, interval, start, end });
     const rows: PerpsCandle[] = [];
     if (pager[Symbol.asyncIterator]) {

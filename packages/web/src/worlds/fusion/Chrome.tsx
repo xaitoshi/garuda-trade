@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { SECTIONS, pageOf } from "../../lib/nav";
 import { useSession } from "../../lib/session";
 import { HeaderAccount } from "../../components/TopBar";
-import { Icon, type IconName } from "../../components/Icon";
+import { NAV_ITEMS } from "../../components/MobileNav";
 import { Logo } from "../../components/Art";
 import { field } from "./field";
 import { usePhone } from "./kit";
@@ -55,12 +55,11 @@ export function Top({ landing }: { landing: boolean }) {
   );
 }
 
-const PHONE: [string, string, IconName][] = [["/challenges", "Challenges", "flag"], ["/barracks", "Accounts", "knight"], ["/terminal", "Trade", "markets"], ["/payouts", "Payouts", "coin"], ["/leaderboard", "Community", "podium"]];
 export function MobileNav() {
   const here = pageOf(useLocation().pathname)?.section.pages[0]![0];
   return (
     <nav className="mnav al-mnav" aria-label="Main">
-      {PHONE.map(([to, label, icon]) => <Link key={to} to={to} className={to === here ? "on" : ""} aria-current={to === here ? "true" : undefined}><Icon name={icon} size={20} /><span>{label}</span></Link>)}
+      {NAV_ITEMS.map(([to, label, icon]) => <Link key={to} to={to} className={to === here ? "on" : ""} aria-current={to === here ? "true" : undefined}>{icon}<span>{label}</span></Link>)}
     </nav>
   );
 }

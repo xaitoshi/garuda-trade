@@ -46,9 +46,9 @@ export interface MarketTrade {
   side: "buy" | "sell";
 }
 
-export const CANDLE_TIMEFRAMES = ["5m", "15m", "1h", "4h", "1d"] as const;
+export const CANDLE_TIMEFRAMES = ["1m", "5m", "15m", "30m", "1h", "4h", "1d"] as const;
 export type CandleTimeframe = (typeof CANDLE_TIMEFRAMES)[number];
-export const TIMEFRAME_MS: Record<CandleTimeframe, number> = { "5m": 300_000, "15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 };
+export const TIMEFRAME_MS: Record<CandleTimeframe, number> = { "1m": 60_000, "5m": 300_000, "15m": 900_000, "30m": 1_800_000, "1h": 3_600_000, "4h": 14_400_000, "1d": 86_400_000 };
 
 /** Read-only market data. Implementations: live Phoenix (Rise SDK), recorded replay, synthetic. */
 export interface MarketDataProvider {

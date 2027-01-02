@@ -77,7 +77,7 @@ export function applyTick(candles: Candle[], tfMs: number, price: number, now: n
     const upd: Candle = { ...last, close: price, high: Math.max(last.high, price), low: Math.min(last.low, price) };
     return [...candles.slice(0, -1), upd];
   }
-  return [...candles.slice(-499), { time: bucket, open: last.close, high: Math.max(last.close, price), low: Math.min(last.close, price), close: price, volume: 0 }];
+  return [...candles, { time: bucket, open: last.close, high: Math.max(last.close, price), low: Math.min(last.close, price), close: price, volume: 0 }];
 }
 
 export function sma(candles: Candle[], n: number): { time: number; value: number }[] {
