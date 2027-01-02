@@ -1,5 +1,7 @@
 import { MarginType, OrderFlags, Side, createPhoenixClient } from "@ellipsis-labs/rise";
 import {
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE,
+  isSolanaError,
   AccountRole,
   appendTransactionMessageInstructions,
   createKeyPairSignerFromBytes,
@@ -15,8 +17,9 @@ import {
   type Instruction,
   type KeyPairSigner,
 } from "@solana/kit";
-import { assertFundedLiveEndpoint, VenueError, type FundedVenue, type VenueOrder, type VenueSubaccount } from "./funded-live.js";
+import { assertFundedLiveEndpoint, VenueError, VenueUnconfirmedError, type FundedVenue, type VenueLookup, type VenueOrder, type VenueSubaccount } from "./funded-live.js";
 import { aggregateVenueFills, positionDeltaFill, venueSymbol, type VenueFillRow } from "./venue-fill.js";
+import { ORDER_COMPUTE_UNITS, PHOENIX_IOC_NO_FILL, PHOENIX_REDUCE_ONLY_NO_POSITION, computeBudgetIxs, sendOnce, type SendOutcome, type TxStatus } from "./venue-send.js";
 
 /**
  * Phoenix sender for one isolated subaccount per funded account.
@@ -40,6 +43,7 @@ export class DevnetPhoenixVenue implements FundedVenue {
     private readonly rpc?: ReturnType<typeof createSolanaRpc>,
     private readonly send?: ReturnType<typeof sendAndConfirmTransactionFactory>,
     private readonly crossAccount = false,
+    private readonly priorityMicroLamports = 0,
   ) {
     this.name = previewOnly ? "phoenix-preview" : "phoenix";
   }
@@ -57,6 +61,8 @@ export class DevnetPhoenixVenue implements FundedVenue {
     builder?: { authority: string; pdaIndex?: number; subaccountIndex?: number };
     /** Trade the cross account (subaccount 0). Default false keeps the isolated-child guard. */
     crossAccount?: boolean;
+    /** Priority fee per compute unit. 0 sends none. */
+    priorityMicroLamports?: number;
   }): Promise<DevnetPhoenixVenue> {
     assertFundedLiveEndpoint(o.apiUrl, { allowMainnet: o.allowMainnet });
     assertFundedLiveEndpoint(o.rpcUrl, { allowMainnet: o.allowMainnet });
@@ -75,7 +81,7 @@ export class DevnetPhoenixVenue implements FundedVenue {
     const rpc = createSolanaRpc(o.rpcUrl);
     const subs = createSolanaRpcSubscriptions(o.wsUrl ?? o.rpcUrl.replace(/^http/, "ws"));
     const send = sendAndConfirmTransactionFactory({ rpc: rpc as never, rpcSubscriptions: subs as never });
-    return new DevnetPhoenixVenue(px, o.firmAuthority, false, signer, rpc, send, Boolean(o.crossAccount));
+    return new DevnetPhoenixVenue(px, o.firmAuthority, false, signer, rpc, send, Boolean(o.crossAccount), o.priorityMicroLamports ?? 0);
   }
 
   async preview(order: VenueOrder): Promise<VenueOrder> {
@@ -102,16 +108,55 @@ export class DevnetPhoenixVenue implements FundedVenue {
       traderPdaIndex: 0,
       traderSubaccountIndex: index,
     });
-    return { signature: await this.sendIxs([...asIxs(reg), ...asIxs(sync)]) };
+    const { signature, outcome } = await this.sendIxs([...asIxs(reg), ...asIxs(sync)]);
+    if (outcome.kind !== "landed") throw new VenueError(`register ${outcome.kind}: ${outcome.detail}`, false);
+    return { signature };
   }
 
+  /** Phoenix refuses these on the shared cross account ("Isolated-only markets reject cross-margin trader accounts"). */
+  async unsupported(symbol: string): Promise<string | undefined> {
+    await this.px.exchange.ready();
+    const market = this.px.exchange.market(symbol as never);
+    if (!market) return "not_on_live_book";
+    if (this.crossAccount && market.isolatedOnly) return "isolated_only_market";
+    return undefined;
+  }
+
+  /**
+   * One order, one transaction. A retryable VenueError means nothing was sent or the transaction can no longer land.
+   * VenueUnconfirmedError means it may have filled, so the caller must not send it again.
+   */
   async place(order: VenueOrder): Promise<{ signature: string; price: number; size: number; fee?: number }> {
-    const before = await this.positionOf(order.subaccountIndex, order.symbol);
-    const ixs = await this.buildOrderIxs(order);
-    const signature = await this.sendIxs(ixs);
-    // Confirmed sends never throw: submit() would retry and place a second order.
-    const fill = await this.readFill(order, signature, before);
+    let before: number;
+    let ixs: Instruction[];
+    try {
+      before = (await this.positionAt(order.subaccountIndex, order.symbol)).size;
+      ixs = await this.buildOrderIxs(order);
+    } catch (e) {
+      if (e instanceof VenueError) throw e;
+      throw new VenueError(e instanceof Error ? e.message : String(e), true);
+    }
+    const { signature, outcome } = await this.sendIxs(ixs);
+    if (outcome.kind === "failed") {
+      if (outcome.code === PHOENIX_IOC_NO_FILL) return { signature, price: 0, size: 0 };
+      throw new VenueError(outcome.code === PHOENIX_REDUCE_ONLY_NO_POSITION ? "reduce_only_no_position" : `order failed: ${outcome.detail}`, false);
+    }
+    if (outcome.kind === "dropped") throw new VenueError(`not sent: ${outcome.detail}`, true);
+    if (outcome.kind === "unknown") throw new VenueUnconfirmedError(outcome.detail, signature);
+    const fill = await this.readFill(order, signature, before, outcome.slot);
     return { signature, price: fill.price, size: fill.size, ...(fill.fee > 0 ? { fee: fill.fee } : {}) };
+  }
+
+  /** What became of an earlier order whose result was not read at the time. */
+  async lookup(signature: string, order: { symbol: string; subaccountIndex: number }, sentAt: number): Promise<VenueLookup> {
+    const st = await this.txStatus(signature);
+    // A blockhash lives for about a minute and a half.
+    if (!st) return Date.now() - sentAt > 180_000 ? { state: "dropped" } : { state: "unknown" };
+    if (!st.confirmed) return { state: "unknown" };
+    if (st.err) return { state: "dropped" };
+    const match = { signature, symbol: order.symbol, subaccountIndex: order.subaccountIndex };
+    const fill = (await this.fillsFromHistory(match).catch(() => undefined)) ?? (await this.fillsFromMarket(match).catch(() => undefined));
+    return fill ? { state: "filled", price: fill.price, size: fill.size } : { state: "unknown" };
   }
 
   async positions(): Promise<Record<string, number>> {
@@ -198,30 +243,38 @@ export class DevnetPhoenixVenue implements FundedVenue {
     return asIxs(ix);
   }
 
-  private async positionOf(subaccountIndex: number, symbol: string): Promise<number> {
-    const snap = await this.snapshot();
-    const sub = snap.find((s) => s.subaccountIndex === subaccountIndex);
-    return sub?.positions[venueSymbol(symbol)] ?? 0;
+  private async positionAt(subaccountIndex: number, symbol: string): Promise<{ size: number; entryPrice?: number; slot: number }> {
+    const res = await this.px.api.traders().getTraderStateSnapshot(this.authority(), { traderPdaIndex: 0 });
+    await this.px.exchange.ready();
+    const sub = (res.snapshot.subaccounts ?? []).find((s) => s.subaccountIndex === subaccountIndex);
+    const p = (sub?.positions ?? []).find((x) => venueSymbol(x.symbol) === venueSymbol(symbol));
+    const size = p ? (positionUnits(p, (s) => this.px.exchange.market(s as never)?.baseLotsDecimals ?? 0) ?? 0) : 0;
+    const entryPrice = Number(p?.entryPriceUsd);
+    return { size, slot: res.slot, ...(entryPrice > 0 ? { entryPrice } : {}) };
   }
 
   /**
-   * Read the confirmed execution. Trade history is preferred (size, VWAP, fees).
-   * Market fills by signature and the position delta are fallbacks while history indexes.
+   * Read the confirmed execution. Phoenix fails an immediate order that matches nothing, so a landed order always filled
+   * something. Trade history is preferred (size, VWAP, fees). The position change is used once history had its chance, and
+   * only from a snapshot that already includes the order's slot. Price 0 means the size is known and the price is not.
    */
-  private async readFill(order: VenueOrder, signature: string, before: number): Promise<{ size: number; price: number; fee: number }> {
+  private async readFill(order: VenueOrder, signature: string, before: number, slot?: number): Promise<{ size: number; price: number; fee: number }> {
     const match = { signature, symbol: order.symbol, subaccountIndex: order.subaccountIndex };
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 12; i++) {
       const fromHistory = await this.fillsFromHistory(match).catch(() => undefined);
       if (fromHistory) return fromHistory;
       const fromMarket = await this.fillsFromMarket(match).catch(() => undefined);
       if (fromMarket) return fromMarket;
-      if (i < 5) await sleep(250);
+      if (i >= 5) {
+        const after = await this.positionAt(order.subaccountIndex, order.symbol).catch(() => undefined);
+        if (after && (slot === undefined || after.slot >= slot)) {
+          const size = Math.min(order.size, positionDeltaFill(before, after.size, order.side));
+          if (size > 0) return { size, price: before === 0 ? (after.entryPrice ?? 0) : 0, fee: 0 };
+        }
+      }
+      if (i < 11) await sleep(500);
     }
-    const after = await this.positionOf(order.subaccountIndex, order.symbol).catch(() => before);
-    const size = Math.min(order.size, positionDeltaFill(before, after, order.side));
-    if (!(size > 0)) return { size: 0, price: 0, fee: 0 };
-    // Size moved and no price row arrived. Do not invent the cap as the fill price.
-    return { size, price: 0, fee: 0 };
+    throw new VenueUnconfirmedError("order landed, fill not readable yet", signature);
   }
 
   private async fillsFromHistory(match: { signature: string; symbol: string; subaccountIndex: number }) {
@@ -245,7 +298,15 @@ export class DevnetPhoenixVenue implements FundedVenue {
     return aggregateVenueFills(rows, match);
   }
 
-  private async sendIxs(ixs: Instruction[]): Promise<string> {
+  private async txStatus(signature: string): Promise<TxStatus | undefined> {
+    if (!this.rpc) throw new VenueError("preview venue has no RPC", false);
+    const { value } = await this.rpc.getSignatureStatuses([signature as never], { searchTransactionHistory: true }).send();
+    const st = value[0];
+    if (!st) return undefined;
+    return { err: st.err, slot: Number(st.slot), confirmed: st.confirmationStatus === "confirmed" || st.confirmationStatus === "finalized" };
+  }
+
+  private async sendIxs(ixs: Instruction[]): Promise<{ signature: string; outcome: SendOutcome }> {
     if (this.previewOnly || !this.signer || !this.rpc || !this.send) throw new VenueError("preview venue cannot send", false);
     for (const ix of ixs) {
       for (const a of ix.accounts ?? []) {
@@ -253,16 +314,30 @@ export class DevnetPhoenixVenue implements FundedVenue {
         if (isSigner && a.address !== this.signer.address) throw new VenueError(`order needs signer ${a.address}; refusing`, false);
       }
     }
-    const { value: blockhash } = await this.rpc.getLatestBlockhash().send();
-    const msg = pipe(
-      createTransactionMessage({ version: 0 }),
-      (m) => setTransactionMessageFeePayerSigner(this.signer!, m),
-      (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
-      (m) => appendTransactionMessageInstructions(ixs, m),
-    );
-    const tx = await signTransactionMessageWithSigners(msg);
-    await this.send(tx as never, { commitment: "confirmed" });
-    return getSignatureFromTransaction(tx);
+    const { rpc, send, signer } = this;
+    const budget = computeBudgetIxs(ORDER_COMPUTE_UNITS, this.priorityMicroLamports) as unknown as Instruction[];
+    const signed = await (async () => {
+      const { value: blockhash } = await rpc.getLatestBlockhash().send();
+      const msg = pipe(
+        createTransactionMessage({ version: 0 }),
+        (m) => setTransactionMessageFeePayerSigner(signer, m),
+        (m) => setTransactionMessageLifetimeUsingBlockhash(blockhash, m),
+        (m) => appendTransactionMessageInstructions([...budget, ...ixs], m),
+      );
+      return { tx: await signTransactionMessageWithSigners(msg), lastValid: Number(blockhash.lastValidBlockHeight) };
+    })().catch((e) => {
+      // Nothing was broadcast yet.
+      throw new VenueError(e instanceof Error ? e.message : String(e), true);
+    });
+    const signature = getSignatureFromTransaction(signed.tx);
+    const outcome = await sendOnce({
+      send: () => send(signed.tx as never, { commitment: "confirmed" }),
+      isPreflight: (e) => isSolanaError(e, SOLANA_ERROR__JSON_RPC__SERVER_ERROR_SEND_TRANSACTION_PREFLIGHT_FAILURE),
+      status: () => this.txStatus(signature),
+      blockHeight: async () => Number(await rpc.getBlockHeight({ commitment: "confirmed" }).send()),
+      lastValidBlockHeight: signed.lastValid,
+    });
+    return { signature, outcome };
   }
 }
 
@@ -276,13 +351,12 @@ function asIxs(built: unknown): Instruction[] {
   return [];
 }
 
-/** Integer quote lots (1e6 per USDC) become USD. A decimal string is already USD. */
-function quoteToUsd(raw: string | undefined): number | undefined {
+/** Phoenix sends collateral as whole quote lots (1e6 per USDC). A decimal string is already USD. */
+export function quoteToUsd(raw: string | undefined): number | undefined {
   if (raw === undefined || raw === "") return undefined;
   const n = Number(raw);
   if (!Number.isFinite(n)) return undefined;
-  if (Math.abs(n) >= 1_000_000 && Number.isInteger(n)) return n / 1_000_000;
-  return n;
+  return /^-?\d+$/.test(raw) ? n / 1_000_000 : n;
 }
 
 function positionUnits(

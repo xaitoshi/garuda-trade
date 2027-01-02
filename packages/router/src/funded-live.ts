@@ -46,6 +46,8 @@ export interface FundedLiveConfig {
   maxAccountDailyLossUsd: number;
   maxGlobalDailyLossUsd: number;
   maxSlippageBps: number;
+  /** Priority fee per compute unit on each order. 0 sends none. */
+  priorityMicroLamports: number;
   retries: number;
   apiUrl?: string;
   rpcUrl?: string;
@@ -108,7 +110,15 @@ export interface VenueSubaccount {
 
 export interface FundedVenue {
   readonly name: string;
+  /**
+   * Size 0 means nothing filled. Price 0 with a size means the price could not be read.
+   * A retryable VenueError promises that nothing landed. Any other error may hide a fill.
+   */
   place(order: VenueOrder): Promise<{ signature: string; price: number; size: number; fee?: number }>;
+  /** Why this market cannot be opened on this account, if it cannot. */
+  unsupported?(symbol: string): Promise<string | undefined>;
+  /** The result of an order that ended in VenueUnconfirmedError. */
+  lookup?(signature: string, order: { symbol: string; subaccountIndex: number }, sentAt: number): Promise<VenueLookup>;
   /** Build the order. Must not sign or send. */
   preview?(order: VenueOrder): Promise<VenueOrder>;
   positions(): Promise<Record<string, number>>;
@@ -125,6 +135,22 @@ export class VenueError extends Error {
     this.name = "VenueError";
   }
 }
+
+/** The order was broadcast and its result is not known. Sending it again could fill it twice. */
+export class VenueUnconfirmedError extends VenueError {
+  constructor(
+    message: string,
+    readonly signature: string,
+  ) {
+    super(message, false);
+    this.name = "VenueUnconfirmedError";
+  }
+}
+
+export type VenueLookup = { state: "filled"; price: number; size: number } | { state: "dropped" } | { state: "unknown" };
+
+/** A reduce-only order cannot open or flip a position, so it may be sent again once the first had time to show up. */
+const PENDING_REDUCE_RESEND_MS = 120_000;
 
 /**
  * Legacy per-market hash. Routing does not use it.
@@ -147,12 +173,13 @@ export function assertFundedLiveEndpoint(url: string, opts: { allowMainnet?: boo
   try {
     host = new URL(url).host.toLowerCase();
   } catch {
-    throw new Error(`FUNDED_LIVE URL is not a URL: ${url}`);
+    throw new Error("FUNDED_LIVE URL is not a URL");
   }
   const blob = `${url} ${host}`.toLowerCase();
   const mainnet = MAINNET_HOSTS.some((h) => blob.includes(h));
   if (mainnet && !opts.allowMainnet) {
-    throw new Error(`Refusing ${url}: funded live routing does not talk to mainnet or perp-api.phoenix.trade unless GARUDA_FUNDED_MAINNET=true`);
+    // The host only: an RPC URL carries its API key in the query.
+    throw new Error(`Refusing ${host}: funded live routing does not talk to mainnet or perp-api.phoenix.trade unless GARUDA_FUNDED_MAINNET=true`);
   }
   const ok = host.includes("devnet") || host.includes("localhost") || host.startsWith("127.0.0.1") || (Boolean(opts.allowMainnet) && mainnet);
   if (!ok) throw new Error(`Refusing ${host}: funded live routing only accepts a devnet or localhost host`);
@@ -209,6 +236,7 @@ export function fundedLiveConfigFromEnv(env: Record<string, string | undefined> 
     maxAccountDailyLossUsd: num(env, "FUNDED_LIVE_MAX_ACCOUNT_LOSS_USD", 1_500),
     maxGlobalDailyLossUsd: num(env, "FUNDED_LIVE_MAX_GLOBAL_LOSS_USD", 5_000),
     maxSlippageBps: num(env, "FUNDED_LIVE_MAX_SLIPPAGE_BPS", 50, (n) => n > 0 && n <= 1_000),
+    priorityMicroLamports: num(env, "FUNDED_LIVE_PRIORITY_MICROLAMPORTS", 50_000, (n) => n >= 0 && n <= 5_000_000),
     retries: Math.floor(num(env, "FUNDED_LIVE_RETRIES", 3, (n) => n >= 1 && n <= 8)),
     ...(apiUrl ? { apiUrl } : {}),
     rpcUrl,
@@ -265,6 +293,9 @@ export interface FundedSubaccount {
 export interface FundedLiveStore {
   getByClient(challengeId: string, clientOrderId: string): Promise<FundedLiveAttempt | undefined>;
   insert(row: FundedLiveAttempt): Promise<void>;
+  /** Close a `pending` row once its result is known. */
+  settle(id: string, patch: { status: "sent" | "failed"; size?: number; price?: number; error?: string }): Promise<void>;
+  pending(): Promise<FundedLiveAttempt[]>;
   getState(key: string): Promise<string | undefined>;
   setState(key: string, value: string, now: number): Promise<void>;
   list(challengeId?: string): Promise<FundedLiveAttempt[]>;
@@ -283,6 +314,13 @@ export class InMemoryFundedLiveStore implements FundedLiveStore {
   }
   async insert(row: FundedLiveAttempt) {
     this.rows.push(row);
+  }
+  async settle(id: string, patch: { status: "sent" | "failed"; size?: number; price?: number; error?: string }) {
+    const row = this.rows.find((r) => r.id === id);
+    if (row) Object.assign(row, patch);
+  }
+  async pending() {
+    return this.rows.filter((r) => r.status === "pending");
   }
   async getState(key: string) {
     return this.state.get(key);
@@ -380,7 +418,8 @@ export class MockFundedVenue implements FundedVenue {
 }
 
 const dayKey = (now: number) => new Date(now).toISOString().slice(0, 10);
-const safeLog = (s: string) => s.replace(/[1-9A-HJ-NP-Za-km-z]{32,44}/g, "[key]");
+/** Strip wallet keys and URL query values (an RPC URL carries its API key there). */
+export const safeLog = (s: string) => s.replace(/([?&][\w.-]+=)[^&\s"'`]+/g, "$1***").replace(/[1-9A-HJ-NP-Za-km-z]{32,44}/g, "[key]");
 
 export interface FundedLiveStatus {
   mode: FundedLiveMode;
@@ -429,6 +468,12 @@ export class FundedLiveRouter {
   private readonly accounts = new Map<string, FundedSubaccount>();
   private readonly traderPositions?: () => Promise<Record<string, Record<string, number>>>;
   private loaded = false;
+  private readonly recheckMs: number;
+  private readonly locks = new Map<string, Promise<unknown>>();
+  /** Orders being sent right now, by symbol. Their positions are not comparable yet. */
+  private readonly busy = new Map<string, number>();
+  private inflightUsd = 0;
+  private rowSeq = 0;
 
   constructor(deps: {
     config: FundedLiveConfig;
@@ -440,7 +485,10 @@ export class FundedLiveRouter {
     forceDisabled?: string;
     /** Live Garuda funded books, challengeId -> symbol -> signed size. Reconcile reads this. */
     traderPositions?: () => Promise<Record<string, Record<string, number>>>;
+    /** Drift must still be there after this wait before it counts. */
+    driftRecheckMs?: number;
   }) {
+    this.recheckMs = deps.driftRecheckMs ?? 0;
     this.config = deps.config;
     this.store = deps.store;
     this.venue = deps.venue;
@@ -815,7 +863,10 @@ export class FundedLiveRouter {
    */
   async recordDryRun(order: FundedLiveOrder): Promise<void> {
     if (this.mode !== "dry_run") return;
-    const allowed = this.config.markets.includes(order.symbol);
+    const refused = this.config.markets.includes(order.symbol)
+      ? await this.venue?.unsupported?.(order.symbol).catch(() => undefined)
+      : "not_on_live_book";
+    const allowed = !refused;
     let sub = 0;
     let built: VenueOrder | undefined;
     if (allowed) {
@@ -836,7 +887,7 @@ export class FundedLiveRouter {
       this.log(`dry_run challenge=${order.challengeId} symbol=${order.symbol} size=${order.size} status=skipped`);
     }
     await this.store.insert({
-      id: `fl_${order.challengeId}_${order.clientOrderId}`,
+      id: this.rowId(order),
       clientOrderId: order.clientOrderId,
       challengeId: order.challengeId,
       symbol: order.symbol,
@@ -847,14 +898,79 @@ export class FundedLiveRouter {
       subaccountIndex: sub,
       attempts: 0,
       ts: this.now(),
-      ...(allowed ? {} : { error: "not_on_live_book" }),
+      ...(refused ? { error: refused } : {}),
     });
   }
 
+  /** Unique per row. A reused order key (a dry run, then live) must never make the write of a real fill fail. */
+  private rowId(order: FundedLiveOrder): string {
+    this.rowSeq += 1;
+    return `fl_${order.challengeId}_${order.clientOrderId}_${this.now().toString(36)}_${this.rowSeq}`;
+  }
+
+  /**
+   * One order at a time per market on the shared account (per trader on isolated ones), so the "market already held" check
+   * and the position read around a fill cannot interleave with another order.
+   */
   async submit(order: FundedLiveOrder): Promise<FundedLiveFill | FundedLiveReject> {
+    const key = this.config.accountMode === "main" ? `m:${order.symbol}` : `c:${order.challengeId}`;
+    const prev = this.locks.get(key) ?? Promise.resolve();
+    const run = prev.then(async () => {
+      this.busy.set(order.symbol, (this.busy.get(order.symbol) ?? 0) + 1);
+      try {
+        return await this.submitLocked(order);
+      } finally {
+        const left = (this.busy.get(order.symbol) ?? 1) - 1;
+        if (left > 0) this.busy.set(order.symbol, left);
+        else this.busy.delete(order.symbol);
+      }
+    });
+    const tail = run.catch(() => undefined);
+    this.locks.set(key, tail);
+    void tail.then(() => {
+      if (this.locks.get(key) === tail) this.locks.delete(key);
+    });
+    return run;
+  }
+
+  /**
+   * An earlier order of this trader on the same market and side whose result was never read. Returns its fill if it turned
+   * out to have filled, a reject while that is still open, or undefined when it is safe to send.
+   */
+  private async settlePending(order: FundedLiveOrder, row: FundedSubaccount): Promise<FundedLiveFill | FundedLiveReject | undefined> {
+    for (const p of await this.store.pending()) {
+      if (p.challengeId !== order.challengeId || p.symbol !== order.symbol || p.side !== order.side) continue;
+      if (p.clientOrderId !== order.clientOrderId && !order.reduceOnly) continue;
+      const seen = await this.lookupPending(p);
+      if (seen.state === "filled") {
+        const size = Math.min(order.size, seen.size);
+        this.remember(order.challengeId, order.symbol, order.positionSize + (order.side === "buy" ? size : -size), seen.price);
+        await this.persist(row).catch((e) => this.log(`save failed challenge=${order.challengeId} err=${safeLog(String(e))}`));
+        return { ok: true, price: seen.price, size, ...(p.signature ? { signature: p.signature } : {}), subaccountIndex: p.subaccountIndex, liquidity: "taker" };
+      }
+      if (seen.state === "unknown") {
+        if (!order.reduceOnly || this.now() - p.ts < PENDING_REDUCE_RESEND_MS) return { ok: false, reason: "venue_unconfirmed" };
+        await this.store.settle(p.id, { status: "failed", error: "unconfirmed, reduce-only sent again" });
+      }
+    }
+    return undefined;
+  }
+
+  private async lookupPending(p: FundedLiveAttempt): Promise<VenueLookup> {
+    const seen: VenueLookup =
+      p.signature && this.venue?.lookup
+        ? await this.venue.lookup(p.signature, { symbol: p.symbol, subaccountIndex: p.subaccountIndex }, p.ts).catch(() => ({ state: "unknown" as const }))
+        : { state: "unknown" };
+    if (seen.state === "filled") await this.store.settle(p.id, { status: "sent", size: seen.size, price: seen.price });
+    if (seen.state === "dropped") await this.store.settle(p.id, { status: "failed", error: "never landed" });
+    if (seen.state !== "unknown") this.log(`pending settled challenge=${p.challengeId} symbol=${p.symbol} state=${seen.state}`);
+    return seen;
+  }
+
+  private async submitLocked(order: FundedLiveOrder): Promise<FundedLiveFill | FundedLiveReject> {
     if (this.mode !== "live" || !this.venue) return { ok: false, reason: this.modeReason ?? "funded_live_disabled" };
     const prior = await this.store.getByClient(order.challengeId, order.clientOrderId);
-    if (prior?.status === "sent" && prior.price !== undefined) {
+    if (prior?.status === "sent" && prior.price !== undefined && prior.price > 0 && prior.size > 0) {
       this.log(`idempotent challenge=${order.challengeId} client=${order.clientOrderId} sig=${prior.signature ?? "-"}`);
       return { ok: true, price: prior.price, size: prior.size, signature: prior.signature, subaccountIndex: prior.subaccountIndex, liquidity: "taker" };
     }
@@ -870,6 +986,12 @@ export class FundedLiveRouter {
       if (!(row.status === "paused" && closing)) {
         return { ok: false, reason: row.status === "paused" ? "funded_paused" : "funded_not_activated" };
       }
+    }
+    const settled = await this.settlePending(order, row);
+    if (settled) return settled;
+    if (increasing) {
+      const why = await this.venue.unsupported?.(order.symbol).catch(() => undefined);
+      if (why) return { ok: false, reason: why };
     }
     if (increasing && this.haltCache) return { ok: false, reason: "funded_live_halted" };
     if (increasing && row.halted) return { ok: false, reason: "account_halted" };
@@ -897,65 +1019,93 @@ export class FundedLiveRouter {
       const equity = this.equity(order.challengeId);
       if (equity > 0 && acct / equity > this.config.maxLeverage + 1e-9) return { ok: false, reason: "leverage_limit" };
       if (acct > this.config.maxAccountNotionalUsd + 1e-6) return { ok: false, reason: "account_notional_limit" };
-      if (this.exposure() + notional > this.config.maxGlobalNotionalUsd + 1e-6) return { ok: false, reason: "global_notional_limit" };
       const day = dayKey(this.now());
       const acctPnl = Number((await this.store.getState(`pnl:${day}:${order.challengeId}`)) ?? "0");
       const globalPnl = Number((await this.store.getState(`pnl:${day}`)) ?? "0");
       if (-acctPnl >= this.config.maxAccountDailyLossUsd) return { ok: false, reason: "account_loss_limit" };
       if (-globalPnl >= this.config.maxGlobalDailyLossUsd) return { ok: false, reason: "global_loss_limit" };
+      // Last, with nothing awaited before the reservation below: two orders cannot both take the same room.
+      if (this.exposure() + this.inflightUsd + notional > this.config.maxGlobalNotionalUsd + 1e-6) return { ok: false, reason: "global_notional_limit" };
     }
     const venueOrder = this.toVenue(order, row.subaccountIndex, increasing);
-    let lastError = "venue_failed";
-    let attempts = 0;
-    for (let i = 0; i < this.config.retries; i++) {
-      attempts += 1;
-      try {
-        const fill = await this.venue.place(venueOrder);
-        const filled = Math.max(0, Math.min(order.size, fill.size));
-        const filledSigned = order.side === "buy" ? filled : -filled;
-        const booked = order.positionSize + filledSigned;
-        const attempt: FundedLiveAttempt = {
-          id: `fl_${order.challengeId}_${order.clientOrderId}`,
-          clientOrderId: order.clientOrderId,
-          challengeId: order.challengeId,
-          symbol: order.symbol,
-          side: order.side,
-          size: filled,
-          price: fill.price,
-          notional: filled * fill.price,
-          status: "sent",
-          signature: fill.signature,
-          subaccountIndex: row.subaccountIndex,
-          attempts,
-          ts: this.now(),
-        };
-        await this.store.insert(attempt);
-        this.remember(order.challengeId, order.symbol, booked, fill.price);
-        await this.persist(row);
-        this.log(`sent challenge=${order.challengeId} symbol=${order.symbol} size=${filled} price=${fill.price} sig=${fill.signature} sub=${row.subaccountIndex} source=${order.source ?? "place"}${fill.fee !== undefined ? ` fee=${fill.fee}` : ""}`);
-        return { ok: true, price: fill.price, size: filled, signature: fill.signature, subaccountIndex: row.subaccountIndex, liquidity: "taker" };
-      } catch (e) {
-        const retryable = !(e instanceof VenueError) || e.retryable;
-        lastError = e instanceof Error ? e.message : String(e);
-        this.log(`attempt challenge=${order.challengeId} symbol=${order.symbol} n=${attempts} err=${safeLog(lastError)}`);
-        if (!retryable) break;
-      }
+    const held = increasing ? notional : 0;
+    this.inflightUsd += held;
+    try {
+      return await this.send(order, row, venueOrder, notional);
+    } finally {
+      this.inflightUsd -= held;
     }
-    await this.store.insert({
-      id: `fl_${order.challengeId}_${order.clientOrderId}_fail_${this.now()}`,
+  }
+
+  private async send(order: FundedLiveOrder, row: FundedSubaccount, venueOrder: VenueOrder, notional: number): Promise<FundedLiveFill | FundedLiveReject> {
+    const base = () => ({
+      id: this.rowId(order),
       clientOrderId: order.clientOrderId,
       challengeId: order.challengeId,
       symbol: order.symbol,
       side: order.side,
-      size: order.size,
-      notional,
-      status: "failed",
-      error: safeLog(lastError),
       subaccountIndex: row.subaccountIndex,
       attempts,
       ts: this.now(),
     });
-    return { ok: false, reason: "venue_failed" };
+    let lastError = "venue_failed";
+    let attempts = 0;
+    let fill: Awaited<ReturnType<FundedVenue["place"]>> | undefined;
+    while (!fill && attempts < this.config.retries) {
+      attempts += 1;
+      try {
+        fill = await this.venue!.place(venueOrder);
+      } catch (e) {
+        lastError = e instanceof Error ? e.message : String(e);
+        this.log(`attempt challenge=${order.challengeId} symbol=${order.symbol} n=${attempts} err=${safeLog(lastError)}`);
+        if (e instanceof VenueError && !(e instanceof VenueUnconfirmedError)) {
+          if (e.retryable) continue;
+          break;
+        }
+        // It may have filled. Stop new exposure and keep the signature, so the next order or reconcile can find out.
+        const signature = e instanceof VenueUnconfirmedError ? e.signature : undefined;
+        await this.record({ ...base(), size: order.size, notional, status: "pending", error: safeLog(lastError), ...(signature ? { signature } : {}) }, row);
+        row.halted = true;
+        row.error = `unconfirmed:${order.symbol}`;
+        await this.persist(row).catch((err) => this.log(`save failed challenge=${order.challengeId} err=${safeLog(String(err))}`));
+        return { ok: false, reason: "venue_unconfirmed" };
+      }
+    }
+    if (!fill) {
+      await this.record({ ...base(), size: order.size, notional, status: "failed", error: safeLog(lastError) }, row);
+      return { ok: false, reason: "venue_failed" };
+    }
+    const filled = Math.max(0, Math.min(order.size, fill.size));
+    const result = { ok: true as const, signature: fill.signature, subaccountIndex: row.subaccountIndex, liquidity: "taker" as const };
+    if (!(filled > 0)) {
+      // Not a fill: the same key may be sent again.
+      await this.record({ ...base(), size: 0, notional: 0, status: "failed", error: "venue_no_fill", signature: fill.signature }, row);
+      return { ...result, price: 0, size: 0 };
+    }
+    // The firm holds this position now, so it is booked even when Phoenix has not published the price yet.
+    const estimated = !(fill.price > 0);
+    const price = estimated ? order.refPrice : fill.price;
+    this.remember(order.challengeId, order.symbol, order.positionSize + (order.side === "buy" ? filled : -filled), price);
+    await this.record(
+      { ...base(), size: filled, price, notional: filled * price, status: "sent", signature: fill.signature, ...(estimated ? { error: "price_estimated" } : {}) },
+      row,
+    );
+    await this.persist(row).catch((e) => this.log(`save failed challenge=${order.challengeId} err=${safeLog(String(e))}`));
+    this.log(`sent challenge=${order.challengeId} symbol=${order.symbol} size=${filled} price=${price}${estimated ? " (estimated)" : ""} sig=${fill.signature} sub=${row.subaccountIndex} source=${order.source ?? "place"}${fill.fee !== undefined ? ` fee=${fill.fee}` : ""}`);
+    return { ...result, price, size: filled };
+  }
+
+  /** Write the order row. The order is already final, so a database error is never a reason to send it again. */
+  private async record(attempt: FundedLiveAttempt, row: FundedSubaccount): Promise<void> {
+    for (let i = 0; i < 3; i++) {
+      try {
+        await this.store.insert(attempt);
+        return;
+      } catch (e) {
+        this.log(`row not saved challenge=${attempt.challengeId} symbol=${attempt.symbol} status=${attempt.status} n=${i + 1} sig=${attempt.signature ?? "-"} err=${safeLog(e instanceof Error ? e.message : String(e))}`);
+      }
+    }
+    if (attempt.status !== "failed") row.halted = true;
   }
 
   private accountNotionalAfter(order: FundedLiveOrder): number {
@@ -991,6 +1141,50 @@ export class FundedLiveRouter {
     return { side: delta > 0 ? "buy" : "sell", size: Math.abs(delta) };
   }
 
+  /** One reading of both books. Markets with an order on the way are left out. */
+  private async compare(): Promise<{
+    byIndex: Map<number, VenueSubaccount>;
+    diffs: Map<string, { symbol: string; expected: number; actual: number }[]>;
+  }> {
+    const busy = new Set(this.busy.keys());
+    const byIndex = new Map((await this.venue!.snapshot!()).map((s) => [s.subaccountIndex, s]));
+    const main = this.config.accountMode === "main";
+    const garuda = this.mode === "live" && this.traderPositions ? await this.traderPositions().catch(() => undefined) : undefined;
+    for (const s of this.busy.keys()) busy.add(s);
+    const summed = new Map<string, number>();
+    if (main) {
+      if (garuda) {
+        for (const book of Object.values(garuda)) {
+          for (const [symbol, size] of Object.entries(book)) summed.set(symbol, (summed.get(symbol) ?? 0) + size);
+        }
+      } else {
+        for (const book of this.positions.values()) {
+          for (const [symbol, p] of book) summed.set(symbol, (summed.get(symbol) ?? 0) + p.size);
+        }
+      }
+    }
+    const out = new Map<string, { symbol: string; expected: number; actual: number }[]>();
+    for (const row of this.accounts.values()) {
+      const actual = main ? (byIndex.get(0)?.positions ?? {}) : (byIndex.get(row.subaccountIndex)?.positions ?? {});
+      const expectedBook = main ? undefined : garuda ? garuda[row.challengeId] : undefined;
+      const expected = main ? undefined : this.positions.get(row.challengeId);
+      const symbols = new Set<string>(
+        main
+          ? [...summed.keys(), ...Object.keys(actual)]
+          : [...(expectedBook ? Object.keys(expectedBook) : expected ? expected.keys() : []), ...Object.keys(actual)],
+      );
+      const diffs: { symbol: string; expected: number; actual: number }[] = [];
+      for (const symbol of symbols) {
+        if (busy.has(symbol)) continue;
+        const e = main ? (summed.get(symbol) ?? 0) : expectedBook ? (expectedBook[symbol] ?? 0) : (expected?.get(symbol)?.size ?? 0);
+        const a = actual[symbol] ?? 0;
+        if (Math.abs(e - a) > 1e-8) diffs.push({ symbol, expected: e, actual: a });
+      }
+      out.set(row.challengeId, diffs);
+    }
+    return { byIndex, diffs: out };
+  }
+
   /**
    * Compare Garuda (live) or the unsent router book (dry run) to Phoenix.
    * Drift is logged and stored for /admin. Live mode halts that account's new exposure.
@@ -1004,39 +1198,24 @@ export class FundedLiveRouter {
   }> {
     if (!this.venue?.snapshot || (this.mode !== "live" && this.mode !== "dry_run")) return { drift: [], corrected: [] };
     await this.init();
-    const snap = await this.venue.snapshot();
-    const byIndex = new Map(snap.map((s) => [s.subaccountIndex, s]));
+    for (const p of this.mode === "live" ? await this.store.pending() : []) await this.lookupPending(p).catch(() => undefined);
     const drift: { challengeId: string; symbol: string; expected: number; actual: number }[] = [];
     const corrected: { challengeId: string; symbol: string; side?: "buy" | "sell"; size: number; ok: boolean; reason?: string }[] = [];
     const main = this.config.accountMode === "main";
-    const garuda = this.mode === "live" && this.traderPositions ? await this.traderPositions().catch(() => undefined) : undefined;
-    const summed = new Map<string, number>();
-    if (main) {
-      if (garuda) {
-        for (const book of Object.values(garuda)) {
-          for (const [symbol, size] of Object.entries(book)) summed.set(symbol, (summed.get(symbol) ?? 0) + size);
-        }
-      } else {
-        for (const book of this.positions.values()) {
-          for (const [symbol, p] of book) summed.set(symbol, (summed.get(symbol) ?? 0) + p.size);
-        }
-      }
-    }
-    for (const row of this.accounts.values()) {
-      const actual = main ? (byIndex.get(0)?.positions ?? {}) : (byIndex.get(row.subaccountIndex)?.positions ?? {});
-      const expectedBook = main ? undefined : garuda ? garuda[row.challengeId] : undefined;
-      const expected = main ? undefined : this.positions.get(row.challengeId);
-      const symbols = new Set<string>(
-        main
-          ? [...summed.keys(), ...Object.keys(actual)]
-          : [...(expectedBook ? Object.keys(expectedBook) : expected ? expected.keys() : []), ...Object.keys(actual)],
+    const first = await this.compare();
+    // An order that is landing shows on one side before the other. Only a difference that stays is drift.
+    let steady = first.diffs;
+    if ([...first.diffs.values()].some((d) => d.length)) {
+      if (this.recheckMs > 0) await new Promise((r) => setTimeout(r, this.recheckMs));
+      const second = await this.compare();
+      steady = new Map(
+        [...first.diffs].map(([id, ds]) => [id, ds.filter((d) => second.diffs.get(id)?.some((x) => x.symbol === d.symbol && x.expected === d.expected && x.actual === d.actual))]),
       );
-      const diffs: { symbol: string; expected: number; actual: number }[] = [];
-      for (const symbol of symbols) {
-        const e = main ? (summed.get(symbol) ?? 0) : expectedBook ? (expectedBook[symbol] ?? 0) : (expected?.get(symbol)?.size ?? 0);
-        const a = actual[symbol] ?? 0;
-        if (Math.abs(e - a) > 1e-8) diffs.push({ symbol, expected: e, actual: a });
-      }
+    }
+    const byIndex = first.byIndex;
+    for (const row of this.accounts.values()) {
+      const expected = main ? undefined : this.positions.get(row.challengeId);
+      const diffs = steady.get(row.challengeId) ?? [];
       const col = byIndex.get(main ? 0 : row.subaccountIndex)?.collateralUsd;
       if (col !== undefined && Number.isFinite(col)) {
         row.collateralUsd = col;
@@ -1190,7 +1369,7 @@ export async function createFundedLiveFromEnv(
     try {
       venue = await deps.openPreview(cfg);
     } catch (e) {
-      log(`preview client not opened: ${e instanceof Error ? e.message : e}`);
+      log(`preview client not opened: ${safeLog(e instanceof Error ? e.message : String(e))}`);
     }
   }
   if (cfg.enabled && !cfg.dryRun) {
@@ -1207,6 +1386,7 @@ export async function createFundedLiveFromEnv(
     store: deps.store,
     venue,
     log: deps.log,
+    driftRecheckMs: 3_000,
     ...(forceDisabled ? { forceDisabled } : {}),
     ...(deps.traderPositions ? { traderPositions: deps.traderPositions } : {}),
   });

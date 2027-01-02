@@ -7,4 +7,5 @@ export * from "./setup.js";
 export * from "./funded-live.js";
 export { DevnetPhoenixVenue } from "./devnet-venue.js";
 export { aggregateVenueFills, positionDeltaFill, venueSymbol } from "./venue-fill.js";
+export { computeBudgetIxs, customErrorCode, sendOnce, type SendOutcome } from "./venue-send.js";
 export { PgFundedLiveStore } from "./funded-live-pg.js";

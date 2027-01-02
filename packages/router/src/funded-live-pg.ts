@@ -60,6 +60,19 @@ export class PgFundedLiveStore implements FundedLiveStore {
     );
   }
 
+  async settle(id: string, patch: { status: "sent" | "failed"; size?: number; price?: number; error?: string }) {
+    await this.db.query(
+      `UPDATE funded_live_orders SET status = $2, size = COALESCE($3, size), price = COALESCE($4, price),
+        notional = CASE WHEN $3::double precision IS NULL OR $4::double precision IS NULL THEN notional ELSE $3::double precision * $4::double precision END, error = $5
+       WHERE id = $1`,
+      [id, patch.status, patch.size ?? null, patch.price ?? null, patch.error ?? null],
+    );
+  }
+
+  async pending() {
+    return (await this.db.query<Row>("SELECT * FROM funded_live_orders WHERE status = 'pending' ORDER BY ts")).rows.map(mapRow);
+  }
+
   async getState(key: string) {
     const row = (await this.db.query<Row>("SELECT value FROM funded_live_state WHERE key = $1", [key])).rows[0];
     return row ? String(row.value) : undefined;

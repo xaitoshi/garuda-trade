@@ -90,7 +90,7 @@ import { MainnetUsdcReceiver, assertMainnetCluster, mainnetCheckoutConfig, saleC
 import { openDb } from "@garuda/db";
 import { payoutPolicyFromEnv } from "@garuda/risk-engine";
 import { CachedProvider, CompositeMarketDataProvider, PhoenixSdkProvider, PolymarketPerpsProvider, PollingFeed, ReplayProvider, StreamFirstProvider, isPolymarketEvalSymbol, loadRecordedPhoenixMarkets, loadRecordedPolymarketMarkets, type MarketDataProvider } from "@garuda/market-data";
-import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
+import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, safeLog, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
 import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
 import { InMemoryPointsStore, PgPointsStore, PointsService, type PointsStore } from "@garuda/api";
 import { IntegrityService, PgActionStore, type ActionStore, InMemoryJourneyStore, InMemoryTrafficStore, JourneyService, PgJourneyStore, PgTrafficStore, TrafficService, type JourneyStore, type TrafficStore } from "@garuda/api";
@@ -397,6 +397,7 @@ try {
         rpcUrl: cfg.rpcUrl ?? (cfg.cluster === "mainnet" ? "https://api.mainnet-beta.solana.com" : "https://api.devnet.solana.com"),
         firmAuthority: env.FUNDED_FIRM_AUTHORITY?.trim() || "",
         delegateSecret: secret,
+        priorityMicroLamports: cfg.priorityMicroLamports,
         allowMainnet: cfg.allowMainnet,
         crossAccount: cfg.accountMode !== "subaccount",
         ...(builderAuthority ? { builder: { authority: builderAuthority, pdaIndex: Number(env.PHOENIX_BUILDER_PDA_INDEX ?? 0), subaccountIndex: Number(env.PHOENIX_BUILDER_SUBACCOUNT_INDEX ?? 0) } } : {}),
@@ -419,15 +420,22 @@ try {
     traderPositions: () => service.fundedPositions(),
   });
 } catch (e) {
-  console.error(`[funded-live] config rejected, funded routing stays OFF: ${e instanceof Error ? e.message : e}`);
+  console.error(`[funded-live] config rejected, funded routing stays OFF: ${safeLog(e instanceof Error ? e.message : String(e))}`);
   liveHolder.current = undefined;
 }
+let reconciling = false;
 let fundedReconcile: ReturnType<typeof setInterval> | undefined;
 if (liveHolder.current?.mode === "live" || liveHolder.current?.mode === "dry_run") {
   const ms = Number(env.FUNDED_LIVE_RECONCILE_MS ?? 60_000);
   if (Number.isFinite(ms) && ms > 0) {
     fundedReconcile = setInterval(() => {
-      void liveHolder.current?.reconcile().catch((e) => console.error(`[funded-live] reconcile: ${e instanceof Error ? e.message : e}`));
+      if (reconciling) return;
+      reconciling = true;
+      void service
+        .closeLeftovers()
+        .then(() => liveHolder.current?.reconcile())
+        .catch((e) => console.error(`[funded-live] reconcile: ${safeLog(e instanceof Error ? e.message : String(e))}`))
+        .finally(() => (reconciling = false));
     }, ms);
   }
 }

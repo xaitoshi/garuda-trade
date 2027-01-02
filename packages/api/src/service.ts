@@ -222,9 +222,14 @@ export interface ClaimQueueRow {
 
 const shortWallet = (wallet: string): string => (wallet.length < 10 ? "••••" : `${wallet.slice(0, 4)}…${wallet.slice(-4)}`);
 
+/** Wait after a close Phoenix did not finish. */
+const CLOSE_RETRY_MS = 5_000;
+
 const orderMessage = (reason: string): string | undefined => {
   if (reason === "funded_not_activated") return "Your funded account is being set up";
   if (reason === "funded_paused") return "This funded account is paused. You can still close a position.";
+  if (reason === "isolated_only_market") return "This market is not available on funded accounts yet.";
+  if (reason === "venue_unconfirmed") return "Phoenix has not confirmed this order yet. New orders are paused while we check it.";
   if (reason === "market_occupied") return "Another funded account already holds this market. Close that position first.";
   return undefined;
 };
@@ -465,6 +470,7 @@ export class ChallengeService {
   private readonly onFills?: (ev: FillsEvent) => void;
   private readonly onMilestone?: (m: ChallengeMilestone) => void | Promise<void>;
   private readonly fundedLive?: () => FundedLivePort | undefined;
+  private readonly closeRetryAt = new Map<string, number>();
 
   constructor(deps: ServiceDeps) {
     this.onMilestone = deps.onMilestone;
@@ -1471,6 +1477,9 @@ export class ChallengeService {
     const live = this.fundedLive?.();
     const fills: Fill[] = [];
     if (!live) return fills;
+    // A daily lock is evaluated on every tick. A close Phoenix just refused waits before it is sent again.
+    const waitKey = `${ch.id}:${source}`;
+    if (t < (this.closeRetryAt.get(waitKey) ?? 0)) return fills;
     for (const pos of [...ch.account.positions.values()]) {
       for (const leg of ["a", "esc"] as const) {
         const signed = ch.account.positionSize(pos.symbol);
@@ -1480,7 +1489,7 @@ export class ChallengeService {
         const mark = ch.account.markOf(pos.symbol) ?? pos.entryPrice;
         const sent = await live.submit({
           challengeId: ch.id,
-          clientOrderId: closeClientOrderId(source, ch.id, pos.symbol, leg),
+          clientOrderId: closeClientOrderId(source, ch.id, pos.symbol, leg, t),
           symbol: pos.symbol,
           side,
           size,
@@ -1507,7 +1516,30 @@ export class ChallengeService {
         ch.combatLog.push({ ts: t, kind: "warning", text: `${ch.knight}'s ${pos.symbol} close did not finish on Phoenix. The account is halted.` });
       }
     }
+    if (ch.account.positions.size > 0) this.closeRetryAt.set(waitKey, t + CLOSE_RETRY_MS);
+    else this.closeRetryAt.delete(waitKey);
     return fills;
+  }
+
+  /**
+   * A breached or archived funded account is no longer ticked. If its close did not finish, the firm still holds the
+   * position, so the worker calls this on every reconcile until the book is flat. Returns the accounts it tried.
+   */
+  async closeLeftovers(): Promise<string[]> {
+    if (this.fundedLive?.()?.mode !== "live") return [];
+    const tried: string[] = [];
+    for (const r of await this.store.list()) {
+      if (r.stage !== "funded" || r.tier === "demo" || this.isLive(r) || r.account.positions.size === 0) continue;
+      const ch = await this.get(r.id);
+      await this.mutate(ch, async () => {
+        if (this.isLive(ch) || ch.account.positions.size === 0) return;
+        tried.push(ch.id);
+        const t = this.now();
+        this.logFills(ch, await this.closeBook(ch, t, ch.lifecycle === TERMINAL_LIFECYCLE ? "archive" : "breach"));
+        ch.risk.syncFinal(ch.account.balance, ch.account.equity(), t);
+      });
+    }
+    return tried;
   }
 
   private async auditClose(ch: Challenge, source: "breach" | "archive" | "daily_lock"): Promise<void> {
@@ -1517,7 +1549,7 @@ export class ChallengeService {
       if (Math.abs(pos.size) <= 1e-12) continue;
       await live.recordDryRun({
         challengeId: ch.id,
-        clientOrderId: closeClientOrderId(source, ch.id, pos.symbol, "a"),
+        clientOrderId: closeClientOrderId(source, ch.id, pos.symbol, "a", this.now()),
         symbol: pos.symbol,
         side: pos.size > 0 ? "sell" : "buy",
         size: Math.abs(pos.size),
@@ -1546,7 +1578,7 @@ export class ChallengeService {
     const funded = ch.stage === "funded" && ch.tier !== "demo";
     const ctx = this.fillCtx(snap);
     if (!live || live.mode === "disabled" || !funded) return this.engine.submit(ch.account, req, snap.book, t, ctx);
-    const key = clientOrderId?.trim() || `auto_${ch.id}_${ch.account.seq + 1}`;
+    const key = clientOrderId?.trim() || `auto_${ch.id}_${ch.account.seq + 1}_${t.toString(36)}`;
     const intent: FundedLiveOrder = {
       challengeId: ch.id,
       clientOrderId: key,

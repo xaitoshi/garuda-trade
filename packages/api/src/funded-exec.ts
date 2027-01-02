@@ -84,6 +84,7 @@ export function triggerClientOrderId(orderId: string, remaining: number): string
   return `trig_${orderId}_${Math.round(remaining * 1e6)}`;
 }
 
-export function closeClientOrderId(source: "breach" | "archive" | "daily_lock", challengeId: string, symbol: string, leg: "a" | "esc"): string {
-  return `${source}_${challengeId}_${symbol}_${leg}`;
+/** `at` keeps a later close (the next daily lock, say) from being taken for this one. */
+export function closeClientOrderId(source: "breach" | "archive" | "daily_lock", challengeId: string, symbol: string, leg: "a" | "esc", at: number): string {
+  return `${source}_${challengeId}_${symbol}_${at.toString(36)}_${leg}`;
 }

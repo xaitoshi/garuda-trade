@@ -422,4 +422,48 @@ describe("funded fills go through Phoenix from every path", () => {
     expect(triggers.every((o) => o.type === "market" && o.reduceOnly)).toBe(true);
     expect(audits.some((o) => o.type === "limit")).toBe(false);
   });
+
+  it("gives every close its own key, waits between refused ones, and finishes a breach left open", async () => {
+    const submits: FundedLiveOrder[] = [];
+    let down = true;
+    const p = port({
+      async submit(o) {
+        submits.push(o);
+        if (o.reduceOnly && down) return { ok: false, reason: "venue_failed" };
+        return { ok: true, price: o.reduceOnly ? 50 : o.refPrice, size: o.size, signature: "sig", subaccountIndex: 0, liquidity: "taker" };
+      },
+    });
+    const rig = makeRig({ fundedLive: () => p.port });
+    const ch = await rig.svc.create({ tier: "squire", stage: "funded", wallet: "left" });
+    await rig.svc.placeOrder(ch.id, { symbol: "SOL", side: "buy", size: 20, type: "market" });
+    rig.market.setMove("SOL", -0.25);
+    expect((await rig.svc.tick(ch.id)).status).toBe("wounded");
+    const closes = () => submits.filter((o) => o.reduceOnly);
+    expect(closes()).toHaveLength(2);
+    expect(await rig.svc.closeLeftovers()).toEqual([ch.id]);
+    expect(closes()).toHaveLength(2);
+    down = false;
+    rig.clock.t += 60_000;
+    await rig.svc.closeLeftovers();
+    expect(closes()).toHaveLength(3);
+    expect(new Set(closes().map((o) => o.clientOrderId)).size).toBe(3);
+    expect((await rig.svc.getState(ch.id, { refresh: false })).positions).toHaveLength(0);
+    expect(await rig.svc.closeLeftovers()).toEqual([]);
+  });
+
+  it("never reuses a market order key after an order that did not fill", async () => {
+    const keys: string[] = [];
+    const p = port({
+      async submit(o) {
+        keys.push(o.clientOrderId);
+        return { ok: true, price: 0, size: 0, signature: "s", subaccountIndex: 0, liquidity: "taker" };
+      },
+    });
+    const rig = makeRig({ fundedLive: () => p.port });
+    const ch = await rig.svc.create({ tier: "knight", stage: "funded", wallet: "keys" });
+    await rig.svc.placeOrder(ch.id, { symbol: "SOL", side: "buy", size: 1, type: "market" });
+    rig.clock.t += 1;
+    await rig.svc.placeOrder(ch.id, { symbol: "ETH", side: "buy", size: 1, type: "market" });
+    expect(new Set(keys).size).toBe(2);
+  });
 });
