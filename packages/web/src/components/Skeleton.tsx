@@ -39,6 +39,11 @@ export function PageSkeleton({ kind, note }: { kind: "terminal" | "cards"; note?
             <div className="panel sk-chart">
               <ChartLoader loading />
             </div>
+            <div className="panel sk-pos">
+              <div className="sk-line"><Sk w={80} h={14} /><Sk w={90} h={14} /><Sk w={60} h={14} /></div>
+              <Sk h={40} r={10} />
+              <Sk h={40} r={10} />
+            </div>
           </div>
           <div className="panel sk-ticket">
             <Sk h={44} r={12} />
@@ -49,11 +54,6 @@ export function PageSkeleton({ kind, note }: { kind: "terminal" | "cards"; note?
             <Sk h={46} r={999} />
             <SkRows n={4} />
           </div>
-        </div>
-        <div className="panel sk-pos">
-          <div className="sk-line"><Sk w={80} h={14} /><Sk w={90} h={14} /><Sk w={60} h={14} /></div>
-          <Sk h={40} r={10} />
-          <Sk h={40} r={10} />
         </div>
         {note && <p className="sk-note mute" data-testid="challenge-loading">{note}</p>}
       </main>

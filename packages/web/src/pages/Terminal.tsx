@@ -503,6 +503,13 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
     document.title = `${k.name} · Garuda terminal`;
   }, [k.name]);
 
+  /* On the site it is a cell of the trading grid: under the chart and the book, so the order form keeps the full height. */
+  const positions = (
+    <div className="btm">
+      <PositionsPanel c={c} onState={onState} reload={reload} onNotice={showToast} />
+    </div>
+  );
+
   return (
     <main className={`${desk ? "pg-terminal is-desk" : "pg-terminal"}${!desk && !phone && statsExpanded ? " stats-open" : ""}`} data-testid={desk ? "desk" : "terminal"}>
       {c.lifecycle !== "active" && (
@@ -609,6 +616,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
             <OrderTicket c={c} m={m} symbol={symbol} rules={rules} preset={preset} sidePreset={desk ? sheetSide : undefined} sideToken={desk ? sheetToken : undefined} onState={(s) => { onState(s); setSheet(false); }} />
           </div>
         </div>
+        {!desk && positions}
       </div>
       <div className="t-tradebar">
         {desk ? (
@@ -620,9 +628,7 @@ function Battle({ c, onState, reload, desk = false }: { c: ChallengeState; onSta
           <button type="button" className="btn btn-fire" onClick={() => setSheet(true)} data-testid="mobile-trade">Trade {symbol}</button>
         )}
       </div>
-      <div className="btm">
-        <PositionsPanel c={c} onState={onState} reload={reload} onNotice={showToast} />
-      </div>
+      {desk && positions}
       {/* Desktop keeps the meter cards. The desk opens the same numbers from the strip. */}
       {!desk && <PathToFundedPanel c={c} />}
     </main>
