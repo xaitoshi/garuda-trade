@@ -87,18 +87,48 @@ import {
 import { CIRCLE_DEVNET_USDC_FAUCET, CIRCLE_DEVNET_USDC_MINT, DEFAULT_ART_DIR, DEVNET_SOL_FAUCET, HttpRpc, MetaplexCoreKnights, SolanaTreasuryPayout, SolanaUsdc, assertDevnetCluster, knightMintConfig, loadKeypairFile, resolveChainMode } from "@garuda/chain";
 import { EarlyRpc, MAINNET_USDC_MINT, MetaplexEarlyMinter, assertEarlyCluster, keypairFromSecret, verifyUsdcPayment, type EarlyCluster } from "@garuda/chain";
 import { MainnetUsdcReceiver, assertMainnetCluster, mainnetCheckoutConfig, saleConfigSafe } from "./launch-env.js";
-import { openDb } from "@garuda/db";
+import { openDb, pgLockSession, waitForLeadership, type Db, type Leadership } from "@garuda/db";
 import { payoutPolicyFromEnv } from "@garuda/risk-engine";
 import { CachedProvider, CompositeMarketDataProvider, PhoenixSdkProvider, PolymarketPerpsProvider, PollingFeed, ReplayProvider, StreamFirstProvider, isPolymarketEvalSymbol, loadRecordedPhoenixMarkets, loadRecordedPolymarketMarkets, type MarketDataProvider } from "@garuda/market-data";
 import { InMemoryRoutingStore, PgRoutingStore, createRouterFromEnv, DevnetPhoenixVenue, InMemoryFundedLiveStore, PgFundedLiveStore, createFundedLiveFromEnv, safeLog, type PhoenixRouter, type RoutingStore, type FundedLiveRouter, type FundedLiveStore } from "@garuda/router";
 import { ClaimCodeService, InMemoryClaimStore, PgClaimStore, type ClaimStore } from "@garuda/api";
 import { InMemoryPointsStore, PgPointsStore, PointsService, type PointsStore } from "@garuda/api";
 import { IntegrityService, PgActionStore, type ActionStore, InMemoryJourneyStore, InMemoryTrafficStore, JourneyService, PgJourneyStore, PgTrafficStore, TrafficService, type JourneyStore, type TrafficStore } from "@garuda/api";
+import { Gate, Jobs, step } from "./handover.js";
 import { RiskWorker } from "./worker.js";
 
 const env = process.env;
 const port = Number(env.PORT ?? 3000);
 const authOff = env.GARUDA_AUTH === "off";
+
+// Updates without downtime (docs/zero-downtime-deploy.md). With GARUDA_HANDOVER=1 a new server listens at once, builds
+// everything, and holds the requests it gets until the old one has finished its work and let the lock go.
+const handover = env.GARUDA_HANDOVER === "1" && Boolean(env.DATABASE_URL);
+const gate = new Gate({ info: () => ({ jobs: jobs.busy, built, market: built ? market.name : undefined }) });
+const jobs = new Jobs((name, e) => console.error(`[garuda] ${name}:`, safeLog(e instanceof Error ? e.message : String(e))));
+let built = false;
+const stopWaiting = new AbortController();
+// Replaced below once there is something to shut down.
+let shutdown: () => Promise<void> = async () => process.exit(0);
+let stopping = false;
+const stop = () => {
+  if (stopping) return; // pm2 signals the whole process group, so the signal can come twice
+  stopping = true;
+  stopWaiting.abort();
+  void shutdown().catch((e) => {
+    console.error("[garuda] shutdown:", e instanceof Error ? e.message : e);
+    process.exit(1);
+  });
+};
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+process.on("message", (m) => m === "shutdown" && stop()); // pm2 --shutdown-with-message, and systems without signals
+// The deploy script sends this first: no new background job starts for a minute, so the handover itself is short.
+if (handover && process.platform !== "win32") process.on("SIGUSR2", () => jobs.pause(60_000));
+
+// Listen first: requests that come while this process starts (an update, or a restart after a crash) wait for it.
+// HOST=127.0.0.1 behind a local reverse proxy (our own server); the default suits containers (Railway)
+await gate.listen(port, env.HOST ?? "0.0.0.0");
 
 // Privy sign-in (email -> embedded Solana wallet, or an external wallet through Privy). Off unless PRIVY_APP_ID is set.
 // The owner supplies PRIVY_APP_ID and PRIVY_APP_SECRET from the Privy dashboard; nothing here has a default.
@@ -150,6 +180,7 @@ let socialStore: SocialStore = new MemorySocialStore();
 let walletProfileStore: WalletProfileStore = new MemoryWalletProfileStore();
 let storage = "memory (state is lost on restart: set DATABASE_URL)";
 let closeDb: () => Promise<void> = async () => {};
+let warmDb = async (): Promise<Db> => { throw new Error("no database"); };
 if (env.DATABASE_URL) {
   const db = await openDb(env.DATABASE_URL);
   // per-tick fields (marks, funding clock, last equity) are written at most every 5s; ledger and status changes at once
@@ -179,6 +210,7 @@ if (env.DATABASE_URL) {
   socialStore = new PgSocialStore(db);
   walletProfileStore = new PgWalletProfileStore(db);
   closeDb = () => db.close();
+  warmDb = async () => db;
   storage = "postgres";
 }
 
@@ -384,7 +416,6 @@ try {
   console.error(`[garuda-router] routing config rejected, routing stays OFF: ${e instanceof Error ? e.message : e}`);
   router = undefined;
 }
-if (router?.mode !== "disabled") router?.start();
 
 try {
   liveHolder.current = await createFundedLiveFromEnv(env, {
@@ -422,22 +453,6 @@ try {
 } catch (e) {
   console.error(`[funded-live] config rejected, funded routing stays OFF: ${safeLog(e instanceof Error ? e.message : String(e))}`);
   liveHolder.current = undefined;
-}
-let reconciling = false;
-let fundedReconcile: ReturnType<typeof setInterval> | undefined;
-if (liveHolder.current?.mode === "live" || liveHolder.current?.mode === "dry_run") {
-  const ms = Number(env.FUNDED_LIVE_RECONCILE_MS ?? 60_000);
-  if (Number.isFinite(ms) && ms > 0) {
-    fundedReconcile = setInterval(() => {
-      if (reconciling) return;
-      reconciling = true;
-      void service
-        .closeLeftovers()
-        .then(() => liveHolder.current?.reconcile())
-        .catch((e) => console.error(`[funded-live] reconcile: ${safeLog(e instanceof Error ? e.message : String(e))}`))
-        .finally(() => (reconciling = false));
-    }, ms);
-  }
 }
 // Free Squire codes mint the knight in a transaction the user signs and pays the fee for (docs/prd/claim-knight-mint.md).
 const claimKnights = mainnetKnights ?? knights;
@@ -493,10 +508,6 @@ if (checkoutFeeSponsorEnabled(env) && purchases) {
 // One shared Squire count: free claims take slots from the same cap as paid checkout, and close with it.
 squireSale.useClaims(claimCodes);
 claimCodes.useCapacity({ squireLeft: async () => (await squireSale.status()).left });
-const sale0 = await squireSale.status().catch(() => undefined);
-console.log(
-  `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} display ${saleConfig.displayCap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | pixel knight cap ${pixelKnightSale.config.cap} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
-);
 const devnetFaucet = usdc ? { mint: usdc.mint, airdrop: (wallet: string, amountBaseUnits: bigint) => usdc!.airdropTest(wallet, amountBaseUnits) } : undefined;
 
 // Points bonuses a crash dropped between a pass (or an approved claim) and its credit. Idempotent per challenge and step.
@@ -506,52 +517,6 @@ const reconcilePoints = () =>
     .then((ms) => points.reconcileMilestones(ms))
     .then((n) => { if (n) console.log("[garuda-points] reconcile credited " + n + " bonuses"); })
     .catch((e) => console.error("[garuda-points] reconcile failed:", e instanceof Error ? e.message : e));
-void reconcilePoints();
-const pointsReconciler = setInterval(() => void reconcilePoints(), Number(env.GARUDA_POINTS_RECONCILE_MS ?? 600_000));
-pointsReconciler.unref?.();
-
-// Heal anything an RPC outage left half done: knights whose onchain state lags, paid orders not fulfilled, refunds owed.
-const reconcileEveryMs = Number(env.GARUDA_RECONCILE_MS ?? 30_000);
-let reconciler: ReturnType<typeof setInterval> | undefined;
-if (chainOn) {
-  const run = async () => {
-    try {
-      const k = await service.reconcileKnights();
-      const p = await purchases!.reconcile();
-      if (k.synced || k.failed || p.fulfilled || p.refunded || p.stillOwed) console.log(`[garuda-chain] reconcile knights ${JSON.stringify(k)} orders ${JSON.stringify(p)}`);
-      const o = await payouts!.reconcile();
-      if (o.paid || o.failed) console.log(`[garuda-chain] reconcile payouts ${JSON.stringify(o)}`);
-    } catch (e) {
-      console.error("[garuda-chain] reconcile failed:", e instanceof Error ? e.message : e);
-    }
-  };
-  // Resume payouts a crash or an RPC outage left half done: finishes debits, resolves "sending" by chain lookup.
-  void payouts!.reconcile().then((o) => console.log(`[garuda-chain] startup payout reconcile ${JSON.stringify(o)}`), (e) => console.error("[garuda-chain] startup payout reconcile failed:", e instanceof Error ? e.message : e));
-  void service.reconcileKnights({ all: true }).catch((e) => console.error("[garuda-chain] startup sync failed:", e instanceof Error ? e.message : e));
-  reconciler = setInterval(() => void run(), reconcileEveryMs);
-} else if (mainnetUsdc && purchases) {
-  // Mainnet: finish paid orders, pick up payments the browser did not report, expire stale quotes (frees their slot).
-  // When knight mint is on, also retry mints that failed and sync knight state (the devnet loop does the same sync).
-  const run = async () => {
-    try {
-      const p = await purchases.reconcile();
-      if (mainnetKnights) {
-        const m = await purchases.retryKnightMints();
-        const k = await service.reconcileKnights();
-        if (p.fulfilled || p.stillOwed || p.expired || p.late || m.minted || m.failed || m.pending || m.linked || k.synced || k.failed) {
-          console.log(`[garuda-checkout] reconcile ${JSON.stringify({ ...p, knightMints: m, knightSync: k })}`);
-        }
-      } else if (p.fulfilled || p.stillOwed || p.expired || p.late) console.log(`[garuda-checkout] reconcile ${JSON.stringify(p)}`);
-    } catch (e) {
-      console.error("[garuda-checkout] reconcile failed:", e instanceof Error ? e.message : e);
-    }
-  };
-  reconciler = setInterval(() => void run(), Number(env.CHECKOUT_RECONCILE_MS ?? 20_000));
-  if (mainnetKnights) {
-    void purchases.retryKnightMints().catch((e) => console.error("[garuda-knights] startup mint retry failed:", e instanceof Error ? e.message : e));
-    void service.reconcileKnights({ all: true }).catch((e) => console.error("[garuda-knights] startup sync failed:", e instanceof Error ? e.message : e));
-  }
-}
 
 // The worker reads Phoenix books straight from the WebSocket stream (no rate limit, so it can poll often) and falls
 // back to the shared cache only when the stream book is stale or rejected, and for Polymarket symbols.
@@ -571,7 +536,6 @@ const worker = new RiskWorker({
     for (const r of results) if (r.events.length) console.log(`[garuda-worker] ${snap.symbol} ${r.challengeId} ${r.events.map((e) => e.type).join(",")}`);
   },
 });
-if (env.GARUDA_WORKER !== "off") await worker.start();
 
 const trading = new TradingService({ store: tradingStore, market, challenges: service, env });
 const agents = new AgentService(agentStore, trading, service, Date.now, env.GARUDA_PUBLIC_URL ?? "https://garuda.markets");
@@ -596,8 +560,6 @@ if (tape.enabled) {
     retentionMs: tape.retentionMs,
     maxRows: tape.maxRows,
   });
-  await recorder.start();
-  console.log(`[garuda] sandbox recorder on: ${tape.symbols.join(",")}`);
 }
 
 const app = buildApp({
@@ -652,22 +614,127 @@ const app = buildApp({
   metrics: () => worker.metrics(),
 });
 
-const shutdown = async () => {
-  await recorder?.close();
-  if (reconciler) clearInterval(reconciler);
-  if (fundedReconcile) clearInterval(fundedReconcile);
-  await payouts?.idle();
-  await router?.stop();
-  await worker.stop();
-  await app.close();
-  await closeDb();
+await app.ready();
+
+// Load what the first orders need (the market list, the books of the markets in play) before the old server is asked
+// to stop. A throwaway service reads the accounts only to learn which markets those are.
+if (handover) {
+  const look = new ChallengeService({ market, store: new PgChallengeStore(await warmDb()) });
+  await look.warm().catch((e) => console.error("[garuda] warm-up:", e instanceof Error ? e.message : e));
+  const symbols = [...new Set(["BTC", "ETH", "SOL", ...look.activeSymbols()])];
+  for (let left = 10; left > 0; left--) {
+    const got = await Promise.allSettled([market.listMarkets(), ...symbols.map((s) => workerMarket.snapshot(s))]);
+    if (got.every((g) => g.status === "fulfilled")) break;
+    if (left === 1) console.warn(`[garuda] warm-up: ${got.filter((g) => g.status === "rejected").length} of ${got.length} requests still fail`);
+    else await new Promise((r) => setTimeout(r, 1_000));
+  }
+}
+built = true;
+
+let leadership: Leadership | undefined;
+const say = (m: string) => console.log(`[garuda] ${m}`);
+shutdown = async () => {
+  const t0 = Date.now();
+  // Answers under way finish first, with everything still running behind them.
+  const cut = await gate.drain(25_000);
+  if (Date.now() - t0 > 500) say(`shutdown: answers took ${Date.now() - t0} ms`);
+  if (cut) say(`shutdown: ${cut} requests were cut off`);
+  await Promise.all([step("recorder", 3_000, () => recorder?.close(), say), step("jobs", 20_000, () => jobs.stop(), say), step("worker", 10_000, () => worker.stop(), say)]);
+  await step("payouts", 10_000, () => payouts?.idle(), say);
+  await step("router", 10_000, () => router?.stop(), say);
+  await step("app", 3_000, () => app.close(), say);
+  await new Promise((r) => setTimeout(r, 150)); // log lines and points written without waiting
+  await step("database", 5_000, closeDb, say);
+  // The very last thing: from here the next server owns the accounts.
+  await step("lock", 2_000, () => leadership?.release(), say);
+  say(`stopped in ${Date.now() - t0} ms`);
   process.exit(0);
 };
-process.on("SIGINT", () => void shutdown());
-process.on("SIGTERM", () => void shutdown());
 
-// HOST=127.0.0.1 behind a local reverse proxy (our own server); the default suits containers (Railway)
-await app.listen({ port, host: env.HOST ?? "0.0.0.0" });
+if (handover) {
+  say(`standby on :${port}, waiting to take over`);
+  leadership = await waitForLeadership({
+    open: () => pgLockSession(env.DATABASE_URL!),
+    signal: stopWaiting.signal,
+    log: say,
+    onLost: (reason) => {
+      // Two servers must never both write accounts: leave at once without saving anything.
+      console.error(`[garuda] no longer the leader (${reason}), leaving`);
+      process.exit(1);
+    },
+  }).catch((e) => {
+    if (stopping) return undefined;
+    throw e;
+  });
+  if (stopping) await new Promise(() => {}); // the signal came during the wait: shutdown ends the process
+  // The old server may have changed these since they were read during the build.
+  await liveHolder.current?.reload();
+  await router?.init();
+}
+const tookOver = Date.now();
+
+if (env.GARUDA_WORKER !== "off") await worker.start();
+gate.open((req, res) => app.routing(req, res));
+say(`answering requests, ${Date.now() - tookOver} ms after taking over`);
+
+// Background work starts only here: exactly one server does it.
+if (router && router.mode !== "disabled") router.start();
+if (liveHolder.current?.mode === "live" || liveHolder.current?.mode === "dry_run") {
+  const ms = Number(env.FUNDED_LIVE_RECONCILE_MS ?? 60_000);
+  if (Number.isFinite(ms) && ms > 0) jobs.every(ms, "funded reconcile", () => service.closeLeftovers().then(() => liveHolder.current?.reconcile()));
+}
+void jobs.run("points reconcile", reconcilePoints);
+jobs.every(Number(env.GARUDA_POINTS_RECONCILE_MS ?? 600_000), "points reconcile", reconcilePoints);
+// Heal anything an RPC outage left half done: knights whose onchain state lags, paid orders not fulfilled, refunds owed.
+const reconcileEveryMs = Number(env.GARUDA_RECONCILE_MS ?? 30_000);
+if (chainOn) {
+  const run = async () => {
+    try {
+      const k = await service.reconcileKnights();
+      const p = await purchases!.reconcile();
+      if (k.synced || k.failed || p.fulfilled || p.refunded || p.stillOwed) console.log(`[garuda-chain] reconcile knights ${JSON.stringify(k)} orders ${JSON.stringify(p)}`);
+      const o = await payouts!.reconcile();
+      if (o.paid || o.failed) console.log(`[garuda-chain] reconcile payouts ${JSON.stringify(o)}`);
+    } catch (e) {
+      console.error("[garuda-chain] reconcile failed:", e instanceof Error ? e.message : e);
+    }
+  };
+  // Resume payouts a crash or an RPC outage left half done: finishes debits, resolves "sending" by chain lookup.
+  void jobs.run("startup payouts", () => payouts!.reconcile().then((o) => console.log(`[garuda-chain] startup payout reconcile ${JSON.stringify(o)}`), (e) => console.error("[garuda-chain] startup payout reconcile failed:", e instanceof Error ? e.message : e)));
+  void jobs.run("startup sync", () => service.reconcileKnights({ all: true }));
+  jobs.every(reconcileEveryMs, "chain reconcile", run);
+} else if (mainnetUsdc && purchases) {
+  // Mainnet: finish paid orders, pick up payments the browser did not report, expire stale quotes (frees their slot).
+  // When knight mint is on, also retry mints that failed and sync knight state (the devnet loop does the same sync).
+  const run = async () => {
+    try {
+      const p = await purchases.reconcile();
+      if (mainnetKnights) {
+        const m = await purchases.retryKnightMints();
+        const k = await service.reconcileKnights();
+        if (p.fulfilled || p.stillOwed || p.expired || p.late || m.minted || m.failed || m.pending || m.linked || k.synced || k.failed) {
+          console.log(`[garuda-checkout] reconcile ${JSON.stringify({ ...p, knightMints: m, knightSync: k })}`);
+        }
+      } else if (p.fulfilled || p.stillOwed || p.expired || p.late) console.log(`[garuda-checkout] reconcile ${JSON.stringify(p)}`);
+    } catch (e) {
+      console.error("[garuda-checkout] reconcile failed:", e instanceof Error ? e.message : e);
+    }
+  };
+  jobs.every(Number(env.CHECKOUT_RECONCILE_MS ?? 20_000), "checkout reconcile", run);
+  if (mainnetKnights) {
+    void jobs.run("startup mint retry", () => purchases.retryKnightMints());
+    void jobs.run("startup sync", () => service.reconcileKnights({ all: true }));
+  }
+}
+
+if (recorder) {
+  await recorder.start();
+  console.log(`[garuda] sandbox recorder on: ${tape.symbols.join(",")}`);
+}
+const sale0 = await squireSale.status().catch(() => undefined);
+console.log(
+  `[garuda-checkout] mainnet ${mainnetUsdc ? "ON" : "off"} | squire cap ${saleConfig.cap} display ${saleConfig.displayCap} opens ${new Date(saleConfig.opensAt).toISOString()} override ${saleConfig.override} test wallets ${saleConfig.testWallets.size} | state ${sale0?.state ?? "?"} left ${sale0?.left ?? "?"} | pixel knight cap ${pixelKnightSale.config.cap} | waitlist ${saleConfig.waitlistTiers.join(",") || "none"}`,
+);
 console.log(
   `[garuda] listening on :${port} | market ${market.name} | storage ${storage} | auth ${authOff ? "OFF (dev only)" : privy ? "Privy (email + wallets) and wallet signature" : "wallet signature"} | worker ${env.GARUDA_WORKER === "off" ? "off" : `polling every ${env.GARUDA_POLL_MS ?? 1000}ms`} | payouts ${payouts ? `${payoutExecutor!.name} split ${payoutPolicy.split} auto<=$${payoutPolicy.autoMaxUsd}${adminToken ? " admin on" : " admin OFF"}` : "off"} | chain ${chainOn ? "solana DEVNET (knights + USDC)" : "off"} | early ${earlyLabel} | routing ${router?.healthLabel() ?? "disabled"}${router?.modeReason && router.mode === "disabled" && router.config.enabled ? ` (${router.modeReason})` : ""} | SIMULATED accounts`,
 );

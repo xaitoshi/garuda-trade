@@ -32,10 +32,10 @@ export class TickRecorder {
     if (this.stop) return;
     this.stop = await this.opts.source.start(this.opts.symbols, (tick) => {
       this.queue.push(tick);
-      if (this.queue.length >= 50) void this.flush();
+      if (this.queue.length >= 50) void this.flush().catch(() => undefined);
     });
     const every = this.opts.flushEveryMs ?? 5_000;
-    this.timer = setInterval(() => void this.flush().then(() => this.prune()), every);
+    this.timer = setInterval(() => void this.flush().then(() => this.prune()).catch(() => undefined), every);
     this.timer.unref?.();
   }
 
@@ -57,9 +57,12 @@ export class TickRecorder {
 
   async close(): Promise<void> {
     if (this.timer) clearInterval(this.timer);
-    await this.flush();
-    await this.stop?.();
+    this.timer = undefined;
+    const stop = this.stop;
     this.stop = undefined;
+    await stop?.();
+    while (this.flushing) await new Promise((r) => setTimeout(r, 10));
+    while (this.queue.length) await this.flush();
   }
 }
 

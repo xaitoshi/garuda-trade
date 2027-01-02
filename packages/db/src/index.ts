@@ -1,6 +1,7 @@
 export * from "./db.js";
 export * from "./memory.js";
 export * from "./migrate.js";
+export * from "./leader.js";
 
 import { connectPostgres, type Db } from "./db.js";
 import { createMemoryDb } from "./memory.js";

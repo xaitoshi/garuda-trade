@@ -526,6 +526,14 @@ export class FundedLiveRouter {
     return this.haltCache;
   }
 
+  /** Read the stored accounts again: another server may have worked on them since `init`. */
+  async reload(): Promise<void> {
+    this.loaded = false;
+    this.accounts.clear();
+    this.positions.clear();
+    await this.init();
+  }
+
   async init(): Promise<void> {
     if (this.config.killSwitch && (await this.store.getState("halt")) !== "1") await this.store.setState("halt", "1", this.now());
     this.haltCache = this.config.killSwitch || (await this.store.getState("halt")) === "1";

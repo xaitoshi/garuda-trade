@@ -51,6 +51,7 @@ export class PollingFeed implements MarketFeed {
   private opts?: FeedStartOptions;
   private handle: unknown;
   private busy = false;
+  private cycle?: Promise<void>;
   private delivered = 0;
   private errors = 0;
   private lastError?: string;
@@ -69,22 +70,29 @@ export class PollingFeed implements MarketFeed {
     this.handle = this.timers.set(() => void this.pollOnce(), this.intervalMs);
   }
 
-  stop(): void {
+  /** No update is delivered after this; resolves when the one under way has been handled. */
+  async stop(): Promise<void> {
     if (this.handle !== undefined) this.timers.clear(this.handle);
     this.handle = undefined;
     this.opts = undefined;
+    await this.cycle;
   }
 
   /** One polling cycle. Overlapping cycles are skipped (a slow provider never piles up requests). */
-  async pollOnce(): Promise<void> {
+  pollOnce(): Promise<void> {
     const opts = this.opts;
-    if (!opts || this.busy) return;
+    if (!opts || this.busy) return Promise.resolve();
+    return (this.cycle = this.poll(opts));
+  }
+
+  private async poll(opts: FeedStartOptions): Promise<void> {
     this.busy = true;
     try {
       await Promise.all(
         opts.symbols().map(async (symbol) => {
           try {
             const snap = await this.provider.snapshot(symbol);
+            if (this.opts !== opts) return; // stopped meanwhile
             this.lastSeen.set(symbol, this.now());
             this.delivered++;
             await opts.onSnapshot(snap);

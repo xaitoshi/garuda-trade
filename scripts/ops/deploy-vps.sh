@@ -2,7 +2,8 @@
 # Deploy the committed HEAD to our own server (garuda.markets on 31.97.72.65): web app + API/worker.
 #   SSH_KEY=~/.ssh/clash_hostinger_ed25519 scripts/ops/deploy-vps.sh
 # Server layout: code in /opt/garuda (secrets in /opt/garuda/.env and /opt/garuda/.keys, never overwritten here),
-# pm2 app "garuda-api" (127.0.0.1:4500), nginx serves /var/www/garuda.markets and proxies /api to the API.
+# the API runs from /opt/garuda/releases/<commit> as pm2 app garuda-api-4501 or -4502, nginx serves /var/www/garuda.markets
+# and sends /api to the one in use. 127.0.0.1:4500 always leads to it too (the Telegram bot uses that).
 set -euo pipefail
 HOST="${DEPLOY_HOST:-root@31.97.72.65}"
 KEY="${SSH_KEY:-$HOME/.ssh/clash_hostinger_ed25519}"
@@ -25,6 +26,28 @@ node -e '
 const fs=require("fs"),z=require("zlib"),p=require("path");
 const walk=(d)=>{for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=p.join(d,e.name);if(e.isDirectory())walk(f);else if(/\.(js|css|svg|html|json|txt|wasm)$/.test(f)){const b=fs.readFileSync(f);if(b.length<700)continue;
 fs.writeFileSync(f+".br",z.brotliCompressSync(b,{params:{[z.constants.BROTLI_PARAM_QUALITY]:11,[z.constants.BROTLI_PARAM_SIZE_HINT]:b.length}}));fs.writeFileSync(f+".gz",z.gzipSync(b,{level:9}))}}};walk(process.argv[1])' "$OUT"
+# 2. API first (the new site may ask for things only the new API knows). WEB_ONLY=1 leaves the API and the bot as they are.
+if [ -z "${WEB_ONLY:-}" ]; then
+# Without downtime: the new version starts beside the old one and takes over when it is ready
+#    (docs/zero-downtime-deploy.md). Each version has its own folder; migrations run while the new one starts, so they
+#    must leave the old version working (add, never rename or drop in the same deploy).
+SHA="$(git rev-parse --short HEAD)"
+git -c core.autocrlf=false archive --format=tar HEAD | gzip | "${SSH[@]}" "set -e; R=/opt/garuda/releases/$SHA
+  rm -rf \$R.new; mkdir -p \$R.new; tar xzf - -C \$R.new; cd \$R.new; ln -s /opt/garuda/.keys .keys
+  COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm@10.34.6 install --frozen-lockfile --prefer-offline >/dev/null
+  # the version that is running is never replaced under its feet
+  if [ -d \$R ]; then R=\$R-\$(date +%s); fi
+  mv /opt/garuda/releases/$SHA.new \$R
+  bash \$R/scripts/ops/server/switch-api.sh \$R
+  echo $SHA > /opt/garuda/DEPLOYED_COMMIT
+  # admin Telegram bot (packages/tgbot): runs from /opt/garuda, restarted only when its code changed
+  if ! diff -rq -x node_modules -x state.json -x .env \$R/packages/tgbot /opt/garuda/packages/tgbot >/dev/null; then
+    (cd \$R && tar cf - --exclude=node_modules packages/tgbot) | tar xf - -C /opt/garuda
+    if pm2 describe garuda-tgbot >/dev/null 2>&1; then pm2 restart garuda-tgbot >/dev/null && echo 'tgbot: restarted'; fi
+  fi"
+fi
+
+# 3. the site
 tar czf - -C "$OUT" . | "${SSH[@]}" 'set -e; rm -rf /var/www/garuda.markets.new; mkdir -p /var/www/garuda.markets.new
   tar xzf - -C /var/www/garuda.markets.new
   # page files of the last two weeks stay, so a tab opened before this deploy can still load its other pages
@@ -33,12 +56,4 @@ tar czf - -C "$OUT" . | "${SSH[@]}" 'set -e; rm -rf /var/www/garuda.markets.new;
   rm -rf /var/www/garuda.markets.old; mv /var/www/garuda.markets /var/www/garuda.markets.old; mv /var/www/garuda.markets.new /var/www/garuda.markets'
 rm -rf "$OUT"
 echo "web: deployed"
-# WEB_ONLY=1: the API, the worker and the bot keep running as they are
-if [ -n "${WEB_ONLY:-}" ]; then exit 0; fi
-
-# 2. API + worker: code only (.env and .keys stay), install, restart; migrations run at startup
-git archive --format=tar HEAD | gzip | "${SSH[@]}" 'set -e; cd /opt/garuda; tar xzf -
-  COREPACK_ENABLE_DOWNLOAD_PROMPT=0 corepack pnpm@10.34.6 install --frozen-lockfile >/dev/null
-  pm2 restart garuda-api >/dev/null; sleep 8; curl -fsS 127.0.0.1:4500/health >/dev/null && echo "api: healthy"
-  # admin Telegram bot (packages/tgbot): restarted only once it is registered (first start: packages/tgbot/README.md)
-  if pm2 describe garuda-tgbot >/dev/null 2>&1; then pm2 restart garuda-tgbot >/dev/null && echo "tgbot: restarted"; fi'
+curl -fsS -m 20 https://garuda.markets/api/health >/dev/null && echo "api: healthy"

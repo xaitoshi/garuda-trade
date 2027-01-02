@@ -262,7 +262,9 @@ export class PhoenixSdkProvider implements MarketDataProvider {
         lm.bookAt = 0;
         lm.bookExchangeTs = undefined;
       } else if (decision.use && lm.bids && lm.asks) {
-        const [markets, fundingRateHourly] = await Promise.all([this.markets().catch(() => this.marketsCache?.byKey ?? new Map<string, RawMarket>()), this.fundingRate(symbol)]);
+        const [markets, fundingRateHourly] = await Promise.all([this.markets().catch(() => this.marketsCache?.byKey), this.fundingRate(symbol)]);
+        // No market list yet (a server that just started): not knowing a market is not the same as it being closed.
+        if (!markets) return undefined;
         const st = PhoenixSdkProvider.tradableState(markets.get(symbol));
         return {
           symbol,
